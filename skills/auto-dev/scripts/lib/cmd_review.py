@@ -69,7 +69,9 @@ The gate summaries (post-plan, pr, ready, main)
     no submodule holds uncommitted edits (`git submodule foreach` lists them),
     no Unjustified integrity finding is open; then the draft PR and its CI, the
     acceptance block (which names each condition SPEC_EVAL.md's Level column
-    marks not verified against the running system, with its reason) and the
+    marks not verified against the running system, with its reason, counts
+    those verified against it, and says so when the app the run recipe
+    started could not be stopped) and the
     two reviews, and one triage question per
     pre-existing security finding whose Verdict is `for the user`, most severe
     first (with more than three, the two most severe and one question for the
@@ -478,11 +480,14 @@ def post_plan_summary(state, ad, args):
 def acceptance_block(ad):
     ev = art.spec_eval(ad / "SPEC_EVAL.md")
     verdicts, tiers = {}, {}
-    named, below = [], []
+    named, below, running = [], [], 0
     for row in ev["rows"]:
         verdict, tier = row["Verdict"].strip().lower(), row["Tier"].strip()
         verdicts[verdict] = verdicts.get(verdict, 0) + 1
         level = art.verified_level(row.get("Level", ""))
+        if verdict != "manual" and level["level"] == art.RUNNING_LEVEL \
+                and not level["not_verified"]:
+            running += 1
         if verdict != "manual" and level["not_verified"]:
             below.append(f"{row['#']} {art.NOT_RUNNING} (checked at: "
                          f"{level['level'] or 'not stated'}): {level['reason']}")
@@ -507,6 +512,13 @@ def acceptance_block(ad):
               f"{verdicts.get('manual', 0)} manual"),
              f"  {ev['mutation_line'] or 'Mutation: not recorded'}"]
     lines += [f"  {n}" for n in named + below]
+    if running:
+        lines.append(f"  {running} condition(s) verified against the running system (the "
+                     "app was started and used through its own interface)")
+    from . import app_run
+    left = app_run.left_running(ad)
+    if left:
+        lines.append(f"  {left}")
     if justified:
         lines.append(f"  Test changes: {len(justified)} justified — " + "; ".join(justified))
     if ev["unresolved"] and not ev["unresolved"].lower().startswith("none"):

@@ -793,6 +793,49 @@ class ValidateConfigTest(unittest.TestCase):
             self.assertEqual(r.returncode, 1, bad)
             self.assertIn("property_testing", r.stderr)
 
+    RECIPE = ('run_recipe:\n  seed: ["npm run build"]\n  start: "npm run dev"\n'
+              '  ready: "node scripts/ready.js"\n  ready_timeout: 60\n'
+              '  stop: "npm run dev:stop"\n  sign_in: ["node scripts/sign-in.js"]\n'
+              '  exercise:\n    address: "http://localhost:3000"\n'
+              '    request: "node scripts/request.js <args>"\n'
+              '    cli: "node dist/cli.js <args>"\n    browser: "<browser-tool> <args>"\n')
+
+    def test_run_recipe_says_how_to_start_use_and_stop_the_app(self):
+        r = self.validate(self.RECIPE)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("run_recipe", r.stdout)
+        r = self.validate_profile(self.PROFILE + self.RECIPE)
+        self.assertEqual(r.returncode, 0, r.stderr)  # a profile key, not repo policy
+        for ok in ("run_recipe: none\n", "run_recipe: None\n",
+                   # Nothing to start: the built command line is the app.
+                   'run_recipe:\n  exercise:\n    cli: "node dist/cli.js"\n'):
+            self.assertEqual(self.validate(ok).returncode, 0, ok)
+
+    def test_a_run_recipe_that_could_not_be_run_safely_is_invalid(self):
+        for change, said in (
+                (('  ready: "node scripts/ready.js"\n', ""), "`start` needs `ready`"),
+                (('  start: "npm run dev"\n', ""), "run_recipe.ready: needs `start`"),
+                (('"<browser-tool> <args>"', "\"<browser-tool> '<args>'\""),
+                 "run_recipe.exercise.browser: write <args> unquoted"),
+                (("ready_timeout: 60", "ready_timeout: 0"), "must be 1 to 900 seconds"),
+                (("ready_timeout: 60", "ready_timeout: true"), "must be 1 to 900 seconds"),
+                (('seed: ["npm run build"]', 'seed: "npm run build"'),
+                 "run_recipe.seed: expected a list of commands"),
+                (('stop: "npm run dev:stop"', 'stop: ""'), "run_recipe.stop: expected a "),
+                (("    address:", "    adress:"), "run_recipe.exercise: unknown key `adress`"),
+                (("  stop:", "  halt:"), "run_recipe: unknown key `halt`")):
+            r = self.validate(self.RECIPE.replace(*change))
+            self.assertEqual(r.returncode, 1, said + r.stdout)
+            self.assertIn(said, r.stderr)
+        for bad, said in (("run_recipe: true\n", "expected a mapping, or `none`"),
+                          ('run_recipe:\n  start: "a"\n  ready: "b"\n',
+                           "run_recipe.exercise: expected a mapping"),
+                          ('run_recipe:\n  exercise:\n    address: "x"\n',
+                           "names no way to use the app")):
+            r = self.validate(bad)
+            self.assertEqual(r.returncode, 1, bad)
+            self.assertIn(said, r.stderr)
+
     def validate_profile(self, text):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "web-app.yml"

@@ -4879,6 +4879,19 @@ class PublishTest(NextCase):
             lead + "Checked at the integration level, below the end-to-end level the "
                    "plan asked for: the tests cannot start the app."])
 
+    def test_a_condition_exercised_in_the_running_app_says_so(self):
+        text = self.level_body(cell="running system")
+        self.assertEqual(self.entry(text), [
+            ("Checked against the running system: the application was started and used "
+             "through the interface a user or caller has.")])
+        self.assertNotIn("Not verified against the running system", text)
+        # A cell that takes it back is never shown as reached.
+        text = self.level_body(cell="running system — not verified against the running "
+                                    "system: the request timed out")
+        self.assertEqual(self.entry(text), [
+            ("**Not verified against the running system.** Checked at the running system "
+             "level: the request timed out.")])
+
     def test_a_level_nobody_stated_is_never_shown_as_reached(self):
         # A cell that is below the plan's level and doesn't say so (a report
         # edited by hand, say): the description says it for it.

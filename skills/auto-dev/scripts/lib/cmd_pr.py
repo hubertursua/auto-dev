@@ -890,6 +890,9 @@ def level_line(cond, row):
         return f"{NOT_RUNNING_LEAD} The level it was checked at was not stated."
     if level == art.NO_LEVEL:
         at = "Nothing was run for it"
+    elif level == art.RUNNING_LEVEL and not found["not_verified"]:
+        return ("Checked against the running system: the application was started and "
+                "used through the interface a user or caller has.")
     else:
         at = f"Checked at the {level} level"
     below = bool(want) and art.level_rank(level) < art.level_rank(want)

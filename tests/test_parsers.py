@@ -10,6 +10,7 @@ skills/auto-dev/templates/. Examples are in TypeScript, as CLAUDE.md asks.
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -652,6 +653,25 @@ class ReviewAndGateTest(RunCase):
         self.assertIn("  2 not verified against the running system (checked at: unit): "
                       "the tests cannot start the app", summary)
         self.assertNotIn("1 not verified", "\n".join(summary))
+        # A condition exercised in the running app is counted, and an app that
+        # could not be stopped is said here, where the user reads it.
+        path.write_text(path.read_text().replace(
+            "| 1 | due date shown | met | Strong | integration |",
+            "| 1 | due date shown | met | Strong | running system |"))
+        running = self.dir / "evidence" / "running"
+        running.mkdir(parents=True)
+        (running / "session.json").write_text(json.dumps({
+            "id": "s1", "state": "ended", "outcome": "stop_failed", "pgid": 4242,
+            "message": "the app could not be stopped: the readiness check still passes"}))
+        r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        summary = json.loads(r.stdout)["summary"]
+        self.assertIn("  1 condition(s) verified against the running system (the app was "
+                      "started and used through its own interface)", summary)
+        self.assertIn("  The app the run recipe started may still be running: the app could "
+                      "not be stopped: the readiness check still passes (process group "
+                      "4242). Stop it by hand.", summary)
+        shutil.rmtree(running)
         # A report written before the column existed is still summarized.
         head, rest = path.read_text().split("## Test integrity")
         path.write_text("\n".join(

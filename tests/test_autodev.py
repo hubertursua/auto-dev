@@ -461,6 +461,42 @@ class InitTest(RunCase):
         self.assertIn("- **Property testing:** none — `property_testing: none`\n",
                       (self.dir / "profile.md").read_text())
 
+    RECIPE = ('run_recipe:\n  start: "npm run dev"\n  ready: "node scripts/ready.js"\n'
+              '  exercise:\n    address: "http://localhost:3000"\n'
+              '    request: "node scripts/request.js <args>"\n')
+
+    def test_the_profile_s_run_recipe_reaches_state_and_profile_md(self):
+        self.profile.write_text(PROFILE + self.RECIPE)
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("- **Run recipe:** start `npm run dev` · ready `node scripts/ready.js` "
+                      "· address `http://localhost:3000` · request `node "
+                      "scripts/request.js <args>`\n", (self.dir / "profile.md").read_text())
+        self.assertEqual(self.state()["settings"]["run_recipe"]["start"], "npm run dev")
+
+    def test_the_override_s_none_turns_the_profile_s_run_recipe_off(self):
+        self.profile.write_text(PROFILE + self.RECIPE)
+        (self.repo / ".auto-dev.yml").write_text("run_recipe: none\n")
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("- **Run recipe:** none — `run_recipe: none`\n",
+                      (self.dir / "profile.md").read_text())
+        self.assertEqual(self.state()["settings"]["run_recipe"], "none")
+
+    def test_a_profile_without_a_run_recipe_reads_none(self):
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("- **Run recipe:** none — none in profile\n",
+                      (self.dir / "profile.md").read_text())
+        self.assertIsNone(self.state()["settings"]["run_recipe"])
+
+    def test_a_malformed_run_recipe_stops_init(self):
+        self.profile.write_text(PROFILE + 'run_recipe:\n  start: "npm run dev"\n')
+        r = self.init()
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("run_recipe", r.stdout + r.stderr)
+        self.assertFalse(self.dir.exists())
+
     def test_a_profile_without_property_testing_reads_none(self):
         r = self.init()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -4941,6 +4977,13 @@ class MutationRunTest(unittest.TestCase):
         r = self.mutants_cmd("run", "--files", "check.py", "--wait", "0")
         self.assertEqual(r.returncode, 10, r.stdout + r.stderr)
         self.assertTrue(r.stdout.startswith("BUSY: "), r.stdout)
+
+    def test_no_mutant_is_planted_while_the_run_recipe_s_app_is_up(self):
+        self.write(".auto-dev/evidence/running/holder.lock", f"{os.getpid()}\n")
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--wait", "0")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("no mutant is planted while the app runs", r.stderr)
+        self.assertFalse((self.ad / "evidence" / "mutation-run.lock").exists())
 
     def test_wait_with_no_run_started(self):
         r = self.mutants_cmd("wait", "--wait", "0")

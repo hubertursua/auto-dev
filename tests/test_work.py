@@ -194,6 +194,34 @@ class BriefTest(WorkCase):
         self.assertEqual(values["mutation_cap"], "0 (off: a standard-risk run)")
         self.assertNotIn("probes", values)
 
+    def test_the_verifier_s_brief_carries_the_run_recipe_or_why_there_is_none(self):
+        def slot():
+            r = self.cmd("brief", "verifier", "--set", "mode=first pass")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            n = Path(r.stdout.split("BRIEF:")[1].split()[0]).stem.rsplit("-", 1)[1]
+            text = (self.dir / "briefs" / f"verifier-{n}.md").read_text()
+            return text.split("\nrun_recipe: ", 1)[1].split("\nskill_dir:")[0]
+        # A run started before the key existed: not run, with the reason.
+        self.assertEqual(slot(), "none — the profile has no run recipe (`run_recipe`)")
+        state = self.state()
+        state["settings"]["run_recipe"] = {
+            "start": "npm run dev", "ready": "node scripts/ready.js",
+            "sign_in": ["node scripts/sign-in.js"],
+            "exercise": {"address": "http://localhost:3000",
+                         "request": "node scripts/request.js <args>"}}
+        self.write_state(state)
+        # Nothing records that the user confirmed the profile: still none.
+        self.assertIn("none — the run does not record where its profile came from", slot())
+        self.write("profile-origin.json", json.dumps({"kind": "saved", "path": "x"}))
+        self.assertEqual(slot().splitlines(), [
+            "start `npm run dev`, ready when `node scripts/ready.js` exits 0",
+            "  address: http://localhost:3000",
+            "  way `request`: `node scripts/request.js <args>`",
+            "  the recipe signs in once the app is ready: never sign in yourself"])
+        state["settings"]["run_recipe"] = "None"
+        self.write_state(state)
+        self.assertEqual(slot(), "none — the run recipe is turned off (`run_recipe: none`)")
+
     def test_verifier_brief_carries_the_last_survivors(self):
         state = json.loads((self.dir / "state.json").read_text())
         state["high_risk"] = True  # mutation runs on a high-risk run
@@ -2410,10 +2438,11 @@ class CheckArtifactTest(WorkCase):
                 ("—", "row 1: Level `—` does not start with one of none, unit, integr"),
                 ("", "row 1: Level `` does not start with one of"),
                 ("verified", "row 1: Level `verified` does not start with one of"),
+                # Only a `running system` row may say so, and that level is taken
+                # only from `autodev.py app`'s transcript: there is none here.
                 ("unit — verified against the running system",
-                 "says the running system was verified"),
-                # No step observes the running system yet, so nothing may claim it.
-                ("running system", "row 1: Level `running system` does not start with"),
+                 "only a row whose Level is `running system` may say so"),
+                ("running system", "`autodev.py app do` recorded no run for it"),
                 # Above the level its checks run at (MANIFEST.md: integration).
                 ("end-to-end", "is above its lowest acceptance check (integration in MANI")):
             r = self.spec_eval_with(self.ROW_1, f"| 1 | due date shown | met | Adequate | "
@@ -2452,6 +2481,76 @@ class CheckArtifactTest(WorkCase):
         # Unit is not below a manual Verify by: nothing to say, nothing refused.
         r = self.spec_eval_with(self.ROW_1, "| 1 | due date shown | met | Strong | unit |")
         self.assertEqual(r.returncode, 0, r.stdout)
+
+    def transcript(self, *entries):
+        """`autodev.py app`'s transcript, as the script would have left it."""
+        self.write("evidence/running/transcript.jsonl",
+                   "".join(json.dumps(e) + "\n" for e in entries))
+
+    RAN = (("session", "s1"), ("step", "exercise"), ("condition", "1"), ("exit", 0),
+           ("tree", "0" * 40), ("expected", "the due date on the page"))
+    END = (("session", "s1"), ("step", "end"), ("outcome", "stopped"))
+
+    def test_running_system_is_accepted_only_from_the_scripts_transcript(self):
+        row = "| 1 | due date shown | met | Strong | {} |"
+        ran, end = dict(self.RAN), dict(self.END)
+        self.transcript(ran, end)
+        for cell in ("running system", "`running system`", "Running-system",
+                     ("running system — verified against the running system (the page "
+                      "shows the date)")):
+            # Above its integration checks, and allowed to be: the app was used.
+            r = self.spec_eval_with(self.ROW_1, row.format(cell))
+            self.assertEqual(r.returncode, 0, cell + "\n" + r.stdout)
+        # A failure seen in the running app is stated at that level too.
+        r = self.spec_eval_with(self.ROW_1, "| 1 | due date shown | unmet | Strong | running "
+                                            "system |")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        r = self.spec_eval_with(self.ROW_1, row.format(
+            "running system — not verified against the running system: it timed out"))
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("says both `running system` and", r.stdout)
+        for entries, why in (
+                ((), "`autodev.py app do` recorded no run for it"),
+                (({**ran, "condition": "2"}, end), "recorded no run for it"),
+                (({**ran, "exit": None}, end), "every `app do` run for it timed"),
+                (({**ran, "tree": "1" * 40}, end), "were on other code than tree"),
+                ((ran,), "was never stopped: run `app down`"),
+                ((ran, {**end, "outcome": "tree_changed"}),
+                 "the recipe's commands changed the tree in that session"),
+                # The app that would not start: nothing was exercised.
+                (({**end, "outcome": "not_started"},), "recorded no run for it")):
+            self.transcript(*entries)
+            r = self.spec_eval_with(self.ROW_1, row.format("running system"))
+            self.assertEqual(r.returncode, 1, why + "\n" + r.stdout)
+            self.assertIn(why, r.stdout)
+        # A stop that failed is loud elsewhere; what was observed still stands.
+        self.transcript(ran, {**end, "outcome": "stop_failed"})
+        r = self.spec_eval_with(self.ROW_1, row.format("running system"))
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+    def with_recipe(self, recipe):
+        state = self.state()
+        state["settings"]["run_recipe"] = recipe
+        self.write_state(state)
+        self.write("profile-origin.json", json.dumps({"kind": "draft"}))
+
+    def test_with_a_recipe_a_condition_not_verified_there_is_never_strong(self):
+        nv = "not verified against the running system"
+        cell = f"integration — {nv}: the app would not start (port 3000 refused)"
+        strong = f"| 1 | due date shown | met | Strong | {cell} |"
+        # No recipe: the statement alone holds nothing back (as before).
+        self.assertEqual(self.spec_eval_with(self.ROW_1, strong).returncode, 0)
+        self.with_recipe({"exercise": {"cli": "node dist/cli.js <args>"}})
+        r = self.spec_eval_with(self.ROW_1, strong)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("row 1: met at Tier Strong, but its Level says `" + nv + "` and the "
+                      "profile has a run recipe", r.stdout)
+        # Adequate, it stands: not run is never a failure of the build.
+        r = self.spec_eval_with(self.ROW_1, strong.replace("Strong", "Adequate"))
+        self.assertEqual(r.returncode, 0, r.stdout)
+        # A recipe turned off is no recipe.
+        self.with_recipe("none")
+        self.assertEqual(self.spec_eval_with(self.ROW_1, strong).returncode, 0)
 
     def test_a_level_cell_is_read_as_the_manifest_s_is(self):
         nv = "not verified against the running system"
