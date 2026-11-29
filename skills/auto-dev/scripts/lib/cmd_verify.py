@@ -258,7 +258,7 @@ def check_levels(conditions, rows):
         level, cell = art.checks_level(rows, cond["id"])
         if not level:
             continue
-        want = art.level_of(cond["verify"])
+        want = art.asked_level(cond["verify"])
         below = bool(want) and art.level_rank(level) < art.level_rank(want)
         out.append(f"{cond['id']}: {level}"
                    + (f", below Verify by {want}: {cell}" if below else ""))

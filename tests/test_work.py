@@ -2410,6 +2410,8 @@ class CheckArtifactTest(WorkCase):
                 ("—", "row 1: Level `—` does not start with one of none, unit, integr"),
                 ("", "row 1: Level `` does not start with one of"),
                 ("verified", "row 1: Level `verified` does not start with one of"),
+                ("unit — verified against the running system",
+                 "says the running system was verified"),
                 # No step observes the running system yet, so nothing may claim it.
                 ("running system", "row 1: Level `running system` does not start with"),
                 # Above the level its checks run at (MANIFEST.md: integration).
@@ -2422,13 +2424,49 @@ class CheckArtifactTest(WorkCase):
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn("row 2: Level `none` is below the plan's Verify by (unit)", r.stdout)
 
-    def test_a_strong_tier_needs_the_level_the_plan_asks(self):
+    def test_a_condition_met_at_strong_needs_the_level_the_plan_asks(self):
         nv = "not verified against the running system"
         r = self.spec_eval_with(self.ROW_1, f"| 1 | due date shown | met | Strong | unit — "
                                             f"{nv}: no harness |")
         self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("row 1: Tier Strong, but its Level `unit` is below the plan's "
+        self.assertIn("row 1: met at Tier Strong, but its Level `unit` is below the plan's "
                       "Verify by (integration)", r.stdout)
+        # An unmet condition keeps the tier of the failing check that shows it.
+        for verdict in ("unmet", "partial"):
+            r = self.spec_eval_with(self.ROW_1, f"| 1 | due date shown | {verdict} | Strong "
+                                                f"| unit — {nv}: no harness |")
+            self.assertEqual(r.returncode, 0, verdict + "\n" + r.stdout)
+
+    def test_a_condition_is_never_met_at_strong_on_nothing_run(self):
+        # `Verify by: manual — …` asks for no level, whatever its reason names.
+        self.write("PLAN.md", PLAN.replace(
+            "rejected → 400\n   - Verify by: integration",
+            "rejected → 400\n   - Verify by: manual — no end-to-end harness"))
+        (self.dir / "acceptance" / "MANIFEST.md").unlink()
+        nv = "not verified against the running system"
+        r = self.spec_eval_with(self.ROW_1, f"| 1 | due date shown | met | Strong | none — "
+                                            f"{nv}: nothing ran |")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("row 1: met at Tier Strong, but its Level `none` means nothing was "
+                      "run", r.stdout)
+        # Unit is not below a manual Verify by: nothing to say, nothing refused.
+        r = self.spec_eval_with(self.ROW_1, "| 1 | due date shown | met | Strong | unit |")
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_a_level_cell_is_read_as_the_manifest_s_is(self):
+        nv = "not verified against the running system"
+        (self.dir / "acceptance" / "MANIFEST.md").unlink()
+        self.write("PLAN.md", PLAN.replace(
+            "rejected → 400\n   - Verify by: integration",
+            "rejected → 400\n   - Verify by: end-to-end"))
+        for cell in ("e2e", "E2E", "`end-to-end`", f"unit--{nv}: no harness",
+                     f"unit—{nv}: no harness", f"integration: {nv} - no harness"):
+            r = self.spec_eval_with(self.ROW_1, f"| 1 | due date shown | met | Adequate | "
+                                                f"{cell} |")
+            self.assertEqual(r.returncode, 0, cell + "\n" + r.stdout)
+        r = self.spec_eval_with(self.ROW_1, "| 1 | due date shown | met | Adequate | "
+                                            "unitary |")
+        self.assertEqual(r.returncode, 1, r.stdout)
 
     def test_a_manual_row_and_a_report_without_the_column(self):
         # A manual condition was observed at no level: its row hands it on.

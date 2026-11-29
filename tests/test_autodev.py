@@ -4421,6 +4421,31 @@ class VerifyPrepTest(unittest.TestCase):
                       "end-to-end: the tests cannot start the app)\n", r.stdout)
         self.assertIn("  level: 2: unit\n", r.stdout)
 
+    def test_prep_reads_a_manual_verify_by_as_asking_no_level(self):
+        # The reason names a level; the condition asks for none.
+        self.write(".auto-dev/PLAN.md", VERIFY_SPEC.replace(
+            "then it is kept.\n   - Edge: none\n   - Verify by: unit",
+            "then it is kept.\n   - Edge: none\n   - Verify by: manual — no end-to-end "
+            "harness"))
+        r = self.verify("prep")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("  level: 1: unit\n  level: 2: unit\n", r.stdout)
+
+    def test_a_property_check_s_level_counts_like_any_check_s(self):
+        self.write(".auto-dev/PLAN.md", VERIFY_SPEC.replace(
+            "then it is kept.\n   - Edge: none\n   - Verify by: unit",
+            "then it is kept.\n   - Edge: none\n   - Verify by: integration"))
+        self.write(".auto-dev/acceptance/MANIFEST.md", VERIFY_MANIFEST.replace(
+            '"keeps the due date" | fail-to-pass | failed | Example | unit |',
+            '"keeps the due date" | fail-to-pass | failed | Example | integration |\n'
+            '| 1 | `tests/due.test.ts` :: "any date is kept" | fail-to-pass | failed | '
+            'Property: a date set is the date read | unit (below integration: the '
+            'generator runs in-process) |'))
+        r = self.verify("prep")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("  level: 1: unit, below Verify by integration: unit (below "
+                      "integration: the generator runs in-process)\n", r.stdout)
+
     def test_an_edited_check_is_audited_against_every_tests_commit(self):
         self.write("tests/due.test.ts", "test: an old test\ntest: keeps the date\n")
         r = self.verify("prep")

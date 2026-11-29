@@ -111,8 +111,9 @@ check-artifact <file>
     Evidence and Change lines, at most 7), acceptance/MANIFEST.md, SPEC_EVAL.md
     (its verdicts, its `Tree:` line, and each row's Level: one of none, unit,
     integration, end-to-end, with `not verified against the running system:
-    <reason>` when it is none or below the condition's Verify by, never Strong
-    there, and no higher than the condition's lowest check in MANIFEST.md),
+    <reason>` when it is none or below the condition's Verify by, where a
+    condition is never met at Strong; no higher than the condition's lowest
+    check in MANIFEST.md; and never saying the running system was verified),
     CODE_REVIEW.md, SECURITY_REVIEW.md, review/pass-<n>/R<k>.md and
     VOTES-R<k>.md, lint/<CHECK>.md, a required-changes file (corrections.md,
     triage/*.md), a spec-problems file
@@ -1733,9 +1734,11 @@ def level_problems(path, rows):
     was verified at. A level is never taken as reached because nothing says
     otherwise: a cell must name one, and say `not verified against the running
     system` with the reason when it is `none`, or below the Verify by line of
-    the PLAN.md beside the report. A Strong tier needs the level Verify by
-    asks, and a level is no higher than the lowest check MANIFEST.md (beside
-    the report, when there is one) lists for the condition."""
+    the PLAN.md beside the report (a `manual` Verify by asks for no level). A
+    condition met at Strong needs the level Verify by asks, and never `none`;
+    no cell says the running system was verified; and a level is no higher
+    than the lowest check MANIFEST.md (beside the report, when there is one)
+    lists for the condition."""
     if not rows:
         return []
     if "Level" not in rows[0]:
@@ -1746,7 +1749,8 @@ def level_problems(path, rows):
     plan, manifest = run_spec(path), Path(path).parent / "acceptance" / "MANIFEST.md"
     try:
         if plan is not None:
-            wanted = {c["id"]: art.level_of(c["verify"]) for c in art.spec_conditions(plan)}
+            wanted = {c["id"]: art.asked_level(c["verify"])
+                      for c in art.spec_conditions(plan)}
         if manifest.is_file():
             checks, _ = art.manifest(manifest)
             lowest = {cid: art.checks_level(checks, cid)[0]
@@ -1765,6 +1769,9 @@ def level_problems(path, rows):
             continue
         if found["not_verified"] and not found["reason"]:
             problems.append(f"{where} says `{art.NOT_RUNNING}` with no reason after it")
+        if found["claims_running"]:
+            problems.append(f"{where} `{cell}` says the running system was verified: "
+                            "no step of this pipeline observes it, so no row may claim it")
         want, have = wanted.get(cid), lowest.get(cid)
         below = bool(want) and art.level_rank(level) < art.level_rank(want)
         if not found["not_verified"] and (below or level == art.NO_LEVEL):
@@ -1772,9 +1779,14 @@ def level_problems(path, rows):
                 "means nothing was run"
             problems.append(f"{where} `{level}` {why}: write `{level} — "
                             f"{art.NOT_RUNNING}: <reason>`; missing proof is never a pass")
-        if below and row["Tier"].strip(" *_`").lower() == "strong":
-            problems.append(f"row {cid}: Tier Strong, but its Level `{level}` is below "
-                            f"the plan's Verify by ({want})")
+        # Only a met condition: an unmet one keeps the tier of the failing
+        # check that shows it, whatever level that check runs at.
+        if (below or level == art.NO_LEVEL) and \
+                row["Verdict"].strip(" *_`").lower() == "met" and \
+                row["Tier"].strip(" *_`").lower() == "strong":
+            why = f"is below the plan's Verify by ({want})" if below else \
+                "means nothing was run"
+            problems.append(f"row {cid}: met at Tier Strong, but its Level `{level}` {why}")
         if have and art.level_rank(level) > art.level_rank(have):
             problems.append(f"{where} `{level}` is above its lowest acceptance check "
                             f"({have} in MANIFEST.md): the Level is the lowest level its "

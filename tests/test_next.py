@@ -4910,6 +4910,14 @@ class PublishTest(NextCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("1 requirement(s) the verifier marked `not verified against the "
                       "running system` no longer say so", r.stdout)
+        # The words elsewhere (the Summary, say) don't stand in for the line.
+        body.write_text(written.replace(line + "\n", "").replace(
+            "Todos can carry a due date.", "Todos can carry a due date. One requirement "
+            "was not verified against the running system. **Not verified against the "
+            "running system.**", 1))
+        r = self.lib("pr-body", "--check", body, "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("1 requirement(s) the verifier marked", r.stdout)
         # A draft opened before the verifier ran lists no verdict to drop.
         body.write_text(written.replace(line, "  Not verified yet. The tests for these "
                                               "requirements were written first."))

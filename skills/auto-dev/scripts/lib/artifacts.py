@@ -172,23 +172,39 @@ VERIFIED_LEVELS = (NO_LEVEL,) + LEVELS
 # What a Level cell says when the level is below what the condition asks; a
 # reason follows it. Never inferred: a cell without it claims the level it names.
 NOT_RUNNING = "not verified against the running system"
-VERIFIED_LEVEL_RE = re.compile(r"^[`*_\s]*([a-z][a-z-]*[a-z])", re.IGNORECASE)
+VERIFIED_LEVEL_RE = re.compile(r"^[`*_\s]*(none|unit|integration|end-to-end|e2e)"
+                               r"(?![a-z0-9])", re.IGNORECASE)
 NOT_RUNNING_RE = re.compile(re.escape(NOT_RUNNING) + r"[*_`\s]*[:—–-]?\s*(.*)$",
                             re.IGNORECASE)
+# A cell that says the running system was observed: the same words without
+# the `not`. Reserved for the step that does observe it.
+RUNNING_CLAIM_RE = re.compile(r"(\bnot[\W_]+)?\bverified\s+against\s+the\s+running\s+system",
+                              re.IGNORECASE)
+MANUAL_RE = re.compile(r"^[\W_]*manual(?![a-z0-9])", re.IGNORECASE)
 
 
 def verified_level(cell):
     """A SPEC_EVAL.md Level cell, `<level>` or `<level> — not verified against
     the running system: <reason>`: {level: one of VERIFIED_LEVELS, or None when
-    the cell starts with none of them (`—`, empty, another word),
-    not_verified: whether it says so, reason: the text after that}."""
+    the cell starts with none of them (`—`, empty, another word; `e2e` reads
+    as end-to-end, as level_of reads it), not_verified: whether it says so,
+    reason: the text after that, claims_running: whether it says the running
+    system was verified, without the `not`}."""
     cell = (cell or "").strip()
     match = VERIFIED_LEVEL_RE.match(cell)
-    word = match.group(1).lower() if match else ""
+    word = match.group(1).lower() if match else None
     said = NOT_RUNNING_RE.search(cell)
-    return {"level": word if word in VERIFIED_LEVELS else None,
+    return {"level": "end-to-end" if word == "e2e" else word,
             "not_verified": bool(said),
-            "reason": said.group(1).strip(" .*_`") if said else ""}
+            "reason": said.group(1).strip(" .*_`") if said else "",
+            "claims_running": any(not m.group(1) for m in RUNNING_CLAIM_RE.finditer(cell))}
+
+
+def asked_level(verify):
+    """The level a condition's Verify by line asks for, or None when it asks
+    for none: `manual — <why>` (whatever level its reason mentions), or a line
+    that names no level."""
+    return None if MANUAL_RE.match(verify or "") else level_of(verify or "")
 
 
 def level_rank(level):

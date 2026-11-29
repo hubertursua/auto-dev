@@ -885,7 +885,7 @@ def level_line(cond, row):
     if "Level" not in row:
         return "The level this was checked at was not recorded."
     found = art.verified_level(row["Level"])
-    level, want = found["level"], art.level_of(cond["verify"])
+    level, want = found["level"], art.asked_level(cond["verify"])
     if level is None:
         return f"{NOT_RUNNING_LEAD} The level it was checked at was not stated."
     if level == art.NO_LEVEL:

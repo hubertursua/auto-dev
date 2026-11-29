@@ -230,7 +230,9 @@ weakening them. Verification is built around that:
   user or caller of the running system sees and nothing ran end-to-end, the
   report says **not verified against the running system**, with the reason.
   `check-artifact` refuses a report that leaves the level out, claims one
-  above its checks, or rates such a condition Strong. Nothing in the pipeline
+  above its checks, says the running system was verified, or rates a
+  condition met at Strong when its level is `none` or below its `Verify by`.
+  Nothing in the pipeline
   starts the application yet, so no condition is reported as verified against
   the running system.
 
