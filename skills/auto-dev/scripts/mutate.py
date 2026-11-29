@@ -3,7 +3,8 @@
 changed source line, run the tests, record whether they caught it, and put the
 file back exactly as it was.
 
-Run by the verifier on a high-risk run (agents/verifier.md, the mutation step). The
+Run by the verifier (agents/verifier.md, the mutation step): up to the run's
+cap, which is small on a standard-risk run. The
 verifier chooses the mutants; this script only applies,
 runs and restores them, so the source is never left changed. A mutant the tests
 do not catch ("survived") is a behavior no test pins down.
