@@ -110,7 +110,14 @@ Find, from the repo itself:
    exist in {{repo}} and `git -C {{repo}} check-ignore -q -- <file>` exits 0.
 6. A code-index tool for finding a symbol's definition and callers, if the repo
    or its ecosystem uses one and it is on PATH. Omit symbol_lookup otherwise.
-7. Files whose paths name no sensitive area but that hold sign-in, session,
+7. A property-based testing library (one that generates many inputs and
+   checks that a stated property holds for each), only when the repo already
+   depends on one: a manifest or lockfile lists it. Write its name, as the
+   manifest writes it, under property_testing, with an EVIDENCE line citing
+   the `path:line` that lists it. Omit property_testing otherwise: never
+   name one the repo doesn't depend on, however common it is in the
+   ecosystem, and never add an install of one to `setup`.
+8. Files whose paths name no sensitive area but that hold sign-in, session,
    access-control, payment or secret-handling code (a request middleware that
    checks the signed-in user, a controller that grants roles): list globs for
    them under sensitive_paths, relative to the repo root, only for files that
@@ -120,8 +127,8 @@ Find, from the repo itself:
    when there is none. A glob with a `/` is anchored at the repo root; one
    without matches a file name at any depth; `*` stops at `/`, `**` spans
    folders.
-8. The CI provider: github-actions, circleci, gitlab, or none.
-9. For each tool the profile uses, whether it is on PATH (`command -v`). An
+9. The CI provider: github-actions, circleci, gitlab, or none.
+10. For each tool the profile uses, whether it is on PATH (`command -v`). An
    adopted tool that is missing goes under NOT INSTALLED; keep its check.
 
 Commands run verbatim from the repo root, in order. Write each exactly as a
@@ -144,10 +151,11 @@ worktree_files: [<paths>]            # omit if none
 symbol_lookup:                       # omit if none
   definition: "<command with <symbol>>"
   references: "<command with <symbol>>"
+property_testing: "<library>"        # omit if the repo depends on none
 sensitive_paths: [<globs>]           # omit if none
 ci: <provider>
 ```
-EVIDENCE — one line per command, and per sensitive_paths glob: where you found it (`path:line`).
+EVIDENCE — one line per command, per sensitive_paths glob, and for property_testing: where you found it (`path:line`).
 NOT ADOPTED — conventional checks for this ecosystem the repo doesn't use, and why.
 NOT INSTALLED — adopted tools missing from PATH (setup will fail on these).
 QUESTIONS — every guess the user should confirm, most important first; "none" if none.
