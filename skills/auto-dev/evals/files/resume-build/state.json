@@ -197,6 +197,7 @@
     "mutation_standard_max": 3,
     "open_pr_gate": false,
     "post_plan_gate": true,
+    "run_recipe": null,
     "security_docs": [],
     "sensitive_paths": [],
     "setup": [
