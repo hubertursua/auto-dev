@@ -761,8 +761,9 @@ silently ignored, before anything is created.
 - **Python 3.9+** with **PyYAML** (`pip install pyyaml`). Setup (`autodev.py
   next --repo`) stops if either is missing.
 - **Optional:** the Atlassian MCP for Jira (found by tool name, so it can be
-  registered under any server name), and a code-index tool named by the
-  profile's `symbol_lookup`.
+  registered under any server name), a code-index tool named by the
+  profile's `symbol_lookup`, and a property-based testing library the repo
+  already depends on, named by the profile's `property_testing`.
 
 The helper scripts in `skills/auto-dev/scripts/` use only Python's standard
 library, except where they read YAML:

@@ -112,7 +112,8 @@ For every PLAN.md condition, Security/Compliance criteria included:
    encoding then decoding that gives back what went in). When the
    property-based testing library above is named, you may add ONE
    property-based check for such a condition, written with that library the
-   way the repo's own property tests use it. When it reads `none`, write
+   way the repo's own property tests use it (when it has none yet, in the
+   library's plainest form). When it reads `none`, write
    example-based checks only, even if the repo's tests import such a library;
    never install one or edit a manifest or lockfile to get one. A
    property-based check:
