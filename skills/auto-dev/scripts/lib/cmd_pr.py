@@ -742,6 +742,19 @@ def clean(text, worktree):
     return "\n".join(ln for ln in text.split("\n") if not SECRET_RE.search(ln))
 
 
+# A repaired check's test line, and the sentence under "How this was checked"
+# that goes with it: said only when a test line below says so.
+CORRECTED = "it was wrong and was corrected, so it never ran on the old code"
+CORRECTED_LATER = ("A test later found wrong was corrected by a separate step and is "
+                   "marked as corrected below.")
+
+
+def repaired(check):
+    """Whether MANIFEST.md row `check` is a check the acceptance tester repaired
+    once the code existed (its Base run reads `not re-run (repair)`)."""
+    return check.get("Base run", "").strip().startswith("not re-run")
+
+
 def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows, ev, old,
              cut):
     """The acceptance section once the verifier has run: each condition's
@@ -756,9 +769,13 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
                   "check, and")
         body.text(f"run on the old code (`{state['repo']['base']}` at {old}), where the "
                   "tests for new behavior")
-        body.text("failed. They were committed on their own before the code, and no "
-                  "later change")
-        body.text("could alter them: the code had to make them pass as written.")
+        body.text("failed. They were committed on their own before the code. The agent "
+                  "writing the")
+        body.text("code could not change them and had to make them pass as written.")
+        shown = {c["id"] for c in conditions if (verdicts.get(c["id"]) or {}).get(
+            "Verdict", "").strip().lower() != "manual"}
+        if any(repaired(r) for r in rows if r["#"].strip() in shown):
+            body.text(CORRECTED_LATER)
         body.text(f"Checked at commit {sha}: every result below was produced on this code.")
         body.text("")
         body.text("**Start review with** the tests written before the code. They state "
@@ -845,8 +862,8 @@ def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha):
         name = cell.split("::", 1)[-1].strip().strip('"')
         line = test_line(wt, path, name)
         base = check.get("Base run", "").strip()
-        if base.startswith("not re-run"):
-            old = "it was wrong and was corrected, so it never ran on the old code"
+        if repaired(check):
+            old = CORRECTED
         elif check.get("Kind", "").strip() == "pass-to-pass":
             old = "old code: passed: it guards behavior that must not change"
         else:

@@ -4958,6 +4958,37 @@ class PublishTest(NextCase):
             lead + "Checked at the integration level, below the end-to-end level the "
                    "plan asked for: the tests cannot start the app."])
 
+    def how_checked(self, text):
+        """The "How this was checked" paragraph, as one line."""
+        return " ".join(text.split("**How this was checked.**")[1].split(
+            "**Start review with**")[0].split())
+
+    def test_the_body_says_a_check_was_corrected_only_when_one_was(self):
+        # The coder could never change a check, but the acceptance tester can
+        # correct a wrong one: the paragraph may not say no change could.
+        kept = ("They were committed on their own before the code. The agent writing "
+                "the code could not change them and had to make them pass as written. ")
+        later = ("A test later found wrong was corrected by a separate step and is "
+                 "marked as corrected below. ")
+        text = self.level_body()
+        self.assertIn(kept + "Checked at commit", self.how_checked(text))
+        self.assertNotIn("no later change", text)
+        self.assertNotIn("corrected", text)
+        # A repaired check: its line says so, and so does the paragraph above.
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        row = "| fail-to-pass | failed: unsorted |"
+        self.assertIn(row, manifest.read_text())
+        manifest.write_text(manifest.read_text().replace(
+            row, "| fail-to-pass | not re-run (repair) |"))
+        text = self.level_body()
+        self.assertIn(kept + later + "Checked at commit", self.how_checked(text))
+        self.assertIn("it was wrong and was corrected, so it never ran on the old code",
+                      text)
+        template = " ".join((SCRIPTS.parent / "templates"
+                             / "pr-body.md").read_text().split())
+        self.assertIn(kept, template)
+        self.assertIn(later.strip(), template)
+
     def test_a_level_nobody_stated_is_never_shown_as_reached(self):
         # A cell that is below the plan's level and doesn't say so (a report
         # edited by hand, say): the description says it for it.

@@ -8,8 +8,10 @@
 **How this was checked.** Before any code was written, a test was written from
 the requirements alone for each requirement below that a test could check, and
 run on the old code (`<base>` at <old sha>), where the tests for new behavior
-failed. They were committed on their own before the code, and no later change
-could alter them: the code had to make them pass as written.
+failed. They were committed on their own before the code. The agent writing the
+code could not change them and had to make them pass as written.
+<only when a test below reads "it was wrong and was corrected": A test later
+found wrong was corrected by a separate step and is marked as corrected below.>
 Checked at commit <sha>: every result below was produced on this code.
 
 **Start review with** the tests written before the code. They state what this
