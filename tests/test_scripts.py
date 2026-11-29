@@ -766,6 +766,17 @@ class ValidateConfigTest(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("standard_max", r.stderr)
 
+    def test_old_code_probes_is_true_or_false_in_a_profile_or_the_override(self):
+        for value in ("true", "false"):
+            r = self.validate(f"old_code_probes: {value}\n")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = self.validate_profile(self.PROFILE + f"old_code_probes: {value}\n")
+            self.assertEqual(r.returncode, 0, r.stderr)  # a profile key too
+        for bad in ("0", '"off"', "[]"):
+            r = self.validate(f"old_code_probes: {bad}\n")
+            self.assertEqual(r.returncode, 1, bad)
+            self.assertIn("old_code_probes: expected true or false", r.stderr)
+
     def test_symbol_lookup_valid(self):
         r = self.validate('symbol_lookup:\n  definition: "dexter lookup <symbol>"\n'
                           '  references: "dexter references <symbol>"\n')

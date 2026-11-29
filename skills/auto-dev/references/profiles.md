@@ -191,6 +191,19 @@ Fields:
   `Property` row as a gap. `property_testing: none` (any case) means no
   library too: it is how a repo's `.auto-dev.yml` turns off the one its saved
   profile names. The value is one line and holds no backtick.
+- **`old_code_probes`** (optional, default `true`) — whether the verifier may
+  run a probe on the old code (`autodev.py run … --old-code`,
+  `agents/verifier.md` step 7). That run copies the commit the worktree was
+  cut from to a throwaway folder, runs the profile's `setup` there and then
+  the probe's command. Only the files are isolated: both run as the user,
+  with the worktree's seeded env files, so a setup or a suite that creates,
+  migrates, resets or seeds a shared service (a database, a queue, a
+  container it starts) would do it again from the old code, to the service
+  the worktree's own tests use. Set `false` for such a repo: `--old-code`
+  then runs nothing and answers `OLD_CODE_NOT_RUN`, the verifier's brief says
+  so, and `SPEC_EVAL.md` reads `Not checked`. The profiler sets it when it
+  sees such a setup; `.auto-dev.yml` can set it either way. `profile.md`
+  records it on its Old-code probes line.
 - **`sensitive_paths`** (optional) — globs of files the repo declares
   sensitive: sign-in, session, access-control, payment or secret-handling code
   under a path whose words don't name the area (`src/middleware.ts`). Once the
@@ -281,7 +294,11 @@ Guidance to show (adapt the paths):
 >   finds, checks and saves the profile. With `--old-code`, which the verifier
 >   uses to run a probe on the code as it was before the change, `run` runs
 >   the same commands, after the profile's `setup`, in a throwaway copy of
->   that commit in the system's temporary folder, and removes the copy.
+>   that commit in the system's temporary folder, and removes the copy. Only
+>   the files are isolated, not the environment: if your setup or tests
+>   create, migrate or reset a shared service (a database, a container), that
+>   second setup reaches the same service. Set `old_code_probes: false` in
+>   the profile or `.auto-dev.yml` to turn these runs off.
 > - One rule per script, so any can be left out. The `autodev.py` rule also
 >   covers the test-integrity audit and mutation testing: `autodev.py verify
 >   prep` runs `check-tests.py`, and `autodev.py mutants run` runs `mutate.py`,
@@ -375,6 +392,7 @@ symbol_lookup:                # code-index commands instead of grep; <symbol> is
   definition: "<index-tool> definition <symbol>"
   references: "<index-tool> references <symbol>"
 property_testing: "<library>" # the repo's property-based testing library; `none` turns the profile's off
+old_code_probes: true         # false: the verifier never runs a probe on the old code (setup or the suite writes to a shared service)
 sensitive_paths: ["src/middleware.ts"]  # files the risk re-check treats as sensitive; replaces the profile's list
 security_docs:                # the security directives every worker must obey, used
   - "SECURITY.md"             # instead of the repo defaults; [] turns them off, and

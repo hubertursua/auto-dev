@@ -313,21 +313,46 @@ BEHAVIOR_CHANGES = "Behavior changes no condition asked for"
 
 def behavior_changes(body):
     """(the changes, problems) from the BEHAVIOR_CHANGES section's body: each
-    `- ` bullet as one line, with the lines that continue it. A section that
-    starts with `None` or `Not checked` lists none; one missing (a report
-    written before the section existed) lists none either."""
+    `- ` bullet as one line, with the lines that continue it (indented or
+    not, up to a blank line; a paragraph in `<…>`, the template's note, is not
+    read). A section that says `None…` or `Not checked…`,
+    as plain text or as its one bullet, lists none, and so does one missing
+    (a report written before the section existed). A section that says both
+    (none, and a change) is a problem, and its changes are still listed:
+    never dropped."""
     text = (body or "").strip()
-    if not text or text.lower().startswith(("none", "not checked")):
+    if not text:
         return [], []
-    changes = []
-    for line in text.splitlines():
-        if line.startswith(("- ", "* ")):
-            changes.append(line[2:].strip())
-        elif changes and line.strip() and line.startswith(" "):
-            changes[-1] += " " + line.strip()
-    if not changes:
-        return [], [(f"`## {BEHAVIOR_CHANGES}` holds no `- ` line: write one per "
-                     "change, or `None.` (or `Not checked: <why>`)")]
+    said_none = ("none", "not checked")
+    bullets, lead = [], []
+    for part in re.split(r"\n[ \t]*\n", text):
+        part = part.strip()
+        if part.startswith("<") and part.endswith(">"):
+            continue  # the template's own note, left in
+        current = None
+        for line in part.splitlines():
+            if line.startswith(("- ", "* ")):
+                current = [line[2:].strip()]
+                bullets.append(current)
+            elif current is not None:
+                current.append(line.strip())
+            else:
+                lead.append(line.strip())
+    changes = [" ".join(b) for b in bullets]
+    nothing = [c for c in changes if c.lower().startswith(said_none)]
+    changes = [c for c in changes if not c.lower().startswith(said_none)]
+    lead_none = bool(lead) and lead[0].lower().startswith(said_none)
+    head = f"`## {BEHAVIOR_CHANGES}`"
+    if changes and (nothing or lead_none):
+        return changes, [(f"{head} says there is none and also lists a change: "
+                          "keep the `- ` line for each change and drop the rest")]
+    if changes and lead:
+        return changes, [(f"{head} holds text outside its `- ` lines "
+                          f"(`{lead[0][:60]}`): start each change with `- ` and "
+                          "indent or join the lines that continue it")]
+    if not changes and not nothing and not lead_none:
+        return [], [(f"{head} holds no `- ` line: write one per change, or `None.` "
+                     "(or `Not checked: <why>`)")]
     return changes, []
 
 

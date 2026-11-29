@@ -91,10 +91,21 @@ worktree, so a default would find no run, or an old one.
     HEAD, as `verify prep` finds it), never in the worktree. The verifier
     uses it to run a probe on the code as it was before the change. The copy
     is made in the system's temporary folder with an index of its own, so the
-    run's worktree, its index and its repository are not touched (no
-    checkout, no stash, no worktree entry, no hook), and it is removed when
+    run's worktree, its index and its branches are not changed (no checkout,
+    no stash, no worktree entry, no git hook; a content filter the repository
+    configures does run as the files are written, and one that fetches large
+    files downloads them), and it is removed when
     the command ends, passes its timeout or `run` is stopped; a copy a killed
-    run left is removed by the next `--old-code` run for the same --dir. The
+    run left is removed by the next `--old-code` run for the same --dir (a
+    command that run had started may go on until its own end). Only the files
+    are isolated, never the environment: setup and the command run as you,
+    with the same seeded env files, so whatever they do outside the copy
+    (create, migrate or reset a database, start a container, a global
+    install) happens again from the old code, to the same resource the
+    worktree uses. `old_code_probes: false` in the profile or .auto-dev.yml
+    turns these runs off: `--old-code` then prints OLD_CODE_NOT_RUN and runs
+    nothing. Git commands run in the copy see no repository (the copy is not
+    a checkout, and GIT_CEILING_DIRECTORIES stops them at its root). The
     copy holds the commit's files, the verifier's probe files
     (<artifact-dir>/tmp/probes/, at the same path, so --files can name one)
     and the untracked files setup seeded into the worktree (profile.md's
@@ -102,8 +113,10 @@ worktree, so a default would find no run, or an old one.
     first, in order, within 120 seconds in all. The command is resolved
     against the worktree as without the flag (so a mistake in the arguments
     is still exit 2), and then runs in the copy with a default timeout of 120
-    seconds. When it cannot run there (the cut commit is not found, the copy
-    can't be made, a --files path does not exist in the old code, a setup
+    seconds. When it cannot run there (these runs are turned off, the cut
+    commit is not found, the copy can't be made or takes git more than 120
+    seconds, the commit has a submodule, which the copy would leave empty, a
+    --files path does not exist in the old code, a setup
     command fails or setup takes too long), that is a result and not an
     error: the output file holds `old code: could not run: <reason>` (then
     the last lines a failed setup command printed), and `run` prints
@@ -630,8 +643,10 @@ def on_signal(signum, _frame):
     raise Stopped(f"signal {signum}")
 
 
-def execute(command, worktree, path, timeout):
-    """(exit code or None on a timeout, seconds)."""
+def execute(command, worktree, path, timeout, env=None, on_start=None):
+    """(exit code or None on a timeout, seconds). `env` replaces the
+    environment the command gets; `on_start` is called with the ID of the
+    process group the command leads, once it has started."""
     start = time.monotonic()
     # A signal ignored on purpose (nohup's SIGHUP) stays ignored.
     caught = [s for s in ("SIGTERM", "SIGHUP", "SIGINT") if hasattr(signal, s)
@@ -645,7 +660,9 @@ def execute(command, worktree, path, timeout):
                 proc = subprocess.Popen(command, shell=True, cwd=worktree, stdout=log,
                                         stderr=subprocess.STDOUT,
                                         stdin=subprocess.DEVNULL, creationflags=flags,
-                                        start_new_session=(os.name != "nt"))
+                                        start_new_session=(os.name != "nt"), env=env)
+                if on_start:
+                    on_start(proc.pid)
                 code = proc.wait(timeout=timeout)
             except OSError as exc:
                 raise Fail(f"could not start `{command}`: {exc}", CANNOT_RUN,

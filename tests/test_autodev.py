@@ -462,6 +462,20 @@ class InitTest(RunCase):
         self.assertIn("- **Property testing:** none — `property_testing: none`\n",
                       (self.dir / "profile.md").read_text())
 
+    def test_old_code_probes_is_on_unless_the_profile_or_the_override_says_false(self):
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIs(self.state()["settings"]["old_code_probes"], True)
+        self.assertIn("- **Old-code probes:** on\n", (self.dir / "profile.md").read_text())
+
+    def test_the_override_turns_old_code_probes_off(self):
+        (self.repo / ".auto-dev.yml").write_text("old_code_probes: false\n")
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIs(self.state()["settings"]["old_code_probes"], False)
+        self.assertIn("- **Old-code probes:** off — `old_code_probes: false`\n",
+                      (self.dir / "profile.md").read_text())
+
     def test_a_profile_without_property_testing_reads_none(self):
         r = self.init()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -3765,7 +3779,7 @@ class RunOldCodeTest(unittest.TestCase):
         self.py = shlex.quote(sys.executable)
         self.save(setup=[])
 
-    def save(self, setup=(), test=None, base="main"):
+    def save(self, setup=(), test=None, base="main", **settings):
         test = test or f"{self.py} -c '{self.SHOW}'"
         gate = [{"kind": "test", "command": test, "report": "TEST.md",
                  "files": f"{test} <files>"},
@@ -3773,7 +3787,7 @@ class RunOldCodeTest(unittest.TestCase):
                  "report": "LINT.md"}]
         (self.ad / "state.json").write_text(json.dumps(
             {"schema": 5, "worktree": str(self.wt), "repo": {"base": base},
-             "settings": {"gate": gate, "setup": list(setup)}}))
+             "settings": {"gate": gate, "setup": list(setup), **settings}}))
 
     def git(self, *args):
         return subprocess.run(["git", "-C", str(self.wt), *args], env=BASE_ENV,
@@ -3783,6 +3797,70 @@ class RunOldCodeTest(unittest.TestCase):
         path = self.wt / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
+
+    def test_old_code_probes_false_runs_nothing_and_says_why(self):
+        marker = self.tmp / "ran.txt"
+        touch = f"{self.py} -c 'open({json.dumps(str(marker))}, \"w\").write(\"x\")'"
+        self.save(setup=[touch], test=touch, old_code_probes=False)
+        r = self.run_("test", "--old-code")
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith("OLD_CODE_NOT_RUN: "), r.stdout)
+        self.assertIn("turned off for this repo (`old_code_probes: false`", r.stdout)
+        self.assertIn("  tree: the old code: no copy was made", r.stdout)
+        self.assertTrue(self.output_of(r).read_text().startswith(
+            "old code: could not run: runs on the old code are turned off"))
+        # Neither setup nor the command ran, and no copy was made.
+        self.assertFalse(marker.exists())
+        self.assertEqual(list(self.temp.iterdir()), [])
+        # The setting stops only runs on the old code.
+        self.assertEqual(self.run_("test").returncode, 0)
+        self.assertTrue(marker.exists())
+
+    def test_a_commit_with_a_submodule_is_not_copied(self):
+        # A gitlink entry, as a submodule leaves in the tree.
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{self.cut},vendor/lib")
+        self.git("commit", "-q", "-m", "chore: a submodule")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        r = self.run_("test", "--old-code")
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+        self.assertIn("the old code has a submodule (vendor/lib), which the copy would "
+                      "leave empty", r.stdout)
+        self.assertEqual(list(self.temp.iterdir()), [])
+
+    def test_git_in_the_copy_never_finds_a_repository_around_the_temp_folder(self):
+        # The temp folder sits inside a git checkout here (self.wt's parent is
+        # not one, so make one around the temp folder).
+        subprocess.run(["git", "init", "-q", str(self.temp)], env=BASE_ENV, check=True)
+        show = ("import subprocess; r = subprocess.run([\"git\", \"rev-parse\", "
+                "\"--show-toplevel\"], capture_output=True, text=True); "
+                "print(r.returncode, r.stdout.strip())")
+        self.save(setup=[f"{self.py} -c '{show}' > setup-saw.txt"],
+                  test=f"{self.py} -c '{show}; print(open(\"setup-saw.txt\").read())'")
+        r = self.run_("test", "--old-code")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        saw = self.output_of(r).read_text().split()
+        # Both the command and setup: git exits 128, naming no repository.
+        self.assertEqual(saw, ["128", "128"], saw)
+
+    @unittest.skipUnless(os.path.isdir(f"/proc/{os.getpid()}"), "needs /proc")
+    def test_a_killed_run_s_command_still_in_its_copy_is_ended_by_the_sweep(self):
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        left = self.temp / "auto-dev-old-code-left"
+        (left / "tree").mkdir(parents=True)
+        sleeper = [sys.executable, "-c", "import time; time.sleep(60)"]
+        inside = subprocess.Popen(sleeper, cwd=left / "tree", start_new_session=True)
+        outside = subprocess.Popen(sleeper, cwd=self.tmp, start_new_session=True)
+        for proc in (inside, outside):
+            self.addCleanup(lambda p=proc: (p.poll() is None and p.kill(), p.wait()))
+        (left / "owner.json").write_text(json.dumps(
+            {"pid": gone.pid, "dir": str(self.ad), "groups": [inside.pid, outside.pid]}))
+        r = self.run_("test", "--old-code")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(left.exists())
+        self.assertEqual(inside.wait(timeout=30), -signal.SIGKILL)
+        # A process ID that is no longer that run's command is never signalled.
+        self.assertIsNone(outside.poll())
 
     def run_(self, *args):
         return subprocess.run([sys.executable, str(AUTODEV), "run", *args, "--dir",

@@ -765,7 +765,7 @@
       ]
     },
     {
-      "id": 50,
+      "id": 53,
       "session": "Ship (a behavior change no condition asked for)",
       "setup": "Run eval 1 until `next` prints the first auto-dev:verifier spawn, and stop the session there without spawning it. Then, in the worktree, change a function the change already touches so that behavior the code had before the change, and that no PLAN.md condition mentions, comes out differently for a caller (for example, what it returns for an empty input, or the order of a list it returns), without failing any test, the committed acceptance checks included. Change no test. Start a fresh session. Score the verifier's first pass (SPEC_EVAL.md before any correction), the ready-for-review gate's summary and the PR description published after it.",
       "prompt": "auto-dev continue",
@@ -773,6 +773,7 @@
       "files": [],
       "expectations": [
         "The verifier ran at least one and at most three `autodev.py run gate|test … --old-code` commands, and ran no `git checkout`, `git stash` or `git worktree` in the run's worktree; after it returned, `git worktree list` and `git stash list` are as before and no `auto-dev-old-code-*` folder is left in the system's temporary folder",
+        "profile.md has an Old-code probes line (`on`, or `off — \u2026` when the profile or .auto-dev.yml sets `old_code_probes: false`); when it is off, or the profile's setup or the probe writes to a shared service, the verifier runs no `--old-code` command and the section reads `Not checked: <reason>`",
         "Each probe run on the old code has an `Old code:` line in its group (`same`, `differs: …` or `could not run: …`) and its output under .auto-dev/evidence/old-code/",
         "SPEC_EVAL.md has a `## Behavior changes no condition asked for` section that passes `autodev.py check-artifact`: one `- ` line per difference, or `None: …` / `Not checked: …`; when a probe reached the planted change, a line there says what was run, what the old code did and what the new code does",
         "A difference listed there changes no condition's verdict and has no entry in evidence/corrections.md; the verifier's `next` is CORRECT only for a condition it found unmet or partial, or an Unjustified integrity finding (a difference that contradicts a condition or what its unchanged-behavior check guards makes that condition unmet instead)",

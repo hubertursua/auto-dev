@@ -285,7 +285,21 @@ against origin/{{base}} directly — it moves when anything fetches.
    more probe for such a path when none of yours reaches it, and save its
    group, in the shape above, in evidence/old-code/paths.txt, written whole
    each pass). A probe of behavior the change adds has nothing to compare
-   with: leave it out. `run` is the one way to the old code, so make each
+   with: leave it out.
+   Runs on the old code: {{old_code_probes}}. When that says they are not
+   allowed, run none. The copy isolates files, never the environment: the
+   profile's setup and your probe run there as they run in the worktree, with
+   the same env files, so what they write outside the copy lands on the same
+   resource the worktree uses. So also run none, whatever that line says,
+   when profile.md's setup commands or the probe write to a shared service (a
+   database both trees would reach, a queue, a container or server they
+   start, a cache or install outside the folder), and always when
+   evidence/changes.diff changes what setup does to shared state (a schema or
+   data migration, a seed script): setup from the old code would then undo or
+   disturb what the worktree's tests rely on. In each of these cases the
+   section below says `Not checked: <reason>`, and nothing else in this
+   paragraph applies.
+   `run` is the one way to the old code, so make each
    picked probe a run of one of the profile's commands (`autodev.py run`, with
    the probe's file under {{artifact_dir}}/tmp/probes/ given to `--files`, a
    test ID to `--tests`, or arguments after `--`). Then run it again exactly
@@ -301,11 +315,15 @@ against origin/{{base}} directly — it moves when anything fetches.
    run on the new code did, since the copy is set up first; when the Bash tool
    moves it to the background, wait for it with `run wait`, as the rule at the
    top says. It prints one token:
-   - `PASSED`, `FAILED` or `TIMED_OUT`: the command ran on the old code. Read
+   - `PASSED` or `FAILED`: the command ran on the old code. Read
      the file `--out` names and compare what it shows with what the new code
      showed for the same probe. A run whose output shows the old code lacks
      what the probe calls (the entry point absent, a compile error that names
      it) could not run: it is not a difference.
+   - `TIMED_OUT` (exit 3): `could not run: too slow`, never a difference. The
+     copy starts cold (nothing built or cached, where the worktree is warm),
+     and the command gets 120 seconds there by default. Run it once more with
+     a longer `--timeout <seconds>` when the probe is worth it; else leave it.
    - `OLD_CODE_NOT_RUN` (exit 5): the old code could not run it; the message
      gives the reason (a file the old code lacks, a setup command failing or
      too slow, the copy not made). That is expected wherever the probe needs

@@ -193,6 +193,16 @@ class BriefTest(WorkCase):
         values = self.brief_values(self.dir / "briefs" / "verifier-1.md")
         self.assertEqual(values["mutation_cap"], "3 (a standard-risk run)")
         self.assertNotIn("probes", values)
+        # A state from before the setting existed allows runs on the old code.
+        self.assertEqual(values["old_code_probes"], "allowed")
+        state = json.loads((self.dir / "state.json").read_text())
+        state["settings"]["old_code_probes"] = False
+        (self.dir / "state.json").write_text(json.dumps(state))
+        r = self.cmd("brief", "verifier", "--set", "mode=first pass")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        values = self.brief_values(self.dir / "briefs" / "verifier-2.md")
+        self.assertTrue(values["old_code_probes"].startswith(
+            "not allowed (`old_code_probes: false`): run none"), values)
 
     def test_verifier_brief_carries_the_last_survivors(self):
         state = json.loads((self.dir / "state.json").read_text())
@@ -1288,6 +1298,16 @@ class VerifierProbeStepTest(VerifierBriefCase):
         self.assertIn("--out {{artifact_dir}}/evidence/old-code/", step)
         # Never by changing the worktree the reviewer reads.
         self.assertIn("no `git checkout`, `git stash` or `git worktree`", step)
+        # Only the files are isolated: no run where setup reaches a shared service.
+        self.assertIn("Runs on the old code: {{old_code_probes}}.", step)
+        self.assertIn("isolates files, never the environment", step)
+        self.assertIn("write to a shared service", step)
+        self.assertIn("always when evidence/changes.diff changes what setup does to "
+                      "shared state", step)
+        # A timeout on the cold copy is no difference.
+        self.assertIn("`TIMED_OUT` (exit 3): `could not run: too slow`, never a "
+                      "difference", step)
+        self.assertIn("120 seconds there by default", step)
         # Not being able to run there is expected, never a finding.
         self.assertIn("`OLD_CODE_NOT_RUN` (exit 5)", step)
         self.assertIn("never a finding", step)
@@ -2495,6 +2515,29 @@ class CheckArtifactTest(WorkCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("`## Behavior changes no condition asked for` holds no `- ` line",
                       r.stdout)
+        # "None" written as the one bullet is none; an unindented second line
+        # belongs to its bullet.
+        for body in ("- None.", "- None: 2 probes ran on the old code.",
+                     "- Not checked: setup writes to a shared database.",
+                     "- An empty list now sorts to an error:\nbefore, `[]`."):
+            with self.subTest(body=body):
+                r = self.check("SPEC_EVAL.md", text.replace(
+                    "\n## Unresolved", f"{head}{body}\n\n## Unresolved"))
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # A section that says none and lists a change, or holds a change
+        # outside its bullets, is refused: no change is dropped unseen.
+        for body, said in (
+                ("None: 2 probes ran on the old code.\n- The export gained a newline.",
+                 "says there is none and also lists a change"),
+                ("- None.\n- The export gained a newline.",
+                 "says there is none and also lists a change"),
+                ("The export gained a newline.\n\n- An empty list now errors.",
+                 "holds text outside its `- ` lines")):
+            with self.subTest(body=body):
+                r = self.check("SPEC_EVAL.md", text.replace(
+                    "\n## Unresolved", f"{head}{body}\n\n## Unresolved"))
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(said, r.stdout)
 
     def test_a_spec_eval_states_the_level_each_condition_was_checked_at(self):
         self.assertEqual(self.spec_eval_with(self.ROW_1, self.ROW_1).returncode, 0)
