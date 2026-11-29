@@ -211,7 +211,8 @@ class BriefTest(WorkCase):
                          "request": "node scripts/request.js <args>"}}
         self.write_state(state)
         # Nothing records that the user confirmed the profile: still none.
-        self.assertIn("none — the run does not record where its profile came from", slot())
+        self.assertIn("none — the run does not record that its profile is one the user "
+                      "confirmed", slot())
         self.write("profile-origin.json", json.dumps({"kind": "saved", "path": "x"}))
         self.assertEqual(slot().splitlines(), [
             "start `npm run dev`, ready when `node scripts/ready.js` exits 0",
@@ -2507,7 +2508,7 @@ class CheckArtifactTest(WorkCase):
                 # only from `autodev.py app`'s transcript: there is none here.
                 ("unit — verified against the running system",
                  "only a row whose Level is `running system` may say so"),
-                ("running system", "`autodev.py app do` recorded no run for it"),
+                ("running system", "the run has no run recipe to run"),
                 # Above the level its checks run at (MANIFEST.md: integration).
                 ("end-to-end", "is above its lowest acceptance check (integration in MANI")):
             r = self.spec_eval_with(self.ROW_1, f"| 1 | due date shown | met | Adequate | "
@@ -2548,18 +2549,30 @@ class CheckArtifactTest(WorkCase):
         self.assertEqual(r.returncode, 0, r.stdout)
 
     def transcript(self, *entries):
-        """`autodev.py app`'s transcript, as the script would have left it."""
+        """`autodev.py app`'s transcript, as the script would have left it, and
+        the output file each `app do` run names."""
         self.write("evidence/running/transcript.jsonl",
                    "".join(json.dumps(e) + "\n" for e in entries))
+        for entry in entries:
+            if entry.get("output"):
+                Path(entry["output"]).parent.mkdir(parents=True, exist_ok=True)
+                Path(entry["output"]).write_text("the due date\n")
 
-    RAN = (("session", "s1"), ("step", "exercise"), ("condition", "1"), ("exit", 0),
-           ("tree", "0" * 40), ("expected", "the due date on the page"))
-    END = (("session", "s1"), ("step", "end"), ("outcome", "stopped"))
+    def session(self, **change):
+        """One session's entries: `app up`, an `app do` for condition 1 on the
+        report's tree, and its end."""
+        output = self.dir / "evidence" / "running" / "s1" / "do-1-C1.txt"
+        ran = {"session": "s1", "step": "exercise", "condition": "1", "exit": 0,
+               "tree": "0" * 40, "expected": "the due date", "via": "cli",
+               "command": "node dist/cli.js list --due", "output": str(output)}
+        return [{"session": "s1", "step": "tree"}, {**ran, **change},
+                {"session": "s1", "step": "end", "outcome": "stopped"}]
 
     def test_running_system_is_accepted_only_from_the_scripts_transcript(self):
         row = "| 1 | due date shown | met | Strong | {} |"
-        ran, end = dict(self.RAN), dict(self.END)
-        self.transcript(ran, end)
+        self.with_recipe({"exercise": {"cli": "node dist/cli.js <args>"}})
+        up, ran, end = self.session()
+        self.transcript(up, ran, end)
         for cell in ("running system", "`running system`", "Running-system",
                      ("running system — verified against the running system (the page "
                       "shows the date)")):
@@ -2574,23 +2587,62 @@ class CheckArtifactTest(WorkCase):
             "running system — not verified against the running system: it timed out"))
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn("says both `running system` and", r.stdout)
+        elsewhere = str(self.dir / "tmp" / "typed.txt")
         for entries, why in (
                 ((), "`autodev.py app do` recorded no run for it"),
-                (({**ran, "condition": "2"}, end), "recorded no run for it"),
-                (({**ran, "exit": None}, end), "every `app do` run for it timed"),
-                (({**ran, "tree": "1" * 40}, end), "were on other code than tree"),
-                ((ran,), "was never stopped: run `app down`"),
-                ((ran, {**end, "outcome": "tree_changed"}),
-                 "the recipe's commands changed the tree in that session"),
+                ((up, {**ran, "condition": "2"}, end), "recorded no run for it"),
+                ((up, {**ran, "exit": None}, end), "every `app do` run for it timed"),
+                ((up, {**ran, "tree": "1" * 40}, end), "were on other code than tree"),
+                ((up, ran), "was never stopped: run `app down`"),
+                ((up, ran, {**end, "outcome": "tree_changed"}),
+                 "files in the tree changed while the app was up in that session"),
                 # The app that would not start: nothing was exercised.
-                (({**end, "outcome": "not_started"},), "recorded no run for it")):
+                ((up, {**end, "outcome": "not_started"}), "recorded no run for it"),
+                # Lines typed by hand, with no session of the script's behind them.
+                ((ran, end), "session s1 has no entry from `app up` before its run"),
+                ((up, {**ran, "command": "echo the due date"}, end),
+                 "its run's command is not the recipe's `cli` command"),
+                ((up, {**ran, "via": "browser"}, end),
+                 "its run's command is not the recipe's `browser` command (`none`)"),
+                ((up, {**ran, "output": elsewhere}, end),
+                 "its run's output file is not in")):
             self.transcript(*entries)
             r = self.spec_eval_with(self.ROW_1, row.format("running system"))
             self.assertEqual(r.returncode, 1, why + "\n" + r.stdout)
             self.assertIn(why, r.stdout)
-        # A stop that failed is loud elsewhere; what was observed still stands.
-        self.transcript(ran, {**end, "outcome": "stop_failed"})
+        # The output file it names must exist.
+        self.transcript(up, ran, end)
+        Path(ran["output"]).unlink()
         r = self.spec_eval_with(self.ROW_1, row.format("running system"))
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("its run's output file is not in", r.stdout)
+        # A stop that failed is loud elsewhere; what was observed still stands.
+        self.transcript(up, ran, {**end, "outcome": "stop_failed"})
+        r = self.spec_eval_with(self.ROW_1, row.format("running system"))
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_running_system_needs_a_recipe_and_an_app_that_was_ready(self):
+        row = "| 1 | due date shown | met | Strong | running system |"
+        up, ran, end = self.session()
+        # Two forged lines, and no recipe that could have started anything.
+        self.transcript(up, ran, end)
+        r = self.spec_eval_with(self.ROW_1, row)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("the run has no run recipe to run", r.stdout)
+        # A recipe that starts an app: the session must show it became ready.
+        self.with_recipe({"start": "npm run dev", "ready": "node scripts/ready.js",
+                          "exercise": {"cli": "node dist/cli.js <args>"}})
+        r = self.spec_eval_with(self.ROW_1, row)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("session s1 shows no readiness check that passed before its run",
+                      r.stdout)
+        ready = {"session": "s1", "step": "ready", "exit": 0}
+        self.transcript(up, {**ready, "exit": 1}, ran, end)
+        self.assertEqual(self.spec_eval_with(self.ROW_1, row).returncode, 1)
+        self.transcript(up, ran, ready, end)  # ready only after the run
+        self.assertEqual(self.spec_eval_with(self.ROW_1, row).returncode, 1)
+        self.transcript(up, ready, ran, end)
+        r = self.spec_eval_with(self.ROW_1, row)
         self.assertEqual(r.returncode, 0, r.stdout)
 
     def with_recipe(self, recipe):

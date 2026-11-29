@@ -513,8 +513,8 @@ def acceptance_block(ad):
              f"  {ev['mutation_line'] or 'Mutation: not recorded'}"]
     lines += [f"  {n}" for n in named + below]
     if running:
-        lines.append(f"  {running} condition(s) verified against the running system (the "
-                     "app was started and used through its own interface)")
+        lines.append(f"  {running} condition(s) checked against the running system (the "
+                     "built app was used through its own interface)")
     from . import app_run
     left = app_run.left_running(ad)
     if left:

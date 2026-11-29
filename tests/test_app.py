@@ -513,7 +513,8 @@ class AppStopTest(AppCase):
         # does with its own: an app started with SIGINT ignored would not stop.
         stop = (f"{self.py} -c \"import os, signal; os.kill(int(open("
                 f"'{self.bin / 'pid'}').read()), signal.SIGINT)\"")
-        self.set_recipe(self.recipe(stop=stop))
+        # It ignores SIGTERM, so only the stop command's SIGINT ends it in time.
+        self.set_recipe(self.recipe("--ignore-term", stop=stop))
         self.assertEqual(self.up("--grace", "30").returncode, 0)
         pid = self.pid()
         began = time.monotonic()

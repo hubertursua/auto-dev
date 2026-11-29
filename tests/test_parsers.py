@@ -666,8 +666,8 @@ class ReviewAndGateTest(RunCase):
         r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         summary = json.loads(r.stdout)["summary"]
-        self.assertIn("  1 condition(s) verified against the running system (the app was "
-                      "started and used through its own interface)", summary)
+        self.assertIn("  1 condition(s) checked against the running system (the built "
+                      "app was used through its own interface)", summary)
         self.assertIn("  The app the run recipe started may still be running: the app could "
                       "not be stopped: the readiness check still passes (process group "
                       "4242). Stop it by hand.", summary)

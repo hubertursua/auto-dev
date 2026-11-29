@@ -813,15 +813,23 @@ class ValidateConfigTest(unittest.TestCase):
               '    cli: "node dist/cli.js <args>"\n    browser: "<browser-tool> <args>"\n')
 
     def test_run_recipe_says_how_to_start_use_and_stop_the_app(self):
-        r = self.validate(self.RECIPE)
+        r = self.validate_profile(self.PROFILE + self.RECIPE)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("run_recipe", r.stdout)
-        r = self.validate_profile(self.PROFILE + self.RECIPE)
-        self.assertEqual(r.returncode, 0, r.stderr)  # a profile key, not repo policy
-        for ok in ("run_recipe: none\n", "run_recipe: None\n",
-                   # Nothing to start: the built command line is the app.
-                   'run_recipe:\n  exercise:\n    cli: "node dist/cli.js"\n'):
-            self.assertEqual(self.validate(ok).returncode, 0, ok)
+        # Nothing to start: the built command line is the app.
+        r = self.validate_profile(
+            self.PROFILE + 'run_recipe:\n  exercise:\n    cli: "node dist/cli.js"\n')
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_auto_dev_yml_may_only_turn_the_run_recipe_off(self):
+        for off in ("run_recipe: none\n", "run_recipe: None\n"):
+            self.assertEqual(self.validate(off).returncode, 0, off)
+        # A file in the repo never supplies a start command: nobody confirmed it.
+        for block in (self.RECIPE, 'run_recipe:\n  exercise:\n    cli: "node x.js"\n'):
+            r = self.validate(block)
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("a repo's .auto-dev.yml may only turn the recipe off", r.stderr)
+            self.assertIn("the profile the user confirms", r.stderr)
 
     def test_a_run_recipe_that_could_not_be_run_safely_is_invalid(self):
         for change, said in (
@@ -835,8 +843,13 @@ class ValidateConfigTest(unittest.TestCase):
                  "run_recipe.seed: expected a list of commands"),
                 (('stop: "npm run dev:stop"', 'stop: ""'), "run_recipe.stop: expected a "),
                 (("    address:", "    adress:"), "run_recipe.exercise: unknown key `adress`"),
+                # A form that is only its arguments would run any command.
+                (('"node dist/cli.js <args>"', '"<args>"'),
+                 "run_recipe.exercise.cli: must start with the command it runs"),
+                (('"node dist/cli.js <args>"', '" <args> --json"'),
+                 "run_recipe.exercise.cli: must start with the command it runs"),
                 (("  stop:", "  halt:"), "run_recipe: unknown key `halt`")):
-            r = self.validate(self.RECIPE.replace(*change))
+            r = self.validate_profile(self.PROFILE + self.RECIPE.replace(*change))
             self.assertEqual(r.returncode, 1, said + r.stdout)
             self.assertIn(said, r.stderr)
         for bad, said in (("run_recipe: true\n", "expected a mapping, or `none`"),
@@ -844,7 +857,7 @@ class ValidateConfigTest(unittest.TestCase):
                            "run_recipe.exercise: expected a mapping"),
                           ('run_recipe:\n  exercise:\n    address: "x"\n',
                            "names no way to use the app")):
-            r = self.validate(bad)
+            r = self.validate_profile(self.PROFILE + bad)
             self.assertEqual(r.returncode, 1, bad)
             self.assertIn(said, r.stderr)
 

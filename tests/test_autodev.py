@@ -491,6 +491,14 @@ class InitTest(RunCase):
                       (self.dir / "profile.md").read_text())
         self.assertIsNone(self.state()["settings"]["run_recipe"])
 
+    def test_a_run_recipe_in_auto_dev_yml_stops_init(self):
+        # The repo's file can turn a recipe off, never supply one.
+        (self.repo / ".auto-dev.yml").write_text(self.RECIPE)
+        r = self.init()
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("may only turn the recipe off", r.stdout + r.stderr)
+        self.assertFalse(self.dir.exists())
+
     def test_a_malformed_run_recipe_stops_init(self):
         self.profile.write_text(PROFILE + 'run_recipe:\n  start: "npm run dev"\n')
         r = self.init()
@@ -5114,11 +5122,18 @@ class MutationRunTest(unittest.TestCase):
         self.assertTrue(r.stdout.startswith("BUSY: "), r.stdout)
 
     def test_no_mutant_is_planted_while_the_run_recipe_s_app_is_up(self):
-        self.write(".auto-dev/evidence/running/holder.lock", f"{os.getpid()}\n")
-        r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--wait", "0")
+        import fcntl
+        self.write(".auto-dev/evidence/running/holder.lock", "")
+        with open(self.ad / "evidence" / "running" / "holder.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # as the app's holder holds it
+            r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--wait", "0")
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("no mutant is planted while the app runs", r.stderr)
         self.assertFalse((self.ad / "evidence" / "mutation-run.lock").exists())
+        # A leftover lock file nobody holds, whatever pid it names, blocks nothing.
+        self.write(".auto-dev/evidence/running/holder.lock", f"{os.getpid()}\n")
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_wait_with_no_run_started(self):
         r = self.mutants_cmd("wait", "--wait", "0")

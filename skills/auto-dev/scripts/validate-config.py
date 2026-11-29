@@ -82,8 +82,8 @@ TOP_LEVEL = {
     "test_notes": (str, "how tests are scoped"),
     "symbol_lookup": (dict, "definition / references commands"),
     "property_testing": (str, "the property-based testing library the repo depends on"),
-    "run_recipe": (dict, "how to start, use and stop the repo's app (a profile key; "
-                         ".auto-dev.yml may only set it to `none`)"),
+    "run_recipe": (dict, ("how to start, use and stop the repo's app (a profile key; "
+                          ".auto-dev.yml may only set it to `none`)")),
     "worktree_files": (list, "gitignored files to seed each worktree with"),
     "sensitive_paths": (list, "globs of files the risk re-check treats as sensitive"),
     "branches": (dict, "base / prefix"),

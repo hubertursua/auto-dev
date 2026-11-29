@@ -21,8 +21,8 @@ is under _Checks for a person_. Checked at commit <sha>.">
 
 - [x] **<condition, in the plan's own words>** <!-- auto-dev:quoted -->
   <Checked at the <unit | integration | end-to-end> level, as the plan asked. |
-  Checked against the running system: the application was started and used
-  through the interface a user or caller has. |
+  Checked against the running system: the built application was used through
+  the interface a user or caller has. |
   **Not verified against the running system.** <Checked at the <level> level,
   below the <level> level the plan asked for | Nothing was run for it>: <the reason>.>
   Test written before the code: [`<path>` › <test name>](<link to its line>) —

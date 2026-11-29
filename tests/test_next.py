@@ -4961,7 +4961,7 @@ class PublishTest(NextCase):
     def test_a_condition_exercised_in_the_running_app_says_so(self):
         text = self.level_body(cell="running system")
         self.assertEqual(self.entry(text), [
-            ("Checked against the running system: the application was started and used "
+            ("Checked against the running system: the built application was used "
              "through the interface a user or caller has.")])
         self.assertNotIn("Not verified against the running system", text)
         # A cell that takes it back is never shown as reached.
