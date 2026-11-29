@@ -785,7 +785,10 @@ class ValidateConfigTest(unittest.TestCase):
         self.assertIn("property_testing", r.stdout)
         r = self.validate_profile(self.PROFILE + 'property_testing: "prop-lib"\n')
         self.assertEqual(r.returncode, 0, r.stderr)  # a profile key, not repo policy
-        for bad in ('""', '"  "', '"prop-lib\\nand another"', "[prop-lib]", "true"):
+        for off in ("none", "None"):  # how .auto-dev.yml turns a profile's off
+            self.assertEqual(self.validate(f"property_testing: {off}\n").returncode, 0, off)
+        for bad in ('""', '"  "', '"prop-lib\\nand another"', "[prop-lib]", "true",
+                    '"`prop-lib`"'):
             r = self.validate(f"property_testing: {bad}\n")
             self.assertEqual(r.returncode, 1, bad)
             self.assertIn("property_testing", r.stderr)

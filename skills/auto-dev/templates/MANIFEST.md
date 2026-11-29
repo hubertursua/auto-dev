@@ -15,8 +15,9 @@ Each condition's run on that tree is in `base-run/C<n>.txt`.
 A fail-to-pass check whose Base run is not a right-reason failure does not belong
 here. A repaired check reads `not re-run (repair)`. Covers may name more than
 one part (`Example, Edge`) when one check covers both. A property-based check
-has a row of its own whose Covers is `Property: <the invariant>`: it is extra
-to the condition's Example and Edge rows, and covers neither.
+has a row of its own whose Covers is Property: <the invariant>, never beside
+another part (`Example, Property: …`): it is extra to the condition's Example
+and Edge rows, and covers neither.
 
 ## Not automatable
 | # | Condition | Why no check can drive it | Proxy a verifier can run |

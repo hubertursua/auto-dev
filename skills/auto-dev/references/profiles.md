@@ -188,7 +188,9 @@ Fields:
   condition's Example and Edge checks and under the same rules
   (`agents/acceptance-tester.md`). Without the key the line reads `none`, the
   tester writes example-based checks only, and `check-manifest` reports a
-  `Property` row as a gap.
+  `Property` row as a gap. `property_testing: none` (any case) means no
+  library too: it is how a repo's `.auto-dev.yml` turns off the one its saved
+  profile names. The value is one line and holds no backtick.
 - **`sensitive_paths`** (optional) — globs of files the repo declares
   sensitive: sign-in, session, access-control, payment or secret-handling code
   under a path whose words don't name the area (`src/middleware.ts`). Once the
@@ -368,7 +370,7 @@ worktree_files: [".env"]      # gitignored files to seed the run's worktree with
 symbol_lookup:                # code-index commands instead of grep; <symbol> is the name
   definition: "<index-tool> definition <symbol>"
   references: "<index-tool> references <symbol>"
-property_testing: "<library>" # the property-based testing library the repo depends on; omit if none
+property_testing: "<library>" # the repo's property-based testing library; `none` turns the profile's off
 sensitive_paths: ["src/middleware.ts"]  # files the risk re-check treats as sensitive; replaces the profile's list
 security_docs:                # the security directives every worker must obey, used
   - "SECURITY.md"             # instead of the repo defaults; [] turns them off, and

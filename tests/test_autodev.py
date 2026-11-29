@@ -453,6 +453,14 @@ class InitTest(RunCase):
         self.assertIn("- **Property testing:** `prop-lib`\n",
                       (self.dir / "profile.md").read_text())
 
+    def test_the_override_s_none_turns_the_profile_s_property_testing_off(self):
+        self.profile.write_text(PROFILE + 'property_testing: "prop-lib"\n')
+        (self.repo / ".auto-dev.yml").write_text("property_testing: None\n")
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("- **Property testing:** none — `property_testing: none`\n",
+                      (self.dir / "profile.md").read_text())
+
     def test_a_profile_without_property_testing_reads_none(self):
         r = self.init()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

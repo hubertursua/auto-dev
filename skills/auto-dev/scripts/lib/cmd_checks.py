@@ -9,8 +9,10 @@ check-manifest
     has a check or a Not automatable row; every condition with a real Edge has
     a check covering it or an `<n> (Edge)` row; a property-based check (its
     Covers cell reads `Property: <the invariant>`) covers neither the Example
-    nor the Edge, so a condition has another check beside it, and there is
-    none unless profile.md's Property testing line names a library; no check's Level is below its
+    nor the Edge, so a condition has another check beside it, has a row of
+    its own (never `Example, Property: …`), and there is none unless
+    profile.md's Property testing line names a library; no check's Level is
+    below its
     condition's Verify by (unless the Level cell says why); every condition with
     checks has base-run/C<n>.txt with a Result for each check that fits its
     kind (pass-to-pass passed, fail-to-pass failed, and `not re-run (repair)`
@@ -125,11 +127,15 @@ def check_manifest(args):
                 and not any("edge" in r.get("Covers", "").lower() for r in checks
                             if not art.is_property(r)):
             gap(cid, "its Edge has no check and no `(Edge)` Not automatable row")
+        shared = [r for r in checks if art.shares_property(r)]
+        if shared:
+            gap(cid, "a check's Covers names Property beside another part: a "
+                     "property-based check has a row of its own")
         properties = [r for r in checks if art.is_property(r)]
         if properties and len(properties) == len(checks):
             gap(cid, "its only checks are property-based: a Property check is extra "
                      "to the Example check, never in its place")
-        if properties and not library:
+        if (properties or shared) and not library:
             gap(cid, "a Property check, but the profile names no property-based "
                      "testing library: write example-based checks only")
         want = art.level_of(cond["verify"])

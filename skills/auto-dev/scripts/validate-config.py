@@ -13,7 +13,8 @@ Usage:
 --profile checks a saved profile (the file scripts/profile-path.py names)
 instead: only the profile keys are allowed (stack, setup, gate, test_notes,
 worktree_files, symbol_lookup, property_testing, sensitive_paths, ci), and
-`setup` and `gate` are required. A missing or empty saved profile is invalid (exit 1), not a pass.
+`setup` and `gate` are required. A missing or empty saved profile is invalid
+(exit 1), not a pass.
 
 <skill-dir> is the auto-dev skill's own directory, not the target repo. The config
 path defaults to ./.auto-dev.yml relative to the current directory, so pass the
@@ -354,9 +355,11 @@ def main() -> int:
                                 check_type(name, str, f"jira.states.{state}")
         elif check_type(value, expected, key):
             # profile.md records it on one line, which a brief then quotes.
-            if key == "property_testing" and (not value.strip() or "\n" in value.strip()):
-                errors.append("property_testing: must name the library on one line; "
-                              "omit the key when the repo depends on none")
+            if key == "property_testing" and (not value.strip() or "`" in value
+                                              or "\n" in value.strip()):
+                errors.append("property_testing: must name the library on one line, "
+                              "with no backtick; write `none` for no library, or "
+                              "omit the key")
             if key == "ci" and value not in CI_PROVIDERS:
                 errors.append(
                     f"ci: `{value}` is not one of {', '.join(sorted(CI_PROVIDERS))}")

@@ -142,6 +142,14 @@ class BriefTest(WorkCase):
         profile.write_text(profile.read_text().replace(
             line, "- **Property testing:** `prop-lib`\n"))
         self.assertEqual(self.tester_brief()["property_testing"], "`prop-lib`")
+        # Turned off in .auto-dev.yml: the fallback, not a library named none.
+        profile.write_text(profile.read_text().replace(
+            "- **Property testing:** `prop-lib`\n",
+            "- **Property testing:** none — `property_testing: none`\n"))
+        self.assertEqual(self.tester_brief()["property_testing"], fallback)
+        profile.write_text(profile.read_text().replace(
+            "- **Property testing:** none — `property_testing: none`\n",
+            "- **Property testing:** `prop-lib`\n"))
         # A run started before profile.md had the line: the same fallback.
         profile.write_text(profile.read_text().replace(
             "- **Property testing:** `prop-lib`\n", ""))

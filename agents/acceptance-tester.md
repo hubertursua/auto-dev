@@ -119,7 +119,8 @@ For every PLAN.md condition, Security/Compliance criteria included:
    property-based check:
    - is extra to the condition's Example and Edge checks, never in place of
      either, and is a test of its own on its own MANIFEST row, whose Covers
-     reads `Property: <the invariant, in the condition's words>`;
+     reads Property: <the invariant, in the condition's words>, with no other
+     part beside it (`check-manifest` reports `Example, Property: …` as a gap);
    - follows every rule here as any check does: it goes where the repo would
      put a test for that code, is classified in step 2 and run on the
      untouched tree in step 3 (fail-to-pass failing for the right reason, or
@@ -253,8 +254,8 @@ Before returning, after `check-artifact`, run `python3
 {{skill_dir}}/scripts/autodev.py check-manifest --dir {{artifact_dir}}`, the
 check `next` runs on your return. It prints `OK: …`, or `GAPS: …` with a
 `gap: <condition>: <why>` line for each problem (a condition with no check, an
-Edge with none, a condition whose only checks are property-based, a base-run Result missing for a check's exact test name, a
-check whose file is missing from the worktree, …). Fix each gap in a condition
+Edge with none, a condition whose only checks are property-based, a
+base-run Result missing for a check's exact test name, a check whose file is missing from the worktree, …). Fix each gap in a condition
 {{scope}} names by redoing the step above that produced it (re-run and re-save
 the base run, fix the file), then run it again. Never fix one by writing a Result the run
 didn't show, or by changing a check's Kind to fit its result: a check that

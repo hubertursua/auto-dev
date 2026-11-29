@@ -162,7 +162,8 @@ weakening them. Verification is built around that:
   (`property_testing`) and a condition states an invariant, something that
   must hold for every input of a kind, the tester may add one property-based
   check for it, beside the example and edge checks and under the same rules,
-  with a fixed seed so it runs the same inputs every time. Each check goes where a developer would put that test: into
+  with a fixed seed so it runs the same inputs every time. Each check goes
+  where a developer would put that test: into
   the test file the code already has, or a new test file only for code that
   has none, so the PR adds no test files just for the checks. `next` commits
   them as their own commit (`test: acceptance checks for <task>`) before the
@@ -738,7 +739,7 @@ The keys most runs touch:
 | `worktree_files` | gitignored files (an `.env`, say) to copy into the run's worktree |
 | `security_docs` | the repo's security directives (default: `SECURITY.md`, `.github/SECURITY.md`, `docs/security/*.md`; `[]` = none) |
 | `symbol_lookup` | a code-index tool to use instead of `grep` |
-| `property_testing` | the property-based testing library the repo already depends on, for a check of a condition that states an invariant (default: none, example-based checks only; auto-dev never installs one) |
+| `property_testing` | the property-based testing library the repo already depends on, for a check of a condition that states an invariant (default: none, example-based checks only; `none` turns the profile's off; auto-dev never installs one) |
 | `sensitive_paths` | globs of files the risk re-check treats as sensitive (replaces the profile's list) |
 | `pr_review.inline_comments` | post the open and advisory review findings on the PR, once the reviews settle |
 | `checkpoint_events` | events one session records before it checkpoints (default 80) |

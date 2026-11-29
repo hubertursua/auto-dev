@@ -168,8 +168,8 @@ class CheckManifestTest(ArtifactCase):
             self.EXAMPLE_ROW, (self.EXAMPLE_ROW if keep_example else "") + self.PROPERTY_ROW))
         self.write("acceptance/base-run/C2.txt", BASE_RUNS["C2.txt"].replace(
             "Output:", "any list comes back in date order: failed: unsorted\nOutput:"))
-        if library is not None:
-            self.write("profile.md", f"# Project profile\n\n- **Property testing:** {library}\n")
+        line = "" if library is None else f"- **Property testing:** {library}\n"
+        self.write("profile.md", f"# Project profile\n\n{line}")
         return self.cmd("check-manifest")
 
     def test_a_property_check_beside_the_example_check_passes(self):
@@ -180,6 +180,27 @@ class CheckManifestTest(ArtifactCase):
         r = self.with_property_row(keep_example=False)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("gap: 2: its only checks are property-based", r.stdout)
+
+    def test_a_decorated_property_cell_is_still_a_property_row(self):
+        for cell in ("`Property: every list is sorted`", "**Property**: every list",
+                     " _property_: every list"):
+            self.PROPERTY_ROW = CheckManifestTest.PROPERTY_ROW.replace(
+                "Property: every list is sorted, edge dates included", cell)
+            r = self.with_property_row(keep_example=False)
+            self.assertEqual(r.returncode, 1, cell + r.stdout + r.stderr)
+            self.assertIn("gap: 2: its only checks are property-based", r.stdout, cell)
+            r = self.with_property_row(library=None)
+            self.assertIn("gap: 2: a Property check, but the profile names no",
+                          r.stdout, cell)
+
+    def test_a_property_part_beside_another_part_is_a_gap(self):
+        self.PROPERTY_ROW = CheckManifestTest.PROPERTY_ROW.replace(
+            "Property: every list", "Example, `Property`: every list")
+        r = self.with_property_row(keep_example=False)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("gap: 2: a check's Covers names Property beside another part",
+                      r.stdout)
+        self.assertNotIn("its only checks are property-based", r.stdout)
 
     def test_a_property_check_does_not_cover_the_edge(self):
         # Its invariant names "edge dates", which is not the condition's Edge.

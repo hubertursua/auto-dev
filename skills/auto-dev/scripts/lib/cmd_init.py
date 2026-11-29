@@ -567,6 +567,8 @@ def property_testing(config):
     """profile.md's Property testing line: the library the profile names, which
     the repo already depends on (auto-dev never installs one)."""
     library = str(config.get("property_testing") or "").strip()
+    if library.lower() == "none":  # how .auto-dev.yml turns a profile's off
+        return "none — `property_testing: none`"
     return f"`{library}`" if library else "none — none in profile"
 
 
