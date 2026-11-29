@@ -20,6 +20,7 @@ The repo ships no value for any key: a profile names what its repo uses.
 """
 
 import json
+import os
 from pathlib import Path
 
 KEY = "run_recipe"
@@ -33,13 +34,23 @@ READY_TIMEOUT, READY_TIMEOUT_MAX = 120, 900
 # With `start`: nothing else is there to wait for, stop or sign in to.
 NEEDS_START = ("ready", "ready_timeout", "stop", "sign_in")
 ORIGIN_FILE = "profile-origin.json"  # cmd_init.ORIGIN_FILE
-ORIGIN_KINDS = ("saved", "draft", "override")  # cmd_init.ORIGIN_KINDS
+# The origins that record a profile the user confirmed: their own saved file,
+# or a draft they confirmed at the profile question. The repo's .auto-dev.yml
+# (kind `override`) is nobody's confirmation, and holds no recipe.
+CONFIRMED_KINDS = ("saved", "draft")
 
 NO_RECIPE = "the profile has no run recipe (`run_recipe`)"
 TURNED_OFF = "the run recipe is turned off (`run_recipe: none`)"
-NOT_CONFIRMED = ("the run does not record where its profile came from "
-                 f"({ORIGIN_FILE}), so nothing shows the user confirmed the recipe's "
-                 "commands")
+NOT_CONFIRMED = ("the run does not record that its profile is one the user confirmed "
+                 f"({ORIGIN_FILE}: a saved profile, or a draft confirmed at the profile "
+                 "question), so the recipe's commands are not run")
+POSIX_ONLY = "`autodev.py app` runs on POSIX systems only"
+# In .auto-dev.yml: the one value the key may have there.
+OVERRIDE_ONLY_OFF = (
+    f"{KEY}: a repo's .auto-dev.yml may only turn the recipe off (`{KEY}: {OFF}`). The "
+    "recipe itself lives in the profile the user confirms (the saved profile, or the "
+    "draft at the profile question): a start command is run on the user's machine, so "
+    "a file in the repo never supplies one")
 
 
 def is_off(value):
@@ -91,6 +102,10 @@ def problems(value, where=KEY):
                          f"{', '.join(EXERCISE)})")
         elif not one_line(command):
             found.append(f"{where}.exercise.{key}: expected text on one line")
+        elif key in WAYS and command.strip().startswith(ARGS_PLACEHOLDER):
+            found.append(f"{where}.exercise.{key}: must start with the command it runs: "
+                         f"a form that starts with {ARGS_PLACEHOLDER} would run whatever "
+                         "command the caller's first argument names")
         elif key in WAYS and quoted_placeholder(command, (ARGS_PLACEHOLDER,)):
             found.append(f"{where}.exercise.{key}: write {ARGS_PLACEHOLDER} unquoted, as a "
                          "word of its own, with no `$` before it: `autodev.py app do` "
@@ -103,22 +118,26 @@ def problems(value, where=KEY):
 
 
 def origin_kind(artifact_dir):
-    """The kind profile-origin.json records (how the user confirmed the
-    profile), or None when the run has no such record."""
+    """The kind profile-origin.json records when it is one of
+    CONFIRMED_KINDS, else None (no record, or the repo's .auto-dev.yml)."""
     try:
         origin = json.loads((Path(artifact_dir) / ORIGIN_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError, UnicodeDecodeError):
         return None
     kind = origin.get("kind") if isinstance(origin, dict) else None
-    return kind if kind in ORIGIN_KINDS else None
+    return kind if kind in CONFIRMED_KINDS else None
 
 
 def usable(state, artifact_dir):
     """(the recipe, "") when the run has one it may run, else (None, why not).
-    A recipe is run only when the run records where its profile came from: a
-    saved profile (the user's own file), a draft the user confirmed at the
-    profile question, or the repo's committed .auto-dev.yml. A malformed one
-    is (None, the problems): never run."""
+    A recipe is run only when the run records that its profile is the user's
+    saved profile or a draft the user confirmed at the profile question; the
+    repo's .auto-dev.yml never supplies one. A malformed one is (None, the
+    problems): never run. Both files are plain files in the run's scratch
+    directory: this is a record of what was confirmed, not a guard against a
+    process that rewrites them."""
+    if os.name == "nt":
+        return None, POSIX_ONLY
     value = (state.get("settings") or {}).get(KEY)
     if value is None:
         return None, NO_RECIPE

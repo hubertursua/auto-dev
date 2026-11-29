@@ -82,7 +82,8 @@ TOP_LEVEL = {
     "test_notes": (str, "how tests are scoped"),
     "symbol_lookup": (dict, "definition / references commands"),
     "property_testing": (str, "the property-based testing library the repo depends on"),
-    "run_recipe": (dict, "how to start, use and stop the repo's app"),
+    "run_recipe": (dict, "how to start, use and stop the repo's app (a profile key; "
+                         ".auto-dev.yml may only set it to `none`)"),
     "worktree_files": (list, "gitignored files to seed each worktree with"),
     "sensitive_paths": (list, "globs of files the risk re-check treats as sensitive"),
     "branches": (dict, "base / prefix"),
@@ -348,8 +349,12 @@ def main() -> int:
                                   f"{SYMBOL_PLACEHOLDER}, which is replaced by the "
                                   f"name looked up")
         elif key == "run_recipe":
-            # A mapping, or `none`: how .auto-dev.yml turns the profile's off.
-            errors.extend(recipe.problems(value))
+            # A profile holds the recipe. A repo's .auto-dev.yml may only turn
+            # it off: its text is nobody's confirmation of a start command.
+            if profile or recipe.is_off(value):
+                errors.extend(recipe.problems(value))
+            else:
+                errors.append(recipe.OVERRIDE_ONLY_OFF)
         elif key == "jira":
             if check_type(value, dict, "jira"):
                 for jkey, jval in value.items():

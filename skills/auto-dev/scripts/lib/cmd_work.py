@@ -114,9 +114,11 @@ check-artifact <file>
     running system: <reason>` when it is none or below the condition's Verify
     by, where a condition is never met at Strong; no higher than the
     condition's lowest check in MANIFEST.md, except `running system`, which is
-    accepted only when `autodev.py app`'s transcript beside the report holds
-    an `app do` run for that condition on the report's tree, in a session that
-    ended without the recipe changing the tree; no other row saying the
+    accepted only when the run has a usable run recipe and `autodev.py app`'s
+    transcript beside the report holds an `app do` run for that condition on
+    the report's tree, with the recipe's command and its output file in the
+    session's folder, in a session `app up` opened and that ended without the
+    tree changing; no other row saying the
     running system was verified; and, when the run has a run recipe, no
     condition met at Strong whose cell says it was not verified against the
     running system),
@@ -1760,9 +1762,12 @@ def level_problems(path, rows):
     a level is no higher than the lowest check MANIFEST.md (beside the report,
     when there is one) lists for the condition. The one level above them all,
     `running system`, is taken only from `autodev.py app`'s transcript beside
-    the report: an `app do` run for that condition, on the report's tree, in
-    a session that ended without the recipe changing the tree; no other row
-    may say the running system was verified. And when the run has a run
+    the report, and only when the run has a usable run recipe: an `app do`
+    run for that condition, on the report's tree, whose command is the
+    recipe's and whose output file is in its session's folder, in a session
+    `app up` opened and that ended without the tree changing
+    (app_run.observed); no other row may say the running system was
+    verified. And when the run has a run
     recipe, a condition whose cell says it was not verified against the
     running system is never met at Strong."""
     if not rows:
@@ -1788,9 +1793,10 @@ def level_problems(path, rows):
     tree = re.search(r"[0-9a-f]{40,64}", art.header_line(art.read(path), "Tree:"))
     try:
         from . import recipe
-        has_recipe = recipe.usable(st.load(ad), ad)[0] is not None
-    except st.StateError:
-        has_recipe = False
+        rec, no_recipe = recipe.usable(st.load(ad), ad)
+    except st.StateError as exc:
+        rec, no_recipe = None, f"the run's state can't be read ({exc})"
+    has_recipe = rec is not None
     for row in rows:
         cid, cell = row["#"].strip(), row["Level"].strip()
         if row["Verdict"].strip().lower() == "manual":
@@ -1805,7 +1811,11 @@ def level_problems(path, rows):
         running = level == art.RUNNING_LEVEL
         if running:
             from . import app_run
-            seen, why_not = app_run.observed(ad, cid, tree.group(0) if tree else None)
+            if has_recipe:
+                seen, why_not = app_run.observed(ad, cid, rec,
+                                                 tree.group(0) if tree else None)
+            else:  # nothing could have started an app
+                seen, why_not = False, f"the run has no run recipe to run ({no_recipe})"
             if not seen:
                 problems.append(
                     f"{where} `{level}` is written only for a condition `autodev.py app "

@@ -2,23 +2,26 @@
 recipe says, use it, and always stop it.
 
 Usage:
-    autodev.py app up --dir <artifact-dir> [--hold <seconds>] [--wait <seconds>]
-                      [--json]
+    autodev.py app up --dir <artifact-dir> [--hold <seconds>] [--grace <seconds>]
+                      [--wait <seconds>] [--json]
     autodev.py app do --dir <artifact-dir> --condition <id> --expect "<outcome>"
                       [--via request|cli|browser] [--timeout <seconds>]
                       [--tail <lines>] [--json] [-- <arg> ...]
     autodev.py app down --dir <artifact-dir> [--wait <seconds>] [--json]
     autodev.py app run --dir <artifact-dir> --condition <id> --expect "<outcome>"
                       [--via request|cli|browser] [--timeout <seconds>]
-                      [--tail <lines>] [--json] [-- <arg> ...]
+                      [--grace <seconds>] [--wait <seconds>] [--tail <lines>]
+                      [--json] [-- <arg> ...]
 
 The verifier (agents/verifier.md) uses the running app through this command
 only. It runs the commands of the profile's `run_recipe` (references/profiles.md),
 from state.json, exactly as written and in the run's worktree; never a command
 it is given. A caller adds only arguments (after `--`), each passed as one
 quoted word, as `autodev.py run` does. A recipe is run only when the run
-records where its profile came from (.auto-dev/profile-origin.json: the user's
-saved profile, a draft the user confirmed, or the repo's .auto-dev.yml).
+records that its profile is one the user confirmed
+(.auto-dev/profile-origin.json: the user's saved profile, or a draft confirmed
+at the profile question); the repo's .auto-dev.yml can turn a recipe off,
+never supply one. POSIX only: on Windows every action prints NO_RECIPE.
 
 up
     Starts the app and waits until it is ready, in a holder of its own that
@@ -29,13 +32,20 @@ up
     seconds, default 120); each `sign_in` command runs. A recipe with no
     `start` only runs its `seed` commands. The app then stays up until `app
     down`, or --hold seconds (default 900, 5 to 3600) with no `app down`,
-    after which the holder stops it by itself. It waits up to --wait seconds
-    (default and most 170: the Bash tool moves a longer call to the
-    background); an app still starting then is STARTING: run `app up` again,
-    which waits for the same one. An app already up on the same code is
-    reported as UP again; one left up on other code is stopped first. It
-    refuses to start while a mutation run is going or left files to put back:
-    the app never runs on a tree that may hold a mutant.
+    after which the holder stops it by itself. The whole call waits up to
+    --wait seconds (default and most 170: the Bash tool moves a longer call to
+    the background), stopping an app left up on other code included; an app
+    still starting then is STARTING (one still stopping, STOPPING): run `app
+    up` again, which waits for the same one. An app already up on the same
+    code is reported as UP again; one left up on other code is stopped first.
+    A session that ended with nobody told (after a STARTING, say) is reported
+    by the next `app up`, which starts nothing; the `app up` after that starts
+    anew. After a STOP_FAILED, `app up` starts nothing until what was left
+    running is gone (its process group empty and `ready` failing). It refuses
+    to start while a mutation run is going or left files to put back: the app
+    never runs on a tree that may hold a mutant. --grace is the seconds
+    between SIGTERM and SIGKILL at the stop (default 10), and how long `ready`
+    may go on passing after it.
 do
     Runs one of the recipe's `exercise` commands against the app that is up,
     for one PLAN.md condition, with the words after `--` where the command has
@@ -51,15 +61,24 @@ do
 down
     Asks the holder to stop the app and waits for it: the recipe's `stop`
     command, SIGTERM to the start command's process group, SIGKILL to what is
-    left after 10 seconds, then `ready` once more, which must fail. Then the
-    tree is compared with the one `up` found: a file the recipe's commands
-    changed (one git tracks or would add; ignored files don't count) is
-    copied to evidence/running/tree/<session>/ and put back as it was. Files
-    are put back only by the call that saw the app stop; an app that had
-    stopped by itself earlier is only reported.
+    left after the grace time, then `ready` again, which must fail within
+    the grace time. Then the tree is compared with the one `up` found. A file
+    that was there and was changed or deleted while the app was up (one git
+    tracks or would add; ignored files don't count) is copied to
+    evidence/running/tree/<session>/ and put back as it was. A file that
+    appeared is never deleted: it is listed, to be removed or ignored if the
+    recipe made it. Files are put back only by the call that saw the app
+    stop; an app that had stopped by itself earlier is only reported. It
+    needs no usable recipe, only a session, and waits up to --wait seconds
+    (STOPPING, exit 4, past that). A holder still alive 600 seconds after
+    `app down` first asked is STOP_FAILED.
 run
-    `up`, one `do`, `down`, in one call; the holder also stops the app when
-    this call dies. Its exit code is `down`'s when that is not 0, else `do`'s.
+    `up`, one `do`, `down`, in one call kept under 280 seconds as a whole:
+    the start gets --wait, the `do` its --timeout or what is left of the 280
+    less 20 for the stop, and the stop what is left (at least the grace time;
+    a stop still going then is STOPPING, and the holder finishes it). The
+    holder also stops the app when this call dies. Its exit code is `down`'s
+    when that is not 0, else `do`'s.
 
 Every command the recipe ran, with its exit code, time, tree hash and last
 output lines, is appended to <artifact-dir>/evidence/running/transcript.jsonl
@@ -76,14 +95,19 @@ Each prints one token:
     DOWN: the app is stopped, and the tree is as `up` found it
     STOPPING: the app is still stopping after --wait seconds; run `app down` again
     NO_RECIPE: <why> — not run: the profile has no run recipe, it is turned
-        off, or nothing records that the user confirmed it. Never a pass
+        off, nothing records that the user confirmed it, or the system is not
+        POSIX. Never a pass
     NOT_STARTED: <the blocker> — a seed or sign-in command failed, the start
         command exited, `ready` never passed, or it passed before anything was
         started; the last lines of the output that shows it follow. What was
         started is stopped. Never a pass
-    STOP_FAILED: <why> — the app, or part of it, may still be running
-    TREE_CHANGED: the recipe's commands changed <n> file(s) — `changed:` lines,
-        then whether each was put back; a recipe problem, not a build problem
+    STOP_FAILED: <why> — the app, or part of it, may still be running; then
+        the process group to stop. The session stays a failed stop until
+        that is gone
+    TREE_CHANGED: <n> file(s) changed while the app was up — `restored:`
+        lines (put back; the changed versions are kept), `appeared:` lines
+        (new files, left in place) and `changed:` lines (nothing put back:
+        the app had stopped before this call)
 
 Exit codes:
     0  UP, DOWN, or RAN with the command exiting 0
@@ -93,7 +117,8 @@ Exit codes:
        never a pass
     3  TIMED_OUT (`do`)
     4  STARTING or STOPPING: run the same command again
-    5  STOP_FAILED
+    5  STOP_FAILED (also from `app up`, while what an earlier stop left is
+       still there)
     6  NO_RECIPE: not run
     7  TREE_CHANGED
 """
@@ -111,6 +136,7 @@ from .output import CANNOT_RUN, FAILED, OK, Fail
 TIMED_OUT, GOING, STOP_FAILED, NO_RECIPE, TREE_CHANGED = 3, 4, 5, 6, 7
 WAIT = cmd_run.WAIT_MAX
 DO_TIMEOUT = 120
+RUN_MAX, RUN_STOP = 280, 20  # `app run` as a whole, and what it keeps for the stop
 TAIL = cmd_run.TAIL
 POLL = 0.2
 CODES = {"stopped": OK, "not_started": CANNOT_RUN, "stop_failed": STOP_FAILED,
@@ -167,26 +193,36 @@ class Out:
                              indent=2, sort_keys=True))
 
 
+def left(deadline):
+    """The seconds left until `deadline`, never negative."""
+    return max(deadline - time.monotonic(), 0)
+
+
 def main(args):
     ad = Path(os.path.abspath(args.dir))
     state = st.load(ad)
     check_arguments(args)
     out = Out(args.json)
+    deadline = time.monotonic() + args.wait  # one bound for the whole call
     try:
         rec, why = recipe.usable(state, ad)
+        wt = Path(state["worktree"])
+        # Stopping needs no usable recipe: one that became unusable since
+        # `app up` must not leave the app up.
+        if args.action == "down" and os.name != "nt" and app_run.read_session(ad):
+            return down(args, ad, wt, out, deadline)
         if rec is None:
             out.emit("NO_RECIPE", f"not run: {why}")
             return NO_RECIPE
-        wt = Path(state["worktree"])
         if not wt.is_dir():
             raise Fail(f"the worktree {wt} does not exist", CANNOT_RUN, "ERROR")
         if args.action == "up":
-            return up(args, ad, wt, rec, out)
+            return up(args, ad, wt, rec, out, deadline)
         if args.action == "do":
             return do(args, ad, wt, rec, out)
         if args.action == "down":
-            return down(args, ad, wt, out)
-        return run(args, ad, wt, rec, out)
+            return down(args, ad, wt, out, deadline)
+        return run(args, ad, wt, rec, out, deadline)
     finally:
         out.close()
 
@@ -226,7 +262,7 @@ def no_mutant(ad):
 
 def wait_for(ad, states, seconds):
     """The session record once its state is one of `states` or its holder is
-    gone, else None after `seconds`."""
+    gone (then as `settle` records it), else None after `seconds`."""
     deadline = time.monotonic() + seconds
     while True:
         session = app_run.read_session(ad)
@@ -234,32 +270,63 @@ def wait_for(ad, states, seconds):
             return session
         if not app_run.holder_alive(ad):
             time.sleep(POLL)  # it may have written the record as it ended
-            session = app_run.read_session(ad)
-            if session and session.get("state") == app_run.ENDED:
-                return session
-            return {**(session or {}), "state": app_run.ENDED, "outcome": "stop_failed",
-                    "message": ("the holder ended without recording a stop (its log: "
-                                f"{app_run.path(ad, 'log')}); what it started may still "
-                                "be running"), "died": True}
+            return app_run.settle(ad)
         if time.monotonic() >= deadline:
             return None
         time.sleep(POLL)
 
 
-def up(args, ad, wt, rec, out, watch=None):
+def still_there(ad, wt, rec, session):
+    """What shows that the app a failed stop left is still running, or ''."""
+    pgid = session.get("pgid")
+    if pgid and app_run.group_alive(pgid):
+        return f"process group {pgid} still has a live process"
+    if "ready" in rec:
+        probe = app_run.folder(ad) / "still-there.txt"
+        code, _ = cmd_run.execute(rec["ready"], wt, probe, app_run.READY_TRY)
+        if code == 0:
+            return f"the readiness check `{rec['ready']}` still passes"
+    return ""
+
+
+def failed_stop(ad, session, out, why=""):
+    out.emit("STOP_FAILED", session.get("message") or "the app could not be stopped",
+             session=session.get("id"), still=why,
+             fix=(f"{app_run.kill_line(session)}: it starts nothing until that is gone. If "
+                  "what is left is not this app's, delete "
+                  f"{app_run.path(ad, 'session')}"),
+             notes=session.get("notes"))
+    return STOP_FAILED
+
+
+def up(args, ad, wt, rec, out, deadline, watch=None):
     from .cmd_work import print_tree
     no_mutant(ad)
-    session = app_run.read_session(ad)
-    if app_run.holder_alive(ad) and session:
+    session = app_run.settle(ad)
+    alive = app_run.holder_alive(ad)
+    if session and not alive:
+        if session.get("outcome") == "stop_failed" and not session.get("cleared"):
+            why = still_there(ad, wt, rec, session)
+            if why:  # never start a second app over one that may be running
+                return failed_stop(ad, session, out, why)
+            app_run.write_session(ad, {**session, "cleared": True, "reported": True})
+        elif not session.get("reported"):
+            # It ended with nobody told (after a STARTING, say): say it now.
+            return report_end(ad, wt, session, out, restore=False)
+    if alive and session:
         tree = print_tree(str(wt))
         if session.get("state") == app_run.UP and session.get("tree") == tree:
             return report_up(ad, rec, session, out)
         if session.get("state") == app_run.UP or session.get("tree") not in (None, tree):
             # Left up on other code (an earlier pass): stop it, then start anew.
-            code = down(args, ad, wt, Out(True), restore=False)
-            if code in (GOING, STOP_FAILED):
-                raise Fail("an app an earlier call started is still up and could not be "
-                           "stopped: run `app down`", CANNOT_RUN, "ERROR")
+            quiet = Out(True)
+            code = down(args, ad, wt, quiet, deadline, restore=False)
+            if code == GOING:
+                out.emit("STOPPING", "an app left up on other code is still stopping after "
+                         f"{args.wait}s; run `app up` again")
+                return GOING
+            if code == STOP_FAILED:
+                return failed_stop(ad, app_run.settle(ad) or {}, out)
     if not app_run.holder_alive(ad):
         app_run.folder(ad).mkdir(parents=True, exist_ok=True)
         app_run.path(ad, "before").write_text(
@@ -267,7 +334,7 @@ def up(args, ad, wt, rec, out, watch=None):
         opts = {"id": app_run.next_session(ad), "hold": args.hold, "grace": args.grace,
                 "watch": watch}
         app_run.start(ad, opts)
-    session = wait_for(ad, (app_run.UP, app_run.ENDED), args.wait)
+    session = wait_for(ad, (app_run.UP, app_run.ENDED), left(deadline))
     if session is None:
         out.emit("STARTING", f"the app is still starting after {args.wait}s; run `app up` "
                  "again: it waits for the same one")
@@ -292,84 +359,113 @@ def report_up(ad, rec, session, out):
 
 # ---------------------------------------------------------------- down
 
-def down(args, ad, wt, out, restore=True):
-    session = app_run.read_session(ad)
+def down(args, ad, wt, out, deadline, restore=True):
+    session = app_run.settle(ad)
     if session is None:
         raise Fail(f"no app was started under {ad}: run `app up` first", CANNOT_RUN,
                    "ERROR")
     live = app_run.holder_alive(ad)
     if live:
-        app_run.path(ad, "stop").write_text(app_run.now() + "\n", encoding="utf-8")
-        session = wait_for(ad, (app_run.ENDED,), args.wait)
+        stop = app_run.path(ad, "stop")
+        if not stop.exists():  # the first request's time is kept
+            stop.write_text(app_run.now() + "\n", encoding="utf-8")
+        try:
+            asked = stop.stat().st_mtime
+        except OSError:
+            asked = time.time()
+        session = wait_for(ad, (app_run.ENDED,), left(deadline))
         if session is None:
+            waited = int(time.time() - asked)
+            if waited > app_run.STOP_BOUND:
+                held = app_run.read_session(ad) or {}
+                return failed_stop(ad, {
+                    **held, "message": (f"the holder (pid {held.get('pid')}) has not "
+                                        f"stopped the app {waited}s after `app down` asked; "
+                                        "stop it and the app by hand")}, out)
             out.emit("STOPPING", f"the app is still stopping after {args.wait}s; run `app "
                      "down` again")
             return GOING
-    elif session.get("state") != app_run.ENDED:
-        session = wait_for(ad, (app_run.ENDED,), 0)  # a holder that died
     return report_end(ad, wt, session, out, restore=restore and live)
 
 
 def put_back(ad, wt, session):
-    """Put back what the recipe's commands changed since `up`; (changed,
-    left): the paths that differed, and those that could not be put back."""
+    """Put back what changed in the tree since `up`: (restored, appeared,
+    left). A file that was there and was changed or deleted is copied aside
+    and put back; one that appeared is never deleted (`appeared`); `left`
+    could not be put back. Nothing when a commit was made since `up`."""
     try:
         before = json.loads(app_run.path(ad, "before").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return [], []
+        return [], [], []
     after = tree_guard.snapshot(wt, ad)
     if after["head"] != before.get("head"):
-        return [], []  # a commit since `up`: not the recipe's doing
-    paths = tree_guard.changed(before, after)
-    if not paths:
-        return [], []
-    backup = app_run.folder(ad) / "tree" / str(session.get("id"))
-    left = tree_guard.put_back(wt, before, paths, backup)
-    return paths, left
+        return [], [], []
+    files = before.get("files") or {}
+    appeared, rest = [], []
+    for name in tree_guard.changed(before, after):
+        was = files.get(name, tree_guard.CLEAN)
+        new = (was is None or (was == tree_guard.CLEAN
+                               and not tree_guard.at_head(wt, name)))
+        (appeared if new else rest).append(name)
+    left_over = []
+    if rest:
+        backup = app_run.folder(ad) / "tree" / str(session.get("id"))
+        left_over = tree_guard.put_back(wt, before, rest, backup)
+    return rest, appeared, left_over
 
 
 def report_end(ad, wt, session, out, restore):
     """Print how the session ended; with `restore` (this call saw it end), put
-    back what the recipe's commands changed in the tree."""
+    back the files that were changed or deleted while the app was up."""
     outcome = session.get("outcome") or "stop_failed"
-    changed, left, restored = list(session.get("changed") or []), [], False
-    if restore and not session.get("restore"):
-        changed_now, left = put_back(ad, wt, session)
-        if changed_now:
-            changed, restored = changed_now, True
+    done = session.get("restore")
+    if restore and done is None:
+        restored, appeared, left_over = put_back(ad, wt, session)
+        done = {"restored": restored, "appeared": appeared, "left": left_over}
+        if restored or appeared:
+            app_run.append(ad, {"session": session.get("id"), "at": app_run.now(),
+                                "step": "restore", "tree": session.get("tree"), **done})
             if outcome == "stopped":
                 outcome = "tree_changed"
         elif outcome == "tree_changed":
-            outcome = "stopped"  # only ignored files differ now
-        session = {**session, "outcome": outcome, "restore": {
-            "changed": changed_now, "left": left}}
-        if not session.get("died"):
-            app_run.write_session(ad, session)
-        if changed_now:
-            app_run.append(ad, {"session": session.get("id"), "at": app_run.now(),
-                                "step": "restore", "tree": session.get("tree"),
-                                "changed": changed_now, "left": left})
-    elif session.get("restore"):
-        done = session["restore"]
-        restored = bool(done.get("changed"))
-        changed, left = done.get("changed") or changed, done.get("left") or []
+            outcome = "stopped"  # nothing differs from what `up` found
+        session = {**session, "outcome": outcome, "restore": done}
+    session = {**session, "reported": True}
+    app_run.write_session(ad, session)
     message = session.get("message") or ""
     if outcome == "stopped":
         out.emit("DOWN", message or "the app is stopped", session=session.get("id"),
                  notes=session.get("notes"))
         return OK
-    backup = app_run.folder(ad) / "tree" / str(session.get("id"))
+    if outcome == "stop_failed":
+        return failed_stop(ad, session, out)
+    fields = {}
     if outcome == "tree_changed":
-        message = (f"the recipe's commands changed {len(changed)} file(s) git tracks or "
-                   "would add: a recipe problem, not a build problem. Make the recipe "
-                   "write only to ignored paths or to $" + app_run.RUN_DIR_ENV)
-    kept = ("put back as `up` found them; the changed versions are in "
-            f"{backup}/" if restored and not left else
-            f"could not be put back: {', '.join(left)}; restore them by hand" if left else
-            "not put back: the app had stopped before this call, and something else may "
-            "have written since" if changed else None)
-    out.emit(TOKENS[outcome], message, session=session.get("id"), changed=changed,
-             files=kept, output=session.get("lines"), notes=session.get("notes"))
+        backup = app_run.folder(ad) / "tree" / str(session.get("id"))
+        done = done or {}
+        left_over = done.get("left") or []
+        restored = [name for name in done.get("restored") or [] if name not in left_over]
+        count = (len(done.get("restored") or []) + len(done.get("appeared") or [])
+                 if session.get("restore") else len(session.get("changed") or []))
+        message = (f"{count} file(s) changed while the app was up (files git tracks or "
+                   "would add). When the recipe's commands did it, that is a problem in "
+                   "the recipe, not in the build: have them write only to ignored paths or "
+                   "to $" + app_run.RUN_DIR_ENV + ". What was exercised in this session "
+                   "does not count as observed")
+        fields = {
+            "restored": [f"{name} (put back as `app up` found it; the changed version is "
+                         f"in {backup}/)" for name in restored],
+            "appeared": [f"{name} (a new file, left in place: remove it, or have git "
+                         "ignore it, if the recipe made it)"
+                         for name in done.get("appeared") or []],
+            "unrestored": [f"{name} (could not be put back: restore it by hand)"
+                           for name in left_over],
+            "changed": ([] if session.get("restore") else
+                        [f"{name} (not put back: the app had stopped before this call, and "
+                         "something else may have written since)"
+                         for name in session.get("changed") or []])}
+    out.emit(TOKENS[outcome], message, session=session.get("id"), **fields,
+             output=session.get("lines"), notes=session.get("notes"))
     return CODES[outcome]
 
 
@@ -416,13 +512,14 @@ def listing(directory):
         return {}
 
 
-def do(args, ad, wt, rec, out):
+def do(args, ad, wt, rec, out, timeout=None):
     cid = condition_id(ad, args.condition)
     via, command = exercise_command(rec, args.via, getattr(args, "extra", None))
-    session = app_run.read_session(ad)
+    session = app_run.settle(ad)
     if not (session and session.get("state") == app_run.UP and app_run.holder_alive(ad)):
         why = (session or {}).get("message") or "no `app up` has run"
         raise Fail(f"the app is not up ({why}): run `app up` first", CANNOT_RUN, "ERROR")
+    timeout = args.timeout if timeout is None else timeout
     sid = session["id"]
     evidence = app_run.folder(ad) / f"C{cid}"
     evidence.mkdir(parents=True, exist_ok=True)
@@ -437,7 +534,7 @@ def do(args, ad, wt, rec, out):
         except FileExistsError:
             k += 1
     before, expected_at = listing(evidence), app_run.now()
-    code, seconds = cmd_run.execute(command, wt, output, args.timeout)
+    code, seconds = cmd_run.execute(command, wt, output, timeout)
     after = listing(evidence)
     files = sorted(str(evidence / name) for name, stamp in after.items()
                    if before.get(name) != stamp)
@@ -452,7 +549,7 @@ def do(args, ad, wt, rec, out):
     fields = {"condition": cid, "expected": args.expect.strip(),
               "output": f"{output} ({len(lines)} lines)", "files": files, "tail": shown}
     if code is None:
-        out.emit("TIMED_OUT", f"`{command}` ran past {args.timeout:g}s and was stopped",
+        out.emit("TIMED_OUT", f"`{command}` ran past {timeout:g}s and was stopped",
                  **fields)
         return TIMED_OUT
     out.emit("RAN", f"`{command}` exited {code} in {seconds:g}s", **fields)
@@ -461,18 +558,25 @@ def do(args, ad, wt, rec, out):
 
 # ---------------------------------------------------------------- run
 
-def run(args, ad, wt, rec, out):
+def run(args, ad, wt, rec, out, deadline):
     condition_id(ad, args.condition)  # refused before anything starts
     exercise_command(rec, args.via, getattr(args, "extra", None))
-    code = up(args, ad, wt, rec, out, watch=os.getpid())
+    began = time.monotonic()
+    code = up(args, ad, wt, rec, out, deadline, watch=os.getpid())
     if code == GOING:
-        # One call owns the app: an app that isn't ready in time is stopped.
-        down(args, ad, wt, out)
+        # One call owns the app: an app that isn't ready in time is stopped
+        # (the holder goes on stopping it if this call's time is up too).
+        down(args, ad, wt, out, time.monotonic() + POLL)
         return CANNOT_RUN
     if code != OK:
         return code
     try:
-        did = do(args, ad, wt, rec, out)
+        spent = time.monotonic() - began
+        did = do(args, ad, wt, rec, out,
+                 timeout=max(1, min(args.timeout, RUN_MAX - RUN_STOP - spent)))
     finally:
-        stopped = down(args, ad, wt, out)
+        # The stop gets what is left of the whole, and at least the grace time.
+        stopped = down(args, ad, wt, out,
+                       max(began + RUN_MAX,
+                           time.monotonic() + args.grace + app_run.AFTER_STOP))
     return stopped if stopped != OK else did

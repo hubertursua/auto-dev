@@ -8,6 +8,7 @@ does, one that exits, one that ignores the stop signal, one that puts itself
 in the background. No test starts a real framework.
 """
 
+import fcntl
 import json
 import os
 import shlex
@@ -114,7 +115,6 @@ def alive(pid):
         return True
 
 
-@unittest.skipIf(os.name == "nt", "the throwaway apps use fork and POSIX signals")
 class AppCase(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(os.path.realpath(tempfile.mkdtemp()))
@@ -184,11 +184,10 @@ class AppCase(unittest.TestCase):
 
     def kill_app(self):
         """Whatever a test left running: the holder, then the app."""
-        lock = self.ad / "evidence" / "running" / "holder.lock"
-        for read in (lambda: int(lock.read_text()), self.pid):
+        for read in (lambda: int(self.session()["pid"]), self.pid):
             try:
                 os.kill(read(), signal.SIGKILL)
-            except (OSError, ValueError, TypeError):
+            except (OSError, ValueError, TypeError, KeyError):
                 pass
 
     def gone(self, pid, seconds=10):
@@ -204,7 +203,14 @@ class AppCase(unittest.TestCase):
     def session(self):
         return json.loads((self.ad / "evidence" / "running" / "session.json").read_text())
 
+    def ended(self, seconds=20):
+        deadline = time.monotonic() + seconds
+        while self.session().get("state") != "ended" and time.monotonic() < deadline:
+            time.sleep(0.1)
+        return self.session()
 
+
+@unittest.skipIf(os.name == "nt", "the throwaway apps use fork and POSIX signals")
 class AppUpDoDownTest(AppCase):
     def test_up_do_down_writes_a_transcript_and_stops_the_app(self):
         tree = subprocess.run([sys.executable, str(SCRIPTS / "check-fresh.py"),
@@ -342,23 +348,29 @@ class AppUpDoDownTest(AppCase):
         self.assertIsNone(self.pid())
 
 
-class AppNotRunTest(AppCase):
+class AppNoRecipeTest(AppCase):
     def test_no_recipe_is_not_run_and_never_a_pass(self):
         for recipe, origin, said in (
                 (None, "draft", "the profile has no run recipe"),
                 ("none", "saved", "turned off"),
                 # Nothing records that the user confirmed the profile's commands.
-                (self.recipe(), None, "does not record where its profile came from")):
+                (self.recipe(), None, "does not record that its profile is one the user"),
+                # The repo's .auto-dev.yml is nobody's confirmation.
+                (self.recipe(), "override", "does not record that its profile is one")):
             self.set_recipe(recipe, origin)
             for action in (("up",), ("down",),
                            ("do", "--condition", "1", "--expect", "x")):
                 r = self.app(*action)
                 self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
                 self.assertTrue(r.stdout.startswith("NO_RECIPE: not run: "), r.stdout)
-                self.assertIn(said, r.stdout)
+                if os.name != "nt":  # there every reason is "POSIX only"
+                    self.assertIn(said, r.stdout)
         self.assertIsNone(self.pid())
         self.assertFalse((self.ad / "evidence" / "running").exists())
 
+
+@unittest.skipIf(os.name == "nt", "the throwaway apps use fork and POSIX signals")
+class AppNotRunTest(AppCase):
     def test_a_malformed_recipe_is_never_run(self):
         self.set_recipe({"start": "true", "exercise": {"cli": "true"}})  # no `ready`
         r = self.up()
@@ -388,6 +400,23 @@ class AppNotRunTest(AppCase):
         self.assertIn("did not exit 0 within 3s", r.stdout)
         self.assertIn("starting, slowly", r.stdout)
         self.assertTrue(self.gone(self.pid()))
+
+    def test_up_after_starting_reports_the_same_app_and_never_starts_a_second(self):
+        self.set_recipe(self.recipe("--never-ready", ready_timeout=4))
+        r = self.up("--wait", "1")
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith("STARTING: "), r.stdout)
+        self.ended()
+        # The holder gave up with nobody watching: the next `up` says so, and
+        # starts nothing; only the one after that starts anew.
+        r = self.up()
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("NOT_STARTED: the app never became ready", r.stdout)
+        self.assertEqual(self.session()["id"], "s1")
+        r = self.up("--wait", "1")
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        self.assertEqual(self.session()["id"], "s2")
+        self.ended()
 
     def test_a_readiness_check_that_already_passes_starts_and_stops_nothing(self):
         other = subprocess.Popen([sys.executable, str(self.bin / "server.py")],
@@ -430,6 +459,7 @@ class AppNotRunTest(AppCase):
         self.assertIsNone(self.pid())
 
 
+@unittest.skipIf(os.name == "nt", "the throwaway apps use fork and POSIX signals")
 class AppStopTest(AppCase):
     def test_an_app_that_ignores_the_stop_signal_is_killed(self):
         self.set_recipe(self.recipe("--ignore-term"))
@@ -451,6 +481,21 @@ class AppStopTest(AppCase):
         self.assertIn("still passes after the stop", r.stdout)
         self.assertTrue(alive(pid))
         self.assertEqual(self.transcript()[-1]["outcome"], "stop_failed")
+        # The start command had returned and left its group empty: that group's
+        # id may be another program's by now, so nothing is signalled.
+        stopped = next(e for e in self.transcript() if e["step"] == "stopped")
+        self.assertIn("never signalled", stopped["how"])
+        # Nothing new is started over an app that may still be running.
+        r = self.up()
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+        self.assertIn("still passes", r.stdout)
+        self.assertEqual(self.session()["id"], "s1")
+        os.kill(pid, signal.SIGKILL)
+        self.assertTrue(self.gone(pid))
+        r = self.up()  # gone now: the failed stop is settled, and a new one starts
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.session()["id"], "s2")
+        self.assertEqual(self.app("down").returncode, 5)  # this one is a daemon too
 
     def test_the_recipes_stop_command_stops_a_daemon(self):
         stop = (f"{self.py} -c \"import os, signal; os.kill(int(open("
@@ -462,6 +507,96 @@ class AppStopTest(AppCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue(self.gone(pid, 1))
         self.assertIn("stop", [e["step"] for e in self.transcript()])
+
+    def test_a_stop_command_s_sigint_reaches_the_app(self):
+        # The recipe's commands get the default signals, whatever the holder
+        # does with its own: an app started with SIGINT ignored would not stop.
+        stop = (f"{self.py} -c \"import os, signal; os.kill(int(open("
+                f"'{self.bin / 'pid'}').read()), signal.SIGINT)\"")
+        self.set_recipe(self.recipe(stop=stop))
+        self.assertEqual(self.up("--grace", "30").returncode, 0)
+        pid = self.pid()
+        began = time.monotonic()
+        r = self.app("down")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertLess(time.monotonic() - began, 20)  # not the 30 s to SIGKILL
+        self.assertTrue(self.gone(pid, 1))
+
+    def test_down_still_stopping_is_exit_4_then_down(self):
+        self.set_recipe(self.recipe("--ignore-term"))
+        self.assertEqual(self.app("up", "--grace", "6").returncode, 0)
+        pid = self.pid()
+        r = self.app("down", "--wait", "1")
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith("STOPPING: "), r.stdout)
+        r = self.app("down")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(self.gone(pid, 1))
+
+    def test_down_needs_no_usable_recipe(self):
+        self.assertEqual(self.up().returncode, 0)
+        pid = self.pid()
+        (self.ad / "profile-origin.json").unlink()  # the recipe became unusable
+        self.assertEqual(self.app("do", "--condition", "1", "--expect", "x").returncode, 6)
+        r = self.app("down")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(self.gone(pid))
+
+    def test_a_killed_holder_s_app_is_a_failed_stop_until_it_is_gone(self):
+        self.assertEqual(self.up().returncode, 0)
+        pid, holder, group = self.pid(), self.session()["pid"], self.session()["pgid"]
+        os.kill(holder, signal.SIGKILL)
+        self.assertTrue(self.gone(holder))
+        self.assertTrue(alive(pid))  # nobody stopped the app
+        r = self.app("do", "--condition", "1", "--expect", "x", "--", "/greet")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        r = self.app("down")
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith("STOP_FAILED: the holder ended without "
+                                            "stopping the app"), r.stdout)
+        self.assertIn(f"Stop process group {group}", r.stdout)
+        # It is recorded, with the group, where the ready gate reads it.
+        session = self.session()
+        self.assertEqual((session["outcome"], session["pgid"]), ("stop_failed", group))
+        self.assertEqual(self.transcript()[-1]["outcome"], "stop_failed")
+        for _ in range(2):  # and no `up` forgets it while the app runs on
+            r = self.up()
+            self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+            self.assertIn(f"process group {group} still has a live process", r.stdout)
+            self.assertEqual(self.session()["id"], "s1")
+        os.killpg(group, signal.SIGKILL)
+        self.assertTrue(self.gone(pid))
+        r = self.up()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("  session: s2", r.stdout)
+        self.assertEqual(self.app("down").returncode, 0)
+
+    def test_a_leftover_lock_naming_a_live_pid_is_no_holder(self):
+        running = self.ad / "evidence" / "running"
+        running.mkdir(parents=True)
+        (running / "holder.lock").write_text(f"{os.getpid()}\n")  # alive, and not a holder
+        (running / "session.json").write_text(json.dumps(
+            {"id": "s1", "state": "up", "pid": os.getpid(), "tree": "0" * 40}))
+        r = self.app("do", "--condition", "1", "--expect", "x", "--", "/greet")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("the app is not up", r.stderr)
+        self.assertNotIn("exercise", [e["step"] for e in self.transcript()])
+        r = self.app("down")
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)  # never STOPPING forever
+        # Nothing answers and no group is recorded: the next `up` starts anew.
+        r = self.up()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(alive(self.pid()))
+        self.assertEqual(self.app("down").returncode, 0)
+
+    def test_a_held_lock_is_a_live_holder_whatever_the_file_says(self):
+        running = self.ad / "evidence" / "running"
+        running.mkdir(parents=True)
+        with open(running / "holder.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            (running / "session.json").write_text(json.dumps({"id": "s1", "state": "up"}))
+            r = self.app("down", "--wait", "1")
+            self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
 
     def test_the_holder_stops_the_app_when_the_hold_time_passes(self):
         self.assertEqual(self.up("--hold", "5").returncode, 0)
@@ -506,6 +641,7 @@ class AppStopTest(AppCase):
         self.assertIn("the command that started it ended", self.session()["message"])
 
 
+@unittest.skipIf(os.name == "nt", "the throwaway apps use fork and POSIX signals")
 class AppTreeTest(AppCase):
     def dirty(self):
         code = ("open('src/app.ts', 'a').write('// generated\\n'); "
@@ -514,7 +650,7 @@ class AppTreeTest(AppCase):
                 "open('build/out.js', 'w').write('y')")
         return f"{self.py} -c \"{code}\""
 
-    def test_down_puts_back_what_the_recipe_changed_and_says_so(self):
+    def test_down_puts_back_changed_files_and_never_deletes_a_new_one(self):
         self.write("src/kept.ts", "an uncommitted correction\n")
         self.set_recipe(self.recipe(seed=[self.dirty()]))
         self.assertEqual(self.up().returncode, 0)
@@ -522,23 +658,44 @@ class AppTreeTest(AppCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         r = self.app("down")
         self.assertEqual(r.returncode, 7, r.stdout + r.stderr)
-        self.assertTrue(r.stdout.startswith("TREE_CHANGED: the recipe's commands changed 2 "
-                                            "file(s)"), r.stdout)
-        self.assertIn("a recipe problem, not a build problem", r.stdout)
-        self.assertIn("  changed: new.ts", r.stdout)
-        self.assertIn("  changed: src/app.ts", r.stdout)
-        # The tree is as `up` found it: the edit is undone, the new file gone,
-        # the uncommitted file and the ignored build output untouched.
+        self.assertTrue(r.stdout.startswith("TREE_CHANGED: 2 file(s) changed while the app "
+                                            "was up"), r.stdout)
+        self.assertNotIn("the recipe's commands changed", r.stdout)
+        backup = self.ad / "evidence" / "running" / "tree" / "s1"
+        self.assertIn(f"  restored: src/app.ts (put back as `app up` found it; the changed "
+                      f"version is in {backup}/)", r.stdout)
+        self.assertIn("  appeared: new.ts (a new file, left in place", r.stdout)
+        # The edit is undone and kept aside; the new file is never deleted; the
+        # uncommitted file and the ignored build output are untouched.
         self.assertEqual((self.wt / "src" / "app.ts").read_text(),
                          "export const greeting = 'hello';\n")
-        self.assertFalse((self.wt / "new.ts").exists())
+        self.assertIn("// generated", (backup / "src" / "app.ts").read_text())
+        self.assertTrue((self.wt / "new.ts").exists())
         self.assertEqual((self.wt / "src" / "kept.ts").read_text(),
                          "an uncommitted correction\n")
         self.assertTrue((self.wt / "build" / "out.js").exists())
-        backup = self.ad / "evidence" / "running" / "tree" / "s1"
-        self.assertIn("// generated", (backup / "src" / "app.ts").read_text())
         self.assertEqual(self.app("down").returncode, 7)  # said again, done once
         self.assertEqual(self.transcript()[-1]["step"], "restore")
+
+    def test_an_outside_edit_while_the_app_is_up_is_not_blamed_on_the_recipe(self):
+        self.assertEqual(self.up().returncode, 0)
+        # Someone else writes while the app is up: an edit and a new file.
+        self.write("src/app.ts", "export const greeting = 'edited outside';\n")
+        self.write("notes.ts", "someone's new file\n")
+        self.write("src/app.ts.orig", "kept\n")
+        (self.wt / "src" / "app.ts.orig").unlink()
+        r = self.app("down")
+        self.assertEqual(r.returncode, 7, r.stdout + r.stderr)
+        self.assertIn("2 file(s) changed while the app was up", r.stdout)
+        self.assertIn("When the recipe's commands did it", r.stdout)
+        # The new file is left where it is, never deleted.
+        self.assertEqual((self.wt / "notes.ts").read_text(), "someone's new file\n")
+        self.assertIn("  appeared: notes.ts", r.stdout)
+        # The edit is put back, and kept: nothing is lost.
+        backup = self.ad / "evidence" / "running" / "tree" / "s1"
+        self.assertEqual((backup / "src" / "app.ts").read_text(),
+                         "export const greeting = 'edited outside';\n")
+        self.assertIn("  restored: src/app.ts", r.stdout)
 
     def test_a_stop_nobody_watched_reports_the_change_and_puts_nothing_back(self):
         self.set_recipe(self.recipe(seed=[self.dirty()]))

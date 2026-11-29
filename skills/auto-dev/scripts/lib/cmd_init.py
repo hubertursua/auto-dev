@@ -502,6 +502,9 @@ def resolve_config(repo, profile_path, fallback=None):
         raise Fail("no profile: pass --profile <file> (the saved or confirmed "
                    "profile), or commit a .auto-dev.yml that sets setup and gate",
                    CANNOT_RUN, "ERROR")
+    if recipe.KEY in override and not recipe.is_off(override[recipe.KEY]):
+        # validate-config.py refuses it already; never run one from the repo.
+        raise Fail(recipe.OVERRIDE_ONLY_OFF)
     config.update(override)  # the override wins, key by key
     if not any(check.get("kind") == "test" for check in config.get("gate", [])):
         raise Fail("the resolved quality gate has no test command; an empty gate "

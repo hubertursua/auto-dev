@@ -15,9 +15,18 @@ The holder, in order:
      the process it watches (`app run`) ends, the app exits, or a SIGTERM;
   7. stops the app: the recipe's `stop` command, then SIGTERM to the process
      group, then SIGKILL to what is left after the grace time; and runs
-     `ready` once more, which must fail now;
+     `ready` again, which must fail within the grace time;
   8. notes the tree hash again.
-It never ends with step 7 undone, whatever failed before it.
+It never ends with step 7 undone, whatever failed before it. A start command
+that returns and leaves its process group empty is never signalled later:
+the group's id may by then be another program's. The recipe's commands get
+the default SIGINT, SIGHUP and SIGTERM, whatever the holder does with them.
+
+POSIX only. The holder holds an exclusive `flock` on
+evidence/running/holder.lock for as long as it lives, so "is a holder alive"
+is "is that lock held", never a pid that another program may have got since.
+A holder that died without stopping its app leaves a session that is not
+`ended`: `settle` records it as `stop_failed`, with the process group to stop.
 
 Everything it ran goes to <artifact-dir>/evidence/running/transcript.jsonl,
 one JSON object per line, appended by the holder and by each `app do`:
@@ -36,6 +45,7 @@ tree_changed), `message` and `changed` (the files that differ).
 
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -45,6 +55,11 @@ from pathlib import Path
 from . import cmd_init, cmd_run, recipe
 from . import state as st
 from .output import Fail
+
+try:
+    import fcntl
+except ImportError:  # not POSIX: `autodev.py app` reports NO_RECIPE there
+    fcntl = None
 
 SCRIPTS = Path(__file__).resolve().parent.parent
 EV, RUNNING = "evidence", "running"
@@ -59,8 +74,8 @@ SEED_CAP = 600     # one seed command
 STEP_CAP = 120     # one sign-in command, or the stop command
 READY_TRY = 15     # one run of the readiness check
 READY_POLL = 1
-AFTER_STOP = 5     # seconds the readiness check may keep passing after the stop
-YOUNG = 30         # seconds a lock without a pid yet counts as a holder starting
+AFTER_STOP = 5     # seconds a killed group, or a passing readiness check, gets to go
+STOP_BOUND = 600   # seconds after `app down` asked before a live holder is a failed stop
 TAIL = 20
 RUN_DIR_ENV, EVIDENCE_ENV = "AUTO_DEV_RUN_DIR", "AUTO_DEV_EVIDENCE_DIR"
 
@@ -131,30 +146,23 @@ def tail_of(file, n=TAIL):
 
 
 def holder_alive(ad):
-    """Whether a holder holds the lock: its pid is alive, or the lock is so new
-    that the pid isn't written yet."""
-    lock = path(ad, "lock")
+    """Whether a holder is alive: it holds the `flock` on the lock file. A
+    leftover lock file, whatever pid it names, is no holder."""
+    if fcntl is None:
+        return False
     try:
-        text = lock.read_text().strip()
-        age = time.time() - lock.stat().st_mtime
+        fd = os.open(str(path(ad, "lock")), os.O_RDWR)
     except OSError:
         return False
-    if not text.isdigit():
-        return age < YOUNG
-    return cmd_init.runner_alive(int(text))
-
-
-def take_lock(ad):
-    lock = path(ad, "lock")
-    for _ in range(2):
-        try:
-            os.close(os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
-            return True
-        except FileExistsError:
-            if holder_alive(ad):
-                return False
-            lock.unlink(missing_ok=True)  # a dead holder's
-    return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return True
+    else:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return False
+    finally:
+        os.close(fd)
 
 
 def next_session(ad):
@@ -171,20 +179,47 @@ def next_session(ad):
 def start(ad, opts):
     """Start the detached holder on `opts`; False while another holds the lock."""
     folder(ad).mkdir(parents=True, exist_ok=True)
-    if not take_lock(ad):
-        return False
-    path(ad, "stop").unlink(missing_ok=True)
-    path(ad, "args").write_text(json.dumps(opts), encoding="utf-8")
-    write_session(ad, {"id": opts["id"], "state": STARTING, "started": now()})
+    # The lock is taken here and handed to the holder with its file
+    # descriptor, so there is no moment when a starting holder holds none.
+    fd = os.open(str(path(ad, "lock")), os.O_CREAT | os.O_RDWR, 0o644)
     try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return False
+        path(ad, "stop").unlink(missing_ok=True)
+        path(ad, "args").write_text(json.dumps(opts), encoding="utf-8")
+        write_session(ad, {"id": opts["id"], "state": STARTING, "started": now()})
         with open(path(ad, "log"), "w", encoding="utf-8") as log:
             subprocess.Popen([sys.executable, str(SCRIPTS / "autodev.py"), "_app-holder",
                               str(ad)], stdout=log, stderr=subprocess.STDOUT,
-                             stdin=subprocess.DEVNULL, start_new_session=True)
-    except OSError:
-        path(ad, "lock").unlink(missing_ok=True)
-        raise
+                             stdin=subprocess.DEVNULL, start_new_session=True,
+                             pass_fds=(fd,))
+    finally:
+        os.close(fd)  # the holder's copy keeps the lock until it exits
     return True
+
+
+def settle(ad):
+    """The newest session's record, with a session whose holder died before
+    it ended recorded as a failed stop: what it started may still be running,
+    and its process group is what the user is told to stop. None when no
+    session was ever started."""
+    session = read_session(ad)
+    if session is None or session.get("state") == ENDED or holder_alive(ad):
+        return session
+    session = read_session(ad) or session  # it may have ended just now
+    if session.get("state") == ENDED:
+        return session
+    message = ("the holder ended without stopping the app (its log: "
+               f"{path(ad, 'log')}); what it started may still be running")
+    session = {**session, "state": ENDED, "outcome": "stop_failed", "message": message,
+               "died": True, "ended": now()}
+    write_session(ad, session)
+    append(ad, {"session": session.get("id"), "at": now(), "step": "end",
+                "tree": session.get("tree"), "outcome": "stop_failed", "message": message,
+                "changed": [], "pgid": session.get("pgid")})
+    return session
 
 
 # ---------------------------------------------------------------- processes
@@ -241,6 +276,37 @@ def end_group(proc, grace):
     return f"it ignored SIGTERM for {grace:g}s and was killed"
 
 
+def run_command(command, wt, out, cap, interruptible):
+    """Run one of the recipe's commands in the worktree, in a session of its
+    own, its output to `out`: (exit code or None when it ran past `cap`
+    seconds, seconds). Everything it started is stopped when it ends. With
+    `interruptible`, a SIGTERM to the holder stops it (NotStarted)."""
+    began = time.monotonic()
+    with open(out, "w", encoding="utf-8", errors="replace") as log:
+        try:
+            proc = subprocess.Popen(command, shell=True, cwd=wt, stdout=log,
+                                    stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                    start_new_session=True)
+        except OSError as exc:
+            log.write(f"could not start `{command}`: {exc}\n")
+            return 127, 0.0
+        try:
+            while True:
+                try:
+                    code = proc.wait(timeout=0.2)
+                    break
+                except subprocess.TimeoutExpired:
+                    if time.monotonic() - began >= cap:
+                        code = None
+                        break
+                    if interruptible and Stop.asked:
+                        raise NotStarted("the app was stopped by a signal before it was "
+                                         "ready") from None
+        finally:
+            cmd_run.stop(proc)
+    return code, round(time.monotonic() - began, 1)
+
+
 # ---------------------------------------------------------------- the holder
 
 class Stop:
@@ -268,6 +334,9 @@ class Session:
         self.dir = folder(ad) / self.id
         self.dir.mkdir(parents=True, exist_ok=True)
         self.tree, self.k, self.proc, self.start_log = None, 0, None, None
+        # stopping: nothing cuts the stop short. group_gone: the start command
+        # exited and left its group empty, so the group's id is never used again.
+        self.stopping, self.group_gone = False, False
         self.record = {"id": self.id, "pid": os.getpid(), "state": STARTING,
                        "started": now(), "hold": opts["hold"]}
 
@@ -287,7 +356,7 @@ class Session:
         """Run one of the recipe's commands in the worktree; (exit code or None
         on a timeout, its output file)."""
         out = self.output(step)
-        code, seconds = cmd_run.execute(command, self.wt, out, cap)
+        code, seconds = run_command(command, self.wt, out, cap, not self.stopping)
         if not quiet:
             self.log(step, command=command, exit=code, seconds=seconds, output=str(out),
                      tail=tail_of(out))
@@ -300,15 +369,24 @@ class Session:
         began, tries, code = time.monotonic(), 0, None
         while True:
             left = cap - (time.monotonic() - began)
-            code, _ = cmd_run.execute(command, self.wt, out, max(1, min(READY_TRY, left)))
+            code, _ = run_command(command, self.wt, out, max(1, min(READY_TRY, left)),
+                                  not self.stopping)
             tries += 1
             why = until(code)
-            if why or time.monotonic() - began >= cap or Stop.asked:
+            if why or time.monotonic() - began >= cap or (Stop.asked and not self.stopping):
                 break
             time.sleep(READY_POLL)
         self.log(step, command=command, exit=code, tries=tries, output=str(out),
                  seconds=round(time.monotonic() - began, 1), tail=tail_of(out))
         return code, out, why
+
+    def exited(self):
+        """The start command's exit code, or None while it runs. Once it has
+        exited and its process group is empty, the group is gone for good."""
+        code = self.proc.poll()
+        if code is not None and not self.group_gone and not group_alive(self.proc.pid):
+            self.group_gone = True
+        return code
 
     def start_up(self):
         rec = self.recipe
@@ -345,7 +423,7 @@ class Session:
         cap = int(rec.get("ready_timeout") or recipe.READY_TIMEOUT)
 
         def settled(code):
-            exited = self.proc.poll()
+            exited = self.exited()
             if code == 0:
                 return "ready"
             return "exited" if exited not in (None, 0) else ""
@@ -384,7 +462,7 @@ class Session:
                 return (f"the hold time ({self.opts['hold']}s) passed with no `app down`")
             if watch and not cmd_init.runner_alive(watch):
                 return "the command that started it ended"
-            if self.proc is not None and not detached and self.proc.poll() is not None:
+            if self.proc is not None and self.exited() is not None and not detached:
                 # The start command returned: the app runs on without it (a
                 # daemon) when the readiness check still passes.
                 code, _ = self.step("ready", self.recipe["ready"], READY_TRY, quiet=True)
@@ -404,14 +482,19 @@ class Session:
                 notes.append(f"the stop command `{rec['stop']}` "
                              + (f"exited {code}" if code is not None
                                 else f"ran past {STEP_CAP}s"))
-        how = end_group(self.proc, self.opts["grace"])
+        if self.exited() is not None and self.group_gone:
+            how = (f"it had exited ({self.proc.returncode}) and left no process in its "
+                   "group, which is never signalled after that")
+        else:
+            how = end_group(self.proc, self.opts["grace"])
         self.log("stopped", command=rec["start"], exit=self.proc.returncode, how=how,
                  output=str(self.start_log), tail=tail_of(self.start_log))
         notes.append(f"the start command's process group: {how}")
-        if group_alive(self.proc.pid):
+        if not self.group_gone and group_alive(self.proc.pid):
             failures.append(f"process group {self.proc.pid} still has a live process "
                             "after SIGKILL")
-        code, _, _ = self.ready("ready-after", AFTER_STOP, lambda c: "" if c == 0 else "down")
+        code, _, _ = self.ready("ready-after", max(AFTER_STOP, self.opts["grace"]),
+                                lambda c: "" if c == 0 else "down")
         if code == 0:
             failures.append(f"the readiness check `{rec['ready']}` still passes after the "
                             "stop: the app, or part of it, runs on outside the process "
@@ -436,15 +519,12 @@ class Session:
             why = self.hold()
         except NotStarted as exc:
             blocker, lines = exc.message, exc.lines
-        except Fail as exc:  # a command stopped by a signal, a script that can't run
+        except Fail as exc:  # a script that can't run
             blocker = str(exc)
         except Exception as exc:  # never skip the stop below
             blocker = f"{type(exc).__name__}: {exc}"
         finally:
-            for name in ("SIGTERM", "SIGINT", "SIGHUP"):  # nothing cuts the stop short
-                if hasattr(signal, name):
-                    signal.signal(getattr(signal, name), signal.SIG_IGN)
-            Stop.asked = False
+            self.stopping = True  # nothing cuts the stop short
             try:
                 failures, notes = self.stop_app()
             except Exception as exc:
@@ -465,8 +545,8 @@ class Session:
                 outcome, message = "not_started", blocker
             elif changed:
                 outcome = "tree_changed"
-                message = (f"the recipe's commands changed {len(changed)} file(s) git "
-                           "tracks or would add")
+                message = (f"{len(changed)} file(s) git tracks or would add changed "
+                           "while the app was up")
             else:
                 outcome, message = "stopped", f"the app was stopped: {why}"
             self.log("end", outcome=outcome, message=message, changed=changed, notes=notes,
@@ -484,11 +564,12 @@ def changed_files(wt, before, after):
 def holder(ad):
     """The detached holder: run the session, record how it ended."""
     ad = Path(ad)
+    # Handlers, never SIG_IGN: an ignored signal stays ignored in every command
+    # the holder starts, where a handled one goes back to its default.
     for name in ("SIGINT", "SIGHUP"):
         if hasattr(signal, name):
-            signal.signal(getattr(signal, name), signal.SIG_IGN)
+            signal.signal(getattr(signal, name), lambda _signum, _frame: None)
     signal.signal(signal.SIGTERM, Stop.handler)
-    path(ad, "lock").write_text(f"{os.getpid()}\n", encoding="utf-8")
     opts = {}
     try:
         opts = json.loads(path(ad, "args").read_text(encoding="utf-8"))
@@ -505,48 +586,77 @@ def holder(ad):
         write_session(ad, {"id": sid, "state": ENDED, "outcome": "not_started",
                            "message": message, "changed": [], "notes": [], "lines": [],
                            "ended": now()})
-    finally:
-        try:  # only its own: a lock taken over since is another holder's
-            if path(ad, "lock").read_text().strip() == str(os.getpid()):
-                path(ad, "lock").unlink()
-        except OSError:
-            pass
+    # The lock (an inherited descriptor) is released as this process exits.
 
 
 # ---------------------------------------------------------------- the readers
 
-def observed(ad, cid, tree=None):
-    """(True, "") when the transcript shows condition `cid` exercised against
-    the running app: an `exercise` entry that ran to its end, on `tree` when
-    one is given, in a session that ended without the recipe changing the
-    tree. Else (False, why not)."""
+def form_prefix(form):
+    """The words of an exercise command before `<args>`: what every run of it
+    starts with."""
+    return form.split(cmd_run.ARGS_PLACEHOLDER)[0].strip()
+
+
+def observed(ad, cid, rec, tree=None):
+    """(True, "") when the transcript and the session's files show condition
+    `cid` exercised against the app recipe `rec` runs: an `exercise` entry
+    that ran to its end, on `tree` when one is given, whose command is the
+    recipe's for its way and whose output file is in its session's folder; in
+    a session the holder opened (its `tree` entry, and for a recipe with
+    `start` a readiness check that passed, before it) and closed without the
+    tree changing. Else (False, why not). This cross-checks what the script
+    wrote; it cannot tell a transcript forged with all of that in place."""
     entries = transcript(ad)
-    ends = {e.get("session"): e for e in entries if e.get("step") == "end"}
     mine = [e for e in entries if e.get("step") == "exercise"
             and str(e.get("condition")) == str(cid)]
     if not mine:
         return False, "`autodev.py app do` recorded no run for it"
-    ran = [e for e in mine if e.get("exit") is not None]
-    if not ran:
-        return False, "every `app do` run for it timed out"
-    if tree:
-        ran = [e for e in ran if e.get("tree") == tree]
-        if not ran:
-            return False, f"its `app do` runs were on other code than tree {tree}"
-    closed = [e for e in ran if e.get("session") in ends]
-    if not closed:
-        return False, "the app it ran against was never stopped: run `app down`"
-    if all(ends[e["session"]].get("outcome") == "tree_changed" for e in closed):
-        return False, ("the recipe's commands changed the tree in that session, so what "
-                       "ran was not the code as committed")
-    return True, ""
+    why = ""
+    for entry in mine:
+        sid = entry.get("session")
+        session = [e for e in entries if e.get("session") == sid]
+        before = session[:session.index(entry)]
+        end = next((e for e in session if e.get("step") == "end"), None)
+        form = (rec.get("exercise") or {}).get(str(entry.get("via")))
+        output = Path(str(entry.get("output") or ""))
+        if entry.get("exit") is None:
+            why = "every `app do` run for it timed out"
+        elif tree and entry.get("tree") != tree:
+            why = f"its `app do` runs were on other code than tree {tree}"
+        elif not any(e.get("step") == "tree" for e in before):
+            why = f"session {sid} has no entry from `app up` before its run"
+        elif "start" in rec and not any(e.get("step") == "ready" and e.get("exit") == 0
+                                        for e in before):
+            why = f"session {sid} shows no readiness check that passed before its run"
+        elif not form or not str(entry.get("command") or "").startswith(form_prefix(form)):
+            why = (f"its run's command is not the recipe's `{entry.get('via')}` command "
+                   f"(`{form or 'none'}`)")
+        elif not (isinstance(sid, str) and output.is_file()
+                  and output.resolve().parent == (folder(ad) / sid).resolve()):
+            why = f"its run's output file is not in {folder(ad) / str(sid)}/"
+        elif end is None:
+            why = "the app it ran against was never stopped: run `app down`"
+        elif end.get("outcome") == "tree_changed":
+            why = ("files in the tree changed while the app was up in that session, so "
+                   "what ran was not the code as committed")
+        else:
+            return True, ""
+    return False, why
 
 
 def left_running(ad):
     """A line for the user when the newest session could not stop its app."""
-    session = read_session(ad)
-    if not session or session.get("outcome") != "stop_failed":
+    session = settle(ad)
+    if not session or session.get("outcome") != "stop_failed" or session.get("cleared"):
         return None
     return (f"The app the run recipe started may still be running: {session.get('message')}"
             + (f" (process group {session['pgid']})" if session.get("pgid") else "")
             + ". Stop it by hand.")
+
+
+def kill_line(session):
+    """How the user stops what a failed stop left, as one sentence."""
+    pgid = session.get("pgid")
+    return (f"Stop process group {pgid} (`kill -- -{shlex.quote(str(pgid))}`), then run "
+            "`app up` again" if pgid else
+            "Stop what the start command left running, then run `app up` again")
