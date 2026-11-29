@@ -9237,6 +9237,17 @@ class SetupFlowTest(RunCase):
             self.assertIn(line.strip(), summary)
         self.assertFalse(self.saved.exists())
 
+    def test_the_profile_question_says_when_the_draft_would_start_the_app(self):
+        self.assertNotIn("run recipe", self.summary(self.to_question()))
+        recipe = ('run_recipe:\n  start: "npm run dev"\n  ready: "node scripts/ready.js"\n'
+                  '  exercise:\n    request: "node scripts/request.js <args>"\n')
+        self.profiler_returns(self.setup_next(task="Another task", expect=0),
+                              draft=PROFILER_DRAFT + recipe)
+        summary = self.summary(self.setup_next(task="Another task", expect=5))
+        self.assertIn("The draft has a run recipe (`run_recipe`)", summary)
+        self.assertIn("may start this repo's app on this machine", summary)
+        self.assertIn('start: "npm run dev"', summary)  # the commands are shown
+
     def test_an_invalid_saved_profile_is_researched_and_offered_for_overwrite(self):
         self.save_profile('stack: typescript\nsetup: ["true"]\n')
         out = self.setup_next(expect=0)

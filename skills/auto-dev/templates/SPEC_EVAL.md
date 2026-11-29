@@ -8,7 +8,7 @@ Pass: <first | re-check after <what changed>> · acceptance run: <n passed / n t
 | # | Condition | Verdict | Tier | Level | Evidence | In plain words |
 |---|-----------|---------|------|-------|----------|----------------|
 | 1 | <condition, in the plan's own words> | met | Strong | integration | acceptance `todos.test.ts` :: "owner deleting…" passed (`evidence/C1.txt`) | the test written before the code passes |
-| 2 | <condition> | met | Adequate | integration — not verified against the running system: the repo has no way to load the page in a test | expected `GET /todos` without the deleted id; saw it (`evidence/C2.txt`) | checked by listing the todos after a delete |
+| 2 | <condition> | met | Adequate | integration — not verified against the running system: the profile has no run recipe | expected `GET /todos` without the deleted id; saw it (`evidence/C2.txt`) | checked by listing the todos after a delete |
 | 3 | <condition> | partial | Weak | none — not verified against the running system: <why nothing was run> | <what holds, what was not run, and why> | <the same, for a reader who doesn't know this pipeline> |
 | 4 | <condition> | unmet | Strong | unit | acceptance check failed: <the failing assertion, one line> | <what still fails, in a sentence> |
 | 5 | <condition> | manual | — | — | a human must check: <exactly what, and how> | <what a person should check> |
@@ -23,11 +23,15 @@ are rows in this table — never a separate pass.
 Level is the level the condition was actually checked at, whatever its verdict
 or tier: `unit`, `integration` or `end-to-end`, the lowest Level MANIFEST.md
 gives its acceptance checks (with no check, the level of the run the tier rests
-on), or `none` when nothing was run for it. It is never left to be inferred:
+on), or `none` when nothing was run for it; or `running system`, only for a
+condition exercised in the started app through `autodev.py app do` (the
+script's transcript must show it). It is never left to be inferred:
 when it is `none`, or below the condition's Verify by, or the condition
 describes behavior a user or caller of the running system sees and the level
 is below end-to-end, the cell goes on
-` — not verified against the running system: <the reason>`.
+` — not verified against the running system: <the reason>`: that the profile
+has no run recipe, what kept the app from starting, the way or step the recipe
+lacks.
 `—` only on a `manual` row.
 
 ## Test integrity
