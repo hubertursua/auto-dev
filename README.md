@@ -502,8 +502,8 @@ runs while the change is reviewed. The pipeline pauses for approval:
 - before the PR leaves draft (the **ready-for-review gate**, once the reviews
   on the draft have settled; its summary names each condition the verifier
   could not verify against the running system, with the reason, and each
-  behavior change no condition asked for that its probes on the old code
-  showed), and
+  behavior change no condition asked for that it saw against the old code),
+  and
 - before the **main merge**,
 - plus an optional **post-plan gate** (on for high-risk tasks, when the plan
   critic left blockers open after the planner's one revision, which it lists,
