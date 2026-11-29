@@ -3985,11 +3985,11 @@ class LeanTest(NextCase):
         at_push, at_ready = self.walk_to_ready("REVISE")
         self.assertEqual((at_push, at_ready), (6, 8))
 
-    def test_a_standard_run_verifies_with_probes_but_without_mutation(self):
+    def test_a_standard_run_verifies_with_probes_and_a_small_mutation_cap(self):
         self.draft_pr()
         ver, rev = self.solo(verifier=None)
         brief = (self.dir / "briefs" / f"verifier-{ver[1]}.md").read_text()
-        self.assertIn("mutation_cap: 0 (off: a standard-risk run)", brief)
+        self.assertIn("mutation_cap: 3 (a standard-risk run)", brief.splitlines())
         self.assertEqual([ln for ln in brief.splitlines() if ln.startswith("probes:")], [])
         self.assertEqual(self.sets(*rev)["scope"], "first")
         self.assertEqual(self.sets(*rev)["tree"], self.state()["phase6"]["passes"][0]["tree"])
@@ -3998,6 +3998,25 @@ class LeanTest(NextCase):
         self.assertIn("reviewers finished: 1/1", report)
         self.assertIn("Latest pass: 1 — scope: the whole change, as committed on the "
                       "branch: ", report)
+
+    def test_the_description_reports_a_standard_run_s_mutants_as_a_high_risk_run_s(self):
+        self.draft_pr()
+        self.solo()
+        self.next(0)  # the refreshed description
+        text = (self.dir / "pr-body.md").read_text()
+        self.assertIn("### Test strength", text)
+        self.assertIn("We put 4 small deliberate bugs", text)
+
+    def test_the_description_says_the_check_was_off_when_the_standard_cap_is_zero(self):
+        self.draft_pr()
+        state = self.state()
+        state["settings"]["mutation_standard_max"] = 0
+        self.write_state(state)
+        self.solo()
+        self.next(0)
+        text = (self.dir / "pr-body.md").read_text()
+        self.assertIn("Not run: the check was off.", text)
+        self.assertNotIn("small deliberate bugs", text)
 
     def test_a_solo_finding_and_the_verifier_s_items_share_one_correction(self):
         self.draft_pr()
@@ -11373,10 +11392,33 @@ class ProbeDocsTest(RiskDocsCase):
 
 
 class MutationDocsTest(RiskDocsCase):
-    def test_every_description_still_keeps_mutation_to_a_high_risk_run(self):
+    STANDARD = ("standard-risk", "standard risk", "standard tier")
+
+    def test_every_description_gives_a_high_risk_run_the_full_mutation_cap(self):
         for name, text in self.texts().items():
             self.assertTrue(any("mutation" in s.lower() and any(w in s.lower() for w in self.HIGH)
                                 for s in self.sentences(text)), name)
+
+    def test_every_description_gives_a_standard_risk_run_a_few_mutants(self):
+        for name, text in self.texts().items():
+            self.assertTrue(any("mutation" in s.lower()
+                                and any(w in s.lower() for w in self.STANDARD)
+                                for s in self.sentences(text)), name)
+
+    def test_no_description_says_mutation_is_for_a_high_risk_run_only(self):
+        root = SCRIPTS.parents[2]
+        texts = dict(self.texts())
+        for rel in ("agents/verifier.md", "skills/auto-dev/references/tables.md",
+                    "skills/auto-dev/references/ship.md",
+                    "skills/auto-dev/references/profiles.md",
+                    "skills/auto-dev/scripts/mutate.py"):
+            texts[rel] = (root / rel).read_text(encoding="utf-8")
+        for name, text in texts.items():
+            flat = re.sub(r"\s+", " ", text).lower()
+            for said in ("high risk only", "high-risk only", "mutation testing (high risk)",
+                         "on a high-risk run, targeted mutants",
+                         "by the verifier on a high-risk run", "off: a standard-risk run"):
+                self.assertNotIn(said, flat, name)
 
 
 class CiFullRunDocsTest(unittest.TestCase):

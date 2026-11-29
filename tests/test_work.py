@@ -1114,11 +1114,13 @@ class BriefTest(WorkCase):
 class VerifierBriefCase(WorkCase):
     """The verifier's brief and instructions on a standard- or high-risk run."""
 
-    def mark_risk(self, high, mutation_max=None):
+    def mark_risk(self, high, mutation_max=None, standard_max=None):
         state = json.loads((self.dir / "state.json").read_text())
         state["high_risk"] = high
         if mutation_max is not None:
             state["settings"]["mutation_max"] = mutation_max
+        if standard_max is not None:
+            state["settings"]["mutation_standard_max"] = standard_max
         (self.dir / "state.json").write_text(json.dumps(state))
 
     def verifier_brief(self):
@@ -1160,13 +1162,57 @@ class VerifierProbeBriefTest(VerifierBriefCase):
 
 
 class VerifierMutationBriefTest(VerifierBriefCase):
-    def test_mutation_stays_off_for_a_standard_risk_verifier_and_capped_for_a_high_one(self):
+    def test_a_standard_risk_verifier_gets_the_small_cap_and_a_high_one_the_full_cap(self):
         self.mark_risk(False)
         brief, _ = self.verifier_brief()
-        self.assertIn("mutation_cap: 0 (off: a standard-risk run)", brief.splitlines())
+        self.assertIn("mutation_cap: 3 (a standard-risk run)", brief.splitlines())
         self.mark_risk(True)
         brief, _ = self.verifier_brief()
         self.assertIn("mutation_cap: 20", brief.splitlines())
+
+    def test_a_state_from_before_the_standard_cap_gets_its_default(self):
+        state = json.loads((self.dir / "state.json").read_text())
+        state["settings"].pop("mutation_standard_max", None)
+        (self.dir / "state.json").write_text(json.dumps(state))
+        self.mark_risk(False)
+        brief, _ = self.verifier_brief()
+        self.assertIn("mutation_cap: 3 (a standard-risk run)", brief.splitlines())
+
+    def test_the_standard_cap_is_set_by_its_own_key_and_never_passes_mutation_max(self):
+        self.mark_risk(False, standard_max=5)
+        brief, _ = self.verifier_brief()
+        self.assertIn("mutation_cap: 5 (a standard-risk run)", brief.splitlines())
+        self.mark_risk(False, mutation_max=2, standard_max=5)
+        brief, _ = self.verifier_brief()
+        self.assertIn("mutation_cap: 2 (a standard-risk run)", brief.splitlines())
+        # The standard cap never changes a high-risk run's.
+        self.mark_risk(True, mutation_max=20, standard_max=5)
+        brief, _ = self.verifier_brief()
+        self.assertIn("mutation_cap: 20", brief.splitlines())
+
+    def test_standard_max_zero_turns_mutation_off_on_a_standard_risk_run_only(self):
+        self.mark_risk(False, standard_max=0)
+        brief, _ = self.verifier_brief()
+        self.assertIn("mutation_cap: 0 (off: `mutation.standard_max: 0` on a standard-risk "
+                      "run)", brief.splitlines())
+        self.mark_risk(True, standard_max=0)
+        brief, _ = self.verifier_brief()
+        self.assertIn("mutation_cap: 20", brief.splitlines())
+
+    def test_mutation_max_zero_turns_mutation_off_on_a_standard_risk_run_too(self):
+        self.mark_risk(False, mutation_max=0)
+        brief, _ = self.verifier_brief()
+        self.assertIn("mutation_cap: 0 (off)", brief.splitlines())
+
+    def test_the_mutation_step_keeps_a_standard_risk_run_to_lines_a_condition_turns_on(self):
+        text = re.sub(r"\s+", " ", (SCRIPTS.parents[2] / "agents" / "verifier.md").read_text())
+        step = text[text.index("8. Mutation check"):text.index("Spec kept:")]
+        self.assertIn("When the cap line says a standard-risk run", step)
+        self.assertIn("only on a changed line that a condition's stated outcome turns on", step)
+        self.assertIn("never on a line no condition depends on", step)
+        self.assertIn("each condition one mutant before any gets a second", step)
+        # The reviewer reads the same tree: the runner holds the mutants for it.
+        self.assertIn("plants nothing until the reviewer has returned", step)
 
     def test_a_high_risk_run_with_mutation_max_zero_turns_mutation_off(self):
         self.mark_risk(True, mutation_max=0)

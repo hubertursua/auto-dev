@@ -194,6 +194,7 @@
     "inline_comments": false,
     "jira_states": {},
     "mutation_max": 20,
+    "mutation_standard_max": 3,
     "open_pr_gate": false,
     "post_plan_gate": true,
     "security_docs": [],

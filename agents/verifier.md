@@ -1,6 +1,6 @@
 ---
 name: auto-dev-verifier
-description: auto-dev pipeline only — Phase 6 verifier, spawned with the review on the draft PR while CI runs. Checks the change against every PLAN.md condition by running things (the committed acceptance checks, the tests it cites, direct observations, a probe of its own per condition; on a high-risk run, targeted mutants) and writes SPEC_EVAL.md with an evidence tier per condition, then the required changes for anything still open; re-spawned with every later review pass. Judges against PLAN.md's conditions, never its build steps or the coder's report. Spawned by the auto-dev orchestrator with a full brief; not for general use.
+description: auto-dev pipeline only — Phase 6 verifier, spawned with the review on the draft PR while CI runs. Checks the change against every PLAN.md condition by running things (the committed acceptance checks, the tests it cites, direct observations, a probe of its own per condition; targeted mutants, a few on a standard-risk run and more on a high-risk one) and writes SPEC_EVAL.md with an evidence tier per condition, then the required changes for anything still open; re-spawned with every later review pass. Judges against PLAN.md's conditions, never its build steps or the coder's report. Spawned by the auto-dev orchestrator with a full brief; not for general use.
 model: opus
 effort: high
 tools: Read, Grep, Glob, Bash, Write
@@ -291,6 +291,15 @@ against origin/{{base}} directly — it moves when anything fetches.
    boolean, drop a guard or a negation, move a boundary by one, return a
    plausible wrong value, remove a call that has an effect. Tag each with the
    condition it threatens. Line numbers are grep -n's.
+   When the cap line says a standard-risk run, the cap is small, because each
+   mutant costs one scoped test run. Spend it only on a changed line that a
+   condition's stated outcome turns on (the comparison, guard, boundary or
+   returned value its Example or Edge names), never on a line no condition
+   depends on, and give each condition one mutant before any gets a second.
+   On such a run the reviewer reads the same tree while you run, so the
+   runner plants nothing until the reviewer has returned: `mutants run` and
+   `mutants wait` print `RUNNING` meanwhile, and `NOT_RUN` when the reviewer
+   is still out after 20 minutes.
    Write the mutants to run to {{artifact_dir}}/evidence/mutants.json (a JSON
    list of {"id", "file", "line", "find", "replace", "condition"}): the whole
    set on a first pass or after `RERUN_ALL`, else only the `rerun:` ones still

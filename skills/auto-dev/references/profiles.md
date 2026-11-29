@@ -266,7 +266,8 @@ Guidance to show (adapt the paths):
 >   covers the test-integrity audit and mutation testing: `autodev.py verify
 >   prep` runs `check-tests.py`, and `autodev.py mutants run` runs `mutate.py`,
 >   which edits the run's worktree to plant bugs and restores every file.
->   `mutation.max: 0` turns mutation off.
+>   `mutation.max: 0` turns mutation off; `mutation.standard_max: 0` turns it
+>   off on standard-risk runs only.
 > - The `*` for the version survives upgrades but also matches `..` and spaces.
 >   Pin the version for a strict rule, and redo it after an upgrade. Never
 >   start a rule with `*`: it allows any folder.
@@ -363,7 +364,8 @@ gates:
   post_plan: true             # force the post-plan gate (end of Phase 2) on for this repo
   open_pr: false              # ask before the first push (default off: the draft PR opens before review)
 mutation:
-  max: 20                     # mutants kept across the verifier's passes (0 = off; at most 50)
+  max: 20                     # mutants kept across the verifier's passes on a high-risk run (0 = off on every run; at most 50)
+  standard_max: 3             # the same cap on a standard-risk run (0 = off there; never more than max)
 jira:
   states:                     # map pipeline milestones to this board's state names
     in_progress: "In Progress"
@@ -375,8 +377,11 @@ Resolution order (last wins): **saved or researched profile → `.auto-dev.yml`*
 The fully-resolved values are written to `.auto-dev/profile.md`.
 
 `iteration_budget`, `ci_timeout_minutes`, `checkpoint_events`, `security_docs`,
-`pr_review`, `gates.post_plan`, `gates.open_pr` and `mutation.max` are not stack settings, but they resolve the
+`pr_review`, `gates.post_plan`, `gates.open_pr`, `mutation.max` and `mutation.standard_max` are not stack settings, but they resolve the
 same way and land in the same `profile.md`: the budget is in
-`references/tables.md`; the verifier reads the mutation cap. Turn mutation off
-only for a repo whose suite cannot run a scoped subset in seconds: each mutant
-is one scoped test run.
+`references/tables.md`; the verifier reads the mutation cap. A high-risk run
+gets `mutation.max`; a standard-risk run gets `mutation.standard_max`, kept
+small because each mutant is one scoped test run (3 mutants and the timed run
+that sizes them are four scoped runs), and its mutants go only on lines a
+condition's outcome turns on. Turn mutation off only for a repo whose suite
+cannot run a scoped subset in seconds.

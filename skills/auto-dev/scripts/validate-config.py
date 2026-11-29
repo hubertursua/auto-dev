@@ -88,7 +88,7 @@ TOP_LEVEL = {
     "security_docs": (list, "paths to the security directives"),
     "pr_review": (dict, "inline_comments"),
     "gates": (dict, "post_plan, open_pr"),
-    "mutation": (dict, "max"),
+    "mutation": (dict, "max, standard_max"),
     "jira": (dict, "states"),
 }
 # The keys a saved profile may hold (--profile): how the stack installs and
@@ -100,7 +100,7 @@ assert set(PROFILE_KEYS) <= set(TOP_LEVEL), "PROFILE_KEYS must be TOP_LEVEL keys
 BRANCHES = {"base": str, "prefix": str}
 PR_REVIEW = {"inline_comments": bool}
 GATES = {"post_plan": bool, "open_pr": bool}
-MUTATION = {"max": int}
+MUTATION = {"max": int, "standard_max": int}
 MUTATION_MAX = 50
 # Each symbol-lookup command is run with <symbol> replaced by the name sought.
 SYMBOL_LOOKUP = {"definition": str, "references": str}
@@ -327,11 +327,12 @@ def main() -> int:
             check_mapping(value, GATES, "gates")
         elif key == "mutation":
             check_mapping(value, MUTATION, "mutation")
-            cap = value.get("max") if isinstance(value, dict) else None
-            if (isinstance(cap, int) and not isinstance(cap, bool)
-                    and not 0 <= cap <= MUTATION_MAX):
-                errors.append(f"mutation.max: must be 0 (off) to {MUTATION_MAX}, "
-                              f"got {cap}")
+            for field in MUTATION:
+                cap = value.get(field) if isinstance(value, dict) else None
+                if (isinstance(cap, int) and not isinstance(cap, bool)
+                        and not 0 <= cap <= MUTATION_MAX):
+                    errors.append(f"mutation.{field}: must be 0 (off) to {MUTATION_MAX}, "
+                                  f"got {cap}")
         elif key == "symbol_lookup":
             check_mapping(value, SYMBOL_LOOKUP, "symbol_lookup")
             for field, cmd in (value.items() if isinstance(value, dict) else ()):

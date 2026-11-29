@@ -966,7 +966,7 @@ def test_changes(ev, url, sha, cut, wt):
 
 def test_strength(ev, state):
     line = ev.get("mutation_line", "")
-    if not state["settings"].get("mutation_max") or "off" in line.split(":")[0]:
+    if not st.mutation_cap(state) or "off" in line.split(":")[0]:
         return ["Not run: the check was off."]
     counts = {k: int(v) for v, k in re.findall(
         r"(\d+)\s+(killed|timeout|survived|invalid)", line)}

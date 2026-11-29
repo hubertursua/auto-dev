@@ -55,8 +55,9 @@ review snapshot, and generates the PR body.
 Once the build's quality gate is green, the change is committed, pushed and
 opened as a draft PR; the verifier and the review then run together, alongside
 CI. On a standard-risk run the review is one reviewer (code and security); a
-high-risk run adds the panel of three with the judge, the separate security
-reviewer and mutation. The verifier runs its own probes on every run. One
+high-risk run adds the panel of three with the judge and the separate security
+reviewer, and gets the full mutation cap where a standard-risk run plants a
+few mutants. The verifier runs its own probes on every run. One
 correction, one round, takes what a pass left open and red CI on the pushed
 commit together.
 
@@ -2432,7 +2433,9 @@ def check_fresh(c, *extra):
 def start_pass(c, scope, files, rule, since=None):
     """A review pass: the verifier and the code review, on the draft PR while
     CI runs. On a standard-risk run the verifier and one reviewer (code and
-    security) are spawned together; on a high-risk one the verifier goes first
+    security) are spawned together (the verifier's mutation runner plants
+    nothing until that reviewer has returned: lib/mutation_run.py); on a
+    high-risk one the verifier goes first
     (its mutants are planted in the tree), then the panel of three and the
     security reviewer, then the judge."""
     n = c.p6.get("review_pass", 0) + 1
