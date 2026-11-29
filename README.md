@@ -247,6 +247,21 @@ weakening them. Verification is built around that:
   for a test environment, a constant where the condition asks for a
   computation. The verifier also runs a **probe** of its own for each
   condition, on every run, with inputs the committed checks don't use.
+- **Behavior changes nobody asked for.** The verifier runs a few of its
+  probes (at most three: above all those of conditions that guard behavior
+  that must not change, and of code the diff touches that no condition names)
+  on the old code as well, and compares. `autodev.py run … --old-code` runs
+  the profile's command in a throwaway copy of the commit the worktree was
+  cut from, made outside the worktree and removed afterwards, so the worktree
+  the reviewer reads is never touched; the profile's `setup` commands prepare
+  the copy, within two minutes. A probe the old code cannot run (the behavior
+  is new, or the copy can't be set up that cheaply) is recorded as such and
+  is not a finding. A difference a condition asks for is expected. One that
+  contradicts a condition makes it unmet and goes back to the coder. One no
+  condition asks for or forbids is listed in `SPEC_EVAL.md`, changes no
+  verdict, and is shown to you at the ready-for-review gate and in the PR
+  description as something to confirm. It is a spot check, not a comparison
+  of everything the change touches.
 - **A test-integrity audit.** `skills/auto-dev/scripts/check-tests.py` flags
   deleted, skipped or focused tests, removed assertions, new tests that assert
   nothing, changes to the test runner's config, and any change to a line a
@@ -479,7 +494,9 @@ runs while the change is reviewed. The pipeline pauses for approval:
 
 - before the PR leaves draft (the **ready-for-review gate**, once the reviews
   on the draft have settled; its summary names each condition the verifier
-  could not verify against the running system, with the reason), and
+  could not verify against the running system, with the reason, and each
+  behavior change no condition asked for that its probes on the old code
+  showed), and
 - before the **main merge**,
 - plus an optional **post-plan gate** (on for high-risk tasks, when the plan
   critic left blockers open after the planner's one revision, which it lists,
@@ -912,7 +929,7 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `acceptance/` | Phase 3 (the tester; its repairs in Phases 4–6) | the checks' `MANIFEST.md` (the checks themselves are ordinary test files in the worktree, committed before the build), their runs on the old code (`base-run/`), and `AMBIGUOUS.md`, a condition the tester found reads two ways |
 | `blocked/` | Phases 4–6, coder | build steps the coder stopped on, for the planner |
 | `lint/` | `autodev.py quality-gate` (Phases 5–6) | one report per quality-gate check |
-| `SPEC_EVAL.md`, `evidence/` | Phase 6, the verifier | the verifier's verdicts, with the level each condition was checked at, and what it ran: `verify prep`'s audit, change set, acceptance run and starting tree (`evidence/integrity.txt`, `changes.diff`, `acceptance.txt`, `tree-start.txt`) and one evidence file per condition (`evidence/C<n>.txt`); its required changes (`evidence/corrections.md`); the mutants it chose (`evidence/mutation-set.json`) and runs this pass (`mutants.json`); and the files `autodev.py mutants` writes and keeps across passes (`mutation-*`, `mutate.*`) |
+| `SPEC_EVAL.md`, `evidence/` | Phase 6, the verifier | the verifier's verdicts, with the level each condition was checked at, and what it ran: `verify prep`'s audit, change set, acceptance run and starting tree (`evidence/integrity.txt`, `changes.diff`, `acceptance.txt`, `tree-start.txt`) and one evidence file per condition (`evidence/C<n>.txt`); its probes' runs on the old code (`evidence/old-code/`); its required changes (`evidence/corrections.md`); the mutants it chose (`evidence/mutation-set.json`) and runs this pass (`mutants.json`); and the files `autodev.py mutants` writes and keeps across passes (`mutation-*`, `mutate.*`) |
 | `review/`, `CODE_REVIEW.md`, `SECURITY_REVIEW.md` | Phase 6 | the panel's raw reports and their merged list (`review/pass-<n>/findings.md`), the re-votes (`VOTES-R<k>.md`), the judge's calls, or the standard-risk reviewer's own (`JUDGMENT.md`), the code review built from them (with the report as it stood before the pass, `CODE_REVIEW.before.md`), the security review, and the review's required changes for the coder (`review/pass-<n>/corrections.md`, `review/security-corrections.md`) |
 | `pr-body.md`, `pr-write.md`, `pr-output-comment.md` | Phase 6 | the generated PR description; the sections of it the orchestrator writes (the Summary, the Assumptions, a template section), with the text they draw on, which `pr publish` puts into the description; and output moved out of it when too long |
 | `triage/` | Phase 6 | the triager's required changes for red CI and human comments, and the comments about an acceptance check, for the tester (`human-<n>-checks.md`) |
