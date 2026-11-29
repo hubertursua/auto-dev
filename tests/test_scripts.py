@@ -754,6 +754,18 @@ class ValidateConfigTest(unittest.TestCase):
         r = self.validate("mutation:\n  max: 500\n")
         self.assertEqual(r.returncode, 1)
 
+    def test_mutation_standard_max(self):
+        for good in ("0", "3", "50"):
+            r = self.validate(f"mutation:\n  max: 20\n  standard_max: {good}\n")
+            self.assertEqual(r.returncode, 0, good + r.stderr)
+        for bad in ("51", "-1", "few"):
+            r = self.validate(f"mutation:\n  standard_max: {bad}\n")
+            self.assertEqual(r.returncode, 1, bad)
+            self.assertIn("mutation.standard_max", r.stderr)
+        r = self.validate("mutation:\n  standard: 3\n")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("standard_max", r.stderr)
+
     def test_symbol_lookup_valid(self):
         r = self.validate('symbol_lookup:\n  definition: "dexter lookup <symbol>"\n'
                           '  references: "dexter references <symbol>"\n')

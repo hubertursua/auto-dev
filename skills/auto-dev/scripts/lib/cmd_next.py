@@ -55,8 +55,9 @@ review snapshot, and generates the PR body.
 Once the build's quality gate is green, the change is committed, pushed and
 opened as a draft PR; the verifier and the review then run together, alongside
 CI. On a standard-risk run the review is one reviewer (code and security); a
-high-risk run adds the panel of three with the judge, the separate security
-reviewer and mutation. The verifier runs its own probes on every run. One
+high-risk run adds the panel of three with the judge and the separate security
+reviewer, and gets the full mutation cap where a standard-risk run plants a
+few mutants. The verifier runs its own probes on every run. One
 correction, one round, takes what a pass left open and red CI on the pushed
 commit together.
 
@@ -228,6 +229,7 @@ from . import (
     cmd_work,
     judgment,
     metrics,
+    mutation_run,
     overrides,
     tree_guard,
 )
@@ -955,6 +957,9 @@ def decide_step(c):
                 "RULE": "every phase is done"}
     if run_state in ("stopped", "held"):
         return ended(c, run_state)
+    left = runner_left(c)
+    if left:
+        return left
     pending = pending_briefs(c)
     if pending:
         return pending
@@ -1088,6 +1093,30 @@ def in_flight(c, b):
     except (ValueError, TypeError):  # unreadable, or a naive time: stale
         return False
     return age.total_seconds() < IN_FLIGHT_HOURS * 3600
+
+
+def runner_left(c):
+    """The action while a mutation runner is alive and no brief is in flight.
+    The runner is detached, so it outlives a verifier that died or a session
+    that ended: nothing is spawned (a reviewer re-spawned now would read a
+    tree that may hold a mutant) until `mutants wait` says it ended. While a
+    brief is in flight the verifier itself may be waiting on it:
+    pending_briefs says to wait for that."""
+    if not mutation_run.runner_alive(c.ad):
+        return None
+    done = {(e["worker"], e["n"]) for e in c.state.get("log", [])}
+    if not c.reissue and any(in_flight(c, b) for b in c.state.get("briefs", [])
+                             if (b["worker"], b["n"]) not in done
+                             and not b.get("retried_as")):
+        return None
+    return action(
+        f"wait for the mutation run an earlier verifier left going: run "
+        f"`{c.cmd('mutants', 'wait')}` with the Bash tool's timeout at 300000 ms, "
+        "again while it prints RUNNING (exit 3). Spawn nothing meanwhile: a mutant may "
+        "be planted in the worktree. If it prints LEFT_CHANGES (exit 4), stop and tell "
+        "the user the paths it lists. On any other token, run AFTER",
+        "a mutation runner is still alive and its verifier is not: no worker reads the "
+        "tree until it has ended", AFTER=[c.cmd("next")])
 
 
 def wait_for(c, out):
@@ -2432,7 +2461,9 @@ def check_fresh(c, *extra):
 def start_pass(c, scope, files, rule, since=None):
     """A review pass: the verifier and the code review, on the draft PR while
     CI runs. On a standard-risk run the verifier and one reviewer (code and
-    security) are spawned together; on a high-risk one the verifier goes first
+    security) are spawned together (the verifier's mutation runner plants
+    nothing until that reviewer has returned: lib/mutation_run.py); on a
+    high-risk one the verifier goes first
     (its mutants are planted in the tree), then the panel of three and the
     security reviewer, then the judge."""
     n = c.p6.get("review_pass", 0) + 1

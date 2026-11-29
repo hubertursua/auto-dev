@@ -195,8 +195,8 @@ Every stop is exit 4 with its reason in `REPORT`
   `SECRET`):** tell the user the class and the check. Once the cause is fixed
   and CI re-run, _I fixed it myself_ (or `auto-dev continue`) watches it
   again.
-- **The mutation step may have left a change in the source (#10, high risk
-  only):** tell the user not to build on the tree until they've checked the
+- **The mutation step may have left a change in the source (#10):** tell
+  the user not to build on the tree until they've checked the
   paths named.
 - **A worker found a criterion wrong or missing (#20), or the acceptance
   tester ruled a check right that the verifier or the review called wrong

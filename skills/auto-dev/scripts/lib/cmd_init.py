@@ -107,7 +107,9 @@ from .proc import CommandError, git, run
 SCRIPTS = Path(__file__).resolve().parent.parent
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SETUP_LOG, SETUP_RESULT = "setup.log", "setup.json"
-DEFAULTS = {"ci_timeout_minutes": 30, "iteration_budget": 4, "mutation_max": 20}
+DEFAULTS = {"ci_timeout_minutes": 30, "iteration_budget": 4,
+            "mutation_max": st.MUTATION_MAX,
+            "mutation_standard_max": st.MUTATION_STANDARD_MAX}
 EXIT_SETUP_RUNNING = 3
 SETUP_HEADING = "## Setup — run in order, verbatim"
 TEST_NOTES = "## Test notes"
@@ -379,6 +381,8 @@ def create_run(repo, worktree, branch, config, args, base, prefix, seed_from=Non
         "ci": config.get("ci") or detect_ci(worktree),
         "ci_timeout": config.get("ci_timeout_minutes", DEFAULTS["ci_timeout_minutes"]),
         "mutation_max": config.get("mutation", {}).get("max", DEFAULTS["mutation_max"]),
+        "mutation_standard_max": config.get("mutation", {}).get(
+            "standard_max", DEFAULTS["mutation_standard_max"]),
         "post_plan_gate": bool(config.get("gates", {}).get("post_plan", False)),
         # Asked before the first push; off: the draft PR opens unasked (5.0).
         "open_pr_gate": bool(config.get("gates", {}).get("open_pr", False)),
@@ -589,7 +593,10 @@ def security_line(docs, missing_docs, config, args):
 
 def render_profile(state, config, args, seeded, missing, missing_docs=()):
     s, repo = state["settings"], state["repo"]
+    standard = min(s["mutation_standard_max"], s["mutation_max"])
     mutation = (f"{s['mutation_max']} mutants in all, kept across the verifier's passes"
+                + (f" ({standard} on a standard-risk run)" if standard else
+                   " (off on a standard-risk run: `mutation.standard_max: 0`)")
                 if s["mutation_max"] else "off (`mutation.max: 0`)")
     states = s["jira_states"]
     jira_map = " · ".join(f"{k} `{states.get(k, d)}`" for k, d in (
