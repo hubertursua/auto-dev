@@ -139,6 +139,9 @@ ID_USE_RE = re.compile(rf"(?<![\w/.-])({ID_FORM})(?![\w-])")
 # outside one (phase6.verbatim). The other checks still run.
 QUOTED_RE = re.compile(r"<!-- auto-dev:quoted -->\n.*?^ *<!-- /auto-dev:quoted -->$",
                        re.MULTILINE | re.DOTALL)
+# How the acceptance section of a draft opened before the verifier ran starts
+# (cmd_pr.not_verified writes it).
+NOT_VERIFIED_YET = "Not verified yet. The tests for these requirements"
 # Terms only the pipeline uses; words like "verifier" are ordinary English.
 TERMS_RE = re.compile(r"\b(held-out|fail-to-pass|pass-to-pass)\b", re.IGNORECASE)
 # An evidence tier only where it reads as one: a table cell, bold, or next to
@@ -708,8 +711,10 @@ def lint_body(text, state, checklist=True):
     secrets = SECRET_RE.findall(text)
     if secrets:
         problems.append(f"{len(secrets)} line(s) look like a secret; drop them")
-    dropped = not_running_rows(state.get("artifact_dir")) - len(
-        re.findall(re.escape(art.NOT_RUNNING), text, re.IGNORECASE))
+    # The draft's description lists no verdict (the verifier runs on the draft).
+    dropped = 0 if NOT_VERIFIED_YET in text else not_running_rows(
+        state.get("artifact_dir")) - len(
+            re.findall(re.escape(art.NOT_RUNNING), text, re.IGNORECASE))
     if dropped > 0:
         problems.append(f"{dropped} requirement(s) the verifier marked `{art.NOT_RUNNING}` "
                         "no longer say so: put the line back under each")

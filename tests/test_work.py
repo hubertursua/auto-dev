@@ -2418,6 +2418,15 @@ class CheckArtifactTest(WorkCase):
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn("the verdict table has no `Level` column", r.stdout)
 
+    def test_the_template_s_own_rows_pass(self):
+        # The example rows a verifier copies are in the shape the check asks.
+        template = SCRIPTS.parent / "templates" / "SPEC_EVAL.md"
+        other = self.tmp / "elsewhere" / "SPEC_EVAL.md"  # no PLAN.md beside it
+        other.parent.mkdir()
+        other.write_text(template.read_text())
+        r = self.cmd("check-artifact", other)
+        self.assertEqual(r.returncode, 0, r.stdout)
+
     def test_the_level_is_checked_without_a_plan_or_manifest_beside_it(self):
         (self.dir / "acceptance" / "MANIFEST.md").unlink()
         (self.dir / "PLAN.md").unlink()

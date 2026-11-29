@@ -4910,6 +4910,11 @@ class PublishTest(NextCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("1 requirement(s) the verifier marked `not verified against the "
                       "running system` no longer say so", r.stdout)
+        # A draft opened before the verifier ran lists no verdict to drop.
+        body.write_text(written.replace(line, "  Not verified yet. The tests for these "
+                                              "requirements were written first."))
+        r = self.lib("pr-body", "--check", body, "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     # ------------------------------------------ cutting output to fit the limit
 

@@ -72,6 +72,7 @@ from .cmd_ship import (  # shared with the ship steps
     ARTIFACTS,
     ATTRIBUTION,
     BODY_LIMIT,
+    NOT_VERIFIED_YET,
     QUOTED_RE,
     SECRET_RE,
     gh_cannot_run,
@@ -797,8 +798,7 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
 def not_verified(body, conditions, rows, url, sha, wt):
     """The draft's acceptance section: the verifier runs on the draft, so each
     condition is listed unchecked, with the tests committed for it."""
-    body.text("Not verified yet. The tests for these requirements were written and "
-              "committed before")
+    body.text(f"{NOT_VERIFIED_YET} were written and committed before")
     body.text("the code; the verifier runs them on this draft while CI runs, and this "
               "section is")
     body.text(f"updated with its results. Checked at commit {sha}: the quality gate "

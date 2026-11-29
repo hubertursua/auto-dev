@@ -1759,7 +1759,7 @@ def level_problems(path, rows):
                 "means nothing was run"
             problems.append(f"{where} `{level}` {why}: write `{level} — "
                             f"{art.NOT_RUNNING}: <reason>`; missing proof is never a pass")
-        if below and row["Tier"].strip().lower() == "strong":
+        if below and row["Tier"].strip(" *_`").lower() == "strong":
             problems.append(f"row {cid}: Tier Strong, but its Level `{level}` is below "
                             f"the plan's Verify by ({want})")
         if have and art.level_rank(level) > art.level_rank(have):
