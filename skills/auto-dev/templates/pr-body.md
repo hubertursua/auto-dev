@@ -20,6 +20,9 @@ with: "No requirement here could be checked by an automated test, so each one
 is under _Checks for a person_. Checked at commit <sha>.">
 
 - [x] **<condition, in the plan's own words>** <!-- auto-dev:quoted -->
+  <Checked at the <unit | integration | end-to-end> level, as the plan asked. |
+  **Not verified against the running system.** <Checked at the <level> level,
+  below the <level> level the plan asked for | Nothing was run for it>: <the reason>.>
   Test written before the code: [`<path>` › <test name>](<link to its line>) —
   old code: <failed: <the one-line reason> | passed: it guards behavior that must not change> · now: passes
   <details><summary>Command and output</summary>
@@ -36,9 +39,13 @@ is under _Checks for a person_. Checked at commit <sha>.">
   <the expectation>, and the same kind of block>
   </details>
   <!-- /auto-dev:quoted -->
-<Every line under a condition's checkbox line (its plain words, test lines
-and output block) sits between the two auto-dev:quoted markers, as above; they
-are left out below.>
+<Every line under a condition's checkbox line (its plain words, the level
+line, test lines and output block) sits between the two auto-dev:quoted
+markers, as above; they are left out below. Every condition a tool checked
+has the level line, from SPEC_EVAL.md's Level column: the level it was
+checked at, and "Not verified against the running system" with the reason
+whenever that column says so or names a level below the plan's. It is never
+left out, and a ticked box does not stand in for it.>
 - [x] **<condition no test written before the code checks in full>**
   <when there is one: Test written before the code: [`<path>` › <test name>](<link>) —
   <it covers only part of this | it was wrong and was corrected, so it never ran on the old code |

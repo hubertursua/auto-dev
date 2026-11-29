@@ -72,6 +72,7 @@ from .cmd_ship import (  # shared with the ship steps
     ARTIFACTS,
     ATTRIBUTION,
     BODY_LIMIT,
+    NOT_VERIFIED_YET,
     QUOTED_RE,
     SECRET_RE,
     gh_cannot_run,
@@ -797,8 +798,7 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
 def not_verified(body, conditions, rows, url, sha, wt):
     """The draft's acceptance section: the verifier runs on the draft, so each
     condition is listed unchecked, with the tests committed for it."""
-    body.text("Not verified yet. The tests for these requirements were written and "
-              "committed before")
+    body.text(f"{NOT_VERIFIED_YET} were written and committed before")
     body.text("the code; the verifier runs them on this draft while CI runs, and this "
               "section is")
     body.text(f"updated with its results. Checked at commit {sha}: the quality gate "
@@ -836,6 +836,8 @@ def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha):
         body.text(f"- [ ] **{cond['text']}** — {what}:")
         start = body.quote()
         body.text(f"  {plain or 'see the output below'}")
+    if row:
+        body.text(f"  {level_line(cond, row)}")
     base_run = parse_runs(ad / "acceptance" / "base-run" / f"C{cond['id']}.txt")
     for check in checks:
         cell = check["Check (path :: test name)"]
@@ -869,6 +871,34 @@ def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha):
     if runs:
         body.block(cond["text"], runs)
     body.unquote(start)
+
+
+NOT_RUNNING_LEAD = "**Not verified against the running system.**"
+
+
+def level_line(cond, row):
+    """The level this condition was checked at, from the verifier's Level cell.
+    It is stated for every condition, and nothing is filled in for the
+    verifier: a cell that says the level was not reached reads as not verified,
+    with its reason, and so does a cell that names no level. A report from
+    before the column existed says the level was not recorded."""
+    if "Level" not in row:
+        return "The level this was checked at was not recorded."
+    found = art.verified_level(row["Level"])
+    level, want = found["level"], art.asked_level(cond["verify"])
+    if level is None:
+        return f"{NOT_RUNNING_LEAD} The level it was checked at was not stated."
+    if level == art.NO_LEVEL:
+        at = "Nothing was run for it"
+    else:
+        at = f"Checked at the {level} level"
+    below = bool(want) and art.level_rank(level) < art.level_rank(want)
+    if below:
+        at += f", below the {want} level the plan asked for"
+    if found["not_verified"] or below or level == art.NO_LEVEL:
+        reason = found["reason"] or "no reason was given"
+        return f"{NOT_RUNNING_LEAD} {at}: {reason}."
+    return f"{at}{', as the plan asked' if want else ''}."
 
 
 def parse_runs(path):
