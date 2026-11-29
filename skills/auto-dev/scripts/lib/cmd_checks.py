@@ -7,7 +7,10 @@ printed decision instead of judging the files itself. Each takes `--dir
 check-manifest
     Checks the acceptance tester's MANIFEST.md against PLAN.md: every condition
     has a check or a Not automatable row; every condition with a real Edge has
-    a check covering it or an `<n> (Edge)` row; no check's Level is below its
+    a check covering it or an `<n> (Edge)` row; a property-based check (its
+    Covers cell reads `Property: <the invariant>`) covers neither the Example
+    nor the Edge, so a condition has another check beside it, and there is
+    none unless profile.md's Property testing line names a library; no check's Level is below its
     condition's Verify by (unless the Level cell says why); every condition with
     checks has base-run/C<n>.txt with a Result for each check that fits its
     kind (pass-to-pass passed, fail-to-pass failed, and `not re-run (repair)`
@@ -107,6 +110,7 @@ def check_manifest(args):
             gaps[cid].append(why)
 
     na_ids = {r.get("#", "").strip() for r in na_rows}
+    library = art.property_library(ad)
     by_id = {}
     for row in rows:
         by_id.setdefault(row["#"].strip(), []).append(row)
@@ -118,8 +122,16 @@ def check_manifest(args):
             continue
         if edge_is_real(cond["edge"]) and cid not in na_ids \
                 and f"{cid} (Edge)" not in na_ids \
-                and not any("edge" in r.get("Covers", "").lower() for r in checks):
+                and not any("edge" in r.get("Covers", "").lower() for r in checks
+                            if not art.is_property(r)):
             gap(cid, "its Edge has no check and no `(Edge)` Not automatable row")
+        properties = [r for r in checks if art.is_property(r)]
+        if properties and len(properties) == len(checks):
+            gap(cid, "its only checks are property-based: a Property check is extra "
+                     "to the Example check, never in its place")
+        if properties and not library:
+            gap(cid, "a Property check, but the profile names no property-based "
+                     "testing library: write example-based checks only")
         want = art.level_of(cond["verify"])
         for row in checks:
             level_cell = row.get("Level", "")

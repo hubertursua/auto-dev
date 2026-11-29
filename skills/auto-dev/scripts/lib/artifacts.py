@@ -186,6 +186,26 @@ def manifest_text(text, path="MANIFEST.md"):
 CHECK_PATH_RE = re.compile(r"`([^`]+)`\s*::")
 
 
+def is_property(row):
+    """A MANIFEST row for a property-based check: its Covers cell reads
+    `Property: <the invariant>`. It is extra to the condition's Example and
+    Edge checks, so it stands in for neither."""
+    return row.get("Covers", "").strip().lower().startswith("property")
+
+
+def property_library(artifact_dir):
+    """The property-based testing library profile.md's Property testing line
+    names, backticks included; "" when it names none or has no such line (a
+    saved profile without the key, a run started before the line existed)."""
+    profile = Path(artifact_dir) / "profile.md"
+    if profile.is_file():
+        for line in profile.read_text(encoding="utf-8").splitlines():
+            if line.startswith("- **Property testing:**"):
+                value = line.split(":**", 1)[1].strip()
+                return "" if value.lower().startswith("none") else value
+    return ""
+
+
 def check_path(cell):
     match = CHECK_PATH_RE.search(cell)
     return match.group(1).strip() if match else None

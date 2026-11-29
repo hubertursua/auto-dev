@@ -125,6 +125,28 @@ class BriefTest(WorkCase):
         self.assertEqual(values["earlier"], f"{self.dir}/plan-review/1.md")
         self.assertEqual(values["review_file"], str(self.dir / "plan-review" / "2.md"))
 
+    def tester_brief(self):
+        r = self.cmd("brief", "acceptance-tester", "--mode", "write", "--set",
+                     "scope=ALL CONDITIONS")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        n = Path(r.stdout.split("BRIEF:")[1].split()[0]).stem.rsplit("-", 1)[1]
+        return self.brief_values(self.dir / "briefs" / f"acceptance-tester-{n}.md")
+
+    def test_the_tester_s_brief_names_the_profile_s_property_testing_library(self):
+        profile = self.dir / "profile.md"
+        line = "- **Property testing:** none — none in profile\n"
+        self.assertIn(line, profile.read_text())
+        fallback = self.tester_brief()["property_testing"]
+        self.assertTrue(fallback.startswith("none"), fallback)
+        self.assertIn("example-based checks only", fallback)
+        profile.write_text(profile.read_text().replace(
+            line, "- **Property testing:** `prop-lib`\n"))
+        self.assertEqual(self.tester_brief()["property_testing"], "`prop-lib`")
+        # A run started before profile.md had the line: the same fallback.
+        profile.write_text(profile.read_text().replace(
+            "- **Property testing:** `prop-lib`\n", ""))
+        self.assertEqual(self.tester_brief()["property_testing"], fallback)
+
     def test_coder_correction_brief_names_the_acceptance_paths(self):
         r = self.cmd("brief", "coder", "--mode", "correction", "--set",
                      f"corrections_file={self.dir}/evidence/corrections.md")
