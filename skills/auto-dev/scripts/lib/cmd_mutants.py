@@ -74,11 +74,11 @@ run
     --new-set (this pass chose the set) or --extended (it added mutants),
     saves `git diff <cut>` as evidence/mutation-base.diff; takes the scoped
     command from the profile's test check (its `files` form on --files, else
-    the check whole) and saves it to evidence/mutation-cmd.txt; on a
-    standard-risk run, where the reviewer reads the same tree, waits until
-    the reviewer briefed last has written its result file, up to
-    --reviewer-wait seconds (default 1200), so no mutant is planted under
-    its eyes; sizes the run
+    the check whole) and saves it to evidence/mutation-cmd.txt; refuses a
+    mutants.json over the run's cap (MALFORMED); on a standard-risk pass,
+    where the reviewer reads the same tree, waits until the reviewer briefed
+    last has written its result file, up to --reviewer-wait seconds (default
+    1200), so no mutant is planted under its eyes; sizes the run
     by one cold run of it (a pass with --new-set always measures; otherwise a
     number above 0 in evidence/mutation-cold-run.txt is reused), with a
     per-mutant timeout of 3 x that; runs mutate.py once on mutants.json,
@@ -89,16 +89,17 @@ run
     mutant timed out that the last pass did not record as `timeout`), with a
     timeout the larger of 3 x the new value and 2 x the old one; checks that
     `git status` and the change set's diff are as they were; and runs
-    `record --tree <evidence/tree-start.txt>`. mutate.py accepts at most the
-    run's cap: `mutation.max` on a high-risk run, `mutation.standard_max` (3
-    by default, never more than `mutation.max`) on a standard-risk one. It writes
+    `record --tree <evidence/tree-start.txt>`. The run's cap is
+    `mutation.max` on a high-risk run, `mutation.standard_max` (3 by default,
+    never more than `mutation.max`) on a standard-risk one. It writes
     evidence/mutation-run.json, which `run` and `wait` print as one token:
       DONE: the pass is recorded — `record`'s summary and survived lines,
                  after `cold run:` and any `re-timed once (…)` line
       RUNNING: the runner is still going; run `mutants wait`
       INCOMPLETE: `record` found mutants named to run with no result
       ALL_INVALID: every mutant was invalid; the pass is recorded
-      MALFORMED: mutants.json can't be run as written
+      MALFORMED: mutants.json can't be run as written, or holds more
+                 mutants than the run's cap
       FAILING: the scoped tests fail on the unmutated code — its output
       NOT_RUN: <why> — mutation off (`mutation.max: 0`, or
                  `mutation.standard_max: 0` on a standard-risk run),

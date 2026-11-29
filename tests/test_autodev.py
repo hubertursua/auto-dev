@@ -4765,8 +4765,19 @@ class MutationRunTest(unittest.TestCase):
         r = self.mutants_cmd("run", "--files", "check.py", "--new-set")
         self.assertEqual(r.returncode, 7, r.stdout + r.stderr)
         self.assertTrue(r.stdout.startswith("MALFORMED: "), r.stdout)
-        self.assertIn("4 mutants exceeds --max 3", r.stdout)
+        self.assertIn("mutants.json holds 4 mutants, over this run's cap of 3", r.stdout)
         self.assertIn("limit < 5", (self.wt / "src" / "calc.txt").read_text())
+        # Refused before anything runs: no timed run, no mutate.py.
+        for name in ("mutation-cold-run.txt", "mutate.log"):
+            self.assertFalse((self.ad / "evidence" / name).exists(), name)
+
+    def test_a_set_over_the_cap_is_refused_before_the_wait_for_the_reviewer(self):
+        self.risk_state(False, briefs=[self.reviewer_brief()])
+        self.four_mutants()
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--reviewer-wait", "60",
+                             "--wait", "20")
+        self.assertEqual(r.returncode, 7, r.stdout + r.stderr)
+        self.assertFalse((self.ad / "evidence" / "mutation-cold-run.txt").exists())
 
     def test_a_high_risk_run_keeps_the_full_cap(self):
         self.risk_state(True)
@@ -4787,7 +4798,7 @@ class MutationRunTest(unittest.TestCase):
         self.mutants(MUT_RUN_SET)
         r = self.mutants_cmd("run", "--files", "check.py", "--new-set")
         self.assertEqual(r.returncode, 7, r.stdout + r.stderr)
-        self.assertIn("2 mutants exceeds --max 1", r.stdout)
+        self.assertIn("holds 2 mutants, over this run's cap of 1", r.stdout)
 
     def test_standard_max_zero_turns_mutation_off_on_a_standard_risk_run_only(self):
         self.risk_state(False, standard_max=0)
@@ -4825,8 +4836,8 @@ class MutationRunTest(unittest.TestCase):
         self.risk_state(False, briefs=[self.reviewer_brief()])
         r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--reviewer-wait", "1")
         self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
-        self.assertIn("NOT_RUN: the reviewer had not returned after 1s (no reviewer-2.json)",
-                      r.stdout)
+        self.assertIn("NOT_RUN: the reviewer had not returned after 1s: it reads the same "
+                      "tree, so no mutant was planted", r.stdout)
         self.assertFalse((self.ad / "evidence" / "mutate.log").exists())
         self.assertFalse((self.ad / "evidence" / "mutation-record.json").exists())
         self.assertIn("limit < 5", (self.wt / "src" / "calc.txt").read_text())
@@ -4839,13 +4850,21 @@ class MutationRunTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("for the reviewer", r.stdout)
 
-    def test_a_high_risk_run_never_waits_for_a_reviewer(self):
-        # Its panel is spawned only after the verifier: an old reviewer brief
-        # (the tier rose since) is no one reading the tree.
-        self.risk_state(True, briefs=[self.reviewer_brief()])
+    def test_a_high_risk_run_has_no_reviewer_to_wait_for(self):
+        # Its panel is spawned only after the verifier.
+        self.risk_state(True, briefs=[{"worker": "code-reviewer", "n": 2, "seq": 9}])
         r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--reviewer-wait", "1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("for the reviewer", r.stdout)
+
+    def test_a_tier_raised_while_the_reviewer_is_out_still_waits_for_it(self):
+        # The pass was opened on the standard lane: its reviewer reads the
+        # tree beside the verifier, whatever the tier is now.
+        self.risk_state(True, briefs=[self.reviewer_brief()])
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--reviewer-wait", "1")
+        self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
+        self.assertIn("NOT_RUN: the reviewer had not returned", r.stdout)
+        self.assertFalse((self.ad / "evidence" / "mutate.log").exists())
 
     def test_nothing_to_run_does_not_wait_for_the_reviewer(self):
         self.risk_state(False, briefs=[self.reviewer_brief()])

@@ -3999,13 +3999,73 @@ class LeanTest(NextCase):
         self.assertIn("Latest pass: 1 — scope: the whole change, as committed on the "
                       "branch: ", report)
 
+    OLD_LINE = "4 mutants (cap 20): 3 killed · 0 timeout (counted caught) · 1 survived · 0 invalid"
+
+    def mutation_line(self, line):
+        """Every SPEC_EVAL.md written from here on carries `line` as its Mutation line."""
+        write = self.spec_eval
+
+        def spec_eval(**kw):
+            write(**kw)
+            path = self.dir / "SPEC_EVAL.md"
+            self.assertIn(self.OLD_LINE, path.read_text())
+            path.write_text(path.read_text().replace(self.OLD_LINE, line))
+        self.spec_eval = spec_eval
+
     def test_the_description_reports_a_standard_run_s_mutants_as_a_high_risk_run_s(self):
+        self.mutation_line("3 mutants (cap 3): 2 killed · 0 timeout (counted caught) · "
+                           "1 survived · 0 invalid")
         self.draft_pr()
         self.solo()
         self.next(0)  # the refreshed description
         text = (self.dir / "pr-body.md").read_text()
         self.assertIn("### Test strength", text)
-        self.assertIn("We put 4 small deliberate bugs", text)
+        self.assertIn("We put 3 small deliberate bugs", text)
+        self.assertIn("They caught 2.", text)
+
+    def test_the_description_gives_the_verifier_s_reason_when_the_check_did_not_run(self):
+        self.mutation_line("not run: the reviewer had not returned after 1200s: it reads the "
+                           "same tree, so no mutant was planted")
+        self.draft_pr()
+        self.solo()
+        self.next(0)
+        text = (self.dir / "pr-body.md").read_text()
+        self.assertIn("Not run: the reviewer had not returned after 1200s: it reads the same "
+                      "tree, so no mutant was planted.", text)
+        self.assertNotIn("no change could be checked this way", text)
+
+    def test_a_reason_the_description_may_not_quote_is_left_out(self):
+        self.mutation_line("not run: `mutants run` exited 2 (see .auto-dev/evidence/x.log)")
+        self.draft_pr()
+        self.solo()
+        self.next(0)
+        text = (self.dir / "pr-body.md").read_text()
+        self.assertIn("Not run: the check could not run on this pass.", text)
+
+    def test_nothing_is_spawned_while_a_mutation_runner_outlives_its_verifier(self):
+        self.draft_pr()
+        self.solo(verifier=None)  # the reviewer answered; the verifier died
+        lock = self.dir / "evidence" / "mutation-run.lock"
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_text(f"{os.getpid()}\n")  # a live runner
+        spawns = self.spawns()
+        out = self.next(0, reissue=True)
+        self.assertIn("mutants wait", out["ACTION"], json.dumps(out, indent=2))
+        self.assertNotIn("AGENT", out)
+        self.assertEqual(out["AFTER"], [self.next_cmd()])
+        self.assertEqual(self.spawns(), spawns)
+        lock.unlink()  # the runner ended
+        out = self.next(0, reissue=True)
+        self.assertEqual([w for w, _ in self.spawned(out)], ["verifier"])
+
+    def test_a_live_mutation_runner_does_not_change_the_wait_for_a_verifier_in_flight(self):
+        self.draft_pr()
+        self.solo(verifier=None)
+        lock = self.dir / "evidence" / "mutation-run.lock"
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_text(f"{os.getpid()}\n")
+        out = self.next(0)
+        self.assertTrue(out["ACTION"].startswith("wait: verifier"), out["ACTION"])
 
     def test_the_description_says_the_check_was_off_when_the_standard_cap_is_zero(self):
         self.draft_pr()

@@ -1244,6 +1244,25 @@ class VerifierMutationBriefTest(VerifierBriefCase):
         # The reviewer reads the same tree: the runner holds the mutants for it.
         self.assertIn("plants nothing until the reviewer has returned", step)
 
+    def test_the_verifier_s_wait_for_the_reviewer_is_the_runner_s(self):
+        lib = SCRIPTS / "lib"
+        seconds = int(re.search(r"^REVIEWER_WAIT = (\d+)\b", (lib / "mutation_run.py").read_text(),
+                                re.M).group(1))
+        self.assertEqual(seconds % 60, 0)
+        text = re.sub(r"\s+", " ", (SCRIPTS.parents[2] / "agents" / "verifier.md").read_text())
+        self.assertIn(f"`NOT_RUN` when the reviewer is still out after {seconds // 60} minutes",
+                      text)
+        usage = re.sub(r"\s+", " ", (lib / "cmd_mutants.py").read_text())
+        self.assertIn(f"--reviewer-wait seconds (default {seconds})", usage)
+
+    def test_the_reviewer_writes_its_result_file_last_and_touches_nothing_after(self):
+        text = (SCRIPTS.parents[2] / "agents" / "reviewer.md").read_text()
+        result = re.sub(r"\s+", " ", text[text.index("## Result"):])
+        self.assertIn("Write `{{result_file}}` last, after every report is written and every "
+                      "check above has run", result)
+        self.assertIn("holds its mutants until that file exists", result)
+        self.assertIn("read no file of the repo and run nothing after it", result)
+
     def test_a_high_risk_run_with_mutation_max_zero_turns_mutation_off(self):
         self.mark_risk(True, mutation_max=0)
         brief, _ = self.verifier_brief()

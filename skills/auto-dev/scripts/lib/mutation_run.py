@@ -9,15 +9,16 @@ detached runner (`autodev.py _mutants-runner <dir>`), then waits for it up to
   2. with --new-set or --extended, saves `git diff <cut>` as
      evidence/mutation-base.diff, and saves the scoped command to
      evidence/mutation-cmd.txt;
-  3. with mutants to run on a standard-risk run, waits for the reviewer
-     briefed last to write its result file (it reads the same tree, and a
-     mutant must never be planted under its eyes), up to `mutants run`'s
-     --reviewer-wait seconds; still out then, the run is NOT_RUN;
+  3. with mutants to run, refuses more than the run's cap (lib/state.py
+     `mutation_cap`) as MALFORMED, then waits for the reviewer briefed last
+     (a standard-lane pass's, spawned with the verifier) to write its result
+     file: it reads the same tree, and a mutant must never be planted under
+     its eyes. It waits up to `mutants run`'s --reviewer-wait seconds; still
+     out then, the run is NOT_RUN;
   4. with mutants to run, sizes the run by one cold run (a pass that chose the
      set always measures; a kept set reuses evidence/mutation-cold-run.txt
      when it holds a number above 0), the timeout 3 x that, and runs mutate.py
-     (which accepts at most the run's cap, lib/state.py `mutation_cap`) with
-     each changed file's state saved before and compared after;
+     with each changed file's state saved before and compared after;
   5. re-times once a pass when the timeout was likely too short (the baseline
      timed out; more than half the applied mutants timed out; a survivor of
      the last finished pass timed out; or, with a reused value, a mutant timed
@@ -361,12 +362,12 @@ def mutate_until_done(ad, wt, command, cap, timeout):
 
 
 def reviewer_out(ad, state):
-    """The result file a standard-risk run's reviewer has yet to write, or None.
+    """The result file a standard-lane pass's reviewer has yet to write, or None.
     That reviewer is spawned with the verifier and reads the same tree, so no
-    mutant goes in before it returns; a high-risk run's panel is spawned only
-    after the verifier. The reviewer briefed last is the one that may be out."""
-    if state.get("high_risk"):
-        return None
+    mutant goes in before it returns. The reviewer briefed last is the one
+    that may be out, whatever the tier is now: a tier raised while its pass
+    is open leaves it reading. A high-risk run's panel is spawned only after
+    the verifier, and such a run has no reviewer brief."""
     briefs = [b for b in state.get("briefs", [])
               if b.get("worker") == "reviewer" and not b.get("retried_as")]
     if not briefs:
@@ -385,9 +386,8 @@ def wait_for_reviewer(ad, state, seconds):
     while not path.exists():
         Stop.check()
         if time.monotonic() - start >= seconds:
-            raise Outcome("NOT_RUN", f"the reviewer had not returned after {int(seconds)}s "
-                          f"(no {path.name}): it reads the same tree, so no mutant was "
-                          "planted")
+            raise Outcome("NOT_RUN", f"the reviewer had not returned after {int(seconds)}s: "
+                          "it reads the same tree, so no mutant was planted")
         time.sleep(POLL)
     return f"waited {math.ceil(time.monotonic() - start)}s for the reviewer to return"
 
@@ -409,6 +409,9 @@ def run_pass(ad, wt, state, opts):
     if not mutants:
         return ["no mutant to run: every result is carried forward"], None
     cap = st.mutation_cap(state)
+    if len(mutants) > cap:  # before any wait or timed run
+        raise Outcome("MALFORMED", f"{FILES['mutants']} holds {len(mutants)} mutants, over "
+                      f"this run's cap of {cap}")
     waited = wait_for_reviewer(ad, state, opts.get("reviewer_wait", REVIEWER_WAIT))
     notes = [waited] if waited else []
     value = None if opts["new_set"] else saved_cold(ad)
