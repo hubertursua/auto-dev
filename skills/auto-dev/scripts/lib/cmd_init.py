@@ -100,6 +100,7 @@ import sys
 import time
 from pathlib import Path
 
+from . import recipe
 from . import state as st
 from .output import CANNOT_RUN, Fail, emit
 from .proc import CommandError, git, run
@@ -393,6 +394,8 @@ def create_run(repo, worktree, branch, config, args, base, prefix, seed_from=Non
         "gate": config.get("gate", []),
         # Globs the risk re-check treats as sensitive (5.1); [] when none.
         "sensitive_paths": list(config.get("sensitive_paths") or []),
+        # How to run the app (5.2): the recipe, `none` (turned off), or None.
+        recipe.KEY: config.get(recipe.KEY),
     }
     task = {"text": args.task, "ticket": args.ticket or "none",
             "ticket_url": args.ticket_url or "", "ask": args.ask or args.task}
@@ -611,6 +614,7 @@ def render_profile(state, config, args, seeded, missing, missing_docs=()):
         f"- **Worktree files seeded:** {seeded_text}",
         f"- **Symbol lookup:** {symbol_lookup(config)}",
         f"- **Property testing:** {property_testing(config)}",
+        f"- **Run recipe:** {recipe.profile_line(config)}",
         f"- **Sensitive paths:** {sensitive_paths_text(s)}",
         f"- **`.auto-dev.yml`:** {override}",
         f"- **Post-plan gate:** {'on — gates.post_plan' if s['post_plan_gate'] else 'off'}",
