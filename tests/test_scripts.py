@@ -791,6 +791,20 @@ class ValidateConfigTest(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("symbol_lookup", r.stderr)
 
+    def test_property_testing_names_a_library_on_one_line(self):
+        r = self.validate('property_testing: "prop-lib"\n')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("property_testing", r.stdout)
+        r = self.validate_profile(self.PROFILE + 'property_testing: "prop-lib"\n')
+        self.assertEqual(r.returncode, 0, r.stderr)  # a profile key, not repo policy
+        for off in ("none", "None"):  # how .auto-dev.yml turns a profile's off
+            self.assertEqual(self.validate(f"property_testing: {off}\n").returncode, 0, off)
+        for bad in ('""', '"  "', '"prop-lib\\nand another"', "[prop-lib]", "true",
+                    '"`prop-lib`"'):
+            r = self.validate(f"property_testing: {bad}\n")
+            self.assertEqual(r.returncode, 1, bad)
+            self.assertIn("property_testing", r.stderr)
+
     def validate_profile(self, text):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "web-app.yml"

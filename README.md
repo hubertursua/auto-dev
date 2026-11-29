@@ -158,7 +158,12 @@ weakening them. Verification is built around that:
   acceptance tester writes black-box tests from the conditions alone: one for each
   condition's example and one for its edge case. Every check for new behavior
   must **fail on the untouched code for the right reason**, and the tester
-  saves that run. Each check goes where a developer would put that test: into
+  saves that run. When the profile names a property-based testing library
+  (`property_testing`) and a condition states an invariant, something that
+  must hold for every input of a kind, the tester may add one property-based
+  check for it, beside the example and edge checks and under the same rules,
+  with a fixed seed so it runs the same inputs every time. Each check goes
+  where a developer would put that test: into
   the test file the code already has, or a new test file only for code that
   has none, so the PR adds no test files just for the checks. `next` commits
   them as their own commit (`test: acceptance checks for <task>`) before the
@@ -582,7 +587,9 @@ worker to spawn or the question to ask) gets one in this order:
    the file and line each command came from and naming anything it guessed. It
    may also propose `sensitive_paths`: globs of files that hold sign-in,
    session, access-control, payment or secret-handling code under paths that
-   don't say so, which the risk re-check then treats as sensitive. The
+   don't say so, which the risk re-check then treats as sensitive, and
+   `property_testing`: the property-based testing library the repo already
+   depends on, when its manifest or lockfile lists one. The
    run shows you the draft and asks: save it for this repo, use it for this run
    only, change something (the profiler redoes the draft as you say, and you're
    asked again), or stop. `autodev.py` writes the saved file.
@@ -741,6 +748,7 @@ The keys most runs touch:
 | `worktree_files` | gitignored files (an `.env`, say) to copy into the run's worktree |
 | `security_docs` | the repo's security directives (default: `SECURITY.md`, `.github/SECURITY.md`, `docs/security/*.md`; `[]` = none) |
 | `symbol_lookup` | a code-index tool to use instead of `grep` |
+| `property_testing` | the property-based testing library the repo already depends on, for a check of a condition that states an invariant (default: none, example-based checks only; `none` turns the profile's off; auto-dev never installs one) |
 | `sensitive_paths` | globs of files the risk re-check treats as sensitive (replaces the profile's list) |
 | `pr_review.inline_comments` | post the open and advisory review findings on the PR, once the reviews settle |
 | `checkpoint_events` | events one session records before it checkpoints (default 80) |
@@ -763,8 +771,9 @@ silently ignored, before anything is created.
 - **Python 3.9+** with **PyYAML** (`pip install pyyaml`). Setup (`autodev.py
   next --repo`) stops if either is missing.
 - **Optional:** the Atlassian MCP for Jira (found by tool name, so it can be
-  registered under any server name), and a code-index tool named by the
-  profile's `symbol_lookup`.
+  registered under any server name), a code-index tool named by the
+  profile's `symbol_lookup`, and a property-based testing library the repo
+  already depends on, named by the profile's `property_testing`.
 
 The helper scripts in `skills/auto-dev/scripts/` use only Python's standard
 library, except where they read YAML:

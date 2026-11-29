@@ -69,6 +69,8 @@ Inputs:
   Never take an expected value from them.
 - {{artifact_dir}}/profile.md — the test command and test_notes; and the repo's
   existing tests, for conventions, helpers and fixtures.
+- Property-based testing library: {{property_testing}} (step 1 says when a
+  check may use it).
 Binding rules: {{binding_rules}}. Use synthetic test data only.
 
 Scope: {{scope}} (ALL CONDITIONS, or ONLY the conditions it names, and why).
@@ -105,6 +107,36 @@ For every PLAN.md condition, Security/Compliance criteria included:
    4). Test at that level or above. If the repo's tests cannot reach it, test at the
    highest level they can, and write the Level as `<that level> (below
    <Verify by>: <why>)`.
+   A condition may state an invariant: something that must hold for every
+   input of a kind, not for one example (a total that never goes below zero;
+   encoding then decoding that gives back what went in). When the
+   property-based testing library above is named, you may add ONE
+   property-based check for such a condition, written with that library the
+   way the repo's own property tests use it (when it has none yet, in the
+   library's plainest form). When it reads `none`, write
+   example-based checks only, even if the repo's tests import such a library;
+   never install one or edit a manifest or lockfile to get one. A
+   property-based check:
+   - is extra to the condition's Example and Edge checks, never in place of
+     either, and is a test of its own on its own MANIFEST row, whose Covers
+     reads Property: <the invariant, in the condition's words>, with no other
+     part beside it (`check-manifest` reports `Example, Property: …` as a gap);
+   - follows every rule here as any check does: it goes where the repo would
+     put a test for that code, is classified in step 2 and run on the
+     untouched tree in step 3 (fail-to-pass failing for the right reason, or
+     pass-to-pass passing), has its Result in the base run, and is guarded
+     once committed;
+   - states an invariant the condition's words give, never one read off the
+     code. A property that is too weak, or that states the wrong invariant,
+     passes while the behavior is still wrong: "it does not crash", or an
+     expected value computed the way the code computes it, proves nothing. If
+     you cannot state a property that a wrong implementation would fail,
+     write none;
+   - runs the same inputs every time: fix the library's seed, or turn on its
+     reproducible mode, and bound the number of generated cases so the check
+     stays well inside the time limit. A check that fails on one run and
+     passes on the next cannot be guarded. Generate synthetic inputs only, of
+     the kind the condition names.
    If a condition reads two ways — two implementations could both satisfy its
    words yet differ on some input — pick the reading its Example supports, test
    that one, and report it with both readings in
@@ -222,8 +254,8 @@ Before returning, after `check-artifact`, run `python3
 {{skill_dir}}/scripts/autodev.py check-manifest --dir {{artifact_dir}}`, the
 check `next` runs on your return. It prints `OK: …`, or `GAPS: …` with a
 `gap: <condition>: <why>` line for each problem (a condition with no check, an
-Edge with none, a base-run Result missing for a check's exact test name, a
-check whose file is missing from the worktree, …). Fix each gap in a condition
+Edge with none, a condition whose only checks are property-based, a
+base-run Result missing for a check's exact test name, a check whose file is missing from the worktree, …). Fix each gap in a condition
 {{scope}} names by redoing the step above that produced it (re-run and re-save
 the base run, fix the file), then run it again. Never fix one by writing a Result the run
 didn't show, or by changing a check's Kind to fit its result: a check that

@@ -156,6 +156,67 @@ class CheckManifestTest(ArtifactCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("pass-to-pass but did not pass", r.stdout)
 
+    PROPERTY_ROW = ('| 2 | sorted | `src/sort.acceptance.test.ts` :: "any list comes back '
+                    'in date order" | Property: every list is sorted, edge dates included '
+                    '| unit | fail-to-pass | failed: unsorted |\n')
+    EXAMPLE_ROW = ('| 2 | sorted | `src/sort.acceptance.test.ts` :: "sorts earliest first" '
+                   '| Example | unit | fail-to-pass | failed: unsorted |\n')
+
+    def with_property_row(self, library="`prop-lib`", keep_example=True):
+        self.assertIn(self.EXAMPLE_ROW, MANIFEST)
+        self.write("acceptance/MANIFEST.md", MANIFEST.replace(
+            self.EXAMPLE_ROW, (self.EXAMPLE_ROW if keep_example else "") + self.PROPERTY_ROW))
+        self.write("acceptance/base-run/C2.txt", BASE_RUNS["C2.txt"].replace(
+            "Output:", "any list comes back in date order: failed: unsorted\nOutput:"))
+        line = "" if library is None else f"- **Property testing:** {library}\n"
+        self.write("profile.md", f"# Project profile\n\n{line}")
+        return self.cmd("check-manifest")
+
+    def test_a_property_check_beside_the_example_check_passes(self):
+        r = self.with_property_row()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_property_check_alone_is_a_gap(self):
+        r = self.with_property_row(keep_example=False)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("gap: 2: its only checks are property-based", r.stdout)
+
+    def test_a_decorated_property_cell_is_still_a_property_row(self):
+        for cell in ("`Property: every list is sorted`", "**Property**: every list",
+                     " _property_: every list"):
+            self.PROPERTY_ROW = CheckManifestTest.PROPERTY_ROW.replace(
+                "Property: every list is sorted, edge dates included", cell)
+            r = self.with_property_row(keep_example=False)
+            self.assertEqual(r.returncode, 1, cell + r.stdout + r.stderr)
+            self.assertIn("gap: 2: its only checks are property-based", r.stdout, cell)
+            r = self.with_property_row(library=None)
+            self.assertIn("gap: 2: a Property check, but the profile names no",
+                          r.stdout, cell)
+
+    def test_a_property_part_beside_another_part_is_a_gap(self):
+        self.PROPERTY_ROW = CheckManifestTest.PROPERTY_ROW.replace(
+            "Property: every list", "Example, `Property`: every list")
+        r = self.with_property_row(keep_example=False)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("gap: 2: a check's Covers names Property beside another part",
+                      r.stdout)
+        self.assertNotIn("its only checks are property-based", r.stdout)
+
+    def test_a_property_check_does_not_cover_the_edge(self):
+        # Its invariant names "edge dates", which is not the condition's Edge.
+        self.write("PLAN.md", PLAN.replace(
+            "   - Edge: none — every todo has a place in the order",
+            "   - Edge: two todos due the same day keep their order"))
+        r = self.with_property_row()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("gap: 2: its Edge has no check", r.stdout)
+
+    def test_a_property_check_needs_a_library_in_the_profile(self):
+        for library in ("none — none in profile", None):  # None: no profile.md line
+            r = self.with_property_row(library=library)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("gap: 2: a Property check, but the profile names no", r.stdout)
+
     def test_missing_spec_cannot_run(self):
         (self.dir / "PLAN.md").unlink()
         self.assertEqual(self.cmd("check-manifest").returncode, 2)
