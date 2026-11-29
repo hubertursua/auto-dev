@@ -155,8 +155,11 @@ Find, from the repo itself:
      PATH entry backs.
    No command may change a file git tracks or would add: build output and
    data files must land in ignored paths or in AUTO_DEV_RUN_DIR. `autodev.py
-   app` puts back what a command changed and reports a recipe problem. Say
-   under QUESTIONS which port or address must be free.
+   app` reports every file that changed or appeared while the app was up.
+   Each `exercise` command starts with the command it runs, never with
+   `<args>`. The recipe goes in the profile only: never propose one for the
+   repo's `.auto-dev.yml`, which may not hold it. Say under QUESTIONS which
+   port or address must be free.
    A repo whose app is its command line needs no `start`: only `seed` (the
    build) and `exercise.cli`. Omit run_recipe when the repo has nothing to
    run (a library), or its files don't show how to start it, and say which

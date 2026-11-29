@@ -432,6 +432,12 @@ against origin/{{base}} directly — it moves when anything fetches.
         script's transcript). Never fix the recipe, the environment or the
         code to get past it, and never start the app another way.
       - `NO_RECIPE` (exit 6): not run, with its reason.
+      - `STOP_FAILED` (exit 5): an app an earlier stop left may still be
+        running, so nothing was started. The pass is not run, with that as
+        the reason; list its message and its `fix:` line under Unresolved,
+        and write them above the result block.
+      - `STOPPING` (exit 4): an app left up on other code is still being
+        stopped; run the same command again.
       - `ERROR:` naming a mutation run: wait for it with `mutants wait`, then
         run `app up` again. Any other `ERROR:` (exit 2): not run, with that
         line as the reason.
@@ -459,7 +465,10 @@ against origin/{{base}} directly — it moves when anything fetches.
         lists it under `files:`.
       - Judge what came back against the outcome you wrote down. An exit
         code of 0 shows only that the command ran. Do not explain away a
-        result you did not expect.
+        result you did not expect. A run whose arguments never reach the
+        behavior the condition names proves nothing about it, whatever the
+        transcript records: such a condition is not verified against the
+        running system.
       - Save each run as one more Expected / Command / Result / Output group
         in evidence/C<n>.txt, with the command as printed after `RAN:`.
       The app stops by itself 900 seconds after `app up`; when `app do` says
@@ -472,16 +481,21 @@ against origin/{{base}} directly — it moves when anything fetches.
       - `NOT_STARTED` (exit 2) after a `NOT_STARTED` from `app up`: nothing
         is left to stop.
       - `STOP_FAILED` (exit 5): something the recipe started may still be
-        running on the user's machine. List its message under Unresolved, and
-        write it above the result block.
-      - `TREE_CHANGED` (exit 7): the recipe's commands changed files in the
-        tree, and the script put them back. That is a problem in the recipe,
-        never in the build: list it under Unresolved with its `changed:`
-        files, write no correction for it, and treat every condition
-        exercised in that session as not verified against the running system
-        (reason: the run recipe changed the tree).
+        running on the user's machine. List its message and its `fix:` line
+        under Unresolved, and write them above the result block.
+      - `TREE_CHANGED` (exit 7): files in the tree changed while the app was
+        up. The script put back each one that was changed or deleted
+        (`restored:`) and left each new one where it is (`appeared:`); it
+        never deletes a file, and neither do you. This is never a fault of
+        the build: list it under Unresolved with the files it names, write
+        no correction for it, and treat every condition exercised in that
+        session as not verified against the running system (reason: files in
+        the tree changed while the app was up, naming them). A file left in
+        place makes `verify tree` print `TREE_CHANGED` too: report that as
+        this file says.
    What the pass gives each chosen condition:
-   - Exercised in step d (and the session did not end `TREE_CHANGED`): its
+   - Exercised in step d, with arguments that reach the behavior the
+     condition names (and the session did not end `TREE_CHANGED`): its
      Level is `running system`. When what came back matched your
      expectation, that is the observation Strong asks for (step 4). When it
      contradicted the condition, that is evidence like any other: the

@@ -236,17 +236,30 @@ Fields:
     word; write `<args>` unquoted, as for a gate command.
 
   Only `autodev.py app` runs these commands (`up`, `do`, `down`), exactly as
-  written; the verifier adds arguments, never a command. It writes what ran
-  to `.auto-dev/evidence/running/transcript.jsonl` and always stops what it
-  started. A recipe's commands must not change a file git tracks or would
-  add (ignored paths and `$AUTO_DEV_RUN_DIR` are fine): `app down` puts such
-  a file back and reports a recipe problem. `profile.md` records the recipe
-  on its Run recipe line, and the run uses it only when it records where its
-  profile came from (`.auto-dev/profile-origin.json`: your saved profile,
-  the draft you confirmed, or the repo's `.auto-dev.yml`). Without a recipe,
-  or with `run_recipe: none` (how a repo's `.auto-dev.yml` turns off the one
-  its saved profile holds), the verifier's running-system pass is reported
-  as not run, with the reason; that is never a pass and never a failure. A
+  written, on a POSIX system; the verifier adds arguments, never a command
+  (an `exercise` command must start with the command it runs, never with
+  `<args>`). It writes what ran to
+  `.auto-dev/evidence/running/transcript.jsonl` and always stops what it
+  started. A recipe's commands should not change a file git tracks or would
+  add (ignored paths and `$AUTO_DEV_RUN_DIR` are fine): `app down` puts back
+  a file that was changed or deleted while the app was up, keeping the
+  changed version, lists a file that appeared and leaves it in place, and
+  reports both; when the recipe did it, fix the recipe.
+
+  The recipe is a profile key only. A repo's `.auto-dev.yml` may set
+  `run_recipe: none`, which turns off the one the profile holds, and nothing
+  else: `validate-config.py` refuses a recipe block there and `init` never
+  takes one from it, because a start command runs on your machine and a file
+  in the repo is nobody's confirmation of it. `profile.md` records the recipe
+  on its Run recipe line, and the run uses it only when
+  `.auto-dev/profile-origin.json` records your saved profile or a draft you
+  confirmed at the profile question as the profile's origin. That file and
+  `state.json` are plain files in the run's scratch directory, so the rule
+  is a record of what you confirmed, not a guard against a worker that
+  rewrites them: the same exposure `run gate` has for the gate's commands.
+  Without a recipe, or with it turned off, the verifier's running-system
+  pass is reported as not run, with the reason; that is never a pass and
+  never a failure. A
   saved profile from before this key has none: add the block by hand, or
   delete the file to have the next run research it.
 - **`sensitive_paths`** (optional) — globs of files the repo declares
@@ -342,8 +355,11 @@ Guidance to show (adapt the paths):
 >   verifier can use it: the recipe's `seed`, `start`, `ready`, `stop` and
 >   `sign_in` commands, and its `exercise` commands with the verifier's
 >   arguments, each quoted as one argument. Read those commands before you
->   confirm the profile: a start command opens a port on this machine, and a
->   request or browser command can reach any address its arguments name.
+>   confirm the profile: a start command opens a port on this machine, and
+>   the verifier's arguments reach the `exercise` command's tool as they are,
+>   so they can name any address and pass any option that tool takes, though
+>   never a second command. A recipe comes only from this profile, never from
+>   the repo's `.auto-dev.yml`.
 >   Leave `run_recipe` out, or set `run_recipe: none` in `.auto-dev.yml`, and
 >   nothing is started.
 > - One rule per script, so any can be left out. The `autodev.py` rule also
@@ -439,7 +455,7 @@ symbol_lookup:                # code-index commands instead of grep; <symbol> is
   definition: "<index-tool> definition <symbol>"
   references: "<index-tool> references <symbol>"
 property_testing: "<library>" # the repo's property-based testing library; `none` turns the profile's off
-run_recipe: none              # turn off the profile's run recipe (or set the whole block here)
+run_recipe: none              # turn off the profile's run recipe: the only value accepted here
 sensitive_paths: ["src/middleware.ts"]  # files the risk re-check treats as sensitive; replaces the profile's list
 security_docs:                # the security directives every worker must obey, used
   - "SECURITY.md"             # instead of the repo defaults; [] turns them off, and
