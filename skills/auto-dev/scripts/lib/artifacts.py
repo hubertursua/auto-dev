@@ -306,10 +306,35 @@ def base_run_results(path):
     return results
 
 
+# SPEC_EVAL.md's section for what a probe showed the change alters without
+# a condition asking for it (agents/verifier.md, step 7): one bullet each.
+BEHAVIOR_CHANGES = "Behavior changes no condition asked for"
+
+
+def behavior_changes(body):
+    """(the changes, problems) from the BEHAVIOR_CHANGES section's body: each
+    `- ` bullet as one line, with the lines that continue it. A section that
+    starts with `None` or `Not checked` lists none; one missing (a report
+    written before the section existed) lists none either."""
+    text = (body or "").strip()
+    if not text or text.lower().startswith(("none", "not checked")):
+        return [], []
+    changes = []
+    for line in text.splitlines():
+        if line.startswith(("- ", "* ")):
+            changes.append(line[2:].strip())
+        elif changes and line.strip() and line.startswith(" "):
+            changes[-1] += " " + line.strip()
+    if not changes:
+        return [], [(f"`## {BEHAVIOR_CHANGES}` holds no `- ` line: write one per "
+                     "change, or `None.` (or `Not checked: <why>`)")]
+    return changes, []
+
+
 def spec_eval(path):
-    """SPEC_EVAL.md: {rows, integrity, survivors, defective, unresolved}. A
-    row has no `Level` key (verified_level reads the cell) in a report written
-    before the column existed."""
+    """SPEC_EVAL.md: {rows, integrity, survivors, defective, unresolved,
+    behavior_changes}. A row has no `Level` key (verified_level reads the
+    cell) in a report written before the column existed."""
     text = read(path)
     head = text.split("\n## ")[0]
     _, rows = first_table(head, ("#", "Verdict", "Tier", "Evidence"),
@@ -333,7 +358,8 @@ def spec_eval(path):
         mutation_line = next((ln for ln in body.splitlines() if ln.strip()), "")
     return {"rows": rows, "integrity": integrity, "survivors": survivors,
             "defective": "" if defective.lower().startswith("none") else defective,
-            "unresolved": unresolved, "mutation_line": mutation_line.strip()}
+            "unresolved": unresolved, "mutation_line": mutation_line.strip(),
+            "behavior_changes": behavior_changes(find_section(text, BEHAVIOR_CHANGES))[0]}
 
 
 def header_line(text, prefix):

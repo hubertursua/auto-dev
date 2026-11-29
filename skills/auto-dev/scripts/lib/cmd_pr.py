@@ -793,6 +793,12 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
     body.text("### Test strength")
     quoted_lines(body, test_strength(ev, state))
     body.text("")
+    if ev["behavior_changes"]:
+        body.text(BEHAVIOR_CHANGES_HEADING)
+        for line in BEHAVIOR_CHANGES_LEAD:
+            body.text(line)
+        quoted_lines(body, [f"- {change}" for change in ev["behavior_changes"]])
+        body.text("")
 
 
 def not_verified(body, conditions, rows, url, sha, wt):
@@ -874,6 +880,11 @@ def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha):
 
 
 NOT_RUNNING_LEAD = "**Not verified against the running system.**"
+# Shown only when the verifier's probes on the old code found one.
+BEHAVIOR_CHANGES_HEADING = "### Behavior changes to confirm"
+BEHAVIOR_CHANGES_LEAD = (
+    "The same command was run on the old code and on this change, and what it showed",
+    "differs in a way no requirement above asks for. Confirm each is intended:")
 
 
 def level_line(cond, row):

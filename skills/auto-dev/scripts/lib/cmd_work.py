@@ -1701,7 +1701,8 @@ def check_file(path):
                         if r["Verdict"].strip().lower() not in VERDICTS]
             if not art.header_line(text, "Tree:"):
                 problems.append("no `Tree:` line")
-            return problems + level_problems(path, ev["rows"])
+            changed = art.behavior_changes(art.find_section(text, art.BEHAVIOR_CHANGES))
+            return problems + level_problems(path, ev["rows"]) + changed[1]
         if name == "CODE_REVIEW.md":
             return need_lines(text, ("**Overall confidence", "Latest pass:", "Tree:",
                                      "Must-fix:")) + need_sections(

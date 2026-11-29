@@ -1215,6 +1215,23 @@ class VerifierProbeStepTest(VerifierBriefCase):
         self.assertIsNone(re.search(r"\boff\b", step), step)
         self.assertTrue("whatever the risk tier" in step or "every pass" in step, step)
 
+    def test_the_probes_step_runs_a_few_probes_on_the_old_code_through_run(self):
+        step = self.probes_step()
+        self.assertIn("at most three", step)
+        self.assertIn("pass-to-pass", step)
+        self.assertIn("autodev.py run test --dir {{artifact_dir}} --old-code", step)
+        self.assertIn("--out {{artifact_dir}}/evidence/old-code/", step)
+        # Never by changing the worktree the reviewer reads.
+        self.assertIn("no `git checkout`, `git stash` or `git worktree`", step)
+        # Not being able to run there is expected, never a finding.
+        self.assertIn("`OLD_CODE_NOT_RUN` (exit 5)", step)
+        self.assertIn("never a finding", step)
+        # A difference nobody asked for goes to the report, not to the coder.
+        self.assertIn("*Behavior changes no condition asked for*", step)
+        self.assertIn("adds no entry to evidence/corrections.md", step)
+        template = (SCRIPTS.parent / "templates" / "SPEC_EVAL.md").read_text()
+        self.assertIn("## Behavior changes no condition asked for", template)
+
     def test_the_probes_step_keeps_probe_files_in_a_folder_of_their_own(self):
         step = self.probes_step()
         self.assertIn("{{artifact_dir}}/tmp/probes/", step)
@@ -2391,6 +2408,28 @@ class CheckArtifactTest(WorkCase):
                                 judgment="Justified", defective="None.")
         self.assertIn(old, text)
         return self.check("SPEC_EVAL.md", text.replace(old, new))
+
+    def test_a_spec_eval_s_behavior_changes_section_is_a_list_or_says_none(self):
+        text = SPEC_EVAL.format(tree="0" * 40, v1="met", v2="met", e2="x",
+                                judgment="Justified", defective="None.")
+        head = "\n## Behavior changes no condition asked for\n"
+        # A report without the section (written before it existed) still passes.
+        self.assertNotIn("Behavior changes", text)
+        self.assertEqual(self.check("SPEC_EVAL.md", text).returncode, 0)
+        for body in ("None.", "None: 1 probe ran on the old code and behaved the same.",
+                     "Not checked: the old code's setup failed.",
+                     ("- An empty list now sorts to an error: before, `[]`.\n"
+                      "  Seen by running `npx vitest run probes/empty.test.ts`.")):
+            with self.subTest(body=body):
+                r = self.check("SPEC_EVAL.md", text.replace(
+                    "\n## Unresolved", f"{head}{body}\n\n## Unresolved"))
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = self.check("SPEC_EVAL.md", text.replace(
+            "\n## Unresolved", f"{head}An empty list now sorts to an error.\n\n"
+                               "## Unresolved"))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("`## Behavior changes no condition asked for` holds no `- ` line",
+                      r.stdout)
 
     def test_a_spec_eval_states_the_level_each_condition_was_checked_at(self):
         self.assertEqual(self.spec_eval_with(self.ROW_1, self.ROW_1).returncode, 0)

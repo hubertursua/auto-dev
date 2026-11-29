@@ -4895,6 +4895,31 @@ class PublishTest(NextCase):
             lead + "Checked at the integration level, below the end-to-end level the "
                    "plan asked for: no reason was given."])
 
+    def test_the_body_lists_behavior_changes_for_a_person_to_confirm(self):
+        heading = "### Behavior changes to confirm"
+        # None found, or a report from before the section existed: no heading.
+        self.assertNotIn(heading, self.level_body())
+        path = self.dir / "SPEC_EVAL.md"
+        # The verifier's words may name a condition ID or a scratch path.
+        path.write_text(path.read_text().replace(
+            "\n## Unresolved", "\n## Behavior changes no condition asked for\n"
+            "- Listing todos with none due: before, an empty list; now, an error\n"
+            "  (condition 2's probe, `.auto-dev/evidence/C2.txt`).\n\n## Unresolved"))
+        r = self.lib("pr-body", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        text = (self.dir / "pr-body.md").read_text()
+        acceptance = text.split("## Acceptance conditions")[1].split("## Quality gate")[0]
+        section = acceptance.split(heading)[1]
+        self.assertIn("Confirm each is intended:", section)
+        self.assertIn("- Listing todos with none due: before, an empty list; now, an "
+                      "error (condition 2's probe, `.auto-dev/evidence/C2.txt`).", section)
+        # Both conditions are still ticked: a change to confirm is no failure.
+        self.assertIn("- [x] **A todo can carry a due date", text)
+        body = self.dir / "pr-body.md"
+        body.write_text(re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.", text))
+        r = self.lib("pr-body", "--check", body, "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     def test_the_lint_refuses_a_body_that_drops_a_not_verified_line(self):
         nv = "not verified against the running system"
         text = self.level_body(cell=f"integration — {nv}: the tests cannot start the app",

@@ -3728,6 +3728,246 @@ class RunCommandTest(unittest.TestCase):
         self.assertEqual(self.attempts(r), ["  attempt: 1 of 3 failed for check 1"])
         self.assertEqual(self.failed_attempt(), ["  attempt: 2 of 3 failed for check 2"])
 
+class RunOldCodeTest(unittest.TestCase):
+    """`autodev.py run gate|test --old-code`: the profile's command in a
+    throwaway copy of the commit the worktree was cut from."""
+
+    # Prints the old or new value, where it ran and its arguments.
+    SHOW = ("import os, sys; print(open(\"src/value.txt\").read().strip()); "
+            "print(os.getcwd()); print(sys.argv[1:])")
+
+    def setUp(self):
+        self.tmp = Path(os.path.realpath(tempfile.mkdtemp()))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.wt = self.tmp / "app"
+        self.ad = self.wt / ".auto-dev"
+        self.wt.mkdir()
+        # The copies are made here, so a test sees whether one is left.
+        self.temp = self.tmp / "temp"
+        self.temp.mkdir()
+        self.env = {**BASE_ENV, "TMPDIR": str(self.temp), "TEMP": str(self.temp),
+                    "TMP": str(self.temp)}
+        self.git("init", "-q", "-b", "main")
+        self.write(".gitignore", ".env\n")
+        self.write("src/value.txt", "old\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "init")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.cut = self.git("rev-parse", "HEAD").strip()
+        self.write(".auto-dev/.gitignore", "*\n")
+        # The change: an edited file, a committed new one and an uncommitted one.
+        self.write("src/value.txt", "new\n")
+        self.write("src/added.txt", "added\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "feat: the change")
+        self.write("src/loose.txt", "not committed\n")
+        self.py = shlex.quote(sys.executable)
+        self.save(setup=[])
+
+    def save(self, setup=(), test=None, base="main"):
+        test = test or f"{self.py} -c '{self.SHOW}'"
+        gate = [{"kind": "test", "command": test, "report": "TEST.md",
+                 "files": f"{test} <files>"},
+                {"kind": "lint", "command": f"{self.py} -c 'import sys; sys.exit(4)'",
+                 "report": "LINT.md"}]
+        (self.ad / "state.json").write_text(json.dumps(
+            {"schema": 5, "worktree": str(self.wt), "repo": {"base": base},
+             "settings": {"gate": gate, "setup": list(setup)}}))
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.wt), *args], env=BASE_ENV,
+                              capture_output=True, text=True, check=True).stdout
+
+    def write(self, rel, text):
+        path = self.wt / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def run_(self, *args):
+        return subprocess.run([sys.executable, str(AUTODEV), "run", *args, "--dir",
+                               str(self.ad)], capture_output=True, text=True,
+                              cwd=self.tmp, env=self.env, check=False)
+
+    def output_of(self, r):
+        line = next(x for x in r.stdout.splitlines() if x.startswith("  output: "))
+        return Path(line[len("  output: "):].rsplit(" (", 1)[0])
+
+    def snapshot(self):
+        """What a run on the old code must leave as it was."""
+        files = sorted(str(p.relative_to(self.wt)) for p in self.wt.rglob("*")
+                       if ".git" not in p.relative_to(self.wt).parts[:1]
+                       and ".auto-dev" not in p.relative_to(self.wt).parts[:1])
+        return (self.git("status", "--porcelain", "--untracked-files=all"),
+                self.git("rev-parse", "HEAD"), self.git("worktree", "list"),
+                self.git("stash", "list"), (self.wt / "src" / "value.txt").read_text(),
+                (self.wt / ".git" / "index").read_bytes(), files)
+
+    def test_it_runs_the_command_on_the_cut_commit_and_leaves_no_copy(self):
+        before = self.snapshot()
+        r = self.run_("test", "--old-code")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith("PASSED: "), r.stdout)
+        self.assertIn(f"  tree: the old code: a copy of commit {self.cut[:12]}, removed",
+                      r.stdout)
+        out = self.output_of(r)
+        self.assertEqual(out.name, "old-test-1.txt")
+        value, where, argv = out.read_text().splitlines()
+        self.assertEqual((value, argv), ("old", "[]"))
+        # It ran outside the worktree, in a folder that is gone.
+        self.assertNotEqual(Path(where), self.wt)
+        self.assertTrue(Path(where).is_relative_to(self.temp), where)
+        self.assertEqual(list(self.temp.iterdir()), [])
+        # The worktree, its index and the repository are as they were.
+        self.assertEqual(self.snapshot(), before)
+        # The same command without the flag runs the new code in the worktree.
+        new = self.output_of(self.run_("test")).read_text().splitlines()
+        self.assertEqual(new[:2], ["new", str(self.wt)])
+
+    def test_a_path_the_old_code_lacks_is_not_run_and_never_an_error(self):
+        target = self.ad / "evidence" / "old-code" / "probe-1.txt"
+        for name in ("src/added.txt", "src/loose.txt"):
+            with self.subTest(name=name):
+                r = self.run_("test", "--old-code", "--files", name, "--out", str(target))
+                self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+                self.assertTrue(r.stdout.startswith("OLD_CODE_NOT_RUN: "), r.stdout)
+                said = f"{name} does not exist in the old code"
+                self.assertIn(said, r.stdout.splitlines()[0])
+                self.assertEqual(target.read_text(),
+                                 f"old code: could not run: {said}\n")
+                self.assertEqual(list(self.temp.iterdir()), [])
+        # A path that is in neither tree is the caller's mistake, as without the flag.
+        r = self.run_("test", "--old-code", "--files", "src/nope.txt")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertEqual(list(self.temp.iterdir()), [])
+
+    def test_a_probe_file_is_copied_to_the_same_path_beside_the_old_code(self):
+        self.write(".auto-dev/tmp/probes/p.txt", "a probe\n")
+        self.write(".auto-dev/PLAN.md", "the plan\n")
+        show = ("import os, sys; print(open(sys.argv[1]).read().strip()); "
+                "print(os.path.exists(\".auto-dev/PLAN.md\")); "
+                "print(open(\"src/value.txt\").read().strip())")
+        self.save(test=f"{self.py} -c '{show}'")
+        r = self.run_("test", "--old-code", "--files", ".auto-dev/tmp/probes/p.txt")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # The probe, nothing else of the artifact dir, and the old code.
+        self.assertEqual(self.output_of(r).read_text().splitlines(),
+                         ["a probe", "False", "old"])
+
+    def test_the_profiles_setup_runs_in_the_copy_never_in_the_worktree(self):
+        made = f"{self.py} -c 'open(\"dep.txt\", \"w\").write(\"installed\")'"
+        show = "print(open(\"dep.txt\").read())"
+        self.save(setup=[made], test=f"{self.py} -c '{show}'")
+        r = self.run_("test", "--old-code")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.output_of(r).read_text().strip(), "installed")
+        self.assertFalse((self.wt / "dep.txt").exists())
+
+    def test_a_setup_that_fails_or_is_too_slow_is_not_run_with_the_reason(self):
+        fails = f"{self.py} -c 'import sys; print(\"no such package\"); sys.exit(3)'"
+        slow = f"{self.py} -c 'import time; time.sleep(30)'"
+        for setup, extra, said in (
+                ([fails], (), "exited 3 in the copy of the old code"),
+                ([slow], ("--setup-timeout", "1"), "too slow to set up for a probe")):
+            with self.subTest(said=said):
+                self.save(setup=setup)
+                r = self.run_("test", "--old-code", *extra)
+                self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+                self.assertIn(said, r.stdout.splitlines()[0])
+                text = self.output_of(r).read_text()
+                self.assertTrue(text.startswith("old code: could not run: the profile's "
+                                                "setup"), text)
+                self.assertEqual(list(self.temp.iterdir()), [])
+        self.save(setup=[fails])
+        self.assertIn("no such package",
+                      self.output_of(self.run_("test", "--old-code")).read_text())
+
+    def test_a_cut_commit_that_is_not_found_is_not_run(self):
+        self.save(base="gone")
+        r = self.run_("test", "--old-code")
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+        self.assertIn("the commit the worktree was cut from was not found", r.stdout)
+        self.assertEqual(list(self.temp.iterdir()), [])
+
+    def test_a_seeded_file_is_copied_into_the_copy(self):
+        self.write(".env", "KEY=1\n")
+        self.write(".auto-dev/profile.md", "# Project profile\n\n"
+                   "- **Worktree files seeded:** .env, .env.test (not found: .env.test)\n")
+        show = "print(open(\".env\").read().strip())"
+        self.save(test=f"{self.py} -c '{show}'")
+        r = self.run_("test", "--old-code")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.output_of(r).read_text().strip(), "KEY=1")
+
+    def test_a_failing_run_on_the_old_code_is_no_attempt_at_the_check(self):
+        r = self.run_("gate", "2", "--old-code", "--json")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        data = json.loads(r.stdout)
+        self.assertEqual((data["result"], data["exit_code"], data["attempt"]),
+                         ("FAILED", 4, None))
+        self.assertIn(self.cut[:12], data["tree"])
+        r = self.run_("gate", "2")
+        self.assertIn("  attempt: 1 of 3 failed for check 2", r.stdout)
+        self.assertNotIn("  tree: ", r.stdout)
+
+    def test_a_run_past_its_timeout_is_stopped_and_its_copy_removed(self):
+        self.save(test=f"{self.py} -c 'import time; time.sleep(30)'")
+        r = self.run_("test", "--old-code", "--timeout", "1")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith("TIMED_OUT: "), r.stdout)
+        self.assertEqual(list(self.temp.iterdir()), [])
+        # With no --timeout, a probe on the old code gets a short default.
+        self.save()
+        self.assertIn("  timeout: 120s — the default for a run on the old code",
+                      self.run_("test", "--old-code").stdout)
+
+    @unittest.skipIf(os.name == "nt", "POSIX signals")
+    def test_a_signal_stops_the_run_and_removes_the_copy(self):
+        show = "import time; print(\"started\", flush=True); time.sleep(30)"
+        self.save(test=f"{self.py} -c '{show}'")
+        out = self.ad / "tmp" / "sig.txt"
+        proc = subprocess.Popen([sys.executable, str(AUTODEV), "run", "test", "--old-code",
+                                 "--out", str(out), "--dir", str(self.ad)], cwd=self.tmp,
+                                env=self.env, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        for _ in range(400):
+            if out.exists() and "started" in out.read_text():
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("the command never started")
+        self.assertEqual(len(list(self.temp.iterdir())), 1)
+        proc.send_signal(signal.SIGTERM)
+        _, err = proc.communicate(timeout=60)
+        self.assertEqual(proc.returncode, 2, err)
+        self.assertEqual(list(self.temp.iterdir()), [])
+
+    def test_a_copy_a_killed_run_left_is_removed_by_the_next_one(self):
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        mine = self.temp / "auto-dev-old-code-left"
+        other = self.temp / "auto-dev-old-code-other"
+        alive = self.temp / "auto-dev-old-code-alive"
+        for folder, pid, owner in ((mine, gone.pid, self.ad), (other, gone.pid, self.tmp),
+                                   (alive, os.getpid(), self.ad)):
+            (folder / "tree").mkdir(parents=True)
+            (folder / "owner.json").write_text(json.dumps({"pid": pid, "dir": str(owner)}))
+        r = self.run_("test", "--old-code")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # Only this run's own leftover goes: not another run's, not a live one's.
+        self.assertEqual(sorted(p.name for p in self.temp.iterdir()),
+                         [alive.name, other.name])
+
+    def test_wait_takes_no_old_code_and_show_makes_no_copy(self):
+        r = self.run_("wait", "--old-code")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("--old-code", r.stderr)
+        r = self.run_("test", "--old-code", "--show")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith("COMMAND: "), r.stdout)
+        self.assertEqual(list(self.temp.iterdir()), [])
+
+
 class RunWaitTest(unittest.TestCase):
     """`autodev.py run wait`: waiting on a `run gate|test` that went to the background."""
 
@@ -4372,6 +4612,26 @@ class VerifyPrepTest(unittest.TestCase):
 
     def evidence(self, name):
         return (self.ad / "evidence" / name).read_text()
+
+    def test_prep_drops_an_earlier_pass_s_runs_on_the_old_code(self):
+        self.write(".auto-dev/evidence/old-code/C1.txt", "an earlier pass's\n")
+        self.write(".auto-dev/evidence/mutation-set.json", "[]\n")
+        temp = self.tmp / "temp"
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        left = temp / "auto-dev-old-code-left"
+        (left / "tree").mkdir(parents=True)
+        (left / "owner.json").write_text(json.dumps({"pid": gone.pid,
+                                                     "dir": str(self.ad)}))
+        r = subprocess.run([sys.executable, str(AUTODEV), "verify", "prep", "--dir",
+                            str(self.ad)], capture_output=True, text=True, cwd=self.tmp,
+                           env={**BASE_ENV, "TMPDIR": str(temp), "TEMP": str(temp),
+                                "TMP": str(temp)}, check=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse((self.ad / "evidence" / "old-code").exists())
+        self.assertFalse(left.exists())
+        # What the passes keep stays.
+        self.assertTrue((self.ad / "evidence" / "mutation-set.json").exists())
 
     def test_prep_does_the_first_pass_steps(self):
         r = self.verify("prep")

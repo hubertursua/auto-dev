@@ -11,6 +11,9 @@ worktree's index (intent-to-add, as the verifier's own diff would).
 
 prep
     In order, stopping at the first that fails:
+    0. An earlier pass's runs on the old code (evidence/old-code/) are
+       deleted, and so is a copy of the old code a killed `run --old-code`
+       left in the system's temporary folder.
     1. An earlier pass's mutation run still going (`mutants run`'s runner, or
        mutate.py) is waited for, up to --wait seconds (default 170, no longer
        than `mutants wait`; a run still alive then is STILL_RUNNING); then a
@@ -72,13 +75,14 @@ Exit codes:
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 from . import artifacts as art
-from . import cmd_run, cmd_work, mutation_run
+from . import cmd_run, cmd_work, mutation_run, old_code
 from . import state as st
 from .output import CANNOT_RUN, FAILED, OK, Fail, emit
 
@@ -273,6 +277,9 @@ def prep(args):
     evidence.mkdir(parents=True, exist_ok=True)
     for name in PREP_FILES:  # an earlier pass's, never read as this one's
         (evidence / name).unlink(missing_ok=True)
+    if not (evidence / "old-code").is_symlink():
+        shutil.rmtree(evidence / "old-code", ignore_errors=True)
+    old_code.sweep(ad)
     started = time.monotonic()
     left = restore(ad, wt, args.wait)
     if left:

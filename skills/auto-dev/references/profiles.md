@@ -278,7 +278,10 @@ Guidance to show (adapt the paths):
 >   worker can add arguments after `--`, each quoted as one argument: no
 >   shell syntax, though the command's own options (a config file, a setup
 >   script) still reach its tool. It covers setup too (`next --repo`), which
->   finds, checks and saves the profile.
+>   finds, checks and saves the profile. With `--old-code`, which the verifier
+>   uses to run a probe on the code as it was before the change, `run` runs
+>   the same commands, after the profile's `setup`, in a throwaway copy of
+>   that commit in the system's temporary folder, and removes the copy.
 > - One rule per script, so any can be left out. The `autodev.py` rule also
 >   covers the test-integrity audit and mutation testing: `autodev.py verify
 >   prep` runs `check-tests.py`, and `autodev.py mutants run` runs `mutate.py`,
