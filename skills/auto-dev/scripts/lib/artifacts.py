@@ -163,6 +163,49 @@ def level_of(text):
     return "end-to-end" if word == "e2e" else word
 
 
+# SPEC_EVAL.md's Level column: the level a condition was actually verified at,
+# lowest first. `none` is "nothing was run for it". A step that observes the
+# running system adds its own value after `end-to-end`; until one exists, no
+# worker can have verified at that level, so the checker refuses it.
+NO_LEVEL = "none"
+VERIFIED_LEVELS = (NO_LEVEL,) + LEVELS
+# What a Level cell says when the level is below what the condition asks; a
+# reason follows it. Never inferred: a cell without it claims the level it names.
+NOT_RUNNING = "not verified against the running system"
+VERIFIED_LEVEL_RE = re.compile(r"^[`*_\s]*([a-z][a-z-]*[a-z])", re.IGNORECASE)
+NOT_RUNNING_RE = re.compile(re.escape(NOT_RUNNING) + r"[*_`\s]*[:—–-]?\s*(.*)$",
+                            re.IGNORECASE)
+
+
+def verified_level(cell):
+    """A SPEC_EVAL.md Level cell, `<level>` or `<level> — not verified against
+    the running system: <reason>`: {level: one of VERIFIED_LEVELS, or None when
+    the cell starts with none of them (`—`, empty, another word),
+    not_verified: whether it says so, reason: the text after that}."""
+    cell = (cell or "").strip()
+    match = VERIFIED_LEVEL_RE.match(cell)
+    word = match.group(1).lower() if match else ""
+    said = NOT_RUNNING_RE.search(cell)
+    return {"level": word if word in VERIFIED_LEVELS else None,
+            "not_verified": bool(said),
+            "reason": said.group(1).strip(" .*_`") if said else ""}
+
+
+def level_rank(level):
+    """Where a level stands among VERIFIED_LEVELS (`none` lowest), to compare two."""
+    return VERIFIED_LEVELS.index(level)
+
+
+def checks_level(rows, cid):
+    """The lowest Level among condition `cid`'s checks in MANIFEST.md's rows:
+    (level, that check's Level cell), or (None, "") when it has no check or no
+    cell names a level."""
+    found = [(level_of(r.get("Level", "")), r.get("Level", "").strip())
+             for r in rows if r["#"].strip() == cid]
+    found = [(level, cell) for level, cell in found if level]
+    return min(found, key=lambda f: level_rank(f[0])) if found else (None, "")
+
+
 def manifest(path):
     """MANIFEST.md: (check rows, not-automatable rows)."""
     return manifest_text(read(path), path)
@@ -214,7 +257,9 @@ def base_run_results(path):
 
 
 def spec_eval(path):
-    """SPEC_EVAL.md: {rows, integrity, survivors, defective, unresolved}."""
+    """SPEC_EVAL.md: {rows, integrity, survivors, defective, unresolved}. A
+    row has no `Level` key (verified_level reads the cell) in a report written
+    before the column existed."""
     text = read(path)
     head = text.split("\n## ")[0]
     _, rows = first_table(head, ("#", "Verdict", "Tier", "Evidence"),

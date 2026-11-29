@@ -2351,6 +2351,86 @@ class CheckArtifactTest(WorkCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("condition 1 has no `Edge:` line", r.stdout)
 
+    # SPEC_EVAL.md's rows as the fixture writes them: condition 1 is `Verify
+    # by: integration` with integration checks, condition 2 unit with a unit one.
+    ROW_1 = "| 1 | due date shown | met | Strong | integration |"
+    ROW_2 = "| 2 | sorted | met | Adequate | unit |"
+
+    def spec_eval_with(self, old, new):
+        text = SPEC_EVAL.format(tree="0" * 40, v1="met", v2="met", e2="x",
+                                judgment="Justified", defective="None.")
+        self.assertIn(old, text)
+        return self.check("SPEC_EVAL.md", text.replace(old, new))
+
+    def test_a_spec_eval_states_the_level_each_condition_was_checked_at(self):
+        self.assertEqual(self.spec_eval_with(self.ROW_1, self.ROW_1).returncode, 0)
+        nv = "not verified against the running system"
+        for cell in (f"unit — {nv}: the repo's tests cannot start the app",
+                     "**unit** — Not verified against the running system: no harness",
+                     f"none — {nv}: nothing could be run"):
+            # Below the plan's Verify by, said so, and not Strong: it stands.
+            r = self.spec_eval_with(self.ROW_1, f"| 1 | due date shown | met | Adequate | "
+                                                f"{cell} |")
+            self.assertEqual(r.returncode, 0, cell + "\n" + r.stdout)
+        for cell, why in (
+                # Below Verify by with nothing said: never read as a pass.
+                ("unit", "row 1: Level `unit` is below the plan's Verify by (integration)"),
+                ("none", "row 1: Level `none` is below the plan's Verify by (integration)"),
+                (f"unit — {nv}", "row 1: Level says `" + nv + "` with no reason after it"),
+                ("—", "row 1: Level `—` does not start with one of none, unit, integr"),
+                ("", "row 1: Level `` does not start with one of"),
+                ("verified", "row 1: Level `verified` does not start with one of"),
+                # No step observes the running system yet, so nothing may claim it.
+                ("running system", "row 1: Level `running system` does not start with"),
+                # Above the level its checks run at (MANIFEST.md: integration).
+                ("end-to-end", "is above its lowest acceptance check (integration in MANI")):
+            r = self.spec_eval_with(self.ROW_1, f"| 1 | due date shown | met | Adequate | "
+                                                f"{cell} |")
+            self.assertEqual(r.returncode, 1, cell)
+            self.assertIn(why, r.stdout)
+        r = self.spec_eval_with(self.ROW_2, "| 2 | sorted | partial | Weak | none |")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("row 2: Level `none` is below the plan's Verify by (unit)", r.stdout)
+
+    def test_a_strong_tier_needs_the_level_the_plan_asks(self):
+        nv = "not verified against the running system"
+        r = self.spec_eval_with(self.ROW_1, f"| 1 | due date shown | met | Strong | unit — "
+                                            f"{nv}: no harness |")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("row 1: Tier Strong, but its Level `unit` is below the plan's "
+                      "Verify by (integration)", r.stdout)
+
+    def test_a_manual_row_and_a_report_without_the_column(self):
+        # A manual condition was observed at no level: its row hands it on.
+        r = self.spec_eval_with(self.ROW_2, "| 2 | sorted | manual | — | — |")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        # A report in the shape written before the column existed is refused
+        # when a verifier returns it now.
+        text = SPEC_EVAL.format(tree="0" * 40, v1="met", v2="met", e2="x",
+                                judgment="Justified", defective="None.")
+        old = "\n".join(
+            "|".join(ln.split("|")[:5] + ln.split("|")[6:]) if ln.startswith(("| #", "|---",
+                     "| 1 ", "| 2 ", "| S1 ")) and "Mutant" not in ln else ln
+            for ln in text.split("## Test integrity")[0].splitlines())
+        self.assertNotIn("Level", old)
+        r = self.check("SPEC_EVAL.md", old + "\n## Test integrity"
+                       + text.split("## Test integrity")[1])
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("the verdict table has no `Level` column", r.stdout)
+
+    def test_the_level_is_checked_without_a_plan_or_manifest_beside_it(self):
+        (self.dir / "acceptance" / "MANIFEST.md").unlink()
+        (self.dir / "PLAN.md").unlink()
+        r = self.spec_eval_with(self.ROW_1, "| 1 | due date shown | met | Strong | unit |")
+        self.assertEqual(r.returncode, 0, r.stdout)  # nothing to hold it to
+        r = self.spec_eval_with(self.ROW_1, "| 1 | due date shown | met | Strong | high |")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        # `none` says nothing was run, whatever a plan asks: it needs the reason.
+        r = self.spec_eval_with(self.ROW_1, "| 1 | due date shown | partial | Weak | none |")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("row 1: Level `none` means nothing was run: write `none — not "
+                      "verified against the running system: <reason>`", r.stdout)
+
     def test_plan_headings(self):
         self.assertEqual(self.check("PLAN.md", PLAN).returncode, 0)
         r = self.check("PLAN.md", PLAN.replace("## Design", "## How"))

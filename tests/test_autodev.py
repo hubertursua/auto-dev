@@ -4380,6 +4380,25 @@ class VerifyPrepTest(unittest.TestCase):
         self.assertIn("C1.txt, C2.txt", r.stdout)
         # One check is named, so prep doesn't warn that none is.
         self.assertNotIn("warning:", r.stdout)
+        # Each condition's checks run at the level its Verify by asks.
+        self.assertIn("  level: 1: unit\n  level: 2: unit\n", r.stdout)
+
+    def test_prep_says_which_condition_s_checks_run_below_its_verify_by(self):
+        self.write(".auto-dev/PLAN.md", VERIFY_SPEC.replace(
+            "then it is kept.\n   - Edge: none\n   - Verify by: unit",
+            "then it is kept.\n   - Edge: none\n   - Verify by: end-to-end"))
+        self.write(".auto-dev/acceptance/MANIFEST.md", VERIFY_MANIFEST.replace(
+            '"keeps the due date" | fail-to-pass | failed | Example | unit |',
+            '"keeps the due date" | fail-to-pass | failed | Example | integration (below '
+            'end-to-end: the tests cannot start the app) |\n'
+            '| 1 | `tests/due.test.ts` :: "keeps it when edited" | fail-to-pass | failed | '
+            'Edge | unit (below end-to-end: the tests cannot start the app) |'))
+        r = self.verify("prep")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # The lowest of the condition's checks, and that check's own reason.
+        self.assertIn("  level: 1: unit, below Verify by end-to-end: unit (below "
+                      "end-to-end: the tests cannot start the app)\n", r.stdout)
+        self.assertIn("  level: 2: unit\n", r.stdout)
 
     def test_an_edited_check_is_audited_against_every_tests_commit(self):
         self.write("tests/due.test.ts", "test: an old test\ntest: keeps the date\n")

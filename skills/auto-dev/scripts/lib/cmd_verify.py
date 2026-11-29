@@ -42,8 +42,12 @@ prep
       PREPARED: <what ran> — then `tree:`, `integrity:`, `changes:`,
                  `acceptance:`, a `warning:` line when the run finished and no
                  line of its output names any check MANIFEST.md lists,
-                 `evidence:` and one `unnamed:` line per check MANIFEST.md
-                 lists that no line of the run's output names
+                 `evidence:`, one `level:` line per condition with checks
+                 (`<id>: <the lowest Level MANIFEST.md gives its checks>`,
+                 then `, below Verify by <level>: <that check's Level cell>`
+                 when PLAN.md asks for a higher one: what SPEC_EVAL.md's
+                 Level column starts from) and one `unnamed:` line per check
+                 MANIFEST.md lists that no line of the run's output names
       MUTATION_LEFT_CHANGES: `mutate.py --restore` could not put a file back
                  — its output follows
       STILL_RUNNING: an earlier mutation run is still alive after --wait
@@ -246,6 +250,21 @@ def write_evidence(ad, conditions, names, command, code, lines, owners, budget):
     return written
 
 
+def check_levels(conditions, rows):
+    """One line per condition with checks: the lowest level its checks run at,
+    and whether that is below the condition's Verify by."""
+    out = []
+    for cond in conditions:
+        level, cell = art.checks_level(rows, cond["id"])
+        if not level:
+            continue
+        want = art.level_of(cond["verify"])
+        below = bool(want) and art.level_rank(level) < art.level_rank(want)
+        out.append(f"{cond['id']}: {level}"
+                   + (f", below Verify by {want}: {cell}" if below else ""))
+    return out
+
+
 def prep(args):
     ad = Path(args.dir)
     state = st.load(ad)
@@ -296,7 +315,8 @@ def prep(args):
                      + (f" in {seconds:g}s" if code is not None else "")
                      + ("" if scoped else " (the whole suite: the test check has no "
                                           "scoped form)")),
-         warning=warning, evidence=", ".join(written) or "none", unnamed=unnamed)
+         warning=warning, evidence=", ".join(written) or "none",
+         level=check_levels(conditions, rows), unnamed=unnamed)
     return OK
 
 

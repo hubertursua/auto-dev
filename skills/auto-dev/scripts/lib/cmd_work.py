@@ -106,7 +106,11 @@ check-artifact <file>
     by lines, a `Risk:` line of standard or high, and a `Review effort:` line
     of high or xhigh; an OVERSIZED plan may stop at its size check), a plan
     review (plan-review/<n>.md: its verdict, tier and blockers, each with
-    Evidence and Change lines, at most 7), acceptance/MANIFEST.md, SPEC_EVAL.md,
+    Evidence and Change lines, at most 7), acceptance/MANIFEST.md, SPEC_EVAL.md
+    (its verdicts, its `Tree:` line, and each row's Level: one of none, unit,
+    integration, end-to-end, with `not verified against the running system:
+    <reason>` when it is none or below the condition's Verify by, never Strong
+    there, and no higher than the condition's lowest check in MANIFEST.md),
     CODE_REVIEW.md, SECURITY_REVIEW.md, review/pass-<n>/R<k>.md and
     VOTES-R<k>.md, lint/<CHECK>.md, a required-changes file (corrections.md,
     triage/*.md), a spec-problems file
@@ -1683,7 +1687,7 @@ def check_file(path):
                         if r["Verdict"].strip().lower() not in VERDICTS]
             if not art.header_line(text, "Tree:"):
                 problems.append("no `Tree:` line")
-            return problems
+            return problems + level_problems(path, ev["rows"])
         if name == "CODE_REVIEW.md":
             return need_lines(text, ("**Overall confidence", "Latest pass:", "Tree:",
                                      "Must-fix:")) + need_sections(
@@ -1709,6 +1713,60 @@ def check_file(path):
     except ValueError as exc:
         return [f"not valid JSON: {exc}"]
     return [f"no template is known for {name}"]
+
+
+def level_problems(path, rows):
+    """What is wrong with SPEC_EVAL.md's Level column: the level each condition
+    was verified at. A level is never taken as reached because nothing says
+    otherwise: a cell must name one, and say `not verified against the running
+    system` with the reason when it is `none`, or below the Verify by line of
+    the PLAN.md beside the report. A Strong tier needs the level Verify by
+    asks, and a level is no higher than the lowest check MANIFEST.md (beside
+    the report, when there is one) lists for the condition."""
+    if not rows:
+        return []
+    if "Level" not in rows[0]:
+        return [("the verdict table has no `Level` column: the level each condition "
+                 "was verified at")]
+    levels = ", ".join(art.VERIFIED_LEVELS)
+    wanted, lowest = {}, {}
+    plan, manifest = run_spec(path), Path(path).parent / "acceptance" / "MANIFEST.md"
+    try:
+        if plan is not None:
+            wanted = {c["id"]: art.level_of(c["verify"]) for c in art.spec_conditions(plan)}
+        if manifest.is_file():
+            checks, _ = art.manifest(manifest)
+            lowest = {cid: art.checks_level(checks, cid)[0]
+                      for cid in {r["#"].strip() for r in checks}}
+    except art.ArtifactError:
+        pass  # the report's own format is all that can be checked
+    problems = []
+    for row in rows:
+        cid, cell = row["#"].strip(), row["Level"].strip()
+        if row["Verdict"].strip().lower() == "manual":
+            continue  # nothing was observed: the row hands it to a person
+        found = art.verified_level(cell)
+        level, where = found["level"], f"row {cid}: Level"
+        if level is None:
+            problems.append(f"{where} `{cell}` does not start with one of {levels}")
+            continue
+        if found["not_verified"] and not found["reason"]:
+            problems.append(f"{where} says `{art.NOT_RUNNING}` with no reason after it")
+        want, have = wanted.get(cid), lowest.get(cid)
+        below = bool(want) and art.level_rank(level) < art.level_rank(want)
+        if not found["not_verified"] and (below or level == art.NO_LEVEL):
+            why = f"is below the plan's Verify by ({want})" if below else \
+                "means nothing was run"
+            problems.append(f"{where} `{level}` {why}: write `{level} — "
+                            f"{art.NOT_RUNNING}: <reason>`; missing proof is never a pass")
+        if below and row["Tier"].strip().lower() == "strong":
+            problems.append(f"row {cid}: Tier Strong, but its Level `{level}` is below "
+                            f"the plan's Verify by ({want})")
+        if have and art.level_rank(level) > art.level_rank(have):
+            problems.append(f"{where} `{level}` is above its lowest acceptance check "
+                            f"({have} in MANIFEST.md): the Level is the lowest level its "
+                            "checks run at")
+    return problems
 
 
 def run_spec(path):
