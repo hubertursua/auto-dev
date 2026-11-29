@@ -563,6 +563,15 @@ def symbol_lookup(config):
     return f"`{definition}` / `{lookup.get('references', '')}`"
 
 
+def property_testing(config):
+    """profile.md's Property testing line: the library the profile names, which
+    the repo already depends on (auto-dev never installs one)."""
+    library = str(config.get("property_testing") or "").strip()
+    if library.lower() == "none":  # how .auto-dev.yml turns a profile's off
+        return "none — `property_testing: none`"
+    return f"`{library}`" if library else "none — none in profile"
+
+
 def sensitive_paths_text(settings):
     globs = settings.get("sensitive_paths") or []
     return ", ".join(f"`{g}`" for g in globs) or "none declared"
@@ -601,6 +610,7 @@ def render_profile(state, config, args, seeded, missing, missing_docs=()):
         f"- **Mutation cap:** {mutation}",
         f"- **Worktree files seeded:** {seeded_text}",
         f"- **Symbol lookup:** {symbol_lookup(config)}",
+        f"- **Property testing:** {property_testing(config)}",
         f"- **Sensitive paths:** {sensitive_paths_text(s)}",
         f"- **`.auto-dev.yml`:** {override}",
         f"- **Post-plan gate:** {'on — gates.post_plan' if s['post_plan_gate'] else 'off'}",

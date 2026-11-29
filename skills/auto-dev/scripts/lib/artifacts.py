@@ -229,6 +229,40 @@ def manifest_text(text, path="MANIFEST.md"):
 CHECK_PATH_RE = re.compile(r"`([^`]+)`\s*::")
 
 
+# A Covers cell that starts with Property, whatever Markdown decorates it
+# (`Property: x` in backticks, **Property**: x).
+PROPERTY_RE = re.compile(r"^[\W_]*property(?![a-z0-9])", re.IGNORECASE)
+# A Property part after another part of the same cell (`Example, Property: x`).
+PROPERTY_PART_RE = re.compile(r",[\W_]*property[\W_]*:", re.IGNORECASE)
+
+
+def is_property(row):
+    """A MANIFEST row for a property-based check: its Covers cell reads
+    `Property: <the invariant>`. It is extra to the condition's Example and
+    Edge checks, so it stands in for neither."""
+    return bool(PROPERTY_RE.match(row.get("Covers", "")))
+
+
+def shares_property(row):
+    """A row whose Covers names another part and then a Property part: a
+    property-based check has a row of its own."""
+    covers = row.get("Covers", "")
+    return not PROPERTY_RE.match(covers) and bool(PROPERTY_PART_RE.search(covers))
+
+
+def property_library(artifact_dir):
+    """The property-based testing library profile.md's Property testing line
+    names, backticks included; "" when it names none or has no such line (a
+    saved profile without the key, a run started before the line existed)."""
+    profile = Path(artifact_dir) / "profile.md"
+    if profile.is_file():
+        for line in profile.read_text(encoding="utf-8").splitlines():
+            if line.startswith("- **Property testing:**"):
+                value = line.split(":**", 1)[1].strip()
+                return "" if value.lower().startswith("none") else value
+    return ""
+
+
 def check_path(cell):
     match = CHECK_PATH_RE.search(cell)
     return match.group(1).strip() if match else None

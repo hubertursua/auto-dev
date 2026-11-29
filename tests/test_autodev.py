@@ -446,6 +446,27 @@ class InitTest(RunCase):
                       (self.dir / "profile.md").read_text())
         self.assertEqual(self.state()["settings"]["sensitive_paths"], [])
 
+    def test_the_profile_s_property_testing_library_reaches_profile_md(self):
+        self.profile.write_text(PROFILE + 'property_testing: "prop-lib"\n')
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("- **Property testing:** `prop-lib`\n",
+                      (self.dir / "profile.md").read_text())
+
+    def test_the_override_s_none_turns_the_profile_s_property_testing_off(self):
+        self.profile.write_text(PROFILE + 'property_testing: "prop-lib"\n')
+        (self.repo / ".auto-dev.yml").write_text("property_testing: None\n")
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("- **Property testing:** none — `property_testing: none`\n",
+                      (self.dir / "profile.md").read_text())
+
+    def test_a_profile_without_property_testing_reads_none(self):
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("- **Property testing:** none — none in profile\n",
+                      (self.dir / "profile.md").read_text())
+
     def init_with_test_check(self, forms):
         """Create the run from a profile whose only check is the test check with `forms`."""
         self.profile.write_text(PROFILE.replace('report: "TEST.md" }',

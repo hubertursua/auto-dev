@@ -12,8 +12,9 @@ Usage:
 
 --profile checks a saved profile (the file scripts/profile-path.py names)
 instead: only the profile keys are allowed (stack, setup, gate, test_notes,
-worktree_files, symbol_lookup, sensitive_paths, ci), and `setup` and `gate` are
-required. A missing or empty saved profile is invalid (exit 1), not a pass.
+worktree_files, symbol_lookup, property_testing, sensitive_paths, ci), and
+`setup` and `gate` are required. A missing or empty saved profile is invalid
+(exit 1), not a pass.
 
 <skill-dir> is the auto-dev skill's own directory, not the target repo. The config
 path defaults to ./.auto-dev.yml relative to the current directory, so pass the
@@ -78,6 +79,7 @@ TOP_LEVEL = {
     "gate": (list, "ordered quality-gate checks"),
     "test_notes": (str, "how tests are scoped"),
     "symbol_lookup": (dict, "definition / references commands"),
+    "property_testing": (str, "the property-based testing library the repo depends on"),
     "worktree_files": (list, "gitignored files to seed each worktree with"),
     "sensitive_paths": (list, "globs of files the risk re-check treats as sensitive"),
     "branches": (dict, "base / prefix"),
@@ -94,7 +96,7 @@ TOP_LEVEL = {
 # The keys a saved profile may hold (--profile): how the stack installs and
 # checks itself. Repo policy (branches, budget, gates, Jira) stays in .auto-dev.yml.
 PROFILE_KEYS = ("stack", "setup", "gate", "test_notes", "worktree_files",
-                "symbol_lookup", "sensitive_paths", "ci")
+                "symbol_lookup", "property_testing", "sensitive_paths", "ci")
 PROFILE_REQUIRED = ("setup", "gate")
 assert set(PROFILE_KEYS) <= set(TOP_LEVEL), "PROFILE_KEYS must be TOP_LEVEL keys"
 BRANCHES = {"base": str, "prefix": str}
@@ -352,6 +354,12 @@ def main() -> int:
                             else:
                                 check_type(name, str, f"jira.states.{state}")
         elif check_type(value, expected, key):
+            # profile.md records it on one line, which a brief then quotes.
+            if key == "property_testing" and (not value.strip() or "`" in value
+                                              or "\n" in value.strip()):
+                errors.append("property_testing: must name the library on one line, "
+                              "with no backtick; write `none` for no library, or "
+                              "omit the key")
             if key == "ci" and value not in CI_PROVIDERS:
                 errors.append(
                     f"ci: `{value}` is not one of {', '.join(sorted(CI_PROVIDERS))}")

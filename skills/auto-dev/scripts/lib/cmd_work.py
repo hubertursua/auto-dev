@@ -7,7 +7,9 @@ brief lookup --out <dir> --set worktree=<repo> --set question='<question>'
     worker's agent file (agents/<worker>.md) uses in that mode. It fills what it
     can from state.json and the artifacts (paths, base, the task (the ticket's
     text, verbatim, when `init --ticket-text-file` stored it), the profile's
-    test command and gate, the acceptance checks' files and test names, the
+    test command and gate, the profile's property-based testing library (for
+    the acceptance tester; `none`, with what to do, when the profile names
+    none), the acceptance checks' files and test names, the
     last survivors, the next review pass, the result file) and takes the rest
     from --set. The review judge's `tree` is the tree the panel reviewed, so
     the caller passes it (`--set tree=<hash noted before the panel>`). `--retry N` marks the brief
@@ -349,6 +351,17 @@ def symbol_lookup(ad):
     return "`grep -n`"
 
 
+# The acceptance tester's property_testing slot when the profile names no
+# library (or profile.md predates the line): example-based checks only.
+NO_PROPERTY_TESTING = ("none (the profile names no property-based testing library: "
+                       "write example-based checks only)")
+
+
+def property_testing(ad):
+    """The property-based testing library profile.md names, or the fallback."""
+    return art.property_library(ad) or NO_PROPERTY_TESTING
+
+
 def print_tree(worktree):
     out = subprocess.run([sys.executable, str(SCRIPTS / "check-fresh.py"), "--print-tree",
                           worktree], capture_output=True, text=True, check=False)
@@ -623,7 +636,7 @@ def saved_issues(state, worker, retry):
 
 
 LAZY = {"acceptance_paths": acceptance_paths, "survivors": survivors,
-        "symbol_lookup": symbol_lookup}
+        "symbol_lookup": symbol_lookup, "property_testing": property_testing}
 
 
 def brief(args):

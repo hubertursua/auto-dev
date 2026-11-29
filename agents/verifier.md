@@ -193,7 +193,9 @@ against origin/{{base}} directly — it moves when anything fetches.
      (c) Together the checks cover the whole condition: its Example and its
      Edge (a security criterion has no Edge line; an Edge line starting with
      `none` needs no check). MANIFEST.md's Covers column says which check
-     covers which. Confirm each by reading the check (step 6).
+     covers which. A `Property: …` row covers neither the Example nor the
+     Edge: read it as any other check, and never count it toward (c).
+     Confirm each by reading the check (step 6).
      (d) No check's Level is below the condition's Verify by.
    - Adequate: not Strong, but everything the condition asks was observed:
      its acceptance checks passed in step 3 (a repaired check counts once you
