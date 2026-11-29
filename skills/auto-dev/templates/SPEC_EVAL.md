@@ -5,20 +5,30 @@ Read from the working tree, against the commit the worktree was cut from (`<CUT 
 Tree: <hash from check-fresh.py --print-tree after your last run>
 Pass: <first | re-check after <what changed>> · acceptance run: <n passed / n total> (`evidence/acceptance.txt`)
 
-| # | Condition | Verdict | Tier | Evidence | In plain words |
-|---|-----------|---------|------|----------|----------------|
-| 1 | <condition, in the plan's own words> | met | Strong | acceptance `todos.test.ts` :: "owner deleting…" passed (`evidence/C1.txt`) | the test written before the code passes |
-| 2 | <condition> | met | Adequate | expected `GET /todos` without the deleted id; saw it (`evidence/C2.txt`) | checked by listing the todos after a delete |
-| 3 | <condition> | partial | Weak | <what holds, what was not run, and why> | <the same, for a reader who doesn't know this pipeline> |
-| 4 | <condition> | unmet | Strong | acceptance check failed: <the failing assertion, one line> | <what still fails, in a sentence> |
-| 5 | <condition> | manual | — | a human must check: <exactly what, and how> | <what a person should check> |
-| S1 | <security/compliance criterion> | met | Strong | <check passed> | <one sentence> |
+| # | Condition | Verdict | Tier | Level | Evidence | In plain words |
+|---|-----------|---------|------|-------|----------|----------------|
+| 1 | <condition, in the plan's own words> | met | Strong | integration | acceptance `todos.test.ts` :: "owner deleting…" passed (`evidence/C1.txt`) | the test written before the code passes |
+| 2 | <condition> | met | Adequate | integration — not verified against the running system: the repo has no way to load the page in a test | expected `GET /todos` without the deleted id; saw it (`evidence/C2.txt`) | checked by listing the todos after a delete |
+| 3 | <condition> | partial | Weak | none — not verified against the running system: <why nothing was run> | <what holds, what was not run, and why> | <the same, for a reader who doesn't know this pipeline> |
+| 4 | <condition> | unmet | Strong | unit | acceptance check failed: <the failing assertion, one line> | <what still fails, in a sentence> |
+| 5 | <condition> | manual | — | — | a human must check: <exactly what, and how> | <what a person should check> |
+| S1 | <security/compliance criterion> | met | Strong | integration | <check passed> | <one sentence> |
 
 Verdicts: `met` needs every acceptance check for the condition passing AND Strong
 or Adequate evidence AND no surviving mutant judged a test gap on its lines; Weak evidence caps a condition at `partial`; a failing
 acceptance check is `unmet`; `manual` only for a condition MANIFEST.md lists as not
 automatable that could not be observed here either. Security/compliance criteria
 are rows in this table — never a separate pass.
+
+Level is the level the condition was actually checked at, whatever its verdict
+or tier: `unit`, `integration` or `end-to-end`, the lowest Level MANIFEST.md
+gives its acceptance checks (with no check, the level of the run the tier rests
+on), or `none` when nothing was run for it. It is never left to be inferred:
+when it is `none`, or below the condition's Verify by, or the condition
+describes behavior a user or caller of the running system sees and the level
+is below end-to-end, the cell goes on
+` — not verified against the running system: <the reason>`.
+`—` only on a `manual` row.
 
 ## Test integrity
 `check-tests.py` exit <0 | 1 | 3> (`evidence/integrity.txt`)

@@ -104,9 +104,11 @@ import os
 import re
 import sys
 import time
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
+from . import artifacts as art
 from . import state as st
 from .output import CANNOT_RUN, FAILED, Fail, emit
 from .proc import git, run
@@ -138,6 +140,9 @@ ID_USE_RE = re.compile(rf"(?<![\w/.-])({ID_FORM})(?![\w-])")
 # outside one (phase6.verbatim). The other checks still run.
 QUOTED_RE = re.compile(r"<!-- auto-dev:quoted -->\n.*?^ *<!-- /auto-dev:quoted -->$",
                        re.MULTILINE | re.DOTALL)
+# How the acceptance section of a draft opened before the verifier ran starts
+# (cmd_pr.not_verified writes it).
+NOT_VERIFIED_YET = "Not verified yet. The tests for these requirements"
 # Terms only the pipeline uses; words like "verifier" are ordinary English.
 TERMS_RE = re.compile(r"\b(held-out|fail-to-pass|pass-to-pass)\b", re.IGNORECASE)
 # An evidence tier only where it reads as one: a table cell, bold, or next to
@@ -659,7 +664,9 @@ def lint_body(text, state, checklist=True):
     shorten), or holding a
     `.auto-dev/` path, one of the run's own condition, finding or mutant IDs,
     "held-out" / "fail-to-pass" / "pass-to-pass", an evidence tier used as one,
-    an absolute worktree or home path, or something that looks like a secret.
+    an absolute worktree or home path, or something that looks like a secret;
+    or lacking the "Not verified against the running system" line generate
+    wrote for a condition SPEC_EVAL.md's Level column marks so.
     The ID, term and tier checks skip what generate quoted word for word
     between `<!-- auto-dev:quoted -->` markers, and the condition titles and
     gate commands it copies; a quoted region edited since is checked like the
@@ -705,10 +712,41 @@ def lint_body(text, state, checklist=True):
     secrets = SECRET_RE.findall(text)
     if secrets:
         problems.append(f"{len(secrets)} line(s) look like a secret; drop them")
+    # The draft's description lists no verdict (the verifier runs on the draft).
+    # Each line as generate writes it: the words elsewhere (a Summary
+    # sentence, a reason) don't stand in for a condition's own line.
+    expected = Counter() if NOT_VERIFIED_YET in text else Counter(
+        not_running_lines(state.get("artifact_dir")))
+    dropped = sum(max(0, n - text.count(line)) for line, n in expected.items())
+    if dropped > 0:
+        problems.append(f"{dropped} requirement(s) the verifier marked `{art.NOT_RUNNING}` "
+                        "no longer say so: put the line back under each")
     if checklist:
         from .cmd_pr import checklist_problems
         problems += checklist_problems(text, state["worktree"])
     return problems
+
+
+def not_running_lines(artifact_dir):
+    """The line the PR description carries for each condition it marks as not
+    verified against the running system, as cmd_pr.level_line writes it from
+    SPEC_EVAL.md's Level column, up to its reason (none with no report yet, or
+    one that can't be read)."""
+    if not artifact_dir:
+        return []
+    from .cmd_pr import NOT_RUNNING_LEAD, level_line
+    root = Path(artifact_dir)
+    try:
+        rows = {r["#"].strip(): r for r in art.spec_eval(root / "SPEC_EVAL.md")["rows"]}
+        conditions = art.spec_conditions(root / "PLAN.md")
+    except art.ArtifactError:
+        return []
+    lines = [level_line(c, rows[c["id"]]) for c in conditions if c["id"] in rows
+             and rows[c["id"]]["Verdict"].strip().lower() != "manual"]
+    # Up to the reason: what follows is the verifier's words, which generate
+    # may have cleaned (a home path, a line that looks like a secret).
+    return [line.split(": ", 1)[0] + (":" if ": " in line else "")
+            for line in lines if line.startswith(NOT_RUNNING_LEAD)]
 
 
 def quoted_digests(text):

@@ -4829,13 +4829,13 @@ class PublishTest(NextCase):
         self.spec_eval(v1="partial")
         eval_md = self.dir / "SPEC_EVAL.md"
         eval_md.write_text(eval_md.read_text().replace(
-            "| Evidence |\n|---|-----------|---------|------|----------|",
+            "| Evidence |\n|---|-----------|---------|------|-------|----------|",
             "| Evidence | In plain words |\n"
-            "|---|-----------|---------|------|----------|----------------|").replace(
+            "|---|-----------|---------|------|-------|----------|----------------|").replace(
             "(`evidence/C1.txt`) |",
             "(`evidence/C1.txt`) | the date shows; S1 still holds |").replace(
-            "| 2 | sorted | met | Adequate | ran the sort |",
-            "| 2 | sorted | manual | Weak | a human must check: see S1 in `.auto-dev/x` | "
+            "| 2 | sorted | met | Adequate | unit | ran the sort |",
+            "| 2 | sorted | manual | Weak | — | a human must check: see S1 in `.auto-dev/x` | "
             "none |"))
         self.lint()
         r = self.lib("pr-body", "--dir", self.dir)
@@ -4888,6 +4888,118 @@ class PublishTest(NextCase):
                                   "date. (`src/sort.ts:4`); shipped at the user's call at "
                                   "the ready-for-review gate")])
         body.write_text(re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.", text))
+        r = self.lib("pr-body", "--check", body, "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def level_body(self, cell=None, verify=None, drop_column=False):
+        """The generated description, with condition 1's Level cell and Verify by
+        line as given (the fixture: integration checks, `Verify by: integration`)."""
+        sha = self.sh("git", "rev-parse", "HEAD", cwd=self.worktree).strip()
+        state = self.state()
+        state["phase6"]["verified_sha"] = sha
+        self.write_state(state)
+        (self.dir / "CODE_REVIEW.md").write_text(CLEAN_REVIEW.format(tree=self.tree()))
+        (self.dir / "SECURITY_REVIEW.md").write_text(SECURITY_REVIEW.format(
+            tree=self.tree()))
+        self.spec_eval()
+        path = self.dir / "SPEC_EVAL.md"
+        text = path.read_text()
+        if cell is not None:
+            self.assertIn("| met | Strong | integration | acceptance passed (`evi", text)
+            text = text.replace("| met | Strong | integration | acceptance passed (`evi",
+                                f"| met | Adequate | {cell} | acceptance passed (`evi")
+        if drop_column:  # as a report written before the column existed
+            head, rest = text.split("## Test integrity")
+            head = "\n".join("|".join(ln.split("|")[:5] + ln.split("|")[6:])
+                             if ln.startswith("|") else ln for ln in head.splitlines())
+            text = head + "\n## Test integrity" + rest
+            self.assertNotIn("Level", text)
+        path.write_text(text)
+        if verify:
+            plan = self.dir / "PLAN.md"
+            plan.write_text(plan.read_text().replace(
+                "rejected → 400\n   - Verify by: integration",
+                f"rejected → 400\n   - Verify by: {verify}"))
+        self.lint()
+        r = self.lib("pr-body", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return (self.dir / "pr-body.md").read_text()
+
+    def entry(self, text, title="A todo can carry a due date"):
+        """The lines of one condition's entry, up to its first test line."""
+        lines = text.split(f"**{title}")[1].splitlines()
+        return [ln.strip() for ln in lines[1:lines.index(next(
+            ln for ln in lines if "Test written before the code" in ln))]]
+
+    def test_the_body_states_the_level_each_condition_was_checked_at(self):
+        text = self.level_body()
+        self.assertEqual(self.entry(text),
+                         ["Checked at the integration level, as the plan asked."])
+        self.assertIn("Checked at the unit level, as the plan asked.", text)
+        self.assertNotIn("Not verified against the running system", text)
+        self.assertIn("- [x] **A todo can carry a due date", text)
+
+    def test_a_level_below_the_plan_s_reads_as_not_verified_with_its_reason(self):
+        nv = "not verified against the running system"
+        lead = "**Not verified against the running system.** "
+        # Said by the verifier of a condition whose plan asked no more: shown.
+        text = self.level_body(cell=f"integration — {nv}: no test loads the page")
+        self.assertEqual(self.entry(text), [
+            lead + "Checked at the integration level: no test loads the page."])
+        # The box stays ticked (the condition is met), with the line beside it.
+        self.assertIn("- [x] **A todo can carry a due date", text)
+        text = self.level_body(cell=f"none — {nv}: nothing could be run")
+        self.assertEqual(self.entry(text), [
+            lead + "Nothing was run for it, below the integration level the plan asked "
+                   "for: nothing could be run."])
+        text = self.level_body(cell=f"integration — {nv}: the tests cannot start the app",
+                               verify="end-to-end")
+        self.assertEqual(self.entry(text), [
+            lead + "Checked at the integration level, below the end-to-end level the "
+                   "plan asked for: the tests cannot start the app."])
+
+    def test_a_level_nobody_stated_is_never_shown_as_reached(self):
+        # A cell that is below the plan's level and doesn't say so (a report
+        # edited by hand, say): the description says it for it.
+        lead = "**Not verified against the running system.** "
+        text = self.level_body(cell="—")
+        self.assertEqual(self.entry(text), [
+            lead + "The level it was checked at was not stated."])
+        # A report from before the column existed: not recorded, not a pass.
+        text = self.level_body(drop_column=True)
+        self.assertEqual(self.entry(text),
+                         ["The level this was checked at was not recorded."])
+        text = self.level_body(cell="integration", verify="end-to-end")
+        self.assertEqual(self.entry(text), [
+            lead + "Checked at the integration level, below the end-to-end level the "
+                   "plan asked for: no reason was given."])
+
+    def test_the_lint_refuses_a_body_that_drops_a_not_verified_line(self):
+        nv = "not verified against the running system"
+        text = self.level_body(cell=f"integration — {nv}: the tests cannot start the app",
+                               verify="end-to-end")
+        body = self.dir / "pr-body.md"
+        written = re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.", text)
+        body.write_text(written)
+        r = self.lib("pr-body", "--check", body, "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        line = next(ln for ln in written.splitlines() if "Not verified against" in ln)
+        body.write_text(written.replace(line + "\n", ""))
+        r = self.lib("pr-body", "--check", body, "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("1 requirement(s) the verifier marked `not verified against the "
+                      "running system` no longer say so", r.stdout)
+        # The words elsewhere (the Summary, say) don't stand in for the line.
+        body.write_text(written.replace(line + "\n", "").replace(
+            "Todos can carry a due date.", "Todos can carry a due date. One requirement "
+            "was not verified against the running system. **Not verified against the "
+            "running system.**", 1))
+        r = self.lib("pr-body", "--check", body, "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("1 requirement(s) the verifier marked", r.stdout)
+        # A draft opened before the verifier ran lists no verdict to drop.
+        body.write_text(written.replace(line, "  Not verified yet. The tests for these "
+                                              "requirements were written first."))
         r = self.lib("pr-body", "--check", body, "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 

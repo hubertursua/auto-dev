@@ -68,7 +68,9 @@ The gate summaries (post-plan, pr, ready, main)
     (or skipped, for a test check the quality gate left to CI),
     no submodule holds uncommitted edits (`git submodule foreach` lists them),
     no Unjustified integrity finding is open; then the draft PR and its CI, the
-    acceptance block and the two reviews, and one triage question per
+    acceptance block (which names each condition SPEC_EVAL.md's Level column
+    marks not verified against the running system, with its reason) and the
+    two reviews, and one triage question per
     pre-existing security finding whose Verdict is `for the user`, most severe
     first (with more than three, the two most severe and one question for the
     rest, headed `Others`). Each answer is recorded with `mark triage-<ID or
@@ -476,10 +478,14 @@ def post_plan_summary(state, ad, args):
 def acceptance_block(ad):
     ev = art.spec_eval(ad / "SPEC_EVAL.md")
     verdicts, tiers = {}, {}
-    named = []
+    named, below = [], []
     for row in ev["rows"]:
         verdict, tier = row["Verdict"].strip().lower(), row["Tier"].strip()
         verdicts[verdict] = verdicts.get(verdict, 0) + 1
+        level = art.verified_level(row.get("Level", ""))
+        if verdict != "manual" and level["not_verified"]:
+            below.append(f"{row['#']} {art.NOT_RUNNING} (checked at: "
+                         f"{level['level'] or 'not stated'}): {level['reason']}")
         if verdict == "met":
             tiers[tier] = tiers.get(tier, 0) + 1
             if tier == "Adequate":
@@ -500,7 +506,7 @@ def acceptance_block(ad):
               f"{verdicts.get('partial', 0)} partial · {verdicts.get('unmet', 0)} unmet · "
               f"{verdicts.get('manual', 0)} manual"),
              f"  {ev['mutation_line'] or 'Mutation: not recorded'}"]
-    lines += [f"  {n}" for n in named]
+    lines += [f"  {n}" for n in named + below]
     if justified:
         lines.append(f"  Test changes: {len(justified)} justified — " + "; ".join(justified))
     if ev["unresolved"] and not ev["unresolved"].lower().startswith("none"):

@@ -304,8 +304,9 @@ class EvalStatusTest(ArtifactCase):
     def set_s1(self, verdict):
         path = self.dir / "SPEC_EVAL.md"
         path.write_text(path.read_text().replace(
-            "| S1 | owner only | met | Strong | acceptance passed |",
-            f"| S1 | owner only | {verdict} | Strong | acceptance check failed: got 200 |"))
+            "| S1 | owner only | met | Strong | integration | acceptance passed |",
+            f"| S1 | owner only | {verdict} | Strong | integration | acceptance check "
+            "failed: got 200 |"))
 
     def test_a_name_in_another_entrys_prose_is_not_a_listing(self):
         # "owner only" (S1's check) appears only in condition 1's entry's reason.
@@ -636,6 +637,33 @@ class ReviewAndGateTest(RunCase):
         self.assertEqual([q["header"] for q in out["questions"]], ["Gate", "S2"])
         self.assertEqual(out["questions"][0]["options"][0]["label"],
                          "Mark ready for review")
+
+    def test_the_ready_gate_names_a_condition_not_verified_at_its_level(self):
+        (self.worktree / "app.ts").write_text("export const one = 2;\n")
+        self.reports()
+        path = self.dir / "SPEC_EVAL.md"
+        path.write_text(path.read_text().replace(
+            "| 2 | sorted | met | Adequate | unit |",
+            "| 2 | sorted | met | Adequate | unit — not verified against the running "
+            "system: the tests cannot start the app |"))
+        r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        summary = json.loads(r.stdout)["summary"]
+        self.assertIn("  2 not verified against the running system (checked at: unit): "
+                      "the tests cannot start the app", summary)
+        self.assertNotIn("1 not verified", "\n".join(summary))
+        # A report written before the column existed is still summarized.
+        head, rest = path.read_text().split("## Test integrity")
+        path.write_text("\n".join(
+            "|".join(ln.split("|")[:5] + ln.split("|")[6:]) if ln.startswith("|") else ln
+            for ln in head.splitlines()) + "\n## Test integrity" + rest)
+        self.assertNotIn("Level", path.read_text())
+        r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        summary = "\n".join(json.loads(r.stdout)["summary"])
+        self.assertIn("Acceptance — 3 met (2 Strong, 1 Adequate)", summary)
+        self.assertNotIn("not verified", summary)
+        self.assertEqual(self.cmd("eval-status").stdout.split(":")[0], "ALL_MET")
 
     def test_the_open_pr_gate_needs_no_review_and_asks_no_triage(self):
         self.reports()
