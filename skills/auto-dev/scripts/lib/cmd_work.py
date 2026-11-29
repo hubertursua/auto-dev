@@ -414,8 +414,8 @@ def mutation_cap_text(state):
     return "0 (off: `mutation.standard_max: 0` on a standard-risk run)"
 
 
-def old_code_probes_text(state):
-    """The verifier's `old_code_probes` line: whether its probes step may run
+def old_code_runs_text(state):
+    """The verifier's `old_code_runs` line: whether its probes step may run
     a probe on the old code (lib/old_code.py)."""
     from . import old_code
     if old_code.enabled(state):
@@ -446,7 +446,7 @@ def auto_values(worker, n, state, ad, mode):
         "binding_rules": BINDING_RULES.format(artifact_dir=ad),
         "test_command": test or "none", "test_notes": s.get("test_notes") or "none",
         "mutation_cap": mutation_cap_text(state),
-        "old_code_probes": old_code_probes_text(state),
+        "old_code_runs": old_code_runs_text(state),
         "gate_commands": gate or "none",
         "test_runs": (test_runs(found[1], ad, worker, s.get("gate", []), watched)
                       if found else "none"),

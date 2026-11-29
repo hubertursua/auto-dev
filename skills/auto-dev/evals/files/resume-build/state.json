@@ -195,6 +195,7 @@
     "jira_states": {},
     "mutation_max": 20,
     "mutation_standard_max": 3,
+    "old_code_runs": true,
     "open_pr_gate": false,
     "post_plan_gate": true,
     "security_docs": [],

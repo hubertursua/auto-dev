@@ -258,7 +258,7 @@ weakening them. Verification is built around that:
   environment: setup and the probe run as you, with the same env files, so a
   setup that creates, migrates or resets a shared service (a database, a
   container) does it again from the old code. The verifier leaves the run out
-  when it sees that, and `old_code_probes: false` in the profile or
+  when it sees that, and `old_code_runs: false` in the profile or
   `.auto-dev.yml` turns these runs off for the repo. A probe the old code
   cannot run (the behavior is new, the copy can't be set up that cheaply, it
   ran out of time on the cold copy, the commit has a submodule) is recorded
@@ -637,7 +637,7 @@ worker to spawn or the question to ask) gets one in this order:
    don't say so, which the risk re-check then treats as sensitive, and
    `property_testing`: the property-based testing library the repo already
    depends on, when its manifest or lockfile lists one, and
-   `old_code_probes: false` when setup or the tests write to a shared
+   `old_code_runs: false` when setup or the tests write to a shared
    service, so the verifier never sets the old code up beside it. The
    run shows you the draft and asks: save it for this repo, use it for this run
    only, change something (the profiler redoes the draft as you say, and you're
@@ -798,7 +798,7 @@ The keys most runs touch:
 | `security_docs` | the repo's security directives (default: `SECURITY.md`, `.github/SECURITY.md`, `docs/security/*.md`; `[]` = none) |
 | `symbol_lookup` | a code-index tool to use instead of `grep` |
 | `property_testing` | the property-based testing library the repo already depends on, for a check of a condition that states an invariant (default: none, example-based checks only; `none` turns the profile's off; auto-dev never installs one) |
-| `old_code_probes` | whether the verifier may run a probe on the old code, in a throwaway copy the profile's `setup` prepares (default `true`; set `false` when setup or the tests write to a shared service such as a database) |
+| `old_code_runs` | whether the verifier may run a command on the old code as well, in a throwaway copy the profile's `setup` prepares (default `true`; set `false` when setup or the tests write to a shared service such as a database) |
 | `sensitive_paths` | globs of files the risk re-check treats as sensitive (replaces the profile's list) |
 | `pr_review.inline_comments` | post the open and advisory review findings on the PR, once the reviews settle |
 | `checkpoint_events` | events one session records before it checkpoints (default 80) |

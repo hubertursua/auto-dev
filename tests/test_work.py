@@ -194,15 +194,15 @@ class BriefTest(WorkCase):
         self.assertEqual(values["mutation_cap"], "3 (a standard-risk run)")
         self.assertNotIn("probes", values)
         # A state from before the setting existed allows runs on the old code.
-        self.assertEqual(values["old_code_probes"], "allowed")
+        self.assertEqual(values["old_code_runs"], "allowed")
         state = json.loads((self.dir / "state.json").read_text())
-        state["settings"]["old_code_probes"] = False
+        state["settings"]["old_code_runs"] = False
         (self.dir / "state.json").write_text(json.dumps(state))
         r = self.cmd("brief", "verifier", "--set", "mode=first pass")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         values = self.brief_values(self.dir / "briefs" / "verifier-2.md")
-        self.assertTrue(values["old_code_probes"].startswith(
-            "not allowed (`old_code_probes: false`): run none"), values)
+        self.assertTrue(values["old_code_runs"].startswith(
+            "not allowed (`old_code_runs: false`): run none"), values)
 
     def test_verifier_brief_carries_the_last_survivors(self):
         state = json.loads((self.dir / "state.json").read_text())
@@ -1299,7 +1299,7 @@ class VerifierProbeStepTest(VerifierBriefCase):
         # Never by changing the worktree the reviewer reads.
         self.assertIn("no `git checkout`, `git stash` or `git worktree`", step)
         # Only the files are isolated: no run where setup reaches a shared service.
-        self.assertIn("Runs on the old code: {{old_code_probes}}.", step)
+        self.assertIn("Runs on the old code: {{old_code_runs}}.", step)
         self.assertIn("isolates files, never the environment", step)
         self.assertIn("write to a shared service", step)
         self.assertIn("always when evidence/changes.diff changes what setup does to "

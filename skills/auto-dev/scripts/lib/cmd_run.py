@@ -102,7 +102,7 @@ worktree, so a default would find no run, or an old one.
     with the same seeded env files, so whatever they do outside the copy
     (create, migrate or reset a database, start a container, a global
     install) happens again from the old code, to the same resource the
-    worktree uses. `old_code_probes: false` in the profile or .auto-dev.yml
+    worktree uses. `old_code_runs: false` in the profile or .auto-dev.yml
     turns these runs off: `--old-code` then prints OLD_CODE_NOT_RUN and runs
     nothing. Git commands run in the copy see no repository (the copy is not
     a checkout, and GIT_CEILING_DIRECTORIES stops them at its root). The

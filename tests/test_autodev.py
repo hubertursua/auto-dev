@@ -462,18 +462,18 @@ class InitTest(RunCase):
         self.assertIn("- **Property testing:** none — `property_testing: none`\n",
                       (self.dir / "profile.md").read_text())
 
-    def test_old_code_probes_is_on_unless_the_profile_or_the_override_says_false(self):
+    def test_old_code_runs_is_on_unless_the_profile_or_the_override_says_false(self):
         r = self.init()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIs(self.state()["settings"]["old_code_probes"], True)
-        self.assertIn("- **Old-code probes:** on\n", (self.dir / "profile.md").read_text())
+        self.assertIs(self.state()["settings"]["old_code_runs"], True)
+        self.assertIn("- **Old-code runs:** on\n", (self.dir / "profile.md").read_text())
 
-    def test_the_override_turns_old_code_probes_off(self):
-        (self.repo / ".auto-dev.yml").write_text("old_code_probes: false\n")
+    def test_the_override_turns_old_code_runs_off(self):
+        (self.repo / ".auto-dev.yml").write_text("old_code_runs: false\n")
         r = self.init()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIs(self.state()["settings"]["old_code_probes"], False)
-        self.assertIn("- **Old-code probes:** off — `old_code_probes: false`\n",
+        self.assertIs(self.state()["settings"]["old_code_runs"], False)
+        self.assertIn("- **Old-code runs:** off — `old_code_runs: false`\n",
                       (self.dir / "profile.md").read_text())
 
     def test_a_profile_without_property_testing_reads_none(self):
@@ -3798,14 +3798,14 @@ class RunOldCodeTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
 
-    def test_old_code_probes_false_runs_nothing_and_says_why(self):
+    def test_old_code_runs_false_runs_nothing_and_says_why(self):
         marker = self.tmp / "ran.txt"
         touch = f"{self.py} -c 'open({json.dumps(str(marker))}, \"w\").write(\"x\")'"
-        self.save(setup=[touch], test=touch, old_code_probes=False)
+        self.save(setup=[touch], test=touch, old_code_runs=False)
         r = self.run_("test", "--old-code")
         self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
         self.assertTrue(r.stdout.startswith("OLD_CODE_NOT_RUN: "), r.stdout)
-        self.assertIn("turned off for this repo (`old_code_probes: false`", r.stdout)
+        self.assertIn("turned off for this repo (`old_code_runs: false`", r.stdout)
         self.assertIn("  tree: the old code: no copy was made", r.stdout)
         self.assertTrue(self.output_of(r).read_text().startswith(
             "old code: could not run: runs on the old code are turned off"))

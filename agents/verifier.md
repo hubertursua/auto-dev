@@ -286,7 +286,7 @@ against origin/{{base}} directly — it moves when anything fetches.
    group, in the shape above, in evidence/old-code/paths.txt, written whole
    each pass). A probe of behavior the change adds has nothing to compare
    with: leave it out.
-   Runs on the old code: {{old_code_probes}}. When that says they are not
+   Runs on the old code: {{old_code_runs}}. When that says they are not
    allowed, run none. The copy isolates files, never the environment: the
    profile's setup and your probe run there as they run in the worktree, with
    the same env files, so what they write outside the copy lands on the same

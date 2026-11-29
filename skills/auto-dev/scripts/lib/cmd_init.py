@@ -397,7 +397,7 @@ def create_run(repo, worktree, branch, config, args, base, prefix, seed_from=Non
         "gate": config.get("gate", []),
         # false: `run --old-code` runs nothing (setup or the suite writes to a
         # shared service, which a second setup from the old code would disturb).
-        "old_code_probes": config.get("old_code_probes", True) is not False,
+        "old_code_runs": config.get("old_code_runs", True) is not False,
         # Globs the risk re-check treats as sensitive (5.1); [] when none.
         "sensitive_paths": list(config.get("sensitive_paths") or []),
     }
@@ -621,8 +621,8 @@ def render_profile(state, config, args, seeded, missing, missing_docs=()):
         f"- **Worktree files seeded:** {seeded_text}",
         f"- **Symbol lookup:** {symbol_lookup(config)}",
         f"- **Property testing:** {property_testing(config)}",
-        "- **Old-code probes:** " + ("on" if s["old_code_probes"] else
-                                      "off — `old_code_probes: false`"),
+        "- **Old-code runs:** " + ("on" if s["old_code_runs"] else
+                                      "off — `old_code_runs: false`"),
         f"- **Sensitive paths:** {sensitive_paths_text(s)}",
         f"- **`.auto-dev.yml`:** {override}",
         f"- **Post-plan gate:** {'on — gates.post_plan' if s['post_plan_gate'] else 'off'}",

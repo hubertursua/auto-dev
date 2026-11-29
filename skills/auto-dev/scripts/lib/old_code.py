@@ -15,7 +15,7 @@ commands and the probe's command run in the copy as the user, with the same
 seeded env files as the worktree, so whatever they do outside the copy (create,
 migrate or reset a database, start a container, install something globally)
 happens again, from the old code, to the same resource the worktree uses. A
-repo where that matters turns these runs off (`old_code_probes: false`), and
+repo where that matters turns these runs off (`old_code_runs: false`), and
 agents/verifier.md tells the verifier when to leave one out.
 
 What the copy cannot do is a result, never an error: `NotRun` carries the
@@ -43,7 +43,7 @@ TIMEOUT, SETUP_TIMEOUT = 120, 120
 EXPORT_TIMEOUT = 120  # each git step of the copy (a content filter can stall)
 DETAIL = 20  # lines of a failed setup command's output kept with the reason
 SEEDED_RE = re.compile(r"^- \*\*Worktree files seeded:\*\*\s*(.*)$", re.MULTILINE)
-SETTING = "old_code_probes"  # state.settings: false turns these runs off
+SETTING = "old_code_runs"  # state.settings: false turns these runs off
 OFF = (f"runs on the old code are turned off for this repo (`{SETTING}: false` in "
        "its profile or .auto-dev.yml)")
 
