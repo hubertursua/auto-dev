@@ -68,7 +68,9 @@ The gate summaries (post-plan, pr, ready, main)
     (or skipped, for a test check the quality gate left to CI),
     no submodule holds uncommitted edits (`git submodule foreach` lists them),
     no Unjustified integrity finding is open; then the draft PR and its CI, the
-    acceptance block and the two reviews, and one triage question per
+    acceptance block (which names each condition SPEC_EVAL.md's Level column
+    marks not verified against the running system, with its reason) and the
+    two reviews, and one triage question per
     pre-existing security finding whose Verdict is `for the user`, most severe
     first (with more than three, the two most severe and one question for the
     rest, headed `Others`). Each answer is recorded with `mark triage-<ID or
