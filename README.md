@@ -150,7 +150,12 @@ weakening them. Verification is built around that:
   sees the ticket, the plan and the repo but never the planner's reasoning,
   checks it in order: the whole ask and no more, conditions a test can decide,
   every file and function it names opened and confirmed, every condition
-  covered by a step and a test, risk, and size. Each blocker cites its
+  covered by a step and a test, risk, and size. It also holds each
+  condition's planned tests against what the condition says: a condition
+  about behavior a user or caller of the running system sees whose `Verify
+  by` or only planned test is at the unit level is a blocker, and so is a
+  planned test that asserts an implementation detail the condition doesn't
+  state. Each blocker cites its
   evidence (a quoted ticket line or a `path:line`), at most 7. The planner
   revises once; the critic re-checks only the revision, and a blocker still
   open goes to you at the post-plan gate (`agents/plan-critic.md`).
@@ -212,6 +217,18 @@ weakening them. Verification is built around that:
     verifier ran something itself and saw what it predicted.
   - **Weak:** a code citation, which never counts as met.
 
+  Beside the verdict and the tier, each condition gets the **level** it was
+  actually checked at (`unit`, `integration`, `end-to-end`, or `none` when
+  nothing was run): the lowest level its acceptance checks run at. The
+  verifier never infers success from missing proof. When the level is `none`,
+  or below the condition's `Verify by`, or the condition is about behavior a
+  user or caller of the running system sees and nothing ran end-to-end, the
+  report says **not verified against the running system**, with the reason.
+  `check-artifact` refuses a report that leaves the level out, claims one
+  above its checks, or rates such a condition Strong. Nothing in the pipeline
+  starts the application yet, so no condition is reported as verified against
+  the running system.
+
   A repaired check can't be re-run on the old code, so its condition is
   Adequate at most. A condition no agent can observe is handed
   to you at the ready-for-review gate as a manual check. The routine steps of each pass are
@@ -264,7 +281,11 @@ weakening them. Verification is built around that:
   once (something keeps rewriting the code), the run stops.
 - **A PR description a stranger can check.** It is written for a reviewer who
   has never heard of auto-dev: for each requirement it links the test written
-  before the code, with that test's result on the old code and now. It also
+  before the code, with that test's result on the old code and now, and says
+  the level it was checked at. A requirement checked below the level the plan
+  asked for reads "Not verified against the running system", with the reason,
+  even when its box is ticked; the ready-for-review gate's summary names it
+  too, and `pr publish` refuses a description that dropped the line. It also
   lists every flagged test change with its reason, says how many planted bugs
   the tests caught, and turns each manual check into steps.
 
@@ -879,7 +900,7 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `acceptance/` | Phase 3 (the tester; its repairs in Phases 4–6) | the checks' `MANIFEST.md` (the checks themselves are ordinary test files in the worktree, committed before the build), their runs on the old code (`base-run/`), and `AMBIGUOUS.md`, a condition the tester found reads two ways |
 | `blocked/` | Phases 4–6, coder | build steps the coder stopped on, for the planner |
 | `lint/` | `autodev.py quality-gate` (Phases 5–6) | one report per quality-gate check |
-| `SPEC_EVAL.md`, `evidence/` | Phase 6, the verifier | the verifier's verdicts and what it ran: `verify prep`'s audit, change set, acceptance run and starting tree (`evidence/integrity.txt`, `changes.diff`, `acceptance.txt`, `tree-start.txt`) and one evidence file per condition (`evidence/C<n>.txt`); its required changes (`evidence/corrections.md`); the mutants it chose (`evidence/mutation-set.json`) and runs this pass (`mutants.json`); and the files `autodev.py mutants` writes and keeps across passes (`mutation-*`, `mutate.*`) |
+| `SPEC_EVAL.md`, `evidence/` | Phase 6, the verifier | the verifier's verdicts, with the level each condition was checked at, and what it ran: `verify prep`'s audit, change set, acceptance run and starting tree (`evidence/integrity.txt`, `changes.diff`, `acceptance.txt`, `tree-start.txt`) and one evidence file per condition (`evidence/C<n>.txt`); its required changes (`evidence/corrections.md`); the mutants it chose (`evidence/mutation-set.json`) and runs this pass (`mutants.json`); and the files `autodev.py mutants` writes and keeps across passes (`mutation-*`, `mutate.*`) |
 | `review/`, `CODE_REVIEW.md`, `SECURITY_REVIEW.md` | Phase 6 | the panel's raw reports and their merged list (`review/pass-<n>/findings.md`), the re-votes (`VOTES-R<k>.md`), the judge's calls, or the standard-risk reviewer's own (`JUDGMENT.md`), the code review built from them (with the report as it stood before the pass, `CODE_REVIEW.before.md`), the security review, and the review's required changes for the coder (`review/pass-<n>/corrections.md`, `review/security-corrections.md`) |
 | `pr-body.md`, `pr-write.md`, `pr-output-comment.md` | Phase 6 | the generated PR description; the sections of it the orchestrator writes (the Summary, the Assumptions, a template section), with the text they draw on, which `pr publish` puts into the description; and output moved out of it when too long |
 | `triage/` | Phase 6 | the triager's required changes for red CI and human comments, and the comments about an acceptance check, for the tester (`human-<n>-checks.md`) |
