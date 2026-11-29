@@ -8,8 +8,8 @@
 **How this was checked.** Before any code was written, a test was written from
 the requirements alone for each requirement below that a test could check, and
 run on the old code (`<base>` at <old sha>), where the tests for new behavior
-failed. The code was first written without those tests in view; then they were
-added back, and any later fix had to make them pass without changing them.
+failed. They were committed on their own before the code, and no later change
+could alter them: the code had to make them pass as written.
 Checked at commit <sha>: every result below was produced on this code.
 
 **Start review with** the tests written before the code. They state what this
