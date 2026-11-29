@@ -4891,7 +4891,7 @@ class PublishTest(NextCase):
         r = self.lib("pr-body", "--check", body, "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def level_body(self, cell=None, verify=None, drop_column=False):
+    def level_body(self, cell=None, verify=None, drop_column=False, manual=None):
         """The generated description, with condition 1's Level cell and Verify by
         line as given (the fixture: integration checks, `Verify by: integration`)."""
         sha = self.sh("git", "rev-parse", "HEAD", cwd=self.worktree).strip()
@@ -4914,6 +4914,10 @@ class PublishTest(NextCase):
                              if ln.startswith("|") else ln for ln in head.splitlines())
             text = head + "\n## Test integrity" + rest
             self.assertNotIn("Level", text)
+        if manual:  # that condition's verdict: a person checks it
+            self.assertIn(f"| {manual} | sorted | met |", text)
+            text = text.replace(f"| {manual} | sorted | met |",
+                                f"| {manual} | sorted | manual |")
         path.write_text(text)
         if verify:
             plan = self.dir / "PLAN.md"
@@ -4970,6 +4974,76 @@ class PublishTest(NextCase):
         self.assertEqual(self.entry(text), [
             ("**Not verified against the running system.** Checked at the running system "
              "level: the request timed out.")])
+
+    def how_checked(self, text):
+        """The "How this was checked" paragraph, as one line."""
+        return " ".join(text.split("**How this was checked.**")[1].split(
+            "**Start review with**")[0].split())
+
+    def test_the_body_says_a_check_was_corrected_only_when_one_was(self):
+        # The coder could never change a check, but the acceptance tester can
+        # correct a wrong one: the paragraph may not say no change could.
+        kept = ("They were committed on their own before the code. The agent writing "
+                "the code could not change them and had to make them pass as written. ")
+        later = ("A test later found wrong was corrected by a separate step and is "
+                 "marked as corrected below. ")
+        text = self.level_body()
+        self.assertIn(kept + "Checked at commit", self.how_checked(text))
+        self.assertNotIn("no later change", text)
+        self.assertNotIn("corrected", text)
+        # A repaired check: its line says so, and so does the paragraph above.
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        row = "| fail-to-pass | failed: unsorted |"
+        self.assertIn(row, manifest.read_text())
+        manifest.write_text(manifest.read_text().replace(
+            row, "| fail-to-pass | not re-run (repair) |"))
+        text = self.level_body()
+        self.assertIn(kept + later + "Checked at commit", self.how_checked(text))
+        self.assertIn("it was wrong and was corrected, so it never ran on the old code",
+                      text)
+        template = " ".join((SCRIPTS.parent / "templates"
+                             / "pr-body.md").read_text().split())
+        self.assertIn(kept, template)
+        self.assertIn(later.strip(), template)
+        # A condition a person checks shows no test line: nothing below is
+        # marked as corrected, so the paragraph doesn't point there.
+        text = self.level_body(manual="2")
+        self.assertIn(kept + "Checked at commit", self.how_checked(text))
+        self.assertNotIn("corrected", text)
+
+    def test_the_body_says_when_a_fix_the_user_asked_for_changed_a_check_file(self):
+        # The fixer changed a check at the user's instruction: MANIFEST.md
+        # doesn't mark it, so the paragraph says it and points at the overrides.
+        said = ("had to make them pass as written. A file holding these tests was "
+                "changed at the user's instruction: see _Overrides by the user_. "
+                "Checked at commit")
+        held = ["src/due.acceptance.test.ts"]
+        sha = self.sh("git", "rev-parse", "HEAD", cwd=self.worktree).strip()
+
+        def fix(changed, status="fixed", at="2026-01-02T00:00:00+00:00"):
+            state = self.state()
+            state["tests_commits"] = [{"sha": sha, "paths": held,
+                                       "at": "2026-01-01T00:00:00+00:00"}]
+            state["overrides"] = [{
+                "k": 1, "choice": "fix", "text": "expect the date in UTC",
+                "stop": {"rule": "the quality gate is red"}, "seq": 1, "at": at,
+                "status": status, "changed": changed}]
+            self.write_state(state)
+            return self.level_body()
+
+        text = fix([held[0], "src/other.ts"])
+        self.assertIn(said, self.how_checked(text))
+        self.assertIn("## Overrides by the user", text)
+        self.assertIn(held[0], text.split("## Overrides by the user")[1])
+        # A fix that left the check files alone, one that changed nothing in
+        # the end, and one made before the checks were committed: not said.
+        for text in (fix(["src/other.ts"]), fix([held[0]], status="failed"),
+                     fix([held[0]], at="2025-12-31T00:00:00+00:00")):
+            self.assertNotIn("at the user's instruction: see", text)
+        template = " ".join((SCRIPTS.parent / "templates"
+                             / "pr-body.md").read_text().split())
+        self.assertIn("A file holding these tests was changed at the user's instruction: "
+                      "see _Overrides by the user_.", template)
 
     def test_a_level_nobody_stated_is_never_shown_as_reached(self):
         # A cell that is below the plan's level and doesn't say so (a report
