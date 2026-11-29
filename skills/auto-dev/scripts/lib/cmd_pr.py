@@ -749,6 +749,24 @@ CORRECTED_LATER = ("A test later found wrong was corrected by a separate step an
                    "marked as corrected below.")
 
 
+CHANGED_FOR_USER = ("A file holding these tests was changed at the user's instruction: "
+                    "see _Overrides by the user_.")
+
+
+def fixed_checks(state):
+    """Whether a fix the user asked for at a stop changed a file a tests commit
+    holds, once the checks were committed: the pipeline committed that change
+    as a later tests commit, and MANIFEST.md does not mark it."""
+    commits = state.get("tests_commits") or []
+    if not commits:
+        return False
+    held = {p for c in commits for p in c.get("paths") or []}
+    since = commits[0].get("at") or ""
+    return any(o.get("choice") == "fix" and o.get("status") == "fixed"
+               and (o.get("at") or "") >= since and held & set(o.get("changed") or [])
+               for o in state.get("overrides") or [])
+
+
 def repaired(check):
     """Whether MANIFEST.md row `check` is a check the acceptance tester repaired
     once the code existed (its Base run reads `not re-run (repair)`)."""
@@ -776,6 +794,8 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
             "Verdict", "").strip().lower() != "manual"}
         if any(repaired(r) for r in rows if r["#"].strip() in shown):
             body.text(CORRECTED_LATER)
+        if fixed_checks(state):
+            body.text(CHANGED_FOR_USER)
         body.text(f"Checked at commit {sha}: every result below was produced on this code.")
         body.text("")
         body.text("**Start review with** the tests written before the code. They state "
