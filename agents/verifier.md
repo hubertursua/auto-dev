@@ -462,7 +462,7 @@ against origin/{{base}} directly — it moves when anything fetches.
         result you did not expect.
       - Save each run as one more Expected / Command / Result / Output group
         in evidence/C<n>.txt, with the command as printed after `RAN:`.
-      The app stops by itself 15 minutes after `app up`; when `app do` says
+      The app stops by itself 900 seconds after `app up`; when `app do` says
       the app is not up, run `app up` once more and go on.
    e. Stop the app, always, before anything else: after step d, after an
       error in it, and before a `blocked` or `failed` return too:
