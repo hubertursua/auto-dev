@@ -275,12 +275,17 @@ weakening them. Verification is built around that:
   nothing, changes to the test runner's config, and any change to a line a
   tests commit added, even in a file shared with the coder's tests. Each finding must be
   justified by the conditions or it goes back to the coder.
-- **Targeted mutation testing (high risk).** On a high-risk run, the verifier plants small bugs in the
+- **Targeted mutation testing.** The verifier plants small bugs in the
   changed lines with `skills/auto-dev/scripts/mutate.py`, which restores every
   file afterwards. A planted bug no test catches, on a line a condition
   depends on, is a test gap and goes back to the coder. The bugs are chosen
-  once and kept for every pass: at most 20 in all, set by `mutation.max` in
-  `.auto-dev.yml` (`0` turns it off). A re-check runs again the mutants no
+  once and kept for every pass. A high-risk run keeps at most 20 in all, set
+  by `mutation.max` in `.auto-dev.yml` (`0` turns mutation off on every run).
+  A standard-risk run keeps at most 3, set by `mutation.standard_max` (`0`
+  turns it off there), and only on lines a condition's outcome turns on: each
+  planted bug costs one scoped test run, so the cap stays small where the
+  risk is ordinary. On a standard-risk run the reviewer reads the same tree,
+  so the runner plants nothing until the reviewer has returned. A re-check runs again the mutants no
   test caught, those in files changed since the last pass, and new ones; the
   rest keep their result, unless an existing test was edited or deleted, a
   skip or focus marker was added, or the runner config changed, which re-runs
@@ -391,7 +396,8 @@ adds holding one of those words, or a large change (over 25 files or 800
 lines, lock files left out) makes it high. It never goes down. A high tier before the build turns on the post-plan
 gate; one raised after the build is shown at the ready-for-review gate. The
 tier decides how much review the draft gets: a high tier adds the review
-panel with its judge, the separate security reviewer and mutation testing.
+panel with its judge and the separate security reviewer, and raises the cap
+on mutation testing from a few planted bugs to the full `mutation.max`.
 
 ## Review on the draft PR
 
@@ -400,7 +406,8 @@ before any review**, so CI runs while it is checked; its description says it
 is not verified or reviewed yet. (A repo that must not push unreviewed code
 sets `gates.open_pr: true` in `.auto-dev.yml`: the run then asks before the
 first push.) Each pass runs the verifier (above) and the review: together
-on a standard-risk run; on a high-risk run the verifier goes first, since its
+on a standard-risk run, where the verifier's few mutants wait for the
+reviewer to return; on a high-risk run the verifier goes first, since its
 mutants are planted in the worktree, and the review follows on the same tree.
 
 - **Standard risk: one reviewer**, for code and security both. It runs
@@ -773,7 +780,8 @@ works in a worktree next to your repo, so both need rules too. Add these to
   `autodev.py` rule also covers the test-integrity audit and mutation testing:
   `autodev.py verify prep` runs `check-tests.py`, and `autodev.py mutants run`
   runs `mutate.py`, which edits files in the run's worktree to plant bugs and
-  restores them. `mutation.max: 0` turns mutation off.
+  restores them. `mutation.max: 0` turns mutation off; `mutation.standard_max: 0`
+  turns it off on standard-risk runs only.
 - The `*` for the version survives plugin upgrades. It also matches `..` and
   spaces, so pin the version (`auto-dev/<version>/skills/…`) to be strict, and
   redo the rules after each upgrade. Never start a rule with `*`: it allows
@@ -820,7 +828,8 @@ The keys most runs touch:
 | Key | What it sets |
 | --- | ------------ |
 | `iteration_budget` | revise rounds per task (default 4) |
-| `mutation.max` | mutants kept across the verifier's passes (default 20, at most 50, `0` = off) |
+| `mutation.max` | mutants kept across the verifier's passes on a high-risk run (default 20, at most 50, `0` = mutation off on every run) |
+| `mutation.standard_max` | the same cap on a standard-risk run (default 3, never more than `mutation.max`, `0` = off on standard-risk runs) |
 | `gates.post_plan` | turn the post-plan gate on |
 | `gates.open_pr` | ask before the first push (off: the draft PR opens before any review) |
 | `branches` | `base` and `prefix` |

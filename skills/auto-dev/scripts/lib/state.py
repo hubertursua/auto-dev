@@ -65,6 +65,22 @@ def new_state(task, repo, worktree, branch, settings, budget_total):
     }
 
 
+MUTATION_MAX, MUTATION_STANDARD_MAX = 20, 3  # the caps' defaults (.auto-dev.yml `mutation`)
+
+
+def mutation_cap(state):
+    """The most mutants this run's verifier keeps across its passes; 0 is off.
+    A high-risk run gets `mutation.max`; a standard-risk run gets
+    `mutation.standard_max`, never more than `mutation.max`, whose 0 turns
+    mutation off on every run. A state written before 5.2 has no standard
+    cap: it gets the default."""
+    s = state["settings"]
+    cap = int(s.get("mutation_max", MUTATION_MAX) or 0)
+    if not cap or state.get("high_risk"):
+        return cap
+    return min(cap, int(s.get("mutation_standard_max", MUTATION_STANDARD_MAX) or 0))
+
+
 def seq(state):
     """The event number the next save() gives this write.
 

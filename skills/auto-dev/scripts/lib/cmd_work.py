@@ -408,6 +408,18 @@ def issues_text(issues):
     return "\n".join(f"- {i}" for i in issues)
 
 
+def mutation_cap_text(state):
+    """The verifier's `mutation_cap` line: the run's cap (lib/state.py) and, on
+    a standard-risk run, the tier, which agents/verifier.md's mutation step
+    reads to keep its few mutants to the lines a condition depends on."""
+    cap, high = st.mutation_cap(state), state.get("high_risk")
+    if cap:
+        return str(cap) if high else f"{cap} (a standard-risk run)"
+    if high or not state["settings"].get("mutation_max", st.MUTATION_MAX):
+        return "0 (off)"
+    return "0 (off: `mutation.standard_max: 0` on a standard-risk run)"
+
+
 def auto_values(worker, n, state, ad, mode):
     """Every AUTO slot's value for this run (some depend on the worker). In a
     coder correction, each test check the quality gate's latest run lists as
@@ -429,12 +441,7 @@ def auto_values(worker, n, state, ad, mode):
         "ticket": st.ticket_line(state["task"]).split(" — ")[0],
         "binding_rules": BINDING_RULES.format(artifact_dir=ad),
         "test_command": test or "none", "test_notes": s.get("test_notes") or "none",
-        # Mutation runs on a high-risk run only (the verifier's probes run on
-        # every run: agents/verifier.md).
-        "mutation_cap": (str(s.get("mutation_max", 20))
-                         if state.get("high_risk") and s.get("mutation_max", 20) else
-                         "0 (off)" if state.get("high_risk") else
-                         "0 (off: a standard-risk run)"),
+        "mutation_cap": mutation_cap_text(state),
         "gate_commands": gate or "none",
         "test_runs": (test_runs(found[1], ad, worker, s.get("gate", []), watched)
                       if found else "none"),

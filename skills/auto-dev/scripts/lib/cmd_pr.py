@@ -999,8 +999,16 @@ def test_changes(ev, url, sha, cut, wt):
 
 def test_strength(ev, state):
     line = ev.get("mutation_line", "")
-    if not state["settings"].get("mutation_max") or "off" in line.split(":")[0]:
+    if not st.mutation_cap(state) or "off" in line.split(":")[0]:
         return ["Not run: the check was off."]
+    if line.lower().startswith("not run"):
+        # The verifier's own reason (the reviewer still out, a cold run too
+        # slow), unless it names something the description may not.
+        reason = re.split(r"[:—]", line, maxsplit=1)[-1].strip(" .") if \
+            re.search(r"[:—]", line) else ""
+        if reason and not re.search(r"\.auto-dev/|`|\b[CMS]\d+\b", reason):
+            return [f"Not run: {reason}."]
+        return ["Not run: the check could not run on this pass."]
     counts = {k: int(v) for v, k in re.findall(
         r"(\d+)\s+(killed|timeout|survived|invalid)", line)}
     ran = counts.get("killed", 0) + counts.get("timeout", 0) + counts.get("survived", 0)

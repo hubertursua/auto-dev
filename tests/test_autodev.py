@@ -129,7 +129,8 @@ class InitTest(RunCase):
         self.assertIn("**Base:** main", profile)
         # The cap covers every pass together, not each pass.
         self.assertIn("**Mutation cap:** 20 mutants in all, kept across the verifier's "
-                      "passes", profile)
+                      "passes (3 on a standard-risk run)", profile)
+        self.assertEqual(state["settings"]["mutation_standard_max"], 3)
         self.assertNotIn("per verifier pass", profile)
         # Nothing init wrote is visible to git.
         self.assertEqual(self.sh("git", "status", "--porcelain", cwd=self.worktree), "")
@@ -4812,11 +4813,145 @@ class MutationRunTest(unittest.TestCase):
                               check=True).stdout.strip()
         self.write(".auto-dev/evidence/tree-start.txt", tree + "\n")
 
-    def state(self, mutation_max, files, command):
+    def state(self, mutation_max, files, command, **top):
+        """state.json; `top` sets top-level keys (high_risk, briefs) and
+        `standard_max` the standard-risk cap."""
+        settings = {"mutation_max": mutation_max, "gate": [
+            {"kind": "test", "command": command, "report": "TEST.md", "files": files}]}
+        if "standard_max" in top:
+            settings["mutation_standard_max"] = top.pop("standard_max")
         self.write(".auto-dev/state.json", json.dumps({
             "schema": 5, "worktree": str(self.wt), "repo": {"base": "main"},
-            "settings": {"mutation_max": mutation_max, "gate": [
-                {"kind": "test", "command": command, "report": "TEST.md", "files": files}]}}))
+            "settings": settings, **top}))
+
+    def risk_state(self, high, **top):
+        py = shlex.quote(sys.executable)
+        self.state(mutation_max=20, files=f"{py} check.py <files>",
+                   command=f"{py} check.py", high_risk=high, **top)
+
+    def four_mutants(self):
+        self.write("src/calc.txt", "if (limit < 5) return;\nreturn count + 1;\nfast\n"
+                                   "// changed\nlater\nlast\n")
+        self.note_tree()
+        self.mutants(MUT_RUN_SET + [
+            {"id": "M3", "file": "src/calc.txt", "line": 5, "find": "later",
+             "replace": "LATER", "condition": "1"},
+            {"id": "M4", "file": "src/calc.txt", "line": 6, "find": "last",
+             "replace": "LAST", "condition": "1"}])
+
+    def test_a_standard_risk_run_refuses_more_mutants_than_its_small_cap(self):
+        self.risk_state(False)
+        self.four_mutants()
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set")
+        self.assertEqual(r.returncode, 7, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith("MALFORMED: "), r.stdout)
+        self.assertIn("mutants.json holds 4 mutants, over this run's cap of 3", r.stdout)
+        self.assertIn("limit < 5", (self.wt / "src" / "calc.txt").read_text())
+        # Refused before anything runs: no timed run, no mutate.py.
+        for name in ("mutation-cold-run.txt", "mutate.log"):
+            self.assertFalse((self.ad / "evidence" / name).exists(), name)
+
+    def test_a_set_over_the_cap_is_refused_before_the_wait_for_the_reviewer(self):
+        self.risk_state(False, briefs=[self.reviewer_brief()])
+        self.four_mutants()
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--reviewer-wait", "60",
+                             "--wait", "20")
+        self.assertEqual(r.returncode, 7, r.stdout + r.stderr)
+        self.assertFalse((self.ad / "evidence" / "mutation-cold-run.txt").exists())
+
+    def test_a_high_risk_run_keeps_the_full_cap(self):
+        self.risk_state(True)
+        self.four_mutants()
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set")
+        self.assertIn(r.returncode, (0, 1), r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith("DONE: "), r.stdout)
+        self.assertIn("summary: 4 mutants", r.stdout)
+
+    def test_the_standard_cap_follows_its_key_and_never_passes_mutation_max(self):
+        self.risk_state(False, standard_max=4)
+        self.four_mutants()
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set")
+        self.assertTrue(r.stdout.startswith("DONE: "), r.stdout + r.stderr)
+        py = shlex.quote(sys.executable)
+        self.state(mutation_max=1, files=f"{py} check.py <files>", command=f"{py} check.py",
+                   high_risk=False, standard_max=4)
+        self.mutants(MUT_RUN_SET)
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set")
+        self.assertEqual(r.returncode, 7, r.stdout + r.stderr)
+        self.assertIn("holds 2 mutants, over this run's cap of 1", r.stdout)
+
+    def test_standard_max_zero_turns_mutation_off_on_a_standard_risk_run_only(self):
+        self.risk_state(False, standard_max=0)
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set")
+        self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
+        self.assertIn("NOT_RUN: mutation is off (`mutation.standard_max: 0`)", r.stdout)
+        self.assertFalse((self.ad / "evidence" / "mutation-run.lock").exists())
+        self.risk_state(True, standard_max=0)
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set")
+        self.assertTrue(r.stdout.startswith("DONE: "), r.stdout + r.stderr)
+
+    def reviewer_brief(self, n=2, **extra):
+        return {"worker": "reviewer", "n": n, "seq": 9, **extra}
+
+    def test_a_standard_risk_run_plants_nothing_until_the_reviewer_has_returned(self):
+        self.risk_state(False, briefs=[self.reviewer_brief(1), self.reviewer_brief(2)])
+        self.write(".auto-dev/returns/reviewer-1.json", "{}")  # an earlier pass's
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--wait", "4")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith("RUNNING: "), r.stdout)
+        # Nothing ran: no cold run, no mutate.py, and the source is untouched.
+        for name in ("mutation-cold-run.txt", "mutate.log", "mutants.json.backup"):
+            self.assertFalse((self.ad / "evidence" / name).exists(), name)
+        self.assertIn("limit < 5", (self.wt / "src" / "calc.txt").read_text())
+        # The set's base is saved before the wait, as on any pass that chose it.
+        self.assertIn("// changed", self.evidence("mutation-base.diff"))
+        self.write(".auto-dev/returns/reviewer-2.json", "{}")
+        r = self.mutants_cmd("wait", "--wait", "60")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith("DONE: "), r.stdout)
+        self.assertRegex(r.stdout, r"waited \d+s for the reviewer to return")
+        self.assertIn("survived: M2 src/calc.txt:2", r.stdout)
+
+    def test_a_reviewer_still_out_after_the_wait_leaves_the_mutation_check_not_run(self):
+        self.risk_state(False, briefs=[self.reviewer_brief()])
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--reviewer-wait", "1")
+        self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
+        self.assertIn("NOT_RUN: the reviewer had not returned after 1s: it reads the same "
+                      "tree, so no mutant was planted", r.stdout)
+        self.assertFalse((self.ad / "evidence" / "mutate.log").exists())
+        self.assertFalse((self.ad / "evidence" / "mutation-record.json").exists())
+        self.assertIn("limit < 5", (self.wt / "src" / "calc.txt").read_text())
+
+    def test_a_reviewer_that_returned_or_was_replaced_is_not_waited_for(self):
+        self.risk_state(False, briefs=[self.reviewer_brief(2),
+                                       self.reviewer_brief(3, retried_as=4)])
+        self.write(".auto-dev/returns/reviewer-2.json", "{}")
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--reviewer-wait", "1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("for the reviewer", r.stdout)
+
+    def test_a_high_risk_run_has_no_reviewer_to_wait_for(self):
+        # Its panel is spawned only after the verifier.
+        self.risk_state(True, briefs=[{"worker": "code-reviewer", "n": 2, "seq": 9}])
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--reviewer-wait", "1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("for the reviewer", r.stdout)
+
+    def test_a_tier_raised_while_the_reviewer_is_out_still_waits_for_it(self):
+        # The pass was opened on the standard lane: its reviewer reads the
+        # tree beside the verifier, whatever the tier is now.
+        self.risk_state(True, briefs=[self.reviewer_brief()])
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--reviewer-wait", "1")
+        self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
+        self.assertIn("NOT_RUN: the reviewer had not returned", r.stdout)
+        self.assertFalse((self.ad / "evidence" / "mutate.log").exists())
+
+    def test_nothing_to_run_does_not_wait_for_the_reviewer(self):
+        self.risk_state(False, briefs=[self.reviewer_brief()])
+        self.mutants(MUT_RUN_SET, to_run=[])
+        r = self.mutants_cmd("run", "--files", "check.py", "--reviewer-wait", "1")
+        self.assertNotIn("the reviewer", r.stdout)
+        self.assertNotEqual(r.returncode, 6, r.stdout + r.stderr)
 
     def git(self, *args):
         return subprocess.run(["git", "-C", str(self.wt), *args], env=BASE_ENV,
