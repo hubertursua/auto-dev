@@ -64,7 +64,14 @@ record <worker> <n>
     against its triage files (blockers in `triage_file`, acceptance check
     comments in `checks_file`); the lookup's answer at lookups/<n>.md; for
     the acceptance tester, that each file MANIFEST.md names is in the
-    worktree (it leaves its checks there; `next` commits them). A coder's
+    worktree (it leaves its checks there; `next` commits them), and in fault
+    mode that MANIFEST.md has, for each condition of its scope, a check whose
+    Base run starts `failed on the built code` (with that Result in its
+    base-run file) or a Not automatable row `<n> (Running)`: WRITTEN with at
+    least one such check, UNREACHABLE with none and the worktree as it was.
+    The verifier's SPEC_EVAL.md may list a fault under `## Faults the running
+    system showed` only for an open condition whose Level is `running
+    system`. A coder's
     return is refused when it changed or removed a line of the committed
     acceptance checks (lib/protected.py) that was whole at its brief.
     A required-changes file that reaches the coder unedited (the verifier's,
@@ -229,7 +236,11 @@ def tester_tree_issues(state, ad, nxt, n):
     wt = state["worktree"]
     checks = check_files(ad)
     issues = []
-    if nxt == "WRITTEN":
+    issued = next((b for b in state.get("briefs", [])
+                   if b["worker"] == "acceptance-tester" and b["n"] == n), {})
+    # Fault mode writes on the built code, where HEAD's lines in a check file
+    # are not all the repo's own: it is held to its check files, as a repair is.
+    if nxt == "WRITTEN" and issued.get("mode") != "fault":
         for rel in checks:
             try:
                 tree_guard.git(wt, "cat-file", "-e", f"HEAD:{rel}")
@@ -243,8 +254,6 @@ def tester_tree_issues(state, ad, nxt, n):
                 issues.append(f"{rel}: you changed or removed line(s) "
                               + ", ".join(map(str, hit)) + " the repo already had; add your "
                               "checks to the file, and leave its own lines as they were")
-    issued = next((b for b in state.get("briefs", [])
-                   if b["worker"] == "acceptance-tester" and b["n"] == n), {})
     before = issued.get("tester_tree")
     if before:
         after = tree_guard.snapshot(wt, ad)
@@ -259,8 +268,9 @@ def tester_tree_issues(state, ad, nxt, n):
 
 
 def tester_untouched_issues(state, ad, n):
-    """A tester that ruled its checks right as written (STANDS), or stopped
-    without a result, changed nothing in the worktree since its brief."""
+    """A tester that ruled its checks right as written (STANDS), found no test
+    that reaches a fault (UNREACHABLE), or stopped without a result, changed
+    nothing in the worktree since its brief."""
     issued = next((b for b in state.get("briefs", [])
                    if b["worker"] == "acceptance-tester" and b["n"] == n), {})
     before = issued.get("tester_tree")
@@ -271,8 +281,48 @@ def tester_untouched_issues(state, ad, n):
     if not changed:
         return []
     return ["you changed " + ", ".join(changed) + " but returned no repair: a check you "
-            "rule right as written (STANDS), or a return that isn't ok, leaves the "
-            "worktree as it was. Put each back"]
+            "rule right as written (STANDS), a fault no test reaches (UNREACHABLE), or a "
+            "return that isn't ok, leaves the worktree as it was. Put each back"]
+
+
+def fault_issues(state, ad, nxt, n):
+    """A fault-mode tester's return against MANIFEST.md: each condition its
+    scope names has a check written after the build (a row whose Base run
+    starts `failed on the built code`, with that Result in its base-run file)
+    or a Not automatable row `<n> (Running)` saying no test reaches the fault;
+    WRITTEN means at least one such check, UNREACHABLE none."""
+    from .cmd_checks import result_for
+    issued = next((b for b in state.get("briefs", [])
+                   if b["worker"] == "acceptance-tester" and b["n"] == n), {})
+    ids = art.only_ids((issued.get("sets") or {}).get("scope", ""))
+    rows, na_rows = art.manifest(ad / "acceptance" / "MANIFEST.md")
+    na_ids = {" ".join(r.get("#", "").split()).lower() for r in na_rows}
+    issues, written = [], 0
+    for cid in ids:
+        checks = [r for r in rows if r["#"].strip() == cid and art.after_build(r)]
+        written += len(checks)
+        if not checks and f"{cid} {art.RUNNING_ROW}".lower() not in na_ids:
+            issues.append(f"condition {cid}: MANIFEST.md has no check whose Base run "
+                          f"starts `{art.BUILT_FAIL}` and no Not automatable row "
+                          f"`{cid} {art.RUNNING_ROW}`: write the check for the fault, or "
+                          "the row that says why no test reaches it")
+        path = ad / "acceptance" / "base-run" / f"C{cid}.txt"
+        results = art.base_run_results(path) if path.is_file() else {}
+        for row in checks:
+            name = row["Check (path :: test name)"].split("::", 1)[-1].strip().strip('"')
+            result = result_for(results, name.strip())
+            if result is None or not result.lower().startswith(art.BUILT_FAIL):
+                issues.append(f"`{name}`: base-run/C{cid}.txt has no Result for it that "
+                              f"starts `{art.BUILT_FAIL}`: add the group for its run on "
+                              "the code as it is, where it must fail")
+    if nxt == "WRITTEN" and not written:
+        issues.append(f"next is WRITTEN, but MANIFEST.md has no check whose Base run "
+                      f"starts `{art.BUILT_FAIL}` for the conditions in your scope: "
+                      "return UNREACHABLE when you wrote none")
+    if nxt == "UNREACHABLE" and written:
+        issues.append("next is UNREACHABLE, but MANIFEST.md lists a check written for "
+                      "the fault: return WRITTEN")
+    return issues
 
 
 def check_files(ad):
@@ -798,7 +848,7 @@ def write_brief(state, where, worker, mode, given, retry=None, note=None):
             # It may change only its check files: compared at `record`.
             entry["tester_tree"] = tree_guard.snapshot(auto["worktree"], ad)
         if retry is None and (worker == "fixer" or (worker == "acceptance-tester"
-                                                    and mode == "repair")):
+                                                    and mode in ("repair", "fault"))):
             # The check files as they are: its tests commit takes only its change.
             entry["check_blobs"] = check_snapshot(state, ad)
         if worker == "fixer" and retry is None:
@@ -969,7 +1019,7 @@ def derive(worker, data, ad, state, n):
     if worker == "coder":
         issues += edited_check_issues(state, issued.get("broken", []))
     if worker == "acceptance-tester" and (data.get("status") != "ok" or
-                                          data.get("next") == "STANDS"):
+                                          data.get("next") in ("STANDS", "UNREACHABLE")):
         issues += tester_untouched_issues(state, ad, n)
     if data.get("status") != "ok":
         return issues
@@ -1144,6 +1194,11 @@ def result_issues(worker, data, ad, state, n):
                           "both readings of each condition there")
         issues += tester_issues(state, ad)
         issues += tester_tree_issues(state, ad, nxt, n)
+        if any(b["worker"] == worker and b["n"] == n and b.get("mode") == "fault"
+               for b in state.get("briefs", [])):
+            issues += fault_issues(state, ad, nxt, n)
+    elif worker == "acceptance-tester" and nxt == "UNREACHABLE":
+        issues += fault_issues(state, ad, nxt, n)
     elif worker == "coder":
         if (nxt == "BLOCKED") != (as_int(data, "blocked") > 0):
             issues.append(f"next is {nxt} but blocked is {data.get('blocked')}")
@@ -1736,7 +1791,8 @@ def check_file(path):
             if not art.header_line(text, "Tree:"):
                 problems.append("no `Tree:` line")
             changed = art.behavior_changes(art.find_section(text, art.BEHAVIOR_CHANGES))
-            return problems + level_problems(path, ev["rows"]) + changed[1]
+            return problems + level_problems(path, ev["rows"]) + changed[1] + \
+                fault_problems(text, ev["rows"])
         if name == "CODE_REVIEW.md":
             return need_lines(text, ("**Overall confidence", "Latest pass:", "Tree:",
                                      "Must-fix:")) + need_sections(
@@ -1866,6 +1922,32 @@ def level_problems(path, rows):
             problems.append(f"{where} `{level}` is above its lowest acceptance check "
                             f"({have} in MANIFEST.md): the Level is the lowest level its "
                             "checks run at")
+    return problems
+
+
+def fault_problems(text, rows):
+    """What is wrong with SPEC_EVAL.md's `## Faults the running system showed`:
+    each bullet names a condition of the verdict table that is still open
+    (unmet or partial) and whose Level is `running system`, which
+    level_problems takes only from `autodev.py app`'s transcript. A fault the
+    script did not record an observation for is never routed as one."""
+    faults, problems = art.running_faults(art.find_section(text, art.RUNNING_FAULTS))
+    by_id = {r["#"].strip(): r for r in rows}
+    head = f"`## {art.RUNNING_FAULTS}`"
+    for cid, _ in faults:
+        row = by_id.get(cid)
+        if row is None:
+            problems.append(f"{head} names condition {cid}, which the verdict table lacks")
+            continue
+        level = art.verified_level(row.get("Level", ""))
+        if row["Verdict"].strip(" *_`").lower() not in ("unmet", "partial"):
+            problems.append(f"{head} lists condition {cid}, whose verdict is "
+                            f"`{row['Verdict'].strip()}`: a fault leaves its condition "
+                            "unmet or partial")
+        if level["level"] != art.RUNNING_LEVEL or level["not_verified"]:
+            problems.append(f"{head} lists condition {cid}, whose Level is not "
+                            f"`{art.RUNNING_LEVEL}`: only a fault `autodev.py app do` "
+                            "showed is listed there")
     return problems
 
 

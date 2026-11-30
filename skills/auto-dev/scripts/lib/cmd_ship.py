@@ -666,7 +666,12 @@ def lint_body(text, state, checklist=True):
     "held-out" / "fail-to-pass" / "pass-to-pass", an evidence tier used as one,
     an absolute worktree or home path, or something that looks like a secret;
     or lacking the "Not verified against the running system" line generate
-    wrote for a condition SPEC_EVAL.md's Level column marks so.
+    wrote for a condition SPEC_EVAL.md's Level column marks so, or that
+    condition's item in the list of the same name; or citing evidence from
+    the running application that is no longer there (cmd_pr.evidence_problems:
+    a condition the report says was exercised with no valid `autodev.py app`
+    observation on the report's tree, an output or listed file gone, empty or
+    changed since the description was generated).
     The ID, term and tier checks skip what generate quoted word for word
     between `<!-- auto-dev:quoted -->` markers, and the condition titles and
     gate commands it copies; a quoted region edited since is checked like the
@@ -721,6 +726,18 @@ def lint_body(text, state, checklist=True):
     if dropped > 0:
         problems.append(f"{dropped} requirement(s) the verifier marked `{art.NOT_RUNNING}` "
                         "no longer say so: put the line back under each")
+    from .cmd_pr import NOT_RUNNING_HEADING, evidence_problems
+    listed = text.split(NOT_RUNNING_HEADING + "\n", 1)[1].split("\n#", 1)[0] \
+        if NOT_RUNNING_HEADING + "\n" in text else ""
+    unlisted = sum(expected.values()) - len(re.findall(r"^- \*\*", listed, re.MULTILINE))
+    if unlisted > 0:
+        problems.append(f"{unlisted} requirement(s) the verifier marked `{art.NOT_RUNNING}` "
+                        f"are missing from the list under `{NOT_RUNNING_HEADING}`: put "
+                        "each item back, with its reason")
+    if NOT_VERIFIED_YET not in text and state.get("artifact_dir"):
+        # The evidence the description cites must still be there, and be the
+        # evidence it was generated from: never published on trust.
+        problems += evidence_problems(state, state["artifact_dir"])
     if checklist:
         from .cmd_pr import checklist_problems
         problems += checklist_problems(text, state["worktree"])
@@ -728,10 +745,10 @@ def lint_body(text, state, checklist=True):
 
 
 def not_running_lines(artifact_dir):
-    """The line the PR description carries for each condition it marks as not
+    """The line the PR description carries under each condition it marks as not
     verified against the running system, as cmd_pr.level_line writes it from
-    SPEC_EVAL.md's Level column, up to its reason (none with no report yet, or
-    one that can't be read)."""
+    SPEC_EVAL.md's Level column (none with no report yet, or one that can't be
+    read). The reason is in the list under cmd_pr.NOT_RUNNING_HEADING."""
     if not artifact_dir:
         return []
     from .cmd_pr import NOT_RUNNING_LEAD, level_line
@@ -743,10 +760,7 @@ def not_running_lines(artifact_dir):
         return []
     lines = [level_line(c, rows[c["id"]]) for c in conditions if c["id"] in rows
              and rows[c["id"]]["Verdict"].strip().lower() != "manual"]
-    # Up to the reason: what follows is the verifier's words, which generate
-    # may have cleaned (a home path, a line that looks like a secret).
-    return [line.split(": ", 1)[0] + (":" if ": " in line else "")
-            for line in lines if line.startswith(NOT_RUNNING_LEAD)]
+    return [line for line in lines if line.startswith(NOT_RUNNING_LEAD)]
 
 
 def quoted_digests(text):

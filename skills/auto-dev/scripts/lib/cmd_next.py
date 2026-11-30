@@ -72,6 +72,21 @@ questions goes to the acceptance tester's repair mode; if it rules the check
 right as written (STANDS), `next` stops and asks the user. What the user keeps
 at either stop is told to every later worker that judges it.
 
+A fault the verifier saw in the running application that no committed check
+caught (SPEC_EVAL.md's `## Faults the running system showed`) goes to the
+acceptance tester's fault mode first, in the correction's one round: it writes
+a check for the case, shown to fail on the code as built, which `next` commits
+as a tests commit of its own; then the coder fixes the code against it. When
+no test the repo can run reaches the fault (UNREACHABLE: MANIFEST.md's Not
+automatable section gets a `<n> (Running)` row), the coder goes next as
+before, and a later fault on that condition goes straight to the coder.
+
+Before the PR description is generated, and again when `pr publish` lints it,
+the evidence it shows from the running application is checked against
+`autodev.py app`'s transcript and the files that names. Evidence that is
+missing, empty, changed or for other code is a stop: retrying has the pass's
+verifier run again, which observes the running application anew.
+
 One iteration budget of rounds covers the run: the planner's one revision for
 the plan critic's blockers, and each fix loop (the correction after a review
 pass, red CI folded into it, a PR comment's, or red CI's alone) spend one.
@@ -262,7 +277,7 @@ JIRA_DEFAULTS = {"in_progress": "In Progress", "in_review": "In Review", "done":
 # Workers whose results make a change (Phases 4-6); the quality gate follows.
 LOOP = ("coder", "acceptance-tester", "planner")
 NONE = ("none", "", None)
-ONLY_RE = re.compile(r"ONLY conditions ([^:]+):")
+ONLY_RE = art.ONLY_RE
 ENTRY_POINT_SCOPE = "ALL CONDITIONS whose checks call an entry point the revised plan changed"
 GAP_NOTE = "the gaps check-manifest found:"
 HUMAN_SCOPE = "ONLY the conditions whose checks the PR comments in the report question"
@@ -2176,8 +2191,7 @@ def disputed_stop(c, tester, who, where):
 
 
 def only_ids(scope):
-    match = ONLY_RE.match(scope or "")
-    return [x.strip() for x in match.group(1).split(",") if x.strip()] if match else []
+    return art.only_ids(scope)
 
 
 def kept_texts(c):
@@ -2259,8 +2273,11 @@ def phase6(c):
     if not reviewed_whole(c):
         return start_pass(c, "first", None, "the draft PR is open: the verifier and the "
                           "review check the whole change while CI runs")
-    if (p6.get("body") or {}).get("reviewed") != p6["passes"][-1]["n"]:
-        # The description reports an earlier pass, or (the draft's) none yet.
+    if (p6.get("body") or {}).get("reviewed") != p6["passes"][-1]["n"] or \
+            reported_again(c, p6.get("body")) or publish_refused(c):
+        # The description reports an earlier pass, or (the draft's) none yet,
+        # or a report the verifier has since written again; or `pr publish`
+        # refused it, which is a stop there, never a step to skip.
         body = body_step(c, p6["verified_sha"])
         if body is not None:
             return body
@@ -2275,13 +2292,11 @@ def open_correction(c):
     passes = c.p6["passes"]
     if corr.get("closed") or (passes and passes[-1]["seq"] > corr["seq"]):
         return None
-    if corr.get("checks") and corr.get("file"):
+    if corr.get("file") and (corr.get("checks") or corr.get("fault")):
         # The tester went first; the coder's part runs in the same round.
-        tester = c.last("acceptance-tester", after=corr["seq"])
-        settled = tester and (tester["next"] != "STANDS" or tester.get("signed_off"))
-        if settled and c.last("coder", after=corr["seq"]) is None:
-            return coder_correction(c, corr["file"], None, "the checks are settled; now "
-                                    "the code's part of the correction (the same round)")
+        step = after_tester(c, corr)
+        if step is not None:
+            return step
     result = settle_change(c, corr["seq"], first=lambda: first_of(c, corr))
     if result is not DONE_MARK:
         return result
@@ -2352,17 +2367,53 @@ def open_correction(c):
 
 def first_of(c, corr):
     """The first step of correction `corr`: the tester for questioned checks,
-    else the coder; DONE_MARK when there is nothing for a worker (code changed
-    outside the pipeline, or by the fixer at a stop): the gate runs on it."""
+    or for a fault the running system showed that no check catches, else the
+    coder; DONE_MARK when there is nothing for a worker (code changed outside
+    the pipeline, or by the fixer at a stop): the gate runs on it."""
     if corr.get("checks"):  # acceptance checks first: the tester's repair mode
         checks = corr["checks"]
         rule = ("a finding questions an acceptance check: the tester decides first"
                 + (", then the coder" if corr.get("file") else ""))
         return spawn(c, "acceptance-tester", "repair", dict(checks), rule=rule,
                      budget=corr.get("budget"))
+    if corr.get("fault"):
+        return fault_spawn(c, corr, corr.get("budget"))
     if corr["entry"] == "outside" or not corr.get("file"):
         return DONE_MARK
     return coder_correction(c, corr["file"], corr.get("budget"), corr["rule"])
+
+
+FAULT_RULE = ("the running application showed a fault no committed check catches: the "
+              "acceptance tester writes a check for it, proven to fail on the code as "
+              "built, before the coder fixes it (the same round)")
+
+
+def fault_spawn(c, corr, budget=None):
+    """The tester's fault mode, for the conditions correction `corr` names."""
+    return spawn(c, "acceptance-tester", "fault", dict(corr["fault"]), rule=FAULT_RULE,
+                 budget=budget)
+
+
+def after_tester(c, corr):
+    """The step after the tester of a correction that has a code part too, or
+    None while its tester is still to start (first_of) or its ruling is
+    disputed (change_step stops). A questioned check is settled first (repair
+    mode); then the fault the running system showed gets its check (fault
+    mode: a tests commit of its own, or a Not automatable row when no test
+    reaches it); then the coder, whose fix must make that check pass. All in
+    the correction's one round."""
+    if c.last("coder", after=corr["seq"]) is not None:
+        return None
+    if corr.get("checks"):
+        repair = c.last("acceptance-tester", after=corr["seq"], mode="repair")
+        if not (repair and (repair["next"] != "STANDS" or repair.get("signed_off"))):
+            return None
+    if corr.get("fault") and \
+            c.last("acceptance-tester", after=corr["seq"], mode="fault") is None:
+        # With no questioned check, first_of starts it (and shows the round).
+        return fault_spawn(c, corr) if corr.get("checks") else None
+    return coder_correction(c, corr["file"], None, "the checks are settled; now the "
+                            "code's part of the correction (the same round)")
 
 
 def closed_correction(c, spend_id):
@@ -2412,9 +2463,11 @@ def marked_ready(c):
 
 
 def start_correction(c, entry, file, spend_id, rule, checks=None, why="", since=None,
-                     also=None):
+                     also=None, fault=None):
     """A Phase 6 correction: the coder gets `file` (when given); `checks` (scope,
-    report) sends acceptance checks to the tester's repair mode first. `why`
+    report) sends acceptance checks to the tester's repair mode first, and
+    `fault` (scope, report) a fault the running system showed to its fault
+    mode, which writes a check for it before the coder goes. `why`
     goes into the report when no round is left (the red checks, for CI).
     `since` (an outside correction only): the outside changes are the commits
     after it, so the review pass that follows reviews `git diff <since>`.
@@ -2445,6 +2498,8 @@ def start_correction(c, entry, file, spend_id, rule, checks=None, why="", since=
         corr["since"] = since
     if also:  # red CI folded in: its own correction id is settled by this one
         corr["also"] = also
+    if fault:
+        corr["fault"] = fault
     c.p6["corrections"].append(corr)
     c.dirty = True
     return open_correction(c)  # its first step: a worker, or the gate
@@ -2799,11 +2854,27 @@ def review_carry(c, p, rows, sec, vrec=None):
     corrections.md when a must-fix row other than a check's is open, and the
     security corrections), and `checks` (scope, report) for the tester's repair
     mode: the checks the verifier judged defective and the review's
-    acceptance-check findings."""
+    acceptance-check findings; and `fault` (scope, report) for the tester's
+    fault mode: the conditions the running-system pass contradicted while no
+    committed check failed, less any the tester already found no test reaches
+    (MANIFEST.md's `<n> (Running)` rows: those go straight to the coder)."""
     checks = [r for r in rows if _category(r) == "acceptance-check"]
     ids, reports, who = [], [], []
+    fault = None
     if vrec is not None:
         _token, fields = cmd_checks.eval_decision(c.ad)
+        seen = [x.strip() for x in fields.get("fault", "").split(",") if x.strip()]
+        seen = [x for x in seen if x not in unreachable_faults(c)]
+        if seen and vrec["next"] == "CORRECT":
+            fault = {
+                "scope": (f"ONLY conditions {', '.join(seen)}: the verifier used the "
+                          "running application and it contradicted them, while every "
+                          "committed check for them passed"),
+                "report": (f"{c.ad}/SPEC_EVAL.md, section {art.RUNNING_FAULTS}; "
+                           f"{c.ad}/evidence/corrections.md (what the code must do); and "
+                           f"the `exercise` entries for those conditions in "
+                           f"{c.ad}/evidence/running/transcript.jsonl (the command run "
+                           "against the app, what was expected, what came back)")}
         repair = [x.strip() for x in fields.get("repair", "").split(",") if x.strip()]
         if repair:
             ids += repair
@@ -2830,7 +2901,18 @@ def review_carry(c, p, rows, sec, vrec=None):
         files.append(f"{c.ad}/review/pass-{p['n']}/corrections.md")
     if sec:
         files.append(f"{c.ad}/review/security-corrections.md")
-    return {"files": files, "checks": spec}
+    return {"files": files, "checks": spec, "fault": fault}
+
+
+def unreachable_faults(c):
+    """The conditions MANIFEST.md lists as `<n> (Running)` under Not
+    automatable: a fault there that no test the repo can run reaches."""
+    try:
+        _, na_rows = art.manifest(c.ad / "acceptance" / "MANIFEST.md")
+    except art.ArtifactError:
+        return set()
+    return {cell.split()[0] for cell in (r.get("#", "").strip() for r in na_rows)
+            if cell.lower().endswith(art.RUNNING_ROW.lower())}
 
 
 def review_correction(c, p, rows, sec, vrec=None, triage=None):
@@ -2853,7 +2935,8 @@ def review_correction(c, p, rows, sec, vrec=None, triage=None):
         why.append("CI is red because of the code")
     return must_fix(c, " and ".join(files) or f"{c.ad}/CODE_REVIEW.md", f"pass-{p['n']}",
                     " and ".join(why), checks=spec, coder=bool(files), security=bool(sec),
-                    also=[f"ci-{triage['n']}"] if triage is not None else None)
+                    also=[f"ci-{triage['n']}"] if triage is not None else None,
+                    fault=carry["fault"])
 
 
 def panel_leads(c):
@@ -2976,7 +3059,8 @@ def confirmed_security(c):
                and r.get("Verified", "").strip().lower() != "refuted")
 
 
-def must_fix(c, file, tag, rule, checks=None, coder=True, security=False, also=None):
+def must_fix(c, file, tag, rule, checks=None, coder=True, security=False, also=None,
+             fault=None):
     spend_id = tag
     if overrides.signed_off(c.state, spend_id):
         return None  # the user signed the open findings off: the gate names them
@@ -2994,7 +3078,7 @@ def must_fix(c, file, tag, rule, checks=None, coder=True, security=False, also=N
                     no_signoff="a confirmed security finding is open" if security else None,
                     kind="open-findings", number=None)
     return start_correction(c, "review", file if coder else None, spend_id,
-                            rule, checks=checks, also=also)
+                            rule, checks=checks, also=also, fault=fault if coder else None)
 
 
 def kept_checks(c, corr):
@@ -3323,8 +3407,13 @@ def body_step(c, sha):
     from . import cmd_pr  # imported here: cmd_pr imports this module's helpers
     body = c.p6.get("body") or {}
     reviewed, ready = reviewed_pass(c), ready_answered(c)
+    running, missing = cmd_pr.running_evidence(c.state, c.ad)
+    if missing:
+        return evidence_stop(c, missing)
     if body.get("sha") != sha or body.get("reviewed") != reviewed or \
-            bool(body.get("ready")) != ready or triage_seq(c) > body.get("seq", 0):
+            bool(body.get("ready")) != ready or triage_seq(c) > body.get("seq", 0) or \
+            reported_again(c, body) or \
+            cmd_pr.evidence_stamp(running) != (c.p6.get("evidence") or []):
         c.would("generate the PR description for the verified commit",
                 "the commit is pushed: the PR opens next" if reviewed is None else
                 "the reviews have settled: the PR's description gets them")
@@ -3364,6 +3453,42 @@ def body_step(c, sha):
     if c.p6.get("pr"):
         return None
     return write_body(c, body, "the commit is pushed: the draft PR opens next")
+
+
+def publish_refused(c):
+    """Whether `pr publish` refused the description as it stands (since it was
+    generated, and since the last resume or retry)."""
+    attempt, body = c.p6.get("publish_attempt"), c.p6.get("body") or {}
+    return bool(attempt) and attempt["seq"] > max(body.get("seq", 0), c.resumed())
+
+
+def reported_again(c, body):
+    """Whether the verifier returned again since description `body` was
+    generated (a retry set its result aside): the report it describes is gone."""
+    return bool(body) and c.last("verifier", after=body.get("seq", 0)) is not None
+
+
+def evidence_stop(c, problems):
+    """The stop for evidence from the running application that the PR
+    description would cite and that is missing, empty, changed or not recorded
+    on the code being shipped. Never dropped quietly, never published:
+    retrying sets the verifier's result aside, so the pass's verifier runs
+    again and observes the running app anew, as a stale result is re-run."""
+    passes = c.p6.get("passes") or []
+    vrec = c.last("verifier", after=passes[-1]["seq"]) if passes else None
+    return stop([("SPEC_EVAL.md says a requirement was checked against the running "
+                  "application, and the evidence `autodev.py app` recorded for it is "
+                  "missing, empty, changed or for other code than the code being "
+                  "shipped. The PR description shows that evidence, so it was not "
+                  "generated and nothing was published. Tell the user each one:"),
+                 *problems,
+                 ("Retrying has the verifier run again, which observes the running "
+                  f"application anew; never edit the files under {c.ad}/evidence/running/ "
+                  "by hand.")],
+                "the running-system evidence is not what the report says",
+                retry={"aside": [job_of(vrec)]} if vrec else {"lift": True},
+                no_signoff="the description would show evidence that is not there",
+                number=None)
 
 
 def write_body(c, body, rule, refused=None):

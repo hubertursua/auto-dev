@@ -95,6 +95,47 @@ class CheckManifestTest(ArtifactCase):
         r = self.cmd("check-manifest")  # repaired: committed before, so it ran then
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    BUILT_ROW = ('| 2 | sorted | `src/sort.acceptance.test.ts` :: "lists them sorted" | '
+                 "Other: the list is sorted | integration | fail-to-pass | failed on the "
+                 "built code: the list is unsorted |\n")
+    BUILT_RUN = ("Commit: def\nCommand: npx vitest run\nResult: lists them sorted: failed "
+                 "on the built code: the list is unsorted\nOutput:\n x\n")
+
+    def test_failed_on_the_built_code_is_only_for_a_check_fault_mode_wrote(self):
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        base = self.dir / "acceptance" / "base-run" / "C2.txt"
+        manifest.write_text(MANIFEST.replace("| S1 | owner only |",
+                                             self.BUILT_ROW + "| S1 | owner only |"))
+        base.write_text(BASE_RUNS["C2.txt"] + self.BUILT_RUN)
+        r = self.cmd("check-manifest")  # written before the code: it ran on the old tree
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("`lists them sorted` says `failed on the built code`, but no "
+                      "acceptance tester ran in fault mode", r.stdout)
+        (self.dir / "state.json").write_text(json.dumps({
+            "schema": 5, "worktree": str(self.tmp),
+            "briefs": [{"worker": "acceptance-tester", "n": 2, "mode": "fault"}]}))
+        r = self.cmd("check-manifest")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # MANIFEST.md and the base run say the same of it: never a plain
+        # `failed`, which says the untouched tree.
+        base.write_text(BASE_RUNS["C2.txt"] + self.BUILT_RUN.replace(
+            "failed on the built code", "failed"))
+        r = self.cmd("check-manifest")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("MANIFEST.md's Base run and base-run/C2.txt disagree", r.stdout)
+
+    def test_a_fault_no_test_reaches_is_a_row_of_its_own_under_not_automatable(self):
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text(MANIFEST.replace(
+            "## Not automatable\nNone.", "## Not automatable\n"
+            "| # | Condition | Why no check can drive it | Proxy a verifier can run |\n"
+            "|---|-----------|---------------------------|--------------------------|\n"
+            "| 2 (Running) | the list is sorted | only the started app wires it | "
+            "`autodev.py app do --condition 2 --via cli -- list` |"))
+        r = self.cmd("check-manifest")  # condition 2 keeps its checks, and its Edge rule
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("OK: 3 condition(s)", r.stdout)
+
     def test_complete_manifest_passes(self):
         r = self.cmd("check-manifest")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -278,6 +319,41 @@ class EvalStatusTest(ArtifactCase):
         r = self.cmd("eval-status")
         self.assertTrue(r.stdout.startswith("REPAIR"), r.stdout)
         self.assertIn("repair: 2", r.stdout)
+
+    FAULTS = "\n## Faults the running system showed\n{}\n\n## Unresolved"
+
+    def running_eval(self, faults, v1="unmet", level="running system", **kw):
+        """SPEC_EVAL.md with condition 1 at `level` and the faults section."""
+        self.spec_eval(v1=v1, **kw)
+        path = self.dir / "SPEC_EVAL.md"
+        row = f"| 1 | due date shown | {v1} | Strong | integration |"
+        text = path.read_text()
+        self.assertIn(row, text)
+        path.write_text(text.replace(row, row.replace("integration", level)).replace(
+            "\n## Unresolved", self.FAULTS.format(faults)))
+
+    def test_a_fault_the_running_app_showed_is_named_for_the_tester(self):
+        self.running_eval("- 1: the list shows no due date; the condition says it does.\n"
+                          "  Its checks pass.")
+        r = self.cmd("eval-status")
+        self.assertTrue(r.stdout.startswith("CORRECT"), r.stdout)
+        self.assertIn("condition 1 unmet", r.stdout)
+        self.assertIn("  fault: 1\n", r.stdout)
+        # Only an open condition the report says was exercised in the app: not
+        # one checked by tests alone, not one met, and not one whose check is
+        # defective (that is a repair).
+        for kw in ({"level": "integration"}, {"v1": "met"},
+                   {"defective": '`src/due.acceptance.test.ts` :: "shows the due date" is too '
+                                 "weak"}):
+            self.running_eval("- 1: the list shows no due date", **kw)
+            r = self.cmd("eval-status")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertNotIn("fault:", r.stdout, kw)
+        # No fault listed (or a report from before the section existed): none.
+        self.running_eval("None.")
+        self.assertNotIn("fault:", self.cmd("eval-status").stdout)
+        self.spec_eval(v1="unmet")
+        self.assertNotIn("fault:", self.cmd("eval-status").stdout)
 
     def test_evidence_saying_not_defective_is_a_correction(self):
         self.spec_eval(v2="unmet", e2="the check is not defective; the list is unsorted")

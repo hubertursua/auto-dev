@@ -8,6 +8,7 @@ AFTER command, and runs `next` again. GitHub is tests/fake_gh/gh. Examples are
 in TypeScript, as CLAUDE.md asks.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -210,6 +211,45 @@ class NextCase(RunCase):
 
     lint_tail = "all good"
     plan_text = PLAN
+
+    PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 24  # what a screenshot starts with
+
+    def with_recipe(self, recipe=None):
+        """Give the run a run recipe its user confirmed."""
+        state = self.state()
+        state["settings"]["run_recipe"] = recipe or {
+            "exercise": {"cli": "node dist/cli.js <args>"}}
+        self.write_state(state)
+        (self.dir / "profile-origin.json").write_text(json.dumps({"kind": "draft"}))
+
+    def app_ran(self, cid="1", output="due 2026-01-02\n", files=(), session="s1",
+                keep=False, **change):
+        """`autodev.py app`'s transcript, as the script would have left it for
+        one session on the tree as it is: `app up`, one `app do` for condition
+        `cid` that printed `output` and left `files` ((name, bytes)) in the
+        condition's evidence folder, and the stop. Returns the `app do` entry.
+        `keep`: add the session to the transcript that is there."""
+        folder = self.dir / "evidence" / "running"
+        out = folder / session / f"do-1-C{cid}.txt"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(output)
+        left = []
+        for name, data in files:
+            path = folder / f"C{cid}" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            left.append(str(path))
+        ran = {"session": session, "step": "exercise", "condition": cid, "exit": 0,
+               "tree": self.tree(), "expected": "the todo is listed with its due date.",
+               "expected_at": "2026-01-01T00:00:00+00:00", "via": "cli",
+               "command": "node dist/cli.js list --due", "output": str(out),
+               "tail": output.splitlines()[-20:], "files": left, **change}
+        entries = [{"session": session, "step": "tree"}, ran,
+                   {"session": session, "step": "end", "outcome": "stopped"}]
+        path = folder / "transcript.jsonl"
+        earlier = path.read_text() if keep and path.exists() else ""
+        path.write_text(earlier + "".join(json.dumps(e) + "\n" for e in entries))
+        return ran
 
     def lint(self, status="pass"):
         (self.dir / "lint").mkdir(exist_ok=True)
@@ -3985,6 +4025,221 @@ class LeanTest(NextCase):
         at_push, at_ready = self.walk_to_ready("REVISE")
         self.assertEqual((at_push, at_ready), (6, 8))
 
+    # ---------------------------------------------- a fault in the running app
+
+    FAULT = ("- 1: the list shows no due date; the condition says it shows one. Its "
+             "acceptance checks pass.")
+
+    def running_eval(self, verdict="unmet", fault=True):
+        """SPEC_EVAL.md as a verifier that used the running app for condition 1
+        writes it, with the transcript `autodev.py app` left on this tree: by
+        default a fault there that no committed check caught."""
+        self.with_recipe()
+        self.spec_eval(v1=verdict)
+        path = self.dir / "SPEC_EVAL.md"
+        row = f"| 1 | due date shown | {verdict} | Strong | integration |"
+        text = path.read_text()
+        self.assertIn(row, text)
+        text = text.replace(row, row.replace("integration", "running system"))
+        if fault:
+            text = text.replace("\n## Unresolved", "\n## Faults the running system "
+                                f"showed\n{self.FAULT}\n\n## Unresolved")
+        path.write_text(text)
+        return self.app_ran(output="buy milk\n" if fault else "buy milk, due 2026-01-02\n",
+                            files=[("list.png", self.PNG)])
+
+    def running_fault(self, ver):
+        """Answer verifier `ver`: the running app contradicted condition 1."""
+        (self.dir / "evidence").mkdir(exist_ok=True)
+        (self.dir / "evidence" / "corrections.md").write_text(
+            "# Required changes\n1. C1: list each todo's due date\n")
+        self.running_eval()
+        self.answer(*ver, "CORRECT", tree="x", corrections="1")
+
+    FAULT_CHECK = "lists the due date beside the title"
+
+    def write_fault_check(self):
+        """What the tester's fault mode leaves: one more test in a check file,
+        its MANIFEST row and its run on the built code."""
+        check = self.worktree / "src" / "due.acceptance.test.ts"
+        check.write_text(check.read_text() + f"\ntest: {self.FAULT_CHECK}\n")
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        row = (f'| 1 | due date shown | `src/due.acceptance.test.ts` :: "{self.FAULT_CHECK}" '
+               "| Other: the list shows it | integration | fail-to-pass | failed on the "
+               "built code: no due date in the list |\n")
+        manifest.write_text(manifest.read_text().replace("| 2 | sorted |",
+                                                         row + "| 2 | sorted |", 1))
+        base = self.dir / "acceptance" / "base-run" / "C1.txt"
+        base.write_text(base.read_text() + "Commit: def\nCommand: npx vitest run src/due."
+                        f"acceptance.test.ts\nResult: {self.FAULT_CHECK}: failed on the "
+                        "built code: no due date in the list\nOutput:\n expected a due "
+                        "date\n")
+
+    def test_a_fault_in_the_running_app_gets_a_committed_check_before_its_fix(self):
+        # The fault path's spawn count (CLAUDE.md, the spawn budget): the
+        # tester's fault mode is its one extra spawn, never on the happy path.
+        self.plan_session()
+        self.build_session()
+        self.draft_pr(started=True)
+        self.assertEqual(self.spawns(), 4)
+        verified = self.state()["phase6"]["verified_sha"]
+        left = self.state()["budget"]["remaining"]
+        ver, _ = self.solo(verifier=None)
+        self.running_fault(ver)
+        out, jobs = self.expect("acceptance-tester")
+        self.assertEqual(self.mode(*jobs[0]), "fault")
+        sets = self.sets(*jobs[0])
+        self.assertTrue(sets["scope"].startswith(
+            "ONLY conditions 1: the verifier used the running application and it "
+            "contradicted them"), sets)
+        for named in ("SPEC_EVAL.md, section Faults the running system showed",
+                      "evidence/corrections.md", "evidence/running/transcript.jsonl"):
+            self.assertIn(named, sets["report"])
+        self.assertIn("spent `pass-1`", out["BUDGET"])
+        self.write_fault_check()
+        self.answer(*jobs[0], "WRITTEN", checks="1", ambiguous="none")
+        out, jobs = self.expect("coder")  # the same round: the check first, then the fix
+        self.assertNotIn("BUDGET", out)
+        self.assertEqual(self.state()["budget"]["remaining"], left - 1)
+        self.assertEqual(self.sets(*jobs[0])["corrections_file"],
+                         f"{self.dir}/evidence/corrections.md")
+        # The check is a tests commit of its own, on top of the verified commit,
+        # holding the tester's line alone; the coder's brief names it.
+        commits = self.state()["tests_commits"]
+        self.assertEqual([c["paths"] for c in commits][1:], [["src/due.acceptance.test.ts"]])
+        added = self.sh("git", "show", "--format=", commits[-1]["sha"], cwd=self.worktree)
+        self.assertIn(f"+test: {self.FAULT_CHECK}", added.splitlines())
+        self.assertNotIn("sort.ts", added)
+        brief = (self.dir / "briefs" / f"coder-{jobs[0][1]}.md").read_text()
+        self.assertIn(self.FAULT_CHECK, brief)
+        (self.worktree / "sort.ts").write_text("export const sort = 1;\n")
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
+        self.quality_gate()
+        self.solo()  # the pass checks everything since the verified commit
+        p6 = self.state()["phase6"]
+        self.assertEqual((p6["passes"][-1]["scope"], p6["passes"][-1]["since"]),
+                         ("outside", verified))
+        # planner, critic, tester, coder; verifier, reviewer; the fault's
+        # tester and the coder; verifier, reviewer.
+        self.assertEqual(self.spawns(), 10)
+        self.assertIn("commit: run", self.next(0)["ACTION"])
+
+    def unreachable_row(self):
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text(manifest.read_text().replace(
+            "## Not automatable\nNone.", "## Not automatable\n"
+            "| # | Condition | Why no check can drive it | Proxy a verifier can run |\n"
+            "|---|-----------|---------------------------|--------------------------|\n"
+            "| 1 (Running) | the list shows the due date | only the started app wires "
+            "the list | `autodev.py app do --condition 1 --via cli -- list --due` |"))
+
+    def test_a_fault_no_test_reaches_goes_to_the_coder_and_is_not_sent_twice(self):
+        self.draft_pr()
+        ver, _ = self.solo(verifier=None)
+        self.running_fault(ver)
+        _, jobs = self.expect("acceptance-tester")
+        # It says so without the row, or with a check written: refused.
+        self.answer(*jobs[0], "UNREACHABLE", checks="0", ambiguous="none")
+        out = self.next(0, refused_ok=True)
+        self.assertIn("refused", " ".join(out["RECORDED"]))
+        _, jobs = out, self.spawned(out)
+        self.assertIn("no Not automatable row `1 (Running)`",
+                      self.previous_issues(*jobs[0]))
+        self.unreachable_row()
+        self.answer(*jobs[0], "UNREACHABLE", checks="0", ambiguous="none")
+        _, jobs = self.expect("coder")  # as before this mode existed
+        self.assertEqual(len(self.state()["tests_commits"]), 1)
+        (self.worktree / "sort.ts").write_text("export const sort = 1;\n")
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
+        self.quality_gate()
+        ver, _ = self.solo(verifier=None)
+        self.running_fault(ver)  # the fault is still there on the corrected code
+        out, jobs = self.expect("coder")  # no tester again: MANIFEST.md says why
+        self.assertIn("spent `pass-2`", out["BUDGET"])
+
+    def test_a_fault_one_of_its_checks_already_fails_for_goes_to_the_coder(self):
+        # Not listed under the faults section: a committed check catches it.
+        self.draft_pr()
+        ver, _ = self.solo(verifier=None)
+        (self.dir / "evidence").mkdir(exist_ok=True)
+        (self.dir / "evidence" / "corrections.md").write_text(
+            "# Required changes\n1. C1: list each todo's due date\n")
+        self.running_eval(fault=False)
+        self.answer(*ver, "CORRECT", tree="x", corrections="1")
+        self.expect("coder")
+
+    def test_a_questioned_check_is_settled_before_the_fault_s_check_is_written(self):
+        self.draft_pr()
+        ver, _ = self.solo(verifier=None)
+        (self.dir / "evidence").mkdir(exist_ok=True)
+        (self.dir / "evidence" / "corrections.md").write_text(
+            "# Required changes\n1. C1: list each todo's due date\n")
+        self.running_eval()
+        path = self.dir / "SPEC_EVAL.md"  # condition 2's check is defective too
+        text = path.read_text().replace("| 2 | sorted | met |", "| 2 | sorted | partial |")
+        path.write_text(text.replace(
+            "## Defective acceptance checks\nNone.", "## Defective acceptance checks\n"
+            '`src/sort.acceptance.test.ts` :: "sorts earliest first": too weak'))
+        self.answer(*ver, "CORRECT", tree="x", corrections="1")
+        _, jobs = self.expect("acceptance-tester")
+        self.assertEqual(self.mode(*jobs[0]), "repair")
+        (self.worktree / "src" / "sort.acceptance.test.ts").write_text("test, repaired\n")
+        self.answer(*jobs[0], "REPAIRED", checks="1", ambiguous="none")
+        _, jobs = self.expect("acceptance-tester")
+        self.assertEqual(self.mode(*jobs[0]), "fault")
+        self.write_fault_check()
+        self.answer(*jobs[0], "WRITTEN", checks="1", ambiguous="none")
+        self.expect("coder")
+        self.assertEqual([c["paths"] for c in self.state()["tests_commits"]][1:], [
+            ["src/sort.acceptance.test.ts"], ["src/due.acceptance.test.ts"]])
+
+    def test_evidence_gone_before_the_description_stops_and_a_retry_observes_again(self):
+        self.draft_pr()
+        ver, _ = self.solo(verifier=None)
+        ran = self.running_eval(verdict="met", fault=False)
+        self.answer(*ver, "ALL_MET", tree="x", corrections="0")
+        Path(ran["files"][0]).unlink()  # the screenshot the description would cite
+        published = self.published()
+        out = self.next(4)
+        report = " ".join(out["REPORT"])
+        self.assertIn("the evidence `autodev.py app` recorded for it is missing", report)
+        self.assertIn("condition 1: its run against the running app cites evidence that "
+                      "is not there", report)
+        self.assertIn("list.png is gone", report)
+        self.assertEqual(self.published(), published)  # nothing was published
+        self.assertNotIn("Against the running application",
+                         (self.dir / "pr-body.md").read_text())
+        r = self.autodev("override", "retry", "--text", "observe it again", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, jobs = self.expect("verifier")  # re-run, as a stale result is: never dropped
+        self.running_eval(verdict="met", fault=False)
+        self.answer(*jobs[0], "ALL_MET", tree="x", corrections="0")
+        self.refresh_body()
+        text = self.published()
+        self.assertIn("Against the running application, through its command line, ran "
+                      "`node dist/cli.js list --due`", text)
+        self.assertIn("It left a screenshot (PNG), `list.png`", text)
+        self.assertIn("ready gate", self.next(5)["QUESTION"])
+
+    def test_pr_publish_refuses_evidence_that_went_missing_after_the_description(self):
+        self.draft_pr()
+        ver, _ = self.solo(verifier=None)
+        ran = self.running_eval(verdict="met", fault=False)
+        self.answer(*ver, "ALL_MET", tree="x", corrections="0")
+        out = self.next(0)
+        self.assertIn("pr publish", out["ACTION"], json.dumps(out, indent=2))
+        Path(ran["files"][0]).write_bytes(b"")
+        published = self.published()
+        gh = json.loads((self.tmp / "gh.json").read_text())
+        self.script_gh([{"args": ["pr", "view", "12", "--json", "body"],
+                         "stdout": json.dumps({"body": published})}] + gh)
+        r = self.autodev("pr", "publish", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("list.png is empty", r.stdout)
+        self.assertEqual(self.published(), published)
+        out = self.next(4)  # never published on trust: the user is told
+        self.assertIn("list.png is empty", " ".join(out["REPORT"]))
+
     def test_a_standard_run_verifies_with_probes_and_a_small_mutation_cap(self):
         self.draft_pr()
         ver, rev = self.solo(verifier=None)
@@ -4949,20 +5204,62 @@ class PublishTest(NextCase):
         # Said by the verifier of a condition whose plan asked no more: shown.
         text = self.level_body(cell=f"integration — {nv}: no test loads the page")
         self.assertEqual(self.entry(text), [
-            lead + "Checked at the integration level: no test loads the page."])
+            lead + "Checked at the integration level" + self.POINTER])
+        self.assertEqual(self.not_running(text), [
+            (self.TITLE, "No test loads the page.")])
         # The box stays ticked (the condition is met), with the line beside it.
         self.assertIn("- [x] **A todo can carry a due date", text)
         text = self.level_body(cell=f"none — {nv}: nothing could be run")
         self.assertEqual(self.entry(text), [
             lead + "Nothing was run for it, below the integration level the plan asked "
-                   "for: nothing could be run."])
+                   "for" + self.POINTER])
+        self.assertEqual(self.not_running(text), [
+            (self.TITLE, "Nothing could be run.")])
         text = self.level_body(cell=f"integration — {nv}: the tests cannot start the app",
                                verify="end-to-end")
         self.assertEqual(self.entry(text), [
             lead + "Checked at the integration level, below the end-to-end level the "
-                   "plan asked for: the tests cannot start the app."])
+                   "plan asked for" + self.POINTER])
+        self.assertEqual(self.not_running(text), [
+            (self.TITLE, "The tests cannot start the app.")])
+        # The reason is said once: in the list, not under the condition too.
+        self.assertEqual(text.count("he tests cannot start the app"), 1)
+
+    TITLE = "A todo can carry a due date that the list shows next to its title"
+    POINTER = " (why is in the list under that heading below)."
+    NOT_RUNNING = "### Not verified against the running system"
+
+    def not_running(self, text):
+        """The list beside the checks for a person: [(condition, its reason)]."""
+        if self.NOT_RUNNING not in text:
+            return []
+        section = text.split(self.NOT_RUNNING + "\n")[1].split("\n#")[0]
+        return re.findall(r"^- \*\*(.+?)\*\* <!-- auto-dev:quoted -->\n  (.+)\n"
+                          r"  <!-- /auto-dev:quoted -->$", section, re.MULTILINE)
+
+    def test_the_not_verified_list_sits_beside_the_checks_for_a_person(self):
+        nv = "not verified against the running system"
+        text = self.level_body(cell=f"integration — {nv}: the profile has no run recipe")
+        acceptance = text.split("## Acceptance conditions")[1].split("## Quality gate")[0]
+        person, listed = acceptance.split("### Checks for a person")[1].split(
+            self.NOT_RUNNING)
+        self.assertIn("None: every requirement was checked automatically.", person)
+        self.assertIn("Nobody started the built application and used it for these "
+                      "requirements", listed.split("### Changes to tests")[0])
+        self.assertEqual(self.not_running(text), [
+            (self.TITLE, "The profile has no run recipe.")])
+        # A condition checked at the level the plan asked is not in it, and with
+        # none to list the heading is left out.
+        self.assertNotIn("Todos sort by due date", listed.split("### Changes")[0])
+        self.assertNotIn(self.NOT_RUNNING, self.level_body())
+        # A condition a person checks is under the checks for a person only.
+        text = self.level_body(cell=f"integration — {nv}: no run recipe", manual="2")
+        self.assertEqual([c for c, _ in self.not_running(text)],
+                         [self.TITLE])
 
     def test_a_condition_exercised_in_the_running_app_says_so(self):
+        self.with_recipe()
+        self.app_ran()
         text = self.level_body(cell="running system")
         self.assertEqual(self.entry(text), [
             ("Checked against the running system: the built application was used "
@@ -4973,7 +5270,157 @@ class PublishTest(NextCase):
                                     "system: the request timed out")
         self.assertEqual(self.entry(text), [
             ("**Not verified against the running system.** Checked at the running system "
-             "level: the request timed out.")])
+             "level" + self.POINTER)])
+        self.assertEqual(self.not_running(text), [
+            (self.TITLE, "The request timed out.")])
+        self.assertNotIn("Against the running application", text)
+
+    def block(self, text, title="A todo can carry a due date"):
+        """The collapsible block of one condition's entry."""
+        return text.split(f"**{title}")[1].split("</details>")[0]
+
+    def test_the_body_shows_what_the_running_app_returned_from_the_transcript(self):
+        self.with_recipe()
+        shot = self.PNG + b"pixels"
+        self.app_ran(output="\x1b[32mdue\x1b[0m 2026-01-02\n" + "x" * 500 + "\n",
+                     files=[("list.png", shot), ("list.har", b"{}")])
+        text = self.level_body(cell="running system")
+        block = self.block(text)
+        sha = hashlib.sha256(shot).hexdigest()
+        self.assertIn(
+            "  Against the running application, through its command line, ran `node "
+            "dist/cli.js list --due`, expecting the todo is listed with its due date "
+            "(written down before it ran). It left a screenshot (PNG), `list.png` "
+            f"({len(shot)} bytes, SHA-256 `{sha[:16]}`), kept with the run's evidence on "
+            "the machine that ran it and not attached: nothing here uploads a file, and "
+            "evidence is never committed to the branch. It left a file, `list.har` (2 "
+            "bytes, SHA-256 `44136fa355b3678a`), kept with", block)
+        self.assertIn(" It exited 0:\n  ```\n  due 2026-01-02\n  " + "x" * 399 + "…\n  ```",
+                      block)
+        # Read from the script's files, shown to a reader who has only the PR:
+        # no scratch path outside what is quoted, and the lint passes.
+        self.assertNotIn(".auto-dev/", block)
+        body = self.dir / "pr-body.md"
+        body.write_text(re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.", text))
+        r = self.lib("pr-body", "--check", body, "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # A run on other code is not this change's evidence: only this tree's shows.
+        self.app_ran(session="s0", output="an older answer\n", tree="1" * 40)
+        self.app_ran(session="s2", output="due 2026-01-02\n", keep=True)
+        text = self.level_body(cell="running system")
+        self.assertNotIn("an older answer", text)
+        self.assertEqual(self.block(text).count("Against the running application"), 1)
+
+    def test_a_condition_with_no_valid_observation_gets_no_such_block(self):
+        nv = "not verified against the running system"
+        self.with_recipe()
+        self.app_ran()  # the flow never reached the behavior: the verifier says so
+        text = self.level_body(cell=f"integration — {nv}: the flow needs a sign-in step "
+                                    "the recipe lacks")
+        self.assertNotIn("Against the running application", text)
+        self.assertEqual(self.not_running(text), [
+            (self.TITLE,
+             "The flow needs a sign-in step the recipe lacks.")])
+
+    def refused_body(self):
+        """`lib pr-body` on the report as it is: refused, and why."""
+        r = self.lib("pr-body", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("EVIDENCE", r.stdout + r.stderr)
+        return r.stdout + r.stderr
+
+    def test_a_description_is_not_generated_on_evidence_that_is_not_there(self):
+        # The report says the running app was used; the description would show
+        # what came back. With nothing valid to show it is refused, never
+        # written without the block.
+        self.with_recipe()
+        ran = self.app_ran(files=[("list.png", self.PNG)])
+        self.level_body(cell="running system")
+        output, shot = Path(ran["output"]), Path(ran["files"][0])
+        for spoil, why in (
+                (output.unlink, "its run's output file is not in"),
+                (lambda: output.write_text("typed by hand\n"),
+                 "no longer ends with the lines the transcript noted"),
+                (shot.unlink, "list.png is gone"),
+                (lambda: shot.write_bytes(b""), "list.png is empty"),
+                (lambda: self.app_ran(tree="1" * 40),
+                 "its `app do` runs were on other code than tree"),
+                (lambda: (self.dir / "evidence" / "running" / "transcript.jsonl").unlink(),
+                 "`autodev.py app do` recorded no run for it")):
+            self.app_ran(files=[("list.png", self.PNG)])
+            spoil()
+            said = self.refused_body()
+            self.assertIn("condition 1", said)
+            self.assertIn(why, said)
+        self.app_ran()
+        state = self.state()
+        state["settings"]["run_recipe"] = None
+        self.write_state(state)
+        self.assertIn("the run has no run recipe to run", self.refused_body())
+
+    def test_the_lint_refuses_evidence_that_changed_since_the_description(self):
+        self.with_recipe()
+        ran = self.app_ran(files=[("list.png", self.PNG)])
+        text = self.level_body(cell="running system")
+        body = self.dir / "pr-body.md"
+        body.write_text(re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.", text))
+
+        def lint():
+            return self.lib("pr-body", "--check", body, "--dir", self.dir)
+
+        self.assertEqual(lint().returncode, 0)
+        Path(ran["files"][0]).write_bytes(self.PNG + b"another picture")
+        r = lint()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("is not what this description was generated from", r.stdout)
+        Path(ran["files"][0]).write_bytes(self.PNG)
+        self.assertEqual(lint().returncode, 0)
+        Path(ran["files"][0]).unlink()
+        r = lint()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("cites evidence that is not there", r.stdout)
+        self.assertIn("list.png is gone", r.stdout)
+        # The transcript's run moved to other code: not this commit's evidence.
+        self.app_ran(tree="1" * 40)
+        r = lint()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("were on other code than tree", r.stdout)
+
+    def test_a_check_written_after_the_build_never_reads_as_written_before_it(self):
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        row = ("| 1 | due date shown | `src/due.acceptance.test.ts` :: \"lists the due "
+               "date\" | Other: the list shows it | integration | fail-to-pass | failed on "
+               "the built code: the list has no due date |\n")
+        manifest.write_text(manifest.read_text().replace("| 2 | sorted |", row + "| 2 | "
+                                                         "sorted |"))
+        base = self.dir / "acceptance" / "base-run" / "C1.txt"
+        base.write_text(base.read_text() + "Commit: def\nCommand: npx vitest run src/due."
+                        "acceptance.test.ts\nResult: lists the due date: failed on the "
+                        "built code: the list has no due date\nOutput:\n expected a due "
+                        "date in the list\n")
+        text = self.level_body()
+        self.assertIn("  Test written after the build, for a fault seen in the running "
+                      "application: [`src/due.acceptance.test.ts` › lists the due date]",
+                      text)
+        self.assertIn("— failed on the built code: the list has no due date · now: passes",
+                      text)
+        # The other two of the condition's checks were written before the code.
+        self.assertEqual(text.split("**A todo can carry")[1].split("<details>")[0].count(
+            "Test written before the code"), 2)
+        self.assertIn("A test marked as written after the build was added when the "
+                      "running application showed a fault the earlier tests missed: it "
+                      "was run on the code as built, where it failed, and committed on "
+                      "its own before the fix.", self.how_checked(text))
+        self.assertIn("  On the code as built, ran `npx vitest run src/due.acceptance."
+                      "test.ts` before the fix:\n  ```\n   expected a due date in the "
+                      "list\n  ```", self.block(text))
+        # Said only when one is shown; and the template carries the sentence.
+        manifest.write_text(manifest.read_text().replace(row, ""))
+        self.assertNotIn("written after the build", self.level_body())
+        template = " ".join((SCRIPTS.parent / "templates"
+                             / "pr-body.md").read_text().split())
+        self.assertIn("A test marked as written after the build was added when the "
+                      "running application showed a fault the earlier tests missed", template)
 
     def how_checked(self, text):
         """The "How this was checked" paragraph, as one line."""
@@ -5059,7 +5506,9 @@ class PublishTest(NextCase):
         text = self.level_body(cell="integration", verify="end-to-end")
         self.assertEqual(self.entry(text), [
             lead + "Checked at the integration level, below the end-to-end level the "
-                   "plan asked for: no reason was given."])
+                   "plan asked for" + self.POINTER])
+        self.assertEqual(self.not_running(text), [
+            (self.TITLE, "No reason was given.")])
 
     def test_the_body_lists_behavior_changes_for_a_person_to_confirm(self):
         heading = "### Behavior changes to confirm"
@@ -5114,8 +5563,35 @@ class PublishTest(NextCase):
                                               "requirements were written first."))
         r = self.lib("pr-body", "--check", body, "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # The reason is in the list beside the checks for a person: its item
+        # may not be dropped either, nor the list with it.
+        item = ("- **A todo can carry a due date that the list shows next to its title** "
+                "<!-- auto-dev:quoted -->\n  The tests cannot start the app.\n"
+                "  <!-- /auto-dev:quoted -->\n")
+        self.assertIn(item, written)
+        for cut in (item, "### Not verified against the running system\n"):
+            body.write_text(written.replace(cut, ""))
+            r = self.lib("pr-body", "--check", body, "--dir", self.dir)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("1 requirement(s) the verifier marked `not verified against the "
+                          "running system` are missing from the list under `### Not "
+                          "verified against the running system`", r.stdout)
 
     # ------------------------------------------ cutting output to fit the limit
+
+    def test_a_block_with_a_run_against_the_app_reads_back_run_by_run(self):
+        # A line of output can read as the block's fence: a run ends where the
+        # next one's introduction starts, the new ones included, so a long
+        # description can still cut each run to its last lines.
+        cmd_pr = self.cmd_pr()
+        runs = [("Now, ran `npx vitest run`, expecting 1 passed.", ["1 passed", "```", "done"]),
+                ("On the code as built, ran `npx vitest run` before the fix:",
+                 ["1 failed", "```", "x"]),
+                ("Against the running application, through a request, ran `curl -s "
+                 "localhost:3000/todos`, expecting one todo (written down before it ran). "
+                 "It exited 0:", ["```", "[]"])]
+        lines = cmd_pr.details(runs)
+        self.assertEqual(cmd_pr.parse_details(lines[1:-1]), (runs, False))
 
     def quoting(self, blocks):
         """A description quoting each (label, output lines) of `blocks` as one

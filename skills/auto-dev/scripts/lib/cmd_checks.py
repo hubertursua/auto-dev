@@ -15,8 +15,11 @@ check-manifest
     below its
     condition's Verify by (unless the Level cell says why); every condition with
     checks has base-run/C<n>.txt with a Result for each check that fits its
-    kind (pass-to-pass passed, fail-to-pass failed, and `not re-run (repair)`
-    only for a check a tests commit already holds); and every check's file is
+    kind (pass-to-pass passed, fail-to-pass failed, `not re-run (repair)`
+    only for a check a tests commit already holds, and `failed on the built
+    code` only for a check the tester's fault mode wrote after the build, in
+    MANIFEST.md's Base run and in the base-run file alike); and every check's
+    file is
     in the worktree (the tester leaves its checks there, and `next` commits
     them). A check's Result is the
     base-run line for its exact test name, else the one line whose name
@@ -44,8 +47,12 @@ eval-status [--mutation-left-changes]
     failed, maybe on a real bug) is also corrected. A listed check whose
     condition is met changes nothing. CORRECT with a `repair:` line means
     repair those first, then correct. Also printed:
-    `manual:` (the manual conditions) and a `survivor:` line per Mutation row,
-    to pass to the next verifier spawn.
+    `manual:` (the manual conditions), a `survivor:` line per Mutation row,
+    to pass to the next verifier spawn, and `fault:` (the open conditions
+    listed under `## Faults the running system showed` whose Level is
+    `running system`: the running app contradicted them and no committed
+    check caught it, so the acceptance tester writes a check for each before
+    the coder's correction).
     Exit: 0 a decision; 1 SPEC_EVAL.md is malformed or misses a condition
     (re-spawn the verifier).
 
@@ -165,6 +172,17 @@ def check_manifest(args):
     return 0
 
 
+def fault_briefed(ad):
+    """Whether an acceptance tester was briefed in fault mode in this run:
+    only then can a check have been written after the build."""
+    try:
+        state = st.load(ad)
+    except st.StateError:
+        return False
+    return any(b.get("worker") == "acceptance-tester" and b.get("mode") == "fault"
+               for b in state.get("briefs") or [])
+
+
 def committed_checks(ad):
     """The check files a tests commit already holds: only a check in one can
     have been repaired (`not re-run (repair)`); a new check runs on the old code."""
@@ -181,13 +199,23 @@ def gap_base_run(ad, cid, checks, gap, committed=frozenset()):
         gap(cid, f"no base-run/C{cid}.txt")
         return
     results = art.base_run_results(path)
+    after_build = fault_briefed(ad)
     for row in checks:
         cell = row["Check (path :: test name)"]
         name = cell.split("::", 1)[-1].strip().strip('"').strip()
         result = result_for(results, name)
         kind = row.get("Kind", "").strip().lower()
+        built = result is not None and result.lower().startswith(art.BUILT_FAIL)
         if result is None:
             gap(cid, f"base-run/C{cid}.txt has no Result for `{name}`")
+        elif (built or art.after_build(row)) and not after_build:
+            gap(cid, f"`{name}` says `{art.BUILT_FAIL}`, but no acceptance tester ran in "
+                     "fault mode: a check written before the code runs on the untouched "
+                     "tree")
+        elif built != art.after_build(row):
+            gap(cid, f"`{name}`: MANIFEST.md's Base run and base-run/C{cid}.txt disagree "
+                     f"on whether it `{art.BUILT_FAIL}` (a check written after the build "
+                     "says so in both)")
         elif result.startswith("not re-run (repair)"):
             if art.check_path(cell) not in committed:
                 gap(cid, f"`{name}` says `not re-run (repair)`, but no tests commit holds "
@@ -251,6 +279,13 @@ def eval_decision(ad, mutation_left_changes=False):
             raise art.ArtifactError(f"SPEC_EVAL.md: condition {cond['id']} has verdict "
                                     f"`{row['Verdict']}`, not met/partial/unmet/manual")
     defective = defective_conditions(ad, ev["defective"]) if open_ else set()
+    # A fault the running-system pass showed that no committed check caught:
+    # only for an open condition the report says was exercised in the app.
+    exercised = {cid for cid, _, _ in open_
+                 if (lv := art.verified_level(verdicts[cid].get("Level", "")))["level"]
+                 == art.RUNNING_LEVEL and not lv["not_verified"]}
+    fault = [cid for cid in dict.fromkeys(f[0] for f in ev["running_faults"])
+             if cid in exercised and cid not in defective]
     for cid, verdict, evidence in open_:
         if cid in defective:
             repair.append(cid)
@@ -266,7 +301,7 @@ def eval_decision(ad, mutation_left_changes=False):
                                                     "Condition", "Judgment"))
                  for r in ev["survivors"]]
     fields = {"correct": correct, "repair": ", ".join(repair), "manual": ", ".join(manual),
-              "survivor": survivors}
+              "survivor": survivors, "fault": ", ".join(fault)}
     if correct:
         return "CORRECT", fields
     if repair:

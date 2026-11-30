@@ -288,6 +288,32 @@ def check_path(cell):
     return match.group(1).strip() if match else None
 
 
+# How the Base run of a check written after the build starts: the acceptance
+# tester's fault mode adds it once the running application showed a fault no
+# committed check caught, and proves it on the code as built, where it fails.
+# It never ran on the untouched tree, and never reads as if it had.
+BUILT_FAIL = "failed on the built code"
+# The Not automatable row (`<n> (Running)`) for such a fault that no test the
+# repo can run reaches: its proxy is the `autodev.py app do` call that showed it.
+RUNNING_ROW = "(Running)"
+
+
+def after_build(row):
+    """Whether MANIFEST.md row `row` is a check written after the build, for a
+    fault seen in the running application (its Base run starts BUILT_FAIL)."""
+    return row.get("Base run", "").strip().strip("`*_ ").lower().startswith(BUILT_FAIL)
+
+
+# A tester's scope that names its conditions: `ONLY conditions 1, S2: <why>`.
+ONLY_RE = re.compile(r"ONLY conditions ([^:]+):")
+
+
+def only_ids(scope):
+    """The condition ids a scope names (`ONLY conditions <ids>: …`), or []."""
+    match = ONLY_RE.match(scope or "")
+    return [x.strip() for x in match.group(1).split(",") if x.strip()] if match else []
+
+
 def base_run_results(path):
     """{test name: result text} from a base-run/C<n>.txt file's Result lines."""
     results, in_result = {}, False
@@ -360,10 +386,45 @@ def behavior_changes(body):
     return changes, []
 
 
+# SPEC_EVAL.md's section for a fault the running-system pass showed that no
+# committed check catches (agents/verifier.md, step 9): one bullet each,
+# `- <condition #>: <what a user or caller gets, and what the condition says>`.
+RUNNING_FAULTS = "Faults the running system showed"
+FAULT_RE = re.compile(r"^[`*_\s]*(?:condition\s+)?(S?\d+)[`*_\s]*:\s*(\S.*)$", re.IGNORECASE)
+
+
+def running_faults(body):
+    """([(condition id, what was seen)], problems) from the RUNNING_FAULTS
+    section's body: each `- <condition #>: <text>` bullet, with the lines that
+    continue it. A section that says `None…`, as plain text or as its one
+    bullet, lists none, and so does one missing (a report written before the
+    section existed) or holding only the template's note. A bullet that names
+    no condition is a problem: a fault is never dropped for its format."""
+    faults, problems, current = [], [], None
+    for line in (body or "").splitlines():
+        if line.startswith(("- ", "* ")):
+            current = None
+            item = line[2:].strip()
+            if item.lower().startswith("none"):
+                continue
+            match = FAULT_RE.match(item)
+            if match:
+                current = [match.group(1).upper(), match.group(2).strip()]
+                faults.append(current)
+            else:
+                problems.append(f"`## {RUNNING_FAULTS}`: `{item[:60]}` does not start "
+                                "with a condition's number and a colon (`- 2: …`)")
+        elif current is not None and line.strip() and line[:1] in " \t":
+            current[1] += " " + line.strip()
+        else:
+            current = None
+    return [(cid, text) for cid, text in faults], problems
+
+
 def spec_eval(path):
     """SPEC_EVAL.md: {rows, integrity, survivors, defective, unresolved,
-    behavior_changes}. A row has no `Level` key (verified_level reads the
-    cell) in a report written before the column existed."""
+    behavior_changes, running_faults}. A row has no `Level` key (verified_level
+    reads the cell) in a report written before the column existed."""
     text = read(path)
     head = text.split("\n## ")[0]
     _, rows = first_table(head, ("#", "Verdict", "Tier", "Evidence"),
@@ -388,7 +449,8 @@ def spec_eval(path):
     return {"rows": rows, "integrity": integrity, "survivors": survivors,
             "defective": "" if defective.lower().startswith("none") else defective,
             "unresolved": unresolved, "mutation_line": mutation_line.strip(),
-            "behavior_changes": behavior_changes(find_section(text, BEHAVIOR_CHANGES))[0]}
+            "behavior_changes": behavior_changes(find_section(text, BEHAVIOR_CHANGES))[0],
+            "running_faults": running_faults(find_section(text, RUNNING_FAULTS))[0]}
 
 
 def header_line(text, prefix):

@@ -1913,6 +1913,81 @@ class RecordTest(WorkCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("you changed app.ts but returned no repair", r.stdout)
 
+    FAULT_ROW = ('| 1 | due date shown | `src/due.acceptance.test.ts` :: "lists the due '
+                 'date" | Other: the list shows it | integration | fail-to-pass | failed '
+                 "on the built code: no due date in the list |\n")
+    RUNNING_ROW = ("## Not automatable\n"
+                   "| # | Condition | Why no check can drive it | Proxy a verifier can run |\n"
+                   "|---|-----------|---------------------------|--------------------------|\n"
+                   "| 1 (Running) | the list shows the due date | only the started app "
+                   "wires it | `autodev.py app do --condition 1 --via cli -- list` |")
+
+    def fault_job(self):
+        self.tests_commit()
+        return self.job("acceptance-tester", "fault", report="the verifier's report",
+                        scope="ONLY conditions 1: the running application contradicted "
+                              "them")
+
+    def test_a_fault_mode_return_is_held_to_the_check_it_says_it_wrote(self):
+        n = self.fault_job()
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        check = self.worktree / "src" / "due.acceptance.test.ts"
+
+        def record(nxt="WRITTEN"):
+            self.returned("acceptance-tester", n, next=nxt, checks="1", ambiguous="none")
+            return self.cmd("record", "acceptance-tester", str(n))
+
+        r = record()  # it says WRITTEN, and MANIFEST.md lists no such check
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("condition 1: MANIFEST.md has no check whose Base run starts "
+                      "`failed on the built code` and no Not automatable row `1 (Running)`",
+                      r.stdout)
+        self.assertIn("next is WRITTEN, but MANIFEST.md has no check", r.stdout)
+        check.write_text(check.read_text() + "\ntest: lists the due date\n")
+        manifest.write_text(MANIFEST.replace("| 2 | sorted |", self.FAULT_ROW +
+                                             "| 2 | sorted |"))
+        r = record()  # the row is there; its run on the built code is not
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("`lists the due date`: base-run/C1.txt has no Result for it that "
+                      "starts `failed on the built code`", r.stdout)
+        self.write("acceptance/base-run/C1.txt", "Commit: def\nCommand: npx vitest run\n"
+                   "Result: lists the due date: failed on the built code: no due date in "
+                   "the list\nOutput:\n x\n")
+        r = record("UNREACHABLE")  # a check was written: that is WRITTEN
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("next is UNREACHABLE, but MANIFEST.md lists a check written for the "
+                      "fault", r.stdout)
+        r = record("REPAIRED")  # another mode's token
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("is not one of UNREACHABLE, WRITTEN (in fault mode)", r.stdout)
+        r = record()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # Its brief kept the check files as they were: the tests commit takes
+        # only what it added (as a repair's does).
+        brief = next(b for b in self.state()["briefs"] if b["worker"] == "acceptance-tester")
+        self.assertIn("src/due.acceptance.test.ts", brief["check_blobs"])
+
+    def test_a_fault_no_test_reaches_is_returned_with_its_row_and_an_untouched_tree(self):
+        n = self.fault_job()
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+
+        def record():
+            self.returned("acceptance-tester", n, next="UNREACHABLE", checks="0",
+                          ambiguous="none")
+            return self.cmd("record", "acceptance-tester", str(n))
+
+        r = record()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("no Not automatable row `1 (Running)`", r.stdout)
+        manifest.write_text(MANIFEST.replace("## Not automatable\nNone.", self.RUNNING_ROW))
+        (self.worktree / "src" / "due.acceptance.test.ts").write_text("test, and a try\n")
+        r = record()  # it wrote no check: the worktree is as it found it
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("a fault no test reaches (UNREACHABLE)", r.stdout)
+        self.sh("git", "checkout", "--", "src/due.acceptance.test.ts", cwd=self.worktree)
+        r = record()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     def test_a_token_from_another_mode_is_refused(self):
         n = self.job("planner", "blocked", blocked="the steps listed in x")
         self.returned("planner", n, next="FITS", risk="high", reading="none",
@@ -2702,6 +2777,35 @@ class CheckArtifactTest(WorkCase):
         self.transcript(up, ran, {**end, "outcome": "stop_failed"})
         r = self.spec_eval_with(self.ROW_1, row.format("running system"))
         self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_a_fault_is_listed_only_for_an_open_condition_the_app_was_used_for(self):
+        self.with_recipe({"exercise": {"cli": "node dist/cli.js <args>"}})
+        self.transcript(*self.session())
+        head = "`## Faults the running system showed`"
+
+        def check(faults, row="| 1 | due date shown | unmet | Strong | running system |"):
+            text = SPEC_EVAL.format(tree="0" * 40, v1="met", v2="met", e2="x",
+                                    judgment="Justified", defective="None.")
+            return self.check("SPEC_EVAL.md", text.replace(self.ROW_1, row).replace(
+                "\n## Unresolved", "\n## Faults the running system showed\n"
+                f"{faults}\n\n## Unresolved"))
+
+        for faults in ("- 1: the list shows no due date; the condition says it does",
+                       "- condition 1: the list shows no due date", "None.", "- None."):
+            r = check(faults)
+            self.assertEqual(r.returncode, 0, faults + "\n" + r.stdout)
+        for faults, row, why in (
+                ("- 1: no due date", "| 1 | due date shown | met | Strong | running system |",
+                 f"{head} lists condition 1, whose verdict is `met`"),
+                ("- 1: no due date", "| 1 | due date shown | unmet | Strong | integration |",
+                 f"{head} lists condition 1, whose Level is not `running system`"),
+                ("- 9: no due date", None,
+                 f"{head} names condition 9, which the verdict table lacks"),
+                ("- the list shows no due date", None,
+                 "does not start with a condition's number and a colon")):
+            r = check(faults, *([row] if row else []))
+            self.assertEqual(r.returncode, 1, faults + "\n" + r.stdout)
+            self.assertIn(why, r.stdout)
 
     def test_running_system_needs_a_recipe_and_an_app_that_was_ready(self):
         row = "| 1 | due date shown | met | Strong | running system |"
