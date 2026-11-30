@@ -422,6 +422,16 @@ def mutation_cap_text(state):
     return "0 (off: `mutation.standard_max: 0` on a standard-risk run)"
 
 
+def old_code_runs_text(state):
+    """The verifier's `old_code_runs` line: whether its probes step may run
+    a probe on the old code (lib/old_code.py)."""
+    from . import old_code
+    if old_code.enabled(state):
+        return "allowed"
+    return (f"not allowed (`{old_code.SETTING}: false`): run none, and write `Not "
+            "checked: runs on the old code are turned off for this repo`")
+
+
 def auto_values(worker, n, state, ad, mode):
     """Every AUTO slot's value for this run (some depend on the worker). In a
     coder correction, each test check the quality gate's latest run lists as
@@ -444,6 +454,7 @@ def auto_values(worker, n, state, ad, mode):
         "binding_rules": BINDING_RULES.format(artifact_dir=ad),
         "test_command": test or "none", "test_notes": s.get("test_notes") or "none",
         "mutation_cap": mutation_cap_text(state),
+        "old_code_runs": old_code_runs_text(state),
         "gate_commands": gate or "none",
         "test_runs": (test_runs(found[1], ad, worker, s.get("gate", []), watched)
                       if found else "none"),
@@ -1724,7 +1735,8 @@ def check_file(path):
                         if r["Verdict"].strip().lower() not in VERDICTS]
             if not art.header_line(text, "Tree:"):
                 problems.append("no `Tree:` line")
-            return problems + level_problems(path, ev["rows"])
+            changed = art.behavior_changes(art.find_section(text, art.BEHAVIOR_CHANGES))
+            return problems + level_problems(path, ev["rows"]) + changed[1]
         if name == "CODE_REVIEW.md":
             return need_lines(text, ("**Overall confidence", "Latest pass:", "Tree:",
                                      "Must-fix:")) + need_sections(

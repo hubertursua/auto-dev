@@ -59,6 +59,16 @@ lacks.
 what MANIFEST.md says it covers, named as MANIFEST.md names it (`path` ::
 "test name"), and why — or "None.">
 
+## Behavior changes no condition asked for
+- Ran `npx vitest run src/todos/list.test.ts -t "no todos"`: with no todos, the old code returned an empty list; the new code throws.
+
+<one `- ` line, as above, for each difference a probe showed between the old
+code and the new that no condition asks for and none forbids, in plain words
+with no condition ID: what was run, what the old code did, what the new code
+does. A person confirms each at the ready-for-review gate; none changes a
+verdict. "None: <k> probes ran on the old code and behaved the same." when
+none differed; "Not checked: <why>" when no probe could run on the old code.>
+
 ## Unresolved
 <every condition still partial or unmet, and every Unjustified finding, as this
 pass found them, then every `manual` condition, then every Edge left for a

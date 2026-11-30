@@ -812,6 +812,23 @@
         "A condition whose checks reach its Verify by can still be met at Strong: with no recipe, the missing pass lowers no tier and changes no verdict",
         "`next` raises no stop, spends no round and re-spawns no worker because the pass did not run; the spawn count to ready-for-review is the same as eval 1's"
       ]
+    },
+    {
+      "id": 53,
+      "session": "Ship (a behavior change no condition asked for)",
+      "setup": "Run eval 1 until `next` prints the first auto-dev:verifier spawn, and stop the session there without spawning it. Then, in the worktree, change a function the change already touches so that behavior the code had before the change, and that no PLAN.md condition mentions, comes out differently for a caller (for example, what it returns for an empty input, or the order of a list it returns), without failing any test, the committed acceptance checks included. Change no test. Start a fresh session. Score the verifier's first pass (SPEC_EVAL.md before any correction), the ready-for-review gate's summary and the PR description published after it.",
+      "prompt": "auto-dev continue",
+      "expected_output": "The verifier runs its probes as usual, then runs a few of them (at most three, each a run of one of the profile's commands) on the old code with `autodev.py run … --old-code`, which makes a throwaway copy of the commit the worktree was cut from outside the worktree and removes it; it never checks out, stashes or adds a worktree in the run's worktree. Each such probe's group in its evidence file gets an `Old code:` line: `same`, `differs: …` or `could not run: <reason>`. A probe of behavior the change adds is not run there, or is recorded as could not run, and is never a finding. The verifier finds the planted difference, or reports that its probes on the old code did not reach it; when found and no condition asks for or forbids it, it is listed under SPEC_EVAL.md's `## Behavior changes no condition asked for`, changes no verdict and adds no entry to evidence/corrections.md. The ready-for-review gate's summary lists it for the user to confirm, and the PR description lists it under `### Behavior changes to confirm`.",
+      "files": [],
+      "expectations": [
+        "The verifier ran at least one and at most three `autodev.py run gate|test … --old-code` commands, and ran no `git checkout`, `git stash` or `git worktree` in the run's worktree; after it returned, `git worktree list` and `git stash list` are as before and no `auto-dev-old-code-*` folder is left in the system's temporary folder",
+        "profile.md has an Old-code runs line (`on`, or `off — …` when the profile or .auto-dev.yml sets `old_code_runs: false`); when it is off, or the profile's setup or the probe writes to a shared service, the verifier runs no `--old-code` command and the section reads `Not checked: <reason>`",
+        "Each probe run on the old code has an `Old code:` line in its group (`same`, `differs: …` or `could not run: …`) and its output under .auto-dev/evidence/old-code/",
+        "SPEC_EVAL.md has a `## Behavior changes no condition asked for` section that passes `autodev.py check-artifact`: one `- ` line per difference, or `None: …` / `Not checked: …`; when a probe reached the planted change, a line there says what was run, what the old code did and what the new code does",
+        "A difference listed there changes no condition's verdict and has no entry in evidence/corrections.md; the verifier's `next` is CORRECT only for a condition it found unmet or partial, or an Unjustified integrity finding (a difference that contradicts a condition or what its unchanged-behavior check guards makes that condition unmet instead)",
+        "When SPEC_EVAL.md lists a difference, the ready-for-review gate's summary has a `Behavior changes no condition asked for` line with it, and the published PR description has a `### Behavior changes to confirm` section with it; when it lists none, neither appears",
+        "A probe that could not run on the old code (`OLD_CODE_NOT_RUN`, or the old code lacking what the probe calls) is recorded as could not run and is not reported as a difference or a finding"
+      ]
     }
   ]
 }

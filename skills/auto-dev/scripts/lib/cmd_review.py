@@ -70,8 +70,10 @@ The gate summaries (post-plan, pr, ready, main)
     no Unjustified integrity finding is open; then the draft PR and its CI, the
     acceptance block (which names each condition SPEC_EVAL.md's Level column
     marks not verified against the running system, with its reason, counts
-    those verified against it, and says so when the app the run recipe
-    started could not be stopped) and the
+    those checked against it, says so when the app the run recipe started
+    could not be stopped, and names each behavior change no condition asked
+    for that the verifier's probes on the old code showed, for the user to
+    confirm) and the
     two reviews, and one triage question per
     pre-existing security finding whose Verdict is `for the user`, most severe
     first (with more than three, the two most severe and one question for the
@@ -523,6 +525,11 @@ def acceptance_block(ad):
         lines.append(f"  Test changes: {len(justified)} justified — " + "; ".join(justified))
     if ev["unresolved"] and not ev["unresolved"].lower().startswith("none"):
         lines.append("  Unresolved: " + " ".join(ev["unresolved"].split())[:600])
+    changes = ev["behavior_changes"]
+    if changes:
+        lines.append(f"  Behavior changes no condition asked for ({len(changes)}; confirm "
+                     "each is intended):")
+        lines += [f"    - {' '.join(c.split())[:300]}" for c in changes]
     return lines
 
 
