@@ -283,7 +283,9 @@ weakening them. Verification is built around that:
   `check-artifact` accepts only when that record shows such a run on the same
   code (a cross-check, not a seal: the verifier can write under
   `.auto-dev/`). The pass runs after the mutation run and never beside a run
-  on the old code: each script refuses while the other is going. A new file
+  on the old code: each script refuses while the other is going, and a run
+  on the old code and the mutation run refuse each other the same way, since
+  their setup and tests would reach the same services. A new file
   the app leaves in the worktree is left where it is but recorded: it stays
   out of the change set and the tree hash, `autodev.py commit` refuses while
   it is there, and the run stops and asks you to delete or ignore it (and fix
@@ -1191,7 +1193,7 @@ Autonomous but bounded:
   is detached, so it can outlive a verifier that died or a session that
   ended. While one is still going with no worker out, `next` has the
   orchestrator wait for it (`autodev.py mutants wait`) and spawns nothing,
-  and `app up` refuses to start the app while it goes.
+  and `app up` and `run --old-code` refuse to start while it goes.
 - **Held-back checks stay out of the coder's tree.** With the experiment on,
   a held-back folder that can't be moved out of the worktree stops the run
   before a coder or a fixer is briefed, saying what to allow.

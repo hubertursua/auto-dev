@@ -94,7 +94,8 @@ where it says otherwise; `validate-config.py` accepts them all):
   isolated: setup and the probe run as you, with the same env files, so set
   `old_code_runs: false` for a repo whose setup or tests create, migrate or
   reset a shared service. `app up` and `run --old-code` each refuse while the
-  other is going.
+  other is going, and so do `run --old-code` and `mutants run` (exit 2,
+  nothing copied or planted).
 - **A few mutants on standard-risk runs.** A standard-risk run now plants up to
   `mutation.standard_max` mutants (3 by default), only on lines a condition's
   outcome turns on. The reviewer reads the same tree, so the runner plants

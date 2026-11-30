@@ -352,8 +352,12 @@ against origin/{{base}} directly — it moves when anything fetches.
      gives the reason (a file the old code lacks, a setup command failing or
      too slow, the copy not made). That is expected wherever the probe needs
      something the change adds, and is never a finding.
-   - Exit 2 (`ERROR:`): fix the arguments and run it once more; if it is
-     refused again, the probe was not run on the old code.
+   - `ERROR:` naming a mutation run (an earlier pass's, still going or
+     leaving files to put back): wait for it with `mutants wait`, then run
+     it again. Your own step 8 comes after every run on the old code has
+     printed its result, so this pass's never overlaps one.
+   - Any other exit 2 (`ERROR:`): fix the arguments and run it once more; if
+     it is refused again, the probe was not run on the old code.
    Add one line to the probe's group, after its Result line:
      Old code: <same | differs: <what the old code did> → <what the new code does> | could not run: <reason>>
    Then judge each difference, as you judge an integrity finding:
@@ -468,7 +472,11 @@ against origin/{{base}} directly — it moves when anything fetches.
    - `LEFT_CHANGES` (exit 4): STOP and return MUTATION LEFT CHANGES, naming its
      lines above the result block; skip step 9, since the tree may hold a
      mutant. Never commit, stage or keep a mutant.
-   - Exit 2 (`ERROR:`, or `NOT_STARTED` from a `wait` with no run): a usage
+   - `ERROR:` naming a run on the old code: step 7's runs come first, and
+     `mutants run` refuses while one is going (its setup and these tests
+     would reach the same services). Wait for it with `run wait`, then run
+     `mutants run` again.
+   - Any other exit 2 (`ERROR:`, or `NOT_STARTED` from a `wait` with no run): a usage
      error, such as a `--files` path that doesn't exist. Fix the arguments and
      run again; if it can't run at all, write the mutation check as "not
      run" with that line.
