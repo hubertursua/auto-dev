@@ -571,8 +571,9 @@ against origin/{{base}} directly — it moves when anything fetches.
         running system.
       - Save each run as one more Expected / Command / Result / Output group
         in evidence/C<n>.txt, with the command as printed after `RAN:`.
-      The app stops by itself 900 seconds after `app up`; when `app do` says
-      the app is not up, run `app up` once more and go on.
+      The app stops by itself 900 seconds after it became ready (the time
+      `app up`'s `stops:` line names), unless `app down` runs first; when
+      `app do` says the app is not up, run `app up` once more and go on.
    e. Stop the app, always, before anything else: after step d, after an
       error in it, and before a `blocked` or `failed` return too:
         python3 {{skill_dir}}/scripts/autodev.py app down --dir {{artifact_dir}}

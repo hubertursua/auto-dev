@@ -810,8 +810,8 @@ recipe, for the verifier's running-system pass
   the command runs.
 - `app down` stops the app (the `stop` command, then SIGTERM to the group,
   then SIGKILL) and checks that it no longer answers. The app is also
-  stopped when nobody calls `app down` within 15 minutes. A stop that fails
-  is reported loudly (`STOP_FAILED`, with the process group to stop), the
+  stopped when nobody calls `app down` within 15 minutes of it becoming
+  ready. A stop that fails is reported loudly (`STOP_FAILED`, with the process group to stop), the
   ready-for-review gate repeats it, and `app up` starts nothing more until
   what was left running is gone.
 
@@ -1175,7 +1175,7 @@ Autonomous but bounded:
   confirmed has a run recipe, only through `autodev.py app`, and only that
   recipe's commands. The script refuses to start when something already
   answers at the app's address, stops the app's whole process group when the
-  verifier is done, after 15 minutes, or when the app never becomes ready,
+  verifier is done, 15 minutes after it became ready, or when it never does,
   and says loudly when a stop failed, naming the process group, and starts
   nothing more until it is gone. It never deletes a file to tidy the tree: a
   tracked file changed while the app was up is put back with a copy kept,

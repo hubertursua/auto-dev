@@ -1949,6 +1949,14 @@ class VerifierMutationBriefTest(VerifierBriefCase):
         self.assertIn("holds its mutants until that file exists", result)
         self.assertIn("read no file of the repo and run nothing after it", result)
 
+    def test_the_app_s_hold_is_counted_as_the_holder_counts_it(self):
+        hold = int(re.search(r"^HOLD, HOLD_MIN, HOLD_MAX = (\d+),",
+                             (SCRIPTS / "lib" / "app_run.py").read_text(), re.M).group(1))
+        text = re.sub(r"\s+", " ", (SCRIPTS.parents[2] / "agents" / "verifier.md").read_text())
+        # The holder starts the clock once the app is ready, not at `app up`.
+        self.assertIn(f"The app stops by itself {hold} seconds after it became ready", text)
+        self.assertNotIn("seconds after `app up`", text)
+
     def test_mutation_off_goes_on_to_the_running_system_pass(self):
         text = re.sub(r"\s+", " ", (SCRIPTS.parents[2] / "agents" / "verifier.md").read_text())
         step = text[text.index("8. Mutation check"):text.index("9. Running-system pass")]

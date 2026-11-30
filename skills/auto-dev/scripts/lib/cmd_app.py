@@ -26,28 +26,28 @@ never supply one. POSIX only: on Windows every action prints NO_RECIPE.
 up
     Starts the app and waits until it is ready, in a holder of its own that
     outlives this call (lib/app_run.py): the tree hash is noted; `ready` is run
-    once first and must fail (when it passes, something else answers there,
-    and nothing is started); each `seed` command runs; `start` runs in a
-    process group of its own; `ready` is run until it exits 0 (`ready_timeout`
-    seconds, default 120); each `sign_in` command runs. A recipe with no
-    `start` only runs its `seed` commands. The app then stays up until `app
-    down`, or --hold seconds (default 900, 5 to 3600) with no `app down`,
+    once first and must fail (when it passes, something else answers there, and
+    nothing is started); each `seed` command runs; `start` runs in a process
+    group of its own; `ready` is run until it exits 0 (`ready_timeout` seconds,
+    default 120); each `sign_in` command runs. A recipe with no `start` only
+    runs its `seed` commands. The app then stays up until `app down`, or --hold
+    seconds (default 900, 5 to 3600) from when it is ready with no `app down`,
     after which the holder stops it by itself. The whole call waits up to
     --wait seconds (default and most 170: the Bash tool moves a longer call to
     the background), stopping an app left up on other code included; an app
     still starting then is STARTING (one still stopping, STOPPING): run `app
-    up` again, which waits for the same one. An app already up on the same
-    code is reported as UP again; one left up on other code is stopped first.
-    A session that ended with nobody told (after a STARTING, say) is reported
-    by the next `app up`, which starts nothing; the `app up` after that starts
+    up` again, which waits for the same one. An app already up on the same code
+    is reported as UP again; one left up on other code is stopped first. A
+    session that ended with nobody told (after a STARTING, say) is reported by
+    the next `app up`, which starts nothing; the `app up` after that starts
     anew. After a STOP_FAILED, `app up` starts nothing until what was left
     running is gone (its process group empty and `ready` failing). It refuses
     to start while a mutation run is going or left files to put back (the app
     never runs on a tree that may hold a mutant), and while a run on the old
     code (`autodev.py run … --old-code`) is going; `run --old-code` in turn
-    refuses while the app is up. --grace is the seconds
-    between SIGTERM and SIGKILL at the stop (default 10), and how long `ready`
-    may go on passing after it.
+    refuses while the app is up. --grace is the seconds between SIGTERM and
+    SIGKILL at the stop (default 10), and how long `ready` may go on passing
+    after it.
 do
     Runs one of the recipe's `exercise` commands against the app that is up,
     for one PLAN.md condition, with the words after `--` where the command has
@@ -404,8 +404,10 @@ def report_up(ad, rec, session, out):
              session=session.get("id"), tree=session.get("tree"),
              address=exercise.get("address"),
              way=[f"{way}: `{exercise[way]}`" for way in recipe.ways(rec)],
-             stops=(f"by itself {session.get('hold')}s after {session.get('started')} "
-                    "unless `app down` runs first"),
+             # The hold counts from when the app became ready (app_run's hold).
+             stops=(f"by itself {session.get('hold')}s after "
+                    f"{session.get('up_at') or session.get('started')}, when it became "
+                    "ready, unless `app down` runs first"),
              transcript=str(app_run.path(ad, "transcript")))
     return OK
 

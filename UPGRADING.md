@@ -33,8 +33,8 @@ where it says otherwise; `validate-config.py` accepts them all):
   expectation recorded before the command runs), and stopping it. The script
   runs only the recipe's own commands, refuses to start when something
   already answers at the app's address, stops the app's process group (also
-  on its own after 15 minutes), and puts back a tracked file the recipe's
-  commands changed. A new file the app leaves is never deleted: `app down`
+  on its own 15 minutes after it became ready), and puts back a tracked file
+  the recipe's commands changed. A new file the app leaves is never deleted: `app down`
   lists it and records it in the new `.auto-dev/app-appeared.json`, which
   keeps it out of `verify prep`'s change set and of the tree hash
   `check-fresh.py` computes; `autodev.py commit` refuses (exit 2, naming it)
