@@ -2712,6 +2712,13 @@ class RecordTest(WorkCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("src/due.acceptance.test.ts: a check file is a regular file, never "
                       "a symbolic link", r.stdout)
+        # A folder where the file was is refused too, never read as untouched.
+        check.unlink()
+        check.mkdir()
+        r = self.cmd("record", "acceptance-tester", str(n))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("src/due.acceptance.test.ts: a check file is a regular file, never "
+                      "a symbolic link or a folder", r.stdout)
 
     def test_a_fault_brief_with_no_copy_of_the_files_could_not_be_checked(self):
         # A brief an earlier version wrote: never a pass.

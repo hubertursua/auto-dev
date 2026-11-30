@@ -358,7 +358,7 @@ def kept_line_issues(wt, before):
     for rel, (blob, mode) in sorted(before.items()):
         path = Path(wt) / rel
         if path.is_symlink() or (path.exists() and not path.is_file()) or blob == LINKED:
-            if path.is_symlink() or blob == LINKED:
+            if path.is_symlink() or blob == LINKED or blob:
                 issues.append(f"{rel}: a check file is a regular file, never a symbolic "
                               "link or a folder; put it back as it was")
             continue
