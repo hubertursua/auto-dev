@@ -244,8 +244,10 @@ Fields:
     <value>`, `user:password@` in a URL, a JWT-shaped string, a `token=` or
     `password=` value, a signed URL's signature, a private key), which is a
     net under this rule, not a guarantee and not a reason to rely on it: it
-    knows common forms only. When the app's output itself should not be in a
-    PR, set `publish_app_output: false` (below).
+    knows common forms only. (The description's other output blocks, from
+    tests and the quality gate, drop a line that looks like a secret whole.)
+    When the app's output itself should not be in a PR, set
+    `publish_app_output: false` (below).
 
   Only `autodev.py app` runs these commands (`up`, `do`, `down`), exactly as
   written, on a POSIX system; the verifier adds arguments, never a command

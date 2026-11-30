@@ -3552,24 +3552,27 @@ def evidence_stop(c, problems, bad):
     code being shipped (`bad`: the conditions it is for). Never dropped
     quietly, never published: retrying sets the verifier's result aside, so
     the pass's verifier runs again and observes the running app anew, as a
-    stale result is re-run. Once a retry has run since the pass started and
-    the evidence fails again (or there is no verifier result to run again), a
-    sign-off is offered instead of the same stop for ever: the description is
-    published with those conditions marked as not verified against the
-    running system (cmd_pr.unverified), and the sign-off listed in it."""
+    stale result is re-run. Once a retry of this stop, for one of these
+    conditions, has brought the pass's current verifier result and the
+    evidence fails again on it, a sign-off is offered instead of the same
+    stop for ever: the description is published with those conditions marked
+    as not verified against the running system (cmd_pr.unverified), and the
+    sign-off listed in it."""
     from . import cmd_pr
     passes = c.p6.get("passes") or []
     since = passes[-1]["seq"] if passes else 0
     vrec = c.last("verifier", after=since) if passes else None
     tree = cmd_pr.report_tree(c.ad)
     # A retry of this stop, for one of these conditions, that the evidence
-    # failed again after: with a verifier result, that result is the one the
-    # retry brought (it observed again); with none, the retry only looked again.
-    retried = any(o.get("choice") == "retry" and (o.get("stop") or {}).get("kind") ==
-                  "evidence" and o.get("seq", 0) > since
-                  and set((o["stop"].get("retry") or {}).get("evidence") or []) & set(bad)
-                  and (vrec is None or vrec.get("seq", 0) > o.get("seq", 0))
-                  for o in c.state.get("overrides") or [])
+    # failed again after: the current verifier result is the one the retry
+    # brought (it observed again). With no verifier result, a retry only looks
+    # again and nothing observed anew: no sign-off.
+    retried = vrec is not None and any(
+        o.get("choice") == "retry" and (o.get("stop") or {}).get("kind") == "evidence"
+        and o.get("seq", 0) > since
+        and set((o["stop"].get("retry") or {}).get("evidence") or []) & set(bad)
+        and vrec.get("seq", 0) > o.get("seq", 0)
+        for o in c.state.get("overrides") or [])
     way_on = retried and bool(passes) and tree is not None
     again = ("Retrying has the verifier run again, which observes the running "
              "application anew" if vrec else
@@ -3592,9 +3595,11 @@ def evidence_stop(c, problems, bad):
                 signoff={"unverified": sorted(bad), "tree": tree,
                          "verifier": cmd_pr.latest_verifier(c.state)}
                 if way_on else None,
-                no_signoff="the evidence has not been looked for again yet: retry first"
-                if tree else "the report names no tree, so nothing says which code its "
-                             "evidence would be for",
+                no_signoff=("the report names no tree, so nothing says which code its "
+                            "evidence would be for" if tree is None else
+                            "no verifier result of this pass is recorded, so nothing has "
+                            "observed the running application again" if vrec is None else
+                            "the evidence has not been looked for again yet: retry first"),
                 kind="evidence", number=None)
 
 

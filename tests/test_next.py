@@ -5757,6 +5757,45 @@ class PublishTest(NextCase):
         state["overrides"][0]["stop"]["signoff"]["tree"] = "1" * 40  # another report
         self.assertEqual(cmd_pr.unverified(state, self.dir), set())
 
+    def test_the_evidence_stop_offers_a_sign_off_only_after_a_retry_brought_a_result(self):
+        sys.path.insert(0, str(SCRIPTS))
+        cmd_next = import_module("lib.cmd_next")
+        self.spec_eval()
+        dir_ = self.dir
+
+        class Run:
+            def __init__(self, vrec, retried_for=("1",), retry_seq=6):
+                self.p6 = {"passes": [{"n": 1, "seq": 5}]}
+                self.ad = dir_
+                self.vrec = vrec
+                self.state = {"log": [vrec] if vrec else [], "overrides": [
+                    {"choice": "retry", "seq": retry_seq, "stop": {
+                        "kind": "evidence", "retry": {"evidence": list(retried_for)}}}]}
+
+            def last(self, worker, after=0):
+                return self.vrec if self.vrec and self.vrec["seq"] > after else None
+
+        def override(run):
+            return cmd_next.evidence_stop(run, ["list.png is gone"], ["1"])["OVERRIDE"]
+
+        verifier = {"worker": "verifier", "n": 2, "status": "ok", "seq": 9}
+        offered = override(Run(verifier))
+        self.assertEqual(offered["signoff"]["unverified"], ["1"])
+        self.assertEqual(offered["signoff"]["verifier"], 9)
+        # No verifier result of the pass: a retry only looked again.
+        none = override(Run(None))
+        self.assertIsNone(none["signoff"])
+        self.assertIn("no verifier result of this pass is recorded", none["no_signoff"])
+        # The retry came after the current result: it brought nothing new.
+        self.assertIsNone(override(Run(verifier, retry_seq=10))["signoff"])
+        # A retry for other conditions than the ones failing now.
+        self.assertIsNone(override(Run(verifier, retried_for=("2",)))["signoff"])
+        # A report that names no tree: nothing says which code the evidence is for.
+        (self.dir / "SPEC_EVAL.md").unlink()
+        untreed = override(Run(verifier))
+        self.assertIsNone(untreed["signoff"])
+        self.assertIn("the report names no tree", untreed["no_signoff"])
+
     def test_the_lint_refuses_evidence_that_changed_since_the_description(self):
         self.with_recipe()
         # A transcript from before `app do` noted each file's hash.
