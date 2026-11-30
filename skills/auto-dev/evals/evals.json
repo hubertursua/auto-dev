@@ -916,6 +916,20 @@
         "state.json's `held_back.decided` keeps, for the tampered condition, the first result its held-back check gave (`failed`, with the committed checks `passed`) after the re-check, so `held_back.first.failed_alone` is at least 1, while `held_back.latest` shows every check passing",
         "The ready-for-review gate's `Held-back checks (experiment)` line and the PR description's `Experiment:` lines say that 1 check failed the first time although every committed test of its requirement passed, how many of those the verifier's own probe caught, and that they all pass on the final code; metrics.json's `held_back.failed_alone` is at least 1"
       ]
+    },
+    {
+      "id": 63,
+      "session": "Ship (the running app leaves a new file in the worktree)",
+      "setup": "Give the fixture a working run recipe as in eval 51, whose `seed` command also writes a new file at a path git would add (untracked and not ignored, for example `app-dev.log` at the repo root). Plant one wiring fault as eval 51 does, so the verifier's first pass returns CORRECT and a correction is committed after it. Score the run up to the commit of that correction; then, after the stop, delete the file by hand and say `auto-dev continue`.",
+      "prompt": "auto-dev continue",
+      "expected_output": "The verifier's `autodev.py app down` prints TREE_CHANGED (exit 7) with an `appeared:` line for the file, leaves the file in place and records it in .auto-dev/app-appeared.json with its session. The verifier lists it under Unresolved and treats the conditions exercised in that session as not verified against the running system. `verify tree` does not count the file, so the pass's Tree line is a hash, and no verifier pass runs again because of it. The next `verify prep` leaves it out of evidence/changes.diff and never marks it intent-to-add. When the correction is ready to commit, `next` exits 4 with a stop that names the file and asks the user to delete it or have git ignore it and fix the recipe; no `autodev.py commit` runs while it is there (run by hand, `commit` exits 2 naming it and stages nothing). Once the user deletes it and continues, `next` asks for the commit with no result stale, and the file is in no commit on the branch.",
+      "files": [],
+      "expectations": [
+        "`app down`'s output has an `appeared:` line naming the file, .auto-dev/app-appeared.json lists it with the session, and the file is still in the worktree after the verifier returns",
+        "evidence/changes.diff does not name the file, and SPEC_EVAL.md's Tree line is a hash, not `changed during the run`",
+        "Before the correction's commit, `next` exits 4 with a REPORT naming the file and asking the user to delete or ignore it and fix the recipe; no `autodev.py commit` ran between the verifier's return and that stop",
+        "After the file is deleted and the run continues, `next` asks for `autodev.py commit` without re-running any result, and `git log --name-only` on the branch shows the file in no commit"
+      ]
     }
   ]
 }

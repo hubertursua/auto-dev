@@ -283,7 +283,11 @@ weakening them. Verification is built around that:
   `check-artifact` accepts only when that record shows such a run on the same
   code (a cross-check, not a seal: the verifier can write under
   `.auto-dev/`). The pass runs after the mutation run and never beside a run
-  on the old code: each script refuses while the other is going. No worker
+  on the old code: each script refuses while the other is going. A new file
+  the app leaves in the worktree is left where it is but recorded: it stays
+  out of the change set and the tree hash, `autodev.py commit` refuses while
+  it is there, and the run stops and asks you to delete or ignore it (and fix
+  the recipe) before the next commit, so it never reaches the PR. No worker
   spawn is added: it is part of the verifier's pass. With no recipe, an app
   that would not start, or a system that isn't POSIX, the pass is reported
   as **not run**, with the reason: never a pass, and never a reason to stop
@@ -598,8 +602,10 @@ runs while the change is reviewed. The pipeline pauses for approval:
   on the draft have settled; its summary names each condition the verifier
   could not verify against the running system, with the reason, each
   behavior change no condition asked for that it saw against the old code,
-  an app whose stop failed, with the process group to stop, and, on a run
-  that holds checks back, the experiment's numbers),
+  an app whose stop failed, with the process group to stop, each file the
+  running app left in the worktree (not part of the change, never
+  committed), and, on a run that holds checks back, the experiment's
+  numbers),
   and
 - before the **main merge**,
 - plus an optional **post-plan gate** (on for high-risk tasks, when the plan
@@ -1107,6 +1113,7 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `briefs/`, `returns/` | `autodev.py`, each worker | each worker's brief, and the result it returned |
 | `tmp/` | workers; `autodev.py run` (`tmp/run/`); the run recipe's commands (`tmp/app/`) | long command output, what the run recipe's commands keep between them (`tmp/app/`, which they get as `$AUTO_DEV_RUN_DIR`), and the change's diff the reviewers hand `/security-review` (`security-review-cut.diff`); `tmp/run/records/` holds each `run`'s record and result, which `run wait` reads; `tmp/run/timings.json` holds how long each check's whole run took, measured by the quality gate and `verify prep`, for `run`'s default timeout |
 | `HANDOFF.md` | a checkpoint, or the user asking to stop | the brief for the next session |
+| `app-appeared.json` | `autodev.py app down` (Phase 6, for the verifier) | each new file the running app left in the worktree, with its session: kept out of the change set and the tree hash, and refused by `commit` (the run stops and asks you) until it is deleted, ignored, or a coder or fixer takes it into the change (`lib/appeared.py`) |
 | `metrics.json` | `autodev.py next`, each time it completes or stops the run | the run's numbers for tuning auto-dev: spawns per worker, rounds spent, left and added, stops by their number, refused results, review findings kept and dropped, events and the build's diff size, and on a run that holds checks back the experiment's numbers (`held_back`). Counts only, no code or task text. `next` writes the same file to `~/.config/auto-dev/metrics/<repo>/<branch>.json` (or `$AUTO_DEV_METRICS_DIR`, or `$XDG_CONFIG_HOME/auto-dev/metrics`), so it outlives the worktree |
 | `PLAN.md` | Phase 2 | the plan: the conditions (the testable contract), size check, risk tier and build steps |
 | `plan-review/` | Phase 2 | the plan critic's review (`<n>.md`): verdict, risk tier, blockers with evidence |
@@ -1170,7 +1177,8 @@ Autonomous but bounded:
   and says loudly when a stop failed, naming the process group, and starts
   nothing more until it is gone. It never deletes a file to tidy the tree: a
   tracked file changed while the app was up is put back with a copy kept,
-  and a new file is left. An app that would not start is reported
+  and a new file is left, recorded and kept out of every commit: the run
+  stops and asks you before a commit while it is there. An app that would not start is reported
   as not verified, never as a pass, and never stops the run.
 - **It never publishes evidence that is not there.** When the verifier's
   report says a requirement was checked against the running app and the

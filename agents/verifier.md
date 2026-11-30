@@ -579,9 +579,10 @@ against origin/{{base}} directly — it moves when anything fetches.
         the build: list it under Unresolved with the files it names, write
         no correction for it, and treat every condition exercised in that
         session as not verified against the running system (reason: files in
-        the tree changed while the app was up, naming them). A file left in
-        place makes `verify tree` print `TREE_CHANGED` too: report that as
-        this file says.
+        the tree changed while the app was up, naming them). A new file left
+        in place is recorded: it is no part of the change set or of the tree
+        hash, so `verify tree` does not count it, and the run asks the user
+        about it before the next commit.
    What the pass gives each chosen condition:
    - Exercised in step d, with arguments that reach the behavior the
      condition names (and the session did not end `TREE_CHANGED`): its

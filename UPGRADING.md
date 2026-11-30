@@ -34,7 +34,12 @@ where it says otherwise; `validate-config.py` accepts them all):
   runs only the recipe's own commands, refuses to start when something
   already answers at the app's address, stops the app's process group (also
   on its own after 15 minutes), and puts back a tracked file the recipe's
-  commands changed. It writes `.auto-dev/evidence/running/`
+  commands changed. A new file the app leaves is never deleted: `app down`
+  lists it and records it in the new `.auto-dev/app-appeared.json`, which
+  keeps it out of `verify prep`'s change set and of the tree hash
+  `check-fresh.py` computes; `autodev.py commit` refuses (exit 2, naming it)
+  while it is there, and `next` stops and asks you before a commit, until it
+  is deleted, ignored or taken into the change by a coder or fixer. It writes `.auto-dev/evidence/running/`
   (`transcript.jsonl`, each command's output, a folder per condition for files
   such as a screenshot); the recipe's commands share `.auto-dev/tmp/app/` as
   `$AUTO_DEV_RUN_DIR`. The profiler proposes a recipe from the repo's own run
@@ -136,7 +141,9 @@ where it says otherwise; `validate-config.py` accepts them all):
   evidence fails again after that, the stop also offers a sign-off, which
   publishes the description with those requirements marked not verified. Two
   `pr publish` refusals in a row because the evidence changed after the
-  description was generated stop the run too. With held-back checks on, a
+  description was generated stop the run too. A file the running app left in
+  the worktree stops the run before the next commit (stop 14), naming each
+  one, and the ready-for-review gate lists them. With held-back checks on, a
   folder that can't be moved out of the worktree stops the run before a coder
   or fixer is briefed, saying what to allow. A stop of the app that failed is
   not a run stop: the verifier lists it, the ready-for-review gate names the

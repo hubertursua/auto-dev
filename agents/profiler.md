@@ -162,7 +162,8 @@ Find, from the repo itself:
      PATH entry backs.
    No command may change a file git tracks or would add: build output and
    data files must land in ignored paths or in AUTO_DEV_RUN_DIR. `autodev.py
-   app` reports every file that changed or appeared while the app was up.
+   app` reports every file that changed or appeared while the app was up,
+   and the run stops before a commit while a file that appeared is there.
    Each `exercise` command starts with the command it runs, never with
    `<args>`. The recipe goes in the profile only: never propose one for the
    repo's `.auto-dev.yml`, which may not hold it. Say under QUESTIONS which
