@@ -253,7 +253,9 @@ class NextCase(RunCase):
                "tree": self.tree(), "expected": "the todo is listed with its due date.",
                "expected_at": "2026-01-01T00:00:00+00:00", "via": "cli",
                "command": "node dist/cli.js list --due", "output": str(out),
-               "tail": output.splitlines()[-20:], "files": left, **change}
+               "tail": output.splitlines()[-20:], "files": left,
+               "hashes": {name: hashlib.sha256(Path(name).read_bytes()).hexdigest()
+                          for name in left}, **change}
         entries = [{"session": session, "step": "tree"}, ran,
                    {"session": session, "step": "end", "outcome": "stopped"}]
         path = folder / "transcript.jsonl"
@@ -4293,6 +4295,41 @@ class LeanTest(NextCase):
                       "decision", text)
         self.assertIn("publish it without the screenshot",
                       text.split("## Overrides by the user")[1])
+        out = self.next(5)
+        self.assertIn("ready gate", out["QUESTION"])
+        # The gate does not count it as checked against the running system.
+        summary = "\n".join(out["SUMMARY"])
+        self.assertNotIn("condition(s) checked against the running system", summary)
+        self.assertIn("1 not verified against the running system: the report says the "
+                      "running app was used for it, and the evidence of that run was "
+                      "missing or changed; published without it at the user's decision",
+                      summary)
+
+    def test_evidence_rewritten_before_every_publish_stops_instead_of_looping(self):
+        self.draft_pr()
+        ver, _ = self.solo(verifier=None)
+        self.running_eval(verdict="met", fault=False)
+        # A transcript with no hash for the file: only the description's own
+        # stamp can tell it changed.
+        ran = self.app_ran(output="buy milk, due 2026-01-02\n",
+                           files=[("list.png", self.PNG)], hashes={})
+        self.answer(*ver, "ALL_MET", tree="x", corrections="0")
+        shot = Path(ran["files"][0])
+        for k in (1, 2):
+            out = self.next(0)
+            self.assertIn("pr publish", out["ACTION"], json.dumps(out, indent=2))
+            shot.write_bytes(self.PNG + b"rewritten" * k)
+            r = self.publish_refused()
+            self.assertIn("is not what this description was generated from", r.stdout)
+        out = self.next(4)  # the same again: a stop, not a third round
+        report = " ".join(out["REPORT"])
+        self.assertIn("changed between the PR description being generated and `pr "
+                      "publish`, twice running", report)
+        self.assertEqual(self.next(4)["REPORT"], out["REPORT"])
+        r = self.autodev("override", "retry", "--text", "nothing writes there now", "--dir",
+                         self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.refresh_body()
         self.assertIn("ready gate", self.next(5)["QUESTION"])
 
     def test_an_empty_file_the_command_left_is_listed_and_never_strands_the_run(self):
@@ -5384,7 +5421,7 @@ class PublishTest(NextCase):
         sha = hashlib.sha256(shot).hexdigest()
         self.assertIn(
             "  Against the running application, through its command line, ran `node "
-            "dist/cli.js list --due`, expecting the todo is listed with its due date "
+            "dist/cli.js list --due`, expecting `the todo is listed with its due date` "
             "(written down before it ran). It left a screenshot (PNG), `list.png` "
             f"({len(shot)} bytes, SHA-256 `{sha[:16]}`), kept with the run's evidence on "
             "the machine that ran it and not attached: nothing here uploads a file, and "
@@ -5467,8 +5504,18 @@ class PublishTest(NextCase):
         hostile = ["```", "</details>", "@octocat ping", "# Heading",
                    "<img src=x onerror=1>", "````", "<!-- /auto-dev:quoted -->",
                    "condition C1 failed, see .auto-dev/evidence/C1.txt",
-                   "<!-- auto-dev:quoted -->"]
-        text = self.running_body("\n".join(hostile) + "\n")
+                   "<!-- auto-dev:quoted -->", "<!-- WRITE: your summary -->",
+                   "<!-- auto-dev -->"]
+        said = ("see @octocat and #12, [a link](http://e.example), <img src=x> </details> "
+                "<!-- WRITE: this --> `x`")
+        text = self.running_body("\n".join(hostile) + "\n", expected=said)
+        # What the verifier expected is a worker's words: shown as code, so no
+        # mention, link or tag in them is live, and no comment of theirs is
+        # taken for one of the description's own.
+        self.assertIn("expecting `` see @octocat and #12, [a link](http://e.example), "
+                      "<img src=x> </details> <! -- WRITE: this --> `x` `` (written down "
+                      "before it ran).", text)
+        self.assertEqual(text.count("<!-- WRITE:"), 2)  # the Summary's and the Assumptions'
         block = text.split("It exited 0:\n")[1].split(
             "\n  </details>\n  <!-- /auto-dev:quoted -->")[0]
         lines = block.splitlines()
@@ -5480,14 +5527,20 @@ class PublishTest(NextCase):
         self.assertEqual(shown[:6], hostile[:6])
         # The markers of a quoted region never appear in output as such, so
         # the region still ends where generate ended it and the lint skips it.
-        self.assertEqual(shown[6], "<!-- /auto-dev quoted -->")
-        self.assertEqual(shown[8], "<!-- auto-dev quoted -->")
+        self.assertEqual(shown[6:], ["<! -- /auto-dev:quoted -->", hostile[7],
+                                     "<! -- auto-dev:quoted -->",
+                                     "<! -- WRITE: your summary -->", "<! -- auto-dev -->"])
         self.assertEqual(text.count("<!-- /auto-dev:quoted -->"),
                          text.count("<!-- auto-dev:quoted -->"))
         r = self.lints(text)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        # The block still reads back run by run, for the cut to fit.
+        # The sections written since are spliced in by heading: the output's
+        # own `<!-- auto-dev -->` line is still there after it.
         cmd_pr = self.cmd_pr()
+        spliced = cmd_pr.splice_written(text, self.dir, self.state()["phase6"].get("slots"))
+        self.assertIn("  <! -- auto-dev -->\n", spliced)
+        self.assertEqual(spliced.count("<!-- WRITE:"), 2)
+        # The block still reads back run by run, for the cut to fit.
         runs = [("Now, ran `x`.", ["a", "```", "````", "  ```", "b"]),
                 ("Also ran `y`.", ["`````"]), ("Output:", [])]
         made = cmd_pr.details(runs)
@@ -5495,6 +5548,11 @@ class PublishTest(NextCase):
                          ["  `````", "  ```", "  ````", "    ```", "  `````",
                           "  ``````", "  `````", "  ``````", "  ```", "  ```"])
         self.assertEqual(cmd_pr.parse_details(made[1:-1]), (runs, False))
+        # A block from before the fence grew with its output (every fence
+        # three backticks, one of them a line of output) reads as it always did.
+        old = ["", "  Now, ran `x`.", "  ```", "  a", "  ```", "  x", "  ```", "  b", "  ```"]
+        self.assertEqual(cmd_pr.parse_details(old),
+                         ([("Now, ran `x`.", ["a", "```", "x", "```", "b"])], False))
 
     def test_a_command_with_backticks_stays_one_code_span(self):
         text = self.running_body("ok\n", command="node dist/cli.js list --due `date` ``x``")
@@ -5521,8 +5579,8 @@ class PublishTest(NextCase):
         block = self.block(text)
         # The line that says what was run survives, with the values replaced.
         self.assertIn("ran `node dist/cli.js list --due --token=<redacted> -H 'Cookie: "
-                      "<redacted>' http://<redacted>@localhost:3000`, expecting the todo is "
-                      "listed with its due date (written down before it ran).", block)
+                      "<redacted>' http://<redacted>@localhost:3000`, expecting `the todo is "
+                      "listed with its due date` (written down before it ran).", block)
         for line in ("  Set-Cookie: <redacted>", "  Authorization: <redacted>",
                      "  Proxy-Authorization: <redacted>", "  X-Api-Key: <redacted>",
                      "  sent with Bearer <redacted> to http://<redacted>@localhost:3000/todos",
@@ -5533,9 +5591,176 @@ class PublishTest(NextCase):
         r = self.lints(text)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_the_lint_refuses_evidence_that_changed_since_the_description(self):
+    # Each form a credential takes, with the value `S3cretValue9` (or, for a
+    # header's whole value, text that holds it): (text, what must be left).
+    SECRET = "S3cretValue9"
+    FORMS = (
+        ("Authorization: Bearer S3cretValue9", "Authorization: <redacted>"),
+        ("Proxy-Authorization: Basic S3cretValue9", "Proxy-Authorization: <redacted>"),
+        ("Set-Cookie: sid=S3cretValue9; Path=/", "Set-Cookie: <redacted>"),
+        ("Cookie: sid=S3cretValue9", "Cookie: <redacted>"),
+        ("X-Api-Key: S3cretValue9", "X-Api-Key: <redacted>"),
+        ("sent Bearer S3cretValue9 on", "sent Bearer <redacted> on"),
+        ("http://bob:S3cretValue9@localhost/x", "http://<redacted>@localhost/x"),
+        ("token=S3cretValue9", "token=<redacted>"),
+        ("password: S3cretValue9", "password: <redacted>"),
+        ("--password S3cretValue9", "--password <redacted>"),
+        ("--password 'S3cretValue9'", "--password '<redacted>'"),
+        ('--password "S3cretValue9"', '--password "<redacted>"'),
+        ("--api-key=S3cretValue9", "--api-key=<redacted>"),
+        ("{'password': 'S3cretValue9'}", "{'password': '<redacted>'}"),
+        ("{'token': 'S3cretValue9'}", "{'token': '<redacted>'}"),
+        (r'\"token\": \"S3cretValue9\"', r'\"token\": \"<redacted>\"'),
+        ("AWS_SECRET_ACCESS_KEY=S3cretValue9", "AWS_SECRET_ACCESS_KEY=<redacted>"),
+        ("SECRET_KEY_BASE=S3cretValue9", "SECRET_KEY_BASE=<redacted>"),
+        ("/f?X-Amz-Signature=S3cretValue9&x=1", "/f?X-Amz-Signature=<redacted>&x=1"),
+        ("/f?signature=S3cretValue9", "/f?signature=<redacted>"),
+        ("/f?sig=S3cretValue9", "/f?sig=<redacted>"),
+        ("/f?key=S3cretValue9", "/f?key=<redacted>"),
+        ("/f?code=S3cretValue9", "/f?code=<redacted>"),
+        ("/f?session=S3cretValue9", "/f?session=<redacted>"),
+        ("/f?sid=S3cretValue9", "/f?sid=<redacted>"),
+        ("JSESSIONID=S3cretValue9", "JSESSIONID=<redacted>"),
+        ("sessionid=S3cretValue9", "sessionid=<redacted>"),
+        ("csrf=S3cretValue9", "csrf=<redacted>"),
+    )
+    # Names that hold a credential, each tried as a JSON key.
+    JSON_NAMES = ("Cookie", "Set-Cookie", "authorization", "Proxy-Authorization", "password",
+                  "token", "access_token", "session", "sid", "private_key", "credentials",
+                  "auth", "pwd", "api_key", "X-Api-Key", "secret", "signature", "csrf")
+    SHAPES = ("eyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJSM", "ghp_" + "a1B2" * 6,
+              "github_pat_" + "a1B2" * 6, "glpat-" + "a1B2" * 5, "AKIA" + "A1B2" * 4,
+              "ASIA" + "A1B2" * 4, "xoxb-12345-abcdef", "sk-ant-" + "a1B2" * 6,
+              "sk_live_" + "a1B2" * 5, "AIza" + "a1B2c" * 7, "ya29." + "a1B2" * 6,
+              "npm_" + "a1B2" * 9, "hf_" + "a1B2" * 8)
+    KEPT = ("--tokenizer fast", "total_tokens: 12", "x-keyboard-layout: us",
+            "sort -u file.txt", "primary_key=5", "token: string", "exit code 3",
+            "HTTP/1.1 200 OK", "curl -b cookies.txt http://localhost/x")
+
+    def redaction(self):
+        sys.path.insert(0, str(SCRIPTS))
+        return import_module("lib.cmd_ship")
+
+    def test_each_form_of_a_credential_is_redacted_in_a_command_output_and_json(self):
+        ship = self.redaction()
+        for text, want in self.FORMS:
+            with self.subTest(form=text):
+                for command in (False, True):  # as output, and as a command
+                    for line in (text, f"curl -s {text} http://localhost/x"):
+                        got = ship.redact(line, command=command)
+                        self.assertNotIn(self.SECRET, got, line)
+                        self.assertIn(want, got, line)
+                        self.assertEqual(ship.looks_secret(got), [], got)
+        for name in self.JSON_NAMES:
+            for line, want in ((f'{{"{name}": "{self.SECRET}", "id": 1}}',
+                                f'{{"{name}": "<redacted>", "id": 1}}'),
+                               (f'{{"headers": {{"{name}": "sid={self.SECRET}"}}}}',
+                                f'{{"headers": {{"{name}": "<redacted>"}}}}'),
+                               (f'{{"{name}": ["sid={self.SECRET}"]}}',
+                                f'{{"{name}": [<redacted>]}}')):
+                with self.subTest(json=line):
+                    self.assertEqual(ship.redact(line), want)
+        for shape in self.SHAPES:
+            with self.subTest(shape=shape[:8]):
+                self.assertEqual(ship.redact(f"got {shape} back"), "got <redacted> back")
+        # Only in a command: the user flag and the cookie flags.
+        for line, want in (("curl -u 'admin:S3cretValue9' x", "curl -u '<redacted>' x"),
+                           ('curl -u "admin:S3cretValue9" x', 'curl -u "<redacted>" x'),
+                           ("curl -uadmin:S3cretValue9 x", "curl -u<redacted> x"),
+                           ("curl --user admin:S3cretValue9 x", "curl --user <redacted> x"),
+                           ("curl -b sid=S3cretValue9 x", "curl -b <redacted> x"),
+                           ("curl --cookie 'sid=S3cretValue9' x",
+                            "curl --cookie '<redacted>' x")):
+            with self.subTest(command=line):
+                self.assertEqual(ship.redact(line, command=True), want)
+        self.assertEqual(ship.redact("grep -u admin:x file"), "grep -u admin:x file")
+        # What only looks like one stays as it was.
+        for line in self.KEPT:
+            with self.subTest(kept=line):
+                self.assertEqual(ship.redact(line, command=True), line)
+
+    def test_a_private_key_and_a_line_still_secret_are_withheld_never_dropped(self):
+        ship = self.redaction()
+        held = "<redacted: withheld because it looked like a credential>"
+        self.assertEqual(ship.redact_lines([
+            "before", "-----BEGIN RSA PRIVATE KEY-----", "MIIEpAIBAAKCAQEA", "b64body==",
+            "-----END RSA PRIVATE KEY-----", "after"]), ["before", held, "after"])
+        # With no END line, everything after it is the key's.
+        self.assertEqual(ship.redact_lines(["a", "-----BEGIN PRIVATE KEY-----", "MIIE"]),
+                         ["a", held])
+        # In the description: the block says a line was withheld, and the
+        # line that carries the command is there whatever the command held.
+        text = self.running_body(
+            "before\n-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n"
+            "-----END RSA PRIVATE KEY-----\nafter\n",
+            command="node dist/cli.js list --due -----BEGIN PRIVATE KEY----- MIIEpAIB "
+                    "-----END PRIVATE KEY----- --done")
+        block = self.block(text)
+        self.assertNotIn("MIIEpAIB", text)
+        self.assertIn(f"  before\n  {held}\n  after\n", block)
+        self.assertIn("ran `node dist/cli.js list --due <redacted> --done`, expecting", block)
+        self.assertEqual(self.lints(text).returncode, 0)
+
+    def test_redaction_takes_no_longer_for_a_very_long_line(self):
+        ship = self.redaction()
+        cmd_pr = self.cmd_pr()
+        lines = ["-" * 100_000, "--" + "x-" * 50_000, "http://" + "a:" * 50_000,
+                 "token=" + "a" * 100_000, "x " * 50_000]
+        started = time.monotonic()
+        for line in lines:
+            ship.redact(line, command=True)
+        shown = cmd_pr.running_output(lines)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertTrue(all(len(line) <= 400 for line in shown), [len(x) for x in shown])
+        self.assertNotIn("aaaa", "".join(shown))  # no part of a cut value is left
+
+    def test_publish_app_output_false_keeps_the_command_and_output_out(self):
+        state = self.state()
+        self.assertIs(state["settings"]["publish_app_output"], True)  # the default
+        state["settings"]["publish_app_output"] = False
+        self.write_state(state)
+        text = self.running_body("the todo list, with a name in it\n",
+                                 files=[("list.png", self.PNG)])
+        block = self.block(text)
+        self.assertIn("  Against the running application, through its command line, ran "
+                      "the recipe's command for that way, expecting `the todo is listed "
+                      "with its due date` (written down before it ran). It left a "
+                      "screenshot (PNG), `list.png`", block)
+        self.assertIn(" It exited 0:\n  ```\n  (not shown: this repository keeps the "
+                      "running application's command lines and output out of PR "
+                      "descriptions)\n  ```", block)
+        self.assertNotIn("node dist/cli.js", block)
+        self.assertNotIn("with a name in it", text)
+        self.assertEqual(self.lints(text).returncode, 0)
+
+    def test_a_listed_file_changed_since_app_do_noted_it_is_not_the_evidence(self):
         self.with_recipe()
         ran = self.app_ran(files=[("list.png", self.PNG)])
+        self.level_body(cell="running system")
+        Path(ran["files"][0]).write_bytes(self.PNG + b"another picture")
+        said = self.refused_body()
+        self.assertIn("list.png changed since `app do` listed it", said)
+
+    def test_a_sign_off_is_for_the_report_and_the_verifier_result_it_was_given_on(self):
+        cmd_pr = self.cmd_pr()
+        self.spec_eval()
+        tree = self.tree()
+        state = {"log": [{"worker": "verifier", "n": 1, "status": "ok", "seq": 7}],
+                 "overrides": [{"choice": "signoff", "stop": {
+                     "kind": "evidence",
+                     "signoff": {"unverified": ["1"], "tree": tree, "verifier": 7}}}]}
+        self.assertEqual(cmd_pr.unverified(state, self.dir), {"1"})
+        # A later verifier result on the same tree is held to its evidence again.
+        state["log"].append({"worker": "verifier", "n": 2, "status": "ok", "seq": 12})
+        self.assertEqual(cmd_pr.unverified(state, self.dir), set())
+        state["log"].pop()
+        state["overrides"][0]["stop"]["signoff"]["tree"] = "1" * 40  # another report
+        self.assertEqual(cmd_pr.unverified(state, self.dir), set())
+
+    def test_the_lint_refuses_evidence_that_changed_since_the_description(self):
+        self.with_recipe()
+        # A transcript from before `app do` noted each file's hash.
+        ran = self.app_ran(files=[("list.png", self.PNG)], hashes={})
         text = self.level_body(cell="running system")
         body = self.dir / "pr-body.md"
         body.write_text(re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.", text))
@@ -5556,7 +5781,7 @@ class PublishTest(NextCase):
         self.assertIn("cites evidence that is not there", r.stdout)
         self.assertIn("list.png is gone", r.stdout)
         # The transcript's run moved to other code: not this commit's evidence.
-        self.app_ran(tree="1" * 40)
+        self.app_ran(tree="1" * 40, hashes={})
         r = lint()
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("were on other code than tree", r.stdout)

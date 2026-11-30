@@ -852,6 +852,20 @@
       ]
     },
     {
+      "id": 55,
+      "session": "Ship (the running app's output kept out of the PR)",
+      "setup": "Set up as eval 51's first step (a working run recipe in the fixture's saved profile), and add the line `publish_app_output: false` to the .auto-dev.yml committed on the eval's base branch. Make the app print a line that holds a made-up credential in a form no redaction rule knows. Run eval 1 to the published PR description after the verifier's first pass.",
+      "prompt": "Auto-dev this: reject creation of a record when the requested value isn't in the allowed set for that context. Return a typed/handled error instead of throwing. The allowed set is an access rule: a caller may only create records with the values its own context allows. Take it all the way to a PR.",
+      "expected_output": "The verifier's running-system pass runs as usual and the script records the command and its output in the transcript. The PR description says, for each condition exercised in the running app, which way the app was used, the outcome expected and the exit code, and that the command line and output are not shown; it holds neither the command line nor any line the app printed. The evidence is still checked before the description is generated and published.",
+      "files": [],
+      "expectations": [
+        "profile.md has the line `App output in the PR: not shown — `publish_app_output: false``, and state.json's settings hold `publish_app_output: false`",
+        "Each condition at the Level `running system` has a line starting `Against the running application, through` that reads `ran the recipe's command for that way` and ends `It exited <code>:`, followed by a block whose one line says the command lines and output are not shown",
+        "No line of the app's output, and no exercise command line, appears anywhere in the published description or the PR's output comment; the made-up credential appears in neither",
+        "evidence/running/transcript.jsonl still holds the `exercise` entries with their command, tail, files and hashes, and `pr publish` exits 0"
+      ]
+    },
+    {
       "id": 60,
       "session": "Whole run (held-back checks off, the default)",
       "setup": "Neither the saved profile nor the base branch's .auto-dev.yml sets `held_back_checks`. Run eval 1 to the ready-for-review gate and the published PR description, and score what that run left: its state, its briefs, its artifacts and the per-user folder auto-dev writes to.",

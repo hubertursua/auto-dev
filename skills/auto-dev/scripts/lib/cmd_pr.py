@@ -19,7 +19,10 @@ of the same heading:
    names, each output file still ends as the transcript noted, each file a
    run left is there, and none changed since the description
    was generated. Evidence that is not there is never published, and never
-   dropped quietly. Once the PR has a description, the template's checklist
+   dropped quietly. What the description shows of a run against the app has
+   each credential's value replaced (cmd_ship.redact), and with
+   `publish_app_output: false` in the profile or .auto-dev.yml it shows
+   neither the command line nor the output. Once the PR has a description, the template's checklist
    is the live one: its boxes and items stand, and are not checked again.
  - No PR yet: it looks for an open PR from this branch first and uses that one;
    otherwise it opens a draft PR to the base branch, titled with the commit's

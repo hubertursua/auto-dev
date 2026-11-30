@@ -402,11 +402,18 @@ weakening them. Verification is built around that:
   exit code and the last lines it printed. That output stays inside a code
   block whatever it holds, and what looks like a credential in the command or
   the output (an `Authorization` or cookie header, a bearer token, a password
-  in a URL, a `token=` value) is replaced by `<redacted>`. Since each exercise
-  command line and its last output lines are published this way, keep
-  credentials in the recipe's sign-in step or the environment, never in an
-  exercise command's arguments
-  (`skills/auto-dev/references/profiles.md`). A screenshot or other file the
+  in a URL, a `token=` value, a signed URL, a private key) is replaced by
+  `<redacted>`, or the line is replaced by a note that it was withheld. That
+  redaction is a net, not a guarantee: it knows the common forms and cannot
+  know yours. (The description's other output blocks, from tests and the
+  quality gate, drop a line that looks like a secret whole, as before.) Since
+  each exercise command line and its last output lines are published this
+  way, keep credentials in the recipe's sign-in step or the environment,
+  never in an exercise command's arguments, and when the app's output itself
+  is not for a PR (personal data, internal names), set
+  `publish_app_output: false`: the description then shows the way the app
+  was used, what was expected and the exit code, and neither the command
+  line nor the output (`skills/auto-dev/references/profiles.md`). A screenshot or other file the
   command left is named with its size and hash and said to be kept with the
   run's evidence: a PR description cannot embed a local file, the pipeline
   uploads nothing, and it never commits evidence to your branch. A requirement
@@ -419,7 +426,8 @@ weakening them. Verification is built around that:
   item. Before a description is generated, and again when `pr publish` lints
   it, the evidence it shows is checked: each such requirement still has a
   valid observation on the tree the verifier's report names (the code being
-  shipped), and each file it cites is there and unchanged since.
+  shipped), and each file it cites is there and is still the file the script
+  noted when the command left it (`app do` records its hash).
   Evidence that fails this is never published and never left out quietly: the
   run stops, and a retry has the verifier observe the running app again. If
   it fails again after that, you can sign off, and the description is
@@ -960,6 +968,7 @@ The keys most runs touch:
 | `property_testing` | the property-based testing library the repo already depends on, for a check of a condition that states an invariant (default: none, example-based checks only; `none` turns the profile's off; auto-dev never installs one) |
 | `run_recipe` | how to start, use and stop the repo's app for the verifier's running-system pass: `seed`, `start`, `ready`, `ready_timeout`, `stop`, `sign_in`, `exercise`. A profile key: in `.auto-dev.yml` only `run_recipe: none` is accepted, which turns the profile's off (default: none, the pass is reported as not run) |
 | `old_code_runs` | whether the verifier may run a command on the old code as well, in a throwaway copy the profile's `setup` prepares (default `true`; set `false` when setup or the tests write to a shared service such as a database) |
+| `publish_app_output` | whether the PR description shows the command lines the verifier ran against the running app and the last lines of their output (default `true`, with credentials redacted; `false` shows only the way the app was used, what was expected and the exit code) |
 | `held_back_checks` | an experiment, default `false`: with `true`, the acceptance tester writes one extra check per condition that the coder is not shown and that is never committed, and the verifier runs it first (see *How the build is verified*) |
 | `sensitive_paths` | globs of files the risk re-check treats as sensitive (replaces the profile's list) |
 | `pr_review.inline_comments` | post the open and advisory review findings on the PR, once the reviews settle |

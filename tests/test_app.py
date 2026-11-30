@@ -9,6 +9,7 @@ in the background. No test starts a real framework.
 """
 
 import fcntl
+import hashlib
 import json
 import os
 import shlex
@@ -310,6 +311,10 @@ class AppUpDoDownTest(AppCase):
         ran = [e for e in self.transcript() if e["step"] == "exercise"]
         self.assertEqual([e["exit"] for e in ran], [None, 0])
         self.assertEqual(ran[1]["files"], [str(shot)])
+        # Each listed file's hash, as the command left it: a file changed
+        # since is not what was observed.
+        self.assertEqual(ran[1]["hashes"],
+                         {str(shot): hashlib.sha256(shot.read_bytes()).hexdigest()})
 
     def test_an_argument_is_one_quoted_word_never_shell_syntax(self):
         self.assertEqual(self.up().returncode, 0)

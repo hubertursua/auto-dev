@@ -111,7 +111,8 @@ condition title and gate command it copies, is exempt from the ID,
 `pr-write.md`, and not yours to edit. That includes each requirement's
 "Against the running application" lines (the command run, what was expected,
 its exit code and output, with any credential in them replaced by
-`<redacted>`, and any screenshot named with its size and hash) and the
+`<redacted>`, or neither the command nor the output when the profile sets
+`publish_app_output: false`, and any screenshot named with its size and hash) and the
 list under _Not verified against the running system_: the script writes them
 from the verifier's report and `autodev.py app`'s transcript. Change nothing else in `pr-write.md`:
 the follow-ups the user sent to a separate PR at the ready-for-review gate are

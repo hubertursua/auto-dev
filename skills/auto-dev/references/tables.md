@@ -118,7 +118,11 @@ the next session:
   the pass, it only checks the evidence again). When the evidence fails again
   after that, the stop offers a sign-off: the description is published with
   those conditions marked "Not verified against the running system", and the
-  sign-off listed in it. Never edit a file under `.auto-dev/evidence/running/`.
+  sign-off listed in it; a later verifier result is held to its evidence
+  again. When `pr publish` refuses twice running because the evidence changed
+  after the description was generated, `next` stops instead of generating a
+  third time; `auto-dev continue` goes on once nothing writes there. Never
+  edit a file under `.auto-dev/evidence/running/`.
 - A stop on a **worker** (#6, #7), a refused `pr publish`, a red CI run the
   code can't fix (#15) and a CI watch on another commit (#23) are lifted when
   the user fixes the cause and says `auto-dev continue`: the worker is spawned
