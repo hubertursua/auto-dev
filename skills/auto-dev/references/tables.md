@@ -217,8 +217,10 @@ answer is refused.
 ## Freshness: when a report no longer matches the code
 
 Every report stamps the code it checked (`Tree:` lines, from `check-fresh.py
---print-tree`). `next` and the Phase 6 commands run `check-fresh.py` at these
-points; you never run it yourself.
+--print-tree`). A file the running app left in the worktree (recorded in
+`.auto-dev/app-appeared.json`) is not part of that code: its appearing or its
+deletion makes nothing stale. `next` and the Phase 6 commands run
+`check-fresh.py` at these points; you never run it yourself.
 
 | When | A stale report means | What happens |
 |---|---|---|
