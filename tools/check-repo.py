@@ -22,6 +22,11 @@ Checks:
   or (outside profiler, lookup and triager, whose reply is read) to end with a
   prose summary (`Return: …`, `Say what you changed`), which nothing reads: a
   worker's reply is its result block;
+- no agent file mentions the held-back checks experiment (it is off by
+  default, and its instructions reach a worker only through a brief slot that
+  reads `none` otherwise), agents/coder.md and agents/fixer.md never use the
+  tester's and verifier's `{{run_notes}}` slot, and every worker that has such
+  a slot has its instructions in templates/held-back/;
 - agents/code-reviewer.md gives each panel slot in scripts/lib/cmd_next.py
   SLOTS one lens of its own (a `- **R<k> — <lens>.**` line), and no lens to a
   slot the panel lacks;
@@ -242,6 +247,38 @@ def check_briefs(agents_dir=ROOT / "agents"):
 
 
 
+# The held-back checks experiment (scripts/lib/held_back.py): which slot may
+# carry its instructions to which worker, and the words no agent file uses.
+HELD_BACK_SLOTS = {"run_notes": ("acceptance-tester", "verifier"),
+                   "extra_rules": ("coder", "fixer", "reviewer")}
+HELD_BACK_WORDS = re.compile(r"held[- _]back|hold\w*\s+(?:some\s+)?checks?\s+back",
+                             re.IGNORECASE)
+HELD_BACK_NOTES = {"acceptance-tester": "tester", "verifier": "verifier",
+                   "coder": "coder", "fixer": "coder", "reviewer": "reviewer"}
+
+
+def check_held_back(agents_dir=ROOT / "agents", notes_dir=None):
+    notes_dir = notes_dir or SKILL_DIR / "templates" / "held-back"
+    briefs = load_briefs()
+    for path in sorted(Path(agents_dir).glob("*.md")):
+        text, worker = path.read_text(encoding="utf-8"), path.stem
+        rel = f"agents/{path.name}"
+        if HELD_BACK_WORDS.search(text):
+            fail(f"{rel}: mentions held-back checks: with the experiment off no "
+                 "worker hears of it; put the instructions in "
+                 "templates/held-back/ and reach them through a slot")
+        used = set(briefs.SLOT_RE.findall(text))
+        for slot, workers in HELD_BACK_SLOTS.items():
+            if slot in used and worker not in workers:
+                fail(f"{rel}: uses {{{{{slot}}}}}, which carries the held-back checks' "
+                     f"instructions for {' and '.join(workers)} only")
+        if used & set(HELD_BACK_SLOTS):
+            note = Path(notes_dir) / f"{HELD_BACK_NOTES.get(worker, worker)}.md"
+            if not note.is_file():
+                fail(f"{rel}: has a slot for the held-back checks' instructions, but "
+                     f"templates/held-back/{note.name} does not exist")
+
+
 # A panel reviewer's lens in agents/code-reviewer.md: `- **R1 — <lens>.** …`.
 LENS_LINE = re.compile(r"^[ \t]*- \*\*(R\d+) — (.+?)\.?\*\*", re.MULTILINE)
 
@@ -418,6 +455,7 @@ def main():
     check_agent_commands()
     check_paths()
     check_briefs()
+    check_held_back()
     check_panel_lenses()
     check_eval_paths()
     check_skill_description()

@@ -123,8 +123,7 @@ Find, from the repo itself:
    EVIDENCE line, when a `setup` command or the test command creates,
    migrates, resets or seeds a service both copies would share (a database,
    a queue, a container it starts), so a second setup would disturb the
-   first. Omit the key otherwise. Never write `held_back_checks`: it is an
-   experiment only the user turns on.
+   first. Omit the key otherwise.
 8. A run recipe: how to start this repo's app and use it from outside, so the
    verifier can check what a user or caller gets and not only what the tests
    show. Take it from the repo's own files only: its documented run

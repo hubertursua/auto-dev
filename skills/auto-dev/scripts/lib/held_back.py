@@ -12,30 +12,47 @@ test files and never committed. It lives in <artifact-dir>/held-back/:
     checks/            the test files
     base-run/C<n>.txt  each one's run on the untouched tree
     runs/              the output of later runs (moved in from tmp/held-back/)
+                       and, under records/, the `run` records that name a
+                       held-back file (moved in from tmp/run/records/)
+
+With the switch off, no worker's brief mentions any of this: the workers'
+instructions for it are in templates/held-back/<worker>.md and reach a worker
+only through a brief slot (`run_notes` for the tester and the verifier,
+`extra_rules` for the coder, the fixer and the standard-risk reviewer), which
+reads `none` on every other run.
 
 Keeping them from the coder is by instruction and by placement, never by a
-lock: the coder and the fixer are told not to look for them, their briefs
-never name them, and the folder is moved out of the worktree (`hide`) once the
-tester's or the verifier's return is recorded and again before a coder or a
-fixer is briefed, to a per-user folder outside every repository
-($AUTO_DEV_HELD_BACK_DIR, else $XDG_CONFIG_HOME/auto-dev/held-back, else
+lock: the coder and the fixer are told not to look for them, and the folder is
+moved out of the worktree (`hide`) once the tester's or the verifier's return
+is recorded and again before a coder or a fixer is briefed, to a per-user
+folder outside every repository (the first set of $AUTO_DEV_HELD_BACK_DIR,
+$AUTO_DEV_PROFILES_DIR/_held-back, $XDG_CONFIG_HOME/auto-dev/held-back and
 ~/.config/auto-dev/held-back, then <repo folder>/<branch>-<digest of the
-worktree's path>). `restore` puts it back for the verifier and the tester.
-Moved out, no test or lint run in the worktree collects them either. A worker
-that runs as the user can still find that folder if it looks, so state.json
-records each coder and fixer briefed after the checks existed, and whether the
-folder was out of the worktree then (`held_back.briefed`).
+worktree's path>). A coder or fixer is never briefed with the folder in the
+worktree: when it can't be moved, `brief` could not run (`NotMoved`).
+`restore` puts it back for the verifier and the tester. Moved out, no test or
+lint run in the worktree collects them either. A worker that runs as the user
+can still find that folder if it looks, so state.json records each coder and
+fixer briefed after the checks existed (`held_back.briefed`).
+
+A copy is whole once its marker file is written, which `_move` does last. Of
+two copies, the one with the marker and the manifest is the one read, put
+back and kept: a move cut short never shadows or replaces a whole copy.
 
 The verifier runs them first on every pass and reports each in SPEC_EVAL.md's
 `## Held-back checks` section, by condition number only. What reaches the
-coder (SPEC_EVAL.md, a required-changes file) may not name a held-back check's
-file or test name: `leaks` is the check. The run's three numbers (`numbers`)
-are how many were written, how many failed on the first verification while
-every committed check of the condition passed, and how many of those the
-verifier's own planned probe caught too.
+coder or the PR (SPEC_EVAL.md, the evidence files, a required-changes file, a
+review report, the PR description) may not name a held-back check's file or
+test name: `leaks` is the check. `report_issues` holds the verifier's rows to
+what a script can see: the newest `run` of the held-back files in its spawn,
+and `verify prep`'s acceptance run. The run's three numbers (`numbers`) are
+how many were written, how many failed the first time they gave a result
+(passed or failed) while every committed check of the condition passed, and
+how many of those the verifier's own planned probe caught too.
 """
 
 import hashlib
+import json
 import os
 import re
 import shlex
@@ -49,27 +66,31 @@ FOLDER = "held-back"
 MANIFEST = "HELD_BACK.md"
 CHECKS = "checks"
 RUNS = "runs"
+MARKER = ".complete"  # written last into a copy: it is whole
 SPILL = ("tmp", "held-back")  # where `run --out` may save a held-back run's output
+RECORDS = ("tmp", "run", "records")  # `run`'s records (lib/cmd_run.py)
+PREP = ("evidence", "prep.json")  # `verify prep`'s acceptance run, for report_issues
 SECTION = "Held-back checks"  # SPEC_EVAL.md's section
 CELL = "Check (path :: test name)"
 NOT_WRITTEN = "Not written"
 LABEL = "experiment"
-MIN_NAME = 12  # a test name shorter than this is not searched for in a report
+NAME_WORDS = 3  # a held-back check's test name has at least this many words
+NOTES = Path(__file__).resolve().parents[2] / "templates" / FOLDER
+NONE = "none"
 UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
 # How the verifier names a held-back check it judges wrong, under SPEC_EVAL.md's
 # `## Defective acceptance checks`: by its condition, never by path or name.
 DEFECTIVE_RE = re.compile(r"held[- ]back\s+check\s+(?:for|of)\s+condition\s+(S?\d+)",
                           re.IGNORECASE)
 HELD_RESULTS = ("passed", "failed", "wrong", "not run")
+DECISIVE = ("passed", "failed")
 COMMITTED_RESULTS = ("passed", "failed")
 PROBE_RESULTS = ("matched", "contradicted", "not run")
 COLUMNS = ("#", "Held-back check", "Committed checks", "Own probe")
-TESTER_OFF = ("off (write no held-back check and make no held-back/ folder: the "
-              "Held-back checks section does not apply)")
-TESTER_ON = ("on (an experiment): write one held-back check for each condition in "
-             "scope that has a fail-to-pass check, as the Held-back checks section says")
-VERIFIER_NONE = ("none (the run holds no check back: skip that paragraph and leave "
-                 "the Held-back checks section out of SPEC_EVAL.md)")
+
+
+class NotMoved(Exception):
+    """The held-back folder could not be moved where the brief needs it."""
 
 
 def enabled(state):
@@ -91,9 +112,15 @@ def safe(segment):
 
 
 def stash_root():
+    """The per-user folder: its own variable, else beside what the saved
+    profiles use (a moved profiles folder is the one the user allowed; `_` can
+    start no host name there), else the saved profiles' default base."""
     explicit = os.environ.get("AUTO_DEV_HELD_BACK_DIR")
     if explicit:
         return Path(explicit).expanduser()
+    profiles = os.environ.get("AUTO_DEV_PROFILES_DIR")
+    if profiles:
+        return Path(profiles).expanduser() / f"_{FOLDER}"
     xdg = os.environ.get("XDG_CONFIG_HOME")
     base = Path(xdg).expanduser() if xdg else Path.home() / ".config"
     return base / "auto-dev" / FOLDER
@@ -122,72 +149,144 @@ def _remove(path):
     return not os.path.lexists(path)
 
 
+def marked(path):
+    """Whether a move finished writing this copy."""
+    return _is_dir(path) and (path / MARKER).is_file()
+
+
+def complete(path):
+    """Whether this copy is whole and holds a manifest."""
+    return marked(path) and (path / MANIFEST).is_file()
+
+
 def where(ad, state):
-    """The folder that holds the held-back checks now: in the artifact dir, else
-    out of the worktree; None when neither is there."""
-    for path in (folder(ad), stash_dir(state)):
-        if _is_dir(path):
-            return path
+    """The folder that holds the held-back checks now: the copy with the
+    marker and the manifest (the artifact dir's when both have them), else
+    whichever is there, the artifact dir's first; None when neither is."""
+    both = (folder(ad), stash_dir(state))
+    for test in (complete, _is_dir):
+        for path in both:
+            if test(path):
+                return path
     return None
 
 
 def _move(src, dst):
-    """Copy `src` to `dst` (replacing it), then delete `src`: a failure before
-    the copy is whole leaves `src` as it was. The error's text, or None."""
+    """Copy `src` to `dst` (replacing it), mark the copy whole, then delete
+    `src`, its marker first: a move cut short leaves at most one marked copy
+    that is whole. The error's text, or None."""
     tmp = dst.with_name(dst.name + ".new")
     try:
         _remove(tmp)
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(src, tmp, symlinks=True)
+        (tmp / MARKER).write_text("whole\n", encoding="utf-8")
         if not _remove(dst):
             raise OSError(f"cannot replace {dst}")
         os.replace(tmp, dst)
     except OSError as exc:
-        _remove(tmp)
+        try:
+            _remove(tmp)
+        except OSError:
+            pass
         return str(exc)
-    _remove(src)
+    try:
+        (src / MARKER).unlink()
+    except OSError:
+        pass
+    try:
+        _remove(src)
+    except OSError:
+        pass
     return None
 
 
-def hide(ad, state):
-    """Move the held-back folder (with the run outputs under tmp/held-back/)
-    out of the worktree. The error's text when it could not be moved (it is
-    then still in the artifact dir), else None. Nothing to move is no error."""
-    src = folder(ad)
-    if not _is_dir(src):
-        return None
-    spill = Path(ad).joinpath(*SPILL)
+def _take_runs(ad, src):
+    """Move the held-back runs' outputs, and the `run` records that name a
+    held-back file, into the folder, so they leave the worktree with it."""
+    ad = Path(ad)
+    spill = ad.joinpath(*SPILL)
     if _is_dir(spill):
         (src / RUNS).mkdir(exist_ok=True)
         for item in sorted(spill.iterdir()):
             if item.is_file() and not item.is_symlink():
                 shutil.move(str(item), str(src / RUNS / item.name))
         _remove(spill)
-    error = _move(src, stash_dir(state))
-    if error is None and not os.path.lexists(src):
+    records = ad.joinpath(*RECORDS)
+    if _is_dir(records):
+        for item in sorted(records.glob("*.json")):
+            try:
+                text = item.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if f"{FOLDER}/" in text:
+                (src / RUNS / "records").mkdir(parents=True, exist_ok=True)
+                shutil.move(str(item), str(src / RUNS / "records" / item.name))
+
+
+def hide(ad, state):
+    """Move the held-back folder (with its runs' outputs and records) out of
+    the worktree. The error's text when it is still in the artifact dir, else
+    None. Nothing to move is no error. A source that no move marked whole
+    never replaces a whole stored copy: the source is deleted instead (a
+    move cut short left it, or a restore that failed)."""
+    src, dst = folder(ad), stash_dir(state)
+    if not _is_dir(src):
         return None
-    return error or f"{src} could not be removed"
+    try:
+        if complete(dst) and not marked(src):
+            _remove(src)
+        else:
+            _take_runs(ad, src)
+            error = _move(src, dst)
+            if error:
+                return error
+    except OSError as exc:
+        return str(exc)
+    return None if not os.path.lexists(src) else f"{src} could not be removed"
 
 
 def restore(ad, state):
     """Put the held-back folder back in the artifact dir, for the verifier or
-    the tester. A folder already there wins. The error's text, or None."""
-    dst = folder(ad)
-    if os.path.lexists(dst):
+    the tester. A whole copy already there stays; a stored copy a move marked
+    replaces anything else there. The error's text, or None."""
+    dst, src = folder(ad), stash_dir(state)
+    if complete(dst) or not marked(src):
         return None
-    src = stash_dir(state)
-    if not _is_dir(src):
-        return None
+    try:
+        if os.path.lexists(dst) and not _remove(dst):
+            return f"cannot replace {dst}"
+    except OSError as exc:
+        return str(exc)
     return _move(src, dst)
 
 
 def sweep(state):
     """Delete the run's folder outside the worktree (the run is over, or a new
-    run takes the branch's name)."""
+    run takes the worktree's place)."""
     try:
         _remove(stash_dir(state))
+        _remove(stash_dir(state).with_name(stash_dir(state).name + ".new"))
     except OSError:
         pass
+
+
+def digest(path):
+    """A digest of the folder's manifest, checks and base runs ("" when it
+    isn't there): whether a tester's spawn changed a held-back check."""
+    if not _is_dir(path):
+        return ""
+    found = hashlib.sha256()
+    for item in sorted(p for p in path.rglob("*") if p.is_file()):
+        rel = item.relative_to(path).as_posix()
+        if rel == MARKER or rel.startswith(f"{RUNS}/"):
+            continue
+        found.update(rel.encode("utf-8") + b"\0")
+        try:
+            found.update(item.read_bytes())
+        except OSError:
+            pass
+    return found.hexdigest()
 
 
 # ---------------------------------------------------------------- the manifest
@@ -253,12 +352,18 @@ def prefix(ad, worktree):
     return Path(rel).as_posix().rstrip("/") + "/"
 
 
+def norm(text):
+    """Text as it is compared: lowercased, each run of whitespace one space."""
+    return " ".join(str(text).lower().split())
+
+
 def manifest_gaps(ad, state, conditions, rows, gap, base_result):
     """check-manifest's part for a run that holds checks back: each condition
     with a fail-to-pass check has one held-back check or a Not written row,
     and each held-back check is a file under held-back/checks/ whose base run
-    failed. `rows` are MANIFEST.md's; `gap(cid, why)` reports; `base_result`
-    reads a Result from a base-run file."""
+    failed, with a file name and a test name that can't be taken for a
+    committed check's. `rows` are MANIFEST.md's; `gap(cid, why)` reports;
+    `base_result` reads a Result from a base-run file."""
     worktree = Path(state["worktree"])
     under = prefix(ad, worktree)
     for row in rows:
@@ -275,8 +380,10 @@ def manifest_gaps(ad, state, conditions, rows, gap, base_result):
     except art.ArtifactError as exc:
         held, skipped, missing = [], [], str(exc)
     skipped_ids = {r["#"].strip() for r in skipped}
-    committed_names = {r[CELL].split("::", 1)[-1].strip().strip('"').strip()
-                       for r in rows}
+    committed_names = {norm(r[CELL].split("::", 1)[-1].strip().strip('"'))
+                       for r in rows} - {""}
+    committed_files = {Path(art.check_path(r[CELL]) or "").name.lower()
+                       for r in rows} - {""}
     known = set((state.get("held_back") or {}).get("conditions") or [])
     for cond in conditions:
         cid = cond["id"]
@@ -304,9 +411,18 @@ def manifest_gaps(ad, state, conditions, rows, gap, base_result):
                          "held-back check never goes in the repo's test files")
             elif not (home / CHECKS / path[len(under):]).is_file():
                 gap(cid, f"its held-back check's file {path} does not exist")
-            if name and name in committed_names:
-                gap(cid, f"its held-back check has a committed check's test name "
-                         f"(`{name}`): give it a name of its own")
+            if Path(path).name.lower() in committed_files:
+                gap(cid, f"its held-back check's file has a committed check file's "
+                         f"name (`{Path(path).name}`): give it a name of its own")
+            mine_name = norm(name)
+            if len(mine_name.split()) < NAME_WORDS:
+                gap(cid, f"its held-back check's test name (`{name}`) has fewer than "
+                         f"{NAME_WORDS} words: name it after the behavior it checks")
+            elif any(mine_name in other or other in mine_name
+                     for other in committed_names):
+                gap(cid, f"its held-back check's test name (`{name}`) is, holds or is "
+                         "part of a committed check's test name: give it a name of "
+                         "its own")
             base = home / "base-run" / f"C{cid}.txt"
             result = base_result(base, name) if base.is_file() else None
             if result is None:
@@ -323,49 +439,80 @@ def manifest_gaps(ad, state, conditions, rows, gap, base_result):
 
 # ---------------------------------------------------------------- briefs and state
 
-def tester_text(state):
-    return TESTER_ON if enabled(state) else TESTER_OFF
+def note(worker, **values):
+    """templates/held-back/<worker>.md below its first comment line, with each
+    `{name}` filled in: a worker's instructions for the experiment."""
+    text = (NOTES / f"{worker}.md").read_text(encoding="utf-8")
+    text = text.split("-->", 1)[1].strip()
+    for name, value in values.items():
+        text = text.replace("{" + name + "}", str(value))
+    return text
+
+
+def tester_text(state, ad, skill_dir):
+    """The acceptance tester's run_notes slot: `none`, or its instructions."""
+    if not enabled(state):
+        return NONE
+    return note("tester", artifact_dir=ad, skill_dir=skill_dir)
+
+
+def extra_rules(state, worker, ad):
+    """The coder's, the fixer's and the standard-risk reviewer's extra_rules
+    slot: `none` unless the run holds checks back."""
+    if not enabled(state):
+        return NONE
+    return note("reviewer" if worker == "reviewer" else "coder", artifact_dir=ad)
+
+
+def out_file(ad):
+    return Path(ad).joinpath(*SPILL, "verifier.txt")
 
 
 def run_line(ad, state, script):
     """The one command that runs every held-back check, for the verifier."""
     rows, _ = read(ad, state)
     files = sorted({r["path"] for r in rows if r["path"]})
-    out = Path(ad).joinpath(*SPILL, "verifier.txt")
     words = ["python3", str(script), "run", "test", "--dir", str(ad), "--files", *files,
-             "--out", str(out)]
+             "--out", str(out_file(ad))]
     return " ".join(shlex.quote(w) for w in words)
 
 
-def verifier_text(ad, state, script):
-    """The verifier's held_back slot: none, or what the run holds back and the
-    line that runs it."""
+def verifier_text(ad, state, script, spec_problem_file):
+    """The verifier's run_notes slot: `none`, or its instructions with what the
+    run holds back and the line that runs it."""
     held = state.get("held_back") or {}
     if not enabled(state) or not held.get("written"):
-        return VERIFIER_NONE
+        return NONE
     rows, _ = read(ad, state)
     if not rows:
-        return (f"lost: the run wrote {held['written']} held-back check(s) for "
-                f"condition(s) {', '.join(held.get('conditions') or [])}, but their "
-                f"folder is neither at {folder(ad)} nor where the pipeline keeps it. "
-                "Run none; give each of those conditions a row in the Held-back "
-                "checks section that says `not run: the held-back checks were lost`")
-    ids = ", ".join(r["id"] for r in rows)
-    return (f"{len(rows)} held-back check(s), for condition(s) {ids}, listed in "
-            f"{folder(ad) / MANIFEST}. Run them with this line, copied as written:\n"
-            f"`{run_line(ad, state, script)}`")
+        summary = (f"lost: the run wrote {held['written']} held-back check(s) for "
+                   f"condition(s) {', '.join(held.get('conditions') or [])}, but their "
+                   f"folder is neither at {folder(ad)} nor where the pipeline keeps it.")
+        how = ("There is nothing to read or run: each of those conditions gets a row "
+               "that says `not run: the held-back checks were lost`.")
+    else:
+        ids = ", ".join(r["id"] for r in rows)
+        summary = (f"{len(rows)} held-back check(s), for condition(s) {ids}, listed in "
+                   f"{folder(ad) / MANIFEST}.")
+        how = ("Run them with this line, copied as written, with that Bash call's "
+               "timeout set to 300000 ms (wait with `run wait` when the Bash tool "
+               f"moves it to the background):\n     `{run_line(ad, state, script)}`\n  ")
+    return note("verifier", summary=summary, how_to_run=how, artifact_dir=ad,
+                spec_problem_file=spec_problem_file)
 
 
-def note_written(state, ad):
-    """After the tester's return is recorded: count what it holds back, then
-    move the folder out of the worktree. A note of what happened, or None when
-    the run holds nothing back."""
+def note_written(state, ad, n=None):
+    """After the tester's return is recorded: count what it holds back, note
+    whether this spawn changed the folder, then move it out of the worktree.
+    A note of what happened, or None when the run holds nothing back."""
     if not enabled(state):
         return None
     rows, skipped = read(ad, state)
     held = state.setdefault("held_back", {})
     held.update(written=len(rows), conditions=[r["id"] for r in rows],
                 not_written=len(skipped))
+    if n is not None and digest(where(ad, state) or folder(ad)) != held.get("at_brief"):
+        held["changed_by"] = sorted(set(held.get("changed_by") or []) | {n})
     error = hide(ad, state)
     held["hidden"] = error is None
     if error:
@@ -375,20 +522,38 @@ def note_written(state, ad):
 
 
 def note_brief(state, ad, worker, n):
-    """Before a brief is written: the folder goes back for the verifier and the
-    tester, and out of the worktree for the coder and the fixer, whose brief
-    is recorded as written after the held-back checks existed."""
-    held = state.get("held_back")
-    if not enabled(state) or not held or not held.get("written"):
+    """Before a brief is written, on a run that holds checks back, whatever it
+    has counted so far: the folder goes back for the verifier and the tester,
+    and out of the worktree for the coder and the fixer, whose brief is
+    recorded as written after the held-back checks existed. Raises NotMoved
+    when the folder is not where that worker's brief needs it: a coder or a
+    fixer is never briefed with it in the worktree."""
+    if not enabled(state):
         return
+    held = state.setdefault("held_back", {})
     if worker in ("verifier", "acceptance-tester"):
-        restore(ad, state)
+        error = restore(ad, state)
+        if error:
+            raise NotMoved(f"the held-back checks could not be put back at "
+                           f"{folder(ad)} from {stash_dir(state)}: {error}")
         held["hidden"] = not _is_dir(folder(ad))
+        if worker == "acceptance-tester":
+            held["at_brief"] = digest(folder(ad))
     elif worker in ("coder", "fixer"):
         error = hide(ad, state)
-        held["hidden"] = error is None
-        held.setdefault("briefed", []).append(
-            {"worker": worker, "n": n, "hidden": error is None})
+        if error:
+            raise NotMoved(
+                f"the held-back checks are still in the worktree ({folder(ad)}) and "
+                f"could not be moved to {stash_dir(state)}: {error}. No {worker} is "
+                "briefed while they are there. Tell the user: let auto-dev write to "
+                f"{stash_root()} (with the Bash sandbox, add it to "
+                "sandbox.filesystem.allowWrite), or set AUTO_DEV_HELD_BACK_DIR to a "
+                "folder outside the repository that it can write, then run `next` "
+                "again")
+        held["hidden"] = True
+        if held.get("written"):
+            held.setdefault("briefed", []).append({"worker": worker, "n": n,
+                                                   "hidden": True})
 
 
 # ---------------------------------------------------------------- SPEC_EVAL.md
@@ -418,33 +583,42 @@ def section_rows(text):
 
 def counts(rows):
     """One pass's numbers from its section rows."""
-    alone = [r for r in rows if r["held"] == "failed" and r["committed"] == "passed"]
-    return {"ran": sum(1 for r in rows if r["held"] in ("passed", "failed", "wrong")),
-            "passed": sum(1 for r in rows if r["held"] == "passed"),
+    return {"passed": sum(1 for r in rows if r["held"] == "passed"),
             "failed": sum(1 for r in rows if r["held"] == "failed"),
             "wrong": sum(1 for r in rows if r["held"] == "wrong"),
-            "not_run": sum(1 for r in rows if r["held"] == "not run"),
+            "not_run": sum(1 for r in rows if r["held"] == "not run")}
+
+
+def tally(decided):
+    """The run's numbers from each condition's first decisive result."""
+    alone = [d for d in decided.values()
+             if d["held"] == "failed" and d["committed"] == "passed"]
+    return {"decided": len(decided),
+            "failed": sum(1 for d in decided.values() if d["held"] == "failed"),
             "failed_alone": len(alone),
-            "probe_caught": sum(1 for r in alone if r["probe"] == "contradicted")}
+            "probe_caught": sum(1 for d in alone if d["probe"] == "contradicted")}
 
 
 def leaks(text, ad, state):
-    """Problems when `text` (a file the coder may be given) names a held-back
-    check's file or test name. Its inputs and its assertion can't be checked
-    by a script: the verifier's instructions cover those."""
+    """Problems when `text` (a file the coder or the PR's reader may be given)
+    names a held-back check: a path under held-back/checks/, a check file's
+    name, or a test name, compared with case and spacing set aside. Its
+    inputs and its assertion can't be checked by a script: the verifier's
+    instructions cover those."""
     if not enabled(state):
         return []
     rows, _ = read(ad, state)
     problems = []
     marker = f"{FOLDER}/{CHECKS}/"
-    paths = sorted({r["path"] for r in rows if r["path"]})
-    if marker in text or any(p in text for p in paths):
-        problems.append(f"names a held-back check's file (a path under {marker}): the "
-                        "coder is never shown a held-back check. Describe the behavior "
-                        "expected and what was seen, in words")
+    low, flat = text.lower(), norm(text)
+    names = {Path(r["path"]).name.lower() for r in rows if r["path"]} - {""}
+    if marker in low or any(name in low for name in names):
+        problems.append(f"names a held-back check's file (a path under {marker}, or "
+                        "the file's name): the coder is never shown a held-back "
+                        "check. Describe the behavior expected and what was seen, "
+                        "in words")
     for row in rows:
-        # A name of a word or two could match ordinary prose.
-        if len(row["name"]) >= MIN_NAME and row["name"] in text:
+        if row["name"] and norm(row["name"]) in flat:
             problems.append(f"quotes the held-back check's test name for condition "
                             f"{row['id']}: describe the failure in words instead")
     return problems
@@ -492,25 +666,111 @@ def spec_eval_problems(text, ev, ad, state):
     return problems + [f"SPEC_EVAL.md {p}" for p in leaks(text, ad, state)]
 
 
+def last_run(ad, since):
+    """The newest `run` record since `since` (a time) whose output is the
+    held-back runs' folder: {token, ...}, or None when there is none."""
+    spill = str(Path(ad).joinpath(*SPILL).resolve())
+    found = None
+    for item in Path(ad).joinpath(*RECORDS).glob("*.json"):
+        try:
+            rec = json.loads(item.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(rec, dict) or float(rec.get("started") or 0) < since:
+            continue
+        if not str(rec.get("output", "")).startswith(spill + os.sep):
+            continue
+        if found is None or rec.get("started", 0) >= found.get("started", 0):
+            found = rec
+    return found
+
+
+def prep_passed(ad):
+    """Whether `verify prep`'s acceptance run of this pass passed: True, False,
+    or None when prep left no result (an older prep, or none yet)."""
+    try:
+        data = json.loads(Path(ad).joinpath(*PREP).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    code = data.get("acceptance_exit") if isinstance(data, dict) else "?"
+    return None if code == "?" else code == 0
+
+
+def report_issues(ad, state, since, extra=()):
+    """`record`'s part for a verifier on a run that holds checks back: its
+    Held-back checks rows against what a script can see (the newest run of the
+    held-back files since its brief, `verify prep`'s acceptance run), and no
+    held-back check named in its evidence files or in `extra` (more files it
+    wrote)."""
+    held = (state or {}).get("held_back") or {}
+    if not enabled(state) or not held.get("written"):
+        return []
+    ad = Path(ad)
+    try:
+        rows = section_rows(art.read(ad / "SPEC_EVAL.md")) or []
+    except art.ArtifactError:
+        rows = []
+    issues = []
+    decisive = [r for r in rows if r["held"] in DECISIVE]
+    run = last_run(ad, since)
+    token = (run or {}).get("token")
+    line = "the line your brief gives"
+    if decisive and run is None:
+        issues.append(f"`## {SECTION}` reports a held-back check as passed or failed, "
+                      f"but no run of them was made in this spawn: run them with {line}, "
+                      "or write `not run: <why>` for each")
+    elif decisive and token != "PASSED" and not any(r["held"] == "failed" for r in rows):
+        issues.append(f"`## {SECTION}` reports no held-back check as failed, but the "
+                      f"newest run of them {'was ' + token if token else 'did not end'}: "
+                      "read its output again; a check the run did not finish is "
+                      "`not run`")
+    elif token == "PASSED" and any(r["held"] == "failed" for r in rows):
+        issues.append(f"`## {SECTION}` reports a held-back check as failed, but the "
+                      "newest run of them passed: read its output again")
+    if prep_passed(ad):
+        wrong = [r["id"] for r in rows if r["committed"] == "failed"]
+        if wrong:
+            issues.append(f"`## {SECTION}`: Committed checks reads `failed` for "
+                          f"condition(s) {', '.join(wrong)}, but `verify prep`'s "
+                          "acceptance run passed: write `passed`")
+    files = sorted((ad / "evidence").glob("C*.txt")) + [ad / "evidence" / "probe-plan.txt"]
+    for path in [*files, *map(Path, extra)]:
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        issues += [f"{path.name} {p}" for p in leaks(text, ad, state)]
+    return issues
+
+
 def note_returned(state, ad, report):
     """After a verifier's return is recorded, or a tester's that wrote nothing:
     move the folder out of the worktree again. With `report` (a verifier's ok
-    return), first keep the pass's numbers from SPEC_EVAL.md: the first pass
-    that ran a held-back check is `first`, never overwritten."""
-    held = state.get("held_back")
-    if not enabled(state) or not held or not held.get("written"):
+    return), first keep the pass's numbers from SPEC_EVAL.md, and for each
+    condition the first decisive result its held-back check gave (passed or
+    failed, never `wrong` or `not run`), with the committed checks' result
+    then (`verify prep`'s when its acceptance run passed) and the planned
+    probe's: a later pass never overwrites it."""
+    if not enabled(state):
         return
+    held = state.setdefault("held_back", {})
     rows = None
-    if report:
+    if report and held.get("written"):
         try:
             rows = section_rows(art.read(Path(ad) / "SPEC_EVAL.md"))
         except art.ArtifactError:
             rows = None
     if rows:
-        now = counts(rows)
-        held["latest"] = now
-        if now["ran"] and "first" not in held:
-            held["first"] = now
+        held["latest"] = counts(rows)
+        decided = held.setdefault("decided", {})
+        prep = prep_passed(ad)
+        for row in rows:
+            if row["held"] in DECISIVE and row["id"] not in decided:
+                decided[row["id"]] = {
+                    "held": row["held"],
+                    "committed": "passed" if prep else row["committed"],
+                    "probe": row["probe"]}
+        held["first"] = tally(decided)
     held["hidden"] = hide(ad, state) is None
 
 
@@ -523,7 +783,7 @@ def numbers(state):
     held = state.get("held_back") or {}
     first = held.get("first")
     return {"written": held.get("written", 0), "not_written": held.get("not_written", 0),
-            "first_verification": first, "latest": held.get("latest"),
+            "first_results": first, "latest": held.get("latest"),
             "failed_alone": (first or {}).get("failed_alone"),
             "probe_caught": (first or {}).get("probe_caught"),
             "briefed_after": [dict(b) for b in held.get("briefed") or []]}
@@ -533,41 +793,36 @@ def _plural(n, word):
     return f"{n} {word}" + ("" if n == 1 else "s")
 
 
-def summary(state):
-    """(written, sentence about the first verification, sentence about now) for
-    the gate and the PR description; None when the run holds nothing back."""
-    held = (state or {}).get("held_back") or {}
-    if not enabled(state) or not held.get("written"):
-        return None
-    first, latest = held.get("first"), held.get("latest") or {}
-    if not first:
-        then = "they have not been run yet"
-    else:
-        then = (f"on the first verification {first['failed_alone']} failed while every "
-                "committed check of its condition passed, and the verifier's own "
-                f"probe also caught {first['probe_caught']} of those")
+def _now(latest, held):
+    """How the newest pass's rows read: "" when there is none."""
     if not latest:
-        now = ""
-    elif latest.get("ran") and latest.get("passed") == latest.get("ran"):
-        now = "all pass now"
-    else:
-        parts = [f"{latest.get('passed', 0)} pass", f"{latest.get('failed', 0)} fail"]
-        if latest.get("wrong"):
-            parts.append(f"{latest['wrong']} judged wrong")
-        if latest.get("not_run"):
-            parts.append(f"{latest['not_run']} not run")
-        now = "now " + ", ".join(parts)
-    return held["written"], then, now
+        return ""
+    if latest.get("passed") and latest["passed"] == held.get("written"):
+        return "all pass now"
+    parts = [f"{latest.get('passed', 0)} pass", f"{latest.get('failed', 0)} fail"]
+    if latest.get("wrong"):
+        parts.append(f"{latest['wrong']} judged wrong")
+    if latest.get("not_run"):
+        parts.append(f"{latest['not_run']} not run")
+    return "now " + ", ".join(parts)
 
 
 def gate_lines(state):
     """The ready-for-review gate's lines."""
-    found = summary(state)
-    if not found:
+    held = (state or {}).get("held_back") or {}
+    if not enabled(state) or not held.get("written"):
         return []
-    written, then, now = found
-    return [f"  Held-back checks ({LABEL}): {written} written, never shown to the "
-            f"coder and not in the PR; {then}" + (f"; {now}" if now else "")]
+    first = held.get("first")
+    if not first or not first.get("decided"):
+        then = "none has given a result yet"
+    else:
+        then = (f"of the {first['decided']} that gave a result, {first['failed_alone']} "
+                "failed the first time while every committed check of its condition "
+                "passed, and the verifier's own probe also caught "
+                f"{first['probe_caught']} of those")
+    now = _now(held.get("latest") or {}, held)
+    return [f"  Held-back checks ({LABEL}): {held['written']} written, never shown to "
+            f"the coder and not in the PR; {then}" + (f"; {now}" if now else "")]
 
 
 def pr_lines(state):
@@ -580,14 +835,14 @@ def pr_lines(state):
     lines = [(f"Experiment: {_plural(held['written'], 'extra check')}, one for a "
               "requirement each, written before the code and kept from the agent "
               "writing it. They are not in this PR.")]
-    if not first:
-        lines.append("They were not run.")
+    if not first or not first.get("decided"):
+        lines.append("None of them gave a result.")
         return lines
-    lines.append(f"When the change was first verified, {first['failed_alone']} of them "
-                 "failed although every test committed for its requirement passed; a "
-                 f"separate check by the verifier caught {first['probe_caught']} of "
-                 "those too.")
-    if latest.get("ran") and latest.get("passed") == latest.get("ran"):
+    lines.append(f"Of the {first['decided']} that gave a result, "
+                 f"{first['failed_alone']} failed the first time although every test "
+                 "committed for its requirement passed; a separate check by the "
+                 f"verifier caught {first['probe_caught']} of those too.")
+    if latest.get("passed") and latest["passed"] == held.get("written"):
         lines.append("On this code they all pass.")
     else:
         lines.append(f"On this code {latest.get('passed', 0)} pass and "
@@ -596,4 +851,3 @@ def pr_lines(state):
                      + (f", {latest['not_run']} not run" if latest.get("not_run") else "")
                      + ".")
     return lines
-

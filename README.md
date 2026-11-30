@@ -310,18 +310,32 @@ weakening them. Verification is built around that:
   these first on every pass. One that fails opens its condition like a
   failing acceptance check, and the correction describes the failure in
   words; a script refuses a correction or a report that names such a check's
-  file or test name. A condition whose only checks guard existing behavior,
-  or that no test can drive, gets none. This hides by instruction and
-  placement, not by a lock: the coder and the fixer are told not to look,
-  their briefs never name these checks, and the folder is moved out of the
-  worktree while they work, but a worker that runs as you can still find it.
-  So `state.json` records each coder or fixer briefed after the checks
-  existed. The run reports three numbers at the ready-for-review gate, in
-  the PR description and in `metrics.json`: how many were written, how many
-  failed on the first verification while every committed check of the
-  condition passed, and how many of those the verifier's own probe, planned
-  before it read them, caught too. No worker spawn is added. It stays off
-  the default path until eval results show it catches what the probes miss
+  file or test name, and a verifier's result whose rows don't fit the run of
+  those checks it made. A condition whose only checks guard existing
+  behavior, or that no test can drive, gets none. Neither does any condition
+  in a repo whose test check has no scoped form, or whose runner ties tests
+  to a package folder or a configured test root and so cannot run a file
+  from the run's scratch directory: the experiment then reports that none
+  was written. This hides by instruction and placement, not by a lock: the
+  coder and the fixer are told not to look, and the folder is moved out of
+  the worktree before either is briefed (when it can't be moved, the run
+  stops and says what to allow, rather than brief one with the checks in
+  place), but a worker that runs as you can still find it. So `state.json`
+  records each coder or fixer briefed after the checks existed. The folder
+  is kept at `~/.config/auto-dev/held-back/<repo>/<branch>-<digest>/`
+  (inside `$AUTO_DEV_PROFILES_DIR` as `_held-back/` when you moved the saved
+  profiles, or wherever `$AUTO_DEV_HELD_BACK_DIR` says) and deleted when the
+  run completes or its worktree is removed; after a run you abandoned, or a
+  worktree you removed by hand, delete that folder yourself. The run reports
+  three numbers at the ready-for-review gate, in the PR description and in
+  `metrics.json`: how many were written, how many failed the first time
+  they gave a result while every committed check of the condition passed,
+  and how many of those the verifier's own probe, planned before it read
+  them, caught too. No worker spawn is added, and with the switch off no
+  worker's brief or instructions mention any of this: the instructions are
+  in `skills/auto-dev/templates/held-back/` and reach a worker through a
+  brief slot that reads `none` otherwise. It stays off the default path
+  until eval results show it catches what the probes miss
   (`skills/auto-dev/scripts/lib/held_back.py`).
 - **A test-integrity audit.** `skills/auto-dev/scripts/check-tests.py` flags
   deleted, skipped or focused tests, removed assertions, new tests that assert
@@ -808,8 +822,10 @@ covers it; the orchestrator never touches the file.
   `~/.claude/settings.json`, so the script can save there: the profile, and
   each run's `metrics.json` copy (the moved directory instead, if you set
   `AUTO_DEV_PROFILES_DIR`, `AUTO_DEV_METRICS_DIR` or `XDG_CONFIG_HOME`). A
-  run with `held_back_checks: true` keeps those checks there too
-  (`AUTO_DEV_HELD_BACK_DIR` moves them).
+  run with `held_back_checks: true` keeps those checks there too (under
+  `held-back/`; inside the moved profiles directory as `_held-back/`, or
+  where `AUTO_DEV_HELD_BACK_DIR` says). If the script cannot write there,
+  such a run stops before it briefs a coder.
 - The directory is deliberately not under `~/.claude/`: Claude Code protects
   that folder, and every write there prompts whatever your rules say.
 
@@ -1057,7 +1073,7 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `PLAN.md` | Phase 2 | the plan: the conditions (the testable contract), size check, risk tier and build steps |
 | `plan-review/` | Phase 2 | the plan critic's review (`<n>.md`): verdict, risk tier, blockers with evidence |
 | `acceptance/` | Phase 3 (the tester; its repairs in Phases 4–6) | the checks' `MANIFEST.md` (the checks themselves are ordinary test files in the worktree, committed before the build), their runs on the old code (`base-run/`), and `AMBIGUOUS.md`, a condition the tester found reads two ways |
-| `held-back/` | Phase 3, the tester, only with `held_back_checks: true` (an experiment) | the held-back checks: their manifest (`HELD_BACK.md`), the test files (`checks/`), their runs on the old code (`base-run/`) and later runs' output (`runs/`, moved in from `tmp/held-back/`). The folder is here only while the tester or the verifier works; otherwise `autodev.py` keeps it at `~/.config/auto-dev/held-back/<repo>/<branch>-<digest>/` (or under `$AUTO_DEV_HELD_BACK_DIR`, or `$XDG_CONFIG_HOME/auto-dev/held-back`), and `cleanup-worktree` deletes it there |
+| `held-back/` | Phase 3, the tester, only with `held_back_checks: true` (an experiment) | the held-back checks: their manifest (`HELD_BACK.md`), the test files (`checks/`), their runs on the old code (`base-run/`) and later runs' output (`runs/`, moved in from `tmp/held-back/`). The folder is here only while the tester or the verifier works; otherwise `autodev.py` keeps it at `~/.config/auto-dev/held-back/<repo>/<branch>-<digest>/` (or under `$AUTO_DEV_HELD_BACK_DIR`, `$AUTO_DEV_PROFILES_DIR/_held-back` or `$XDG_CONFIG_HOME/auto-dev/held-back`), and deletes it there when the run completes or `cleanup-worktree` runs; after an abandoned run, delete it by hand |
 | `blocked/` | Phases 4–6, coder | build steps the coder stopped on, for the planner |
 | `lint/` | `autodev.py quality-gate` (Phases 5–6) | one report per quality-gate check |
 | `SPEC_EVAL.md`, `evidence/` | Phase 6, the verifier | the verifier's verdicts, with the level each condition was checked at, and what it ran: `verify prep`'s audit, change set, acceptance run and starting tree (`evidence/integrity.txt`, `changes.diff`, `acceptance.txt`, `tree-start.txt`) and one evidence file per condition (`evidence/C<n>.txt`); its probes' runs on the old code (`evidence/old-code/`); its required changes (`evidence/corrections.md`); the mutants it chose (`evidence/mutation-set.json`) and runs this pass (`mutants.json`); and the files `autodev.py mutants` writes and keeps across passes (`mutation-*`, `mutate.*`) |

@@ -11,8 +11,8 @@ written. What state would forget is kept as it happens, in optional keys:
 `refusals` (cmd_work.record_job), a brief's `resent` (cmd_next.pending_briefs)
 and the risk re-check's `files` / `lines`. `held_back` is the held-back
 checks experiment's numbers (lib/held_back.py), null on a run without it: how
-many were written, how many failed on the first verification while every
-committed check of the condition passed (`failed_alone`), how many of those
+many were written, how many failed the first time they gave a result while
+every committed check of the condition passed (`failed_alone`), how many of those
 the verifier's own probe caught too (`probe_caught`), and each coder or fixer
 briefed after they existed, with whether their folder was out of the worktree.
 

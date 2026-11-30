@@ -666,7 +666,8 @@ def lint_body(text, state, checklist=True):
     shorten), or holding a
     `.auto-dev/` path, one of the run's own condition, finding or mutant IDs,
     "held-out" / "fail-to-pass" / "pass-to-pass", an evidence tier used as one,
-    an absolute worktree or home path, or something that looks like a secret;
+    an absolute worktree or home path, a held-back check's file or test name
+    (on a run that holds checks back), or something that looks like a secret;
     or lacking the "Not verified against the running system" line generate
     wrote for a condition SPEC_EVAL.md's Level column marks so.
     The ID, term and tier checks skip what generate quoted word for word
@@ -711,6 +712,8 @@ def lint_body(text, state, checklist=True):
                               (os.path.expanduser("~"), "a home directory", False)):
         if path_shown(text, path, whole):
             problems.append(f"shows {what}; replace it with `.` or `~`")
+    # On a run that holds checks back: none is named to the PR's readers.
+    problems += held_back.leaks(text, Path(state.get("artifact_dir") or "."), state)
     secrets = SECRET_RE.findall(text)
     if secrets:
         problems.append(f"{len(secrets)} line(s) look like a secret; drop them")
@@ -831,6 +834,7 @@ def record_kept(artifact_dir, state, reason):
     is rewritten in place instead. The error when neither write worked, else None."""
     state["gates"].append({"gate": "cleanup", "choice": "keep", "reason": reason,
                            "at": st.now(), "seq": st.seq(state)})
+    held_back.sweep(state)  # the run is finished: its held-back checks go
     try:
         st.save(artifact_dir, state)
     except OSError:
@@ -874,6 +878,7 @@ def cleanup_worktree(args):
         # (st.cleanup_pending) and `next` no longer gives this command.
         state["gates"].append({"gate": "cleanup", "choice": "keep", "reason": REFUSED_REMOVAL,
                                "at": st.now(), "seq": st.seq(state)})
+        held_back.sweep(state)  # the run is finished
         st.save(args.dir, state)
         raise Fail(f"git refused to remove {wt}; leave it in place and report what is "
                    f"there:\n{(err or out).strip()}", FAILED, "REFUSED")

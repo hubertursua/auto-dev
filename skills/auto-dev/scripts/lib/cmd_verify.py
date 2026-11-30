@@ -35,7 +35,9 @@ prep
     5. The acceptance run: the profile's test check (the first `kind: test`
        check with a `files` form, else the first; `autodev.py run test`),
        scoped to the files that hold the checks when it has a `files` form,
-       saved to evidence/acceptance.txt; it gets what is left of 570
+       saved to evidence/acceptance.txt, and its exit code to
+       evidence/prep.json (`acceptance_exit`, null when it was stopped); it
+       gets what is left of 570
        seconds after the wait in 1, at least 60, and is stopped past that.
        A whole run that finished saves its time to tmp/run/timings.json, for
        `autodev.py run`'s default timeout.
@@ -79,6 +81,7 @@ Exit codes:
 """
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -99,7 +102,8 @@ POLL = 5
 # gets what the wait left of BUDGET, and never less than MIN_RUN.
 BUDGET, MIN_RUN = 570, 60
 TAIL = 30
-PREP_FILES = ("integrity.txt", "tree-start.txt", "changes.diff", "acceptance.txt")
+PREP_FILES = ("integrity.txt", "tree-start.txt", "changes.diff", "acceptance.txt",
+              "prep.json")
 EXPECTED = "the tests written before the code to pass"
 
 
@@ -290,7 +294,8 @@ def prep(args):
         # An experiment: the verifier runs the held-back checks first.
         error = held_back.restore(ad, state)
         held = (f"could not be put back ({error}): report each as not run" if error
-                else str(held_back.folder(ad)) if held_back.folder(ad).is_dir()
+                else str(held_back.folder(ad)) if held_back.complete(held_back.folder(ad))
+                or (held_back.folder(ad) / held_back.MANIFEST).is_file()
                 else "lost: report each as not run")
     started = time.monotonic()
     left = restore(ad, wt, args.wait)
@@ -314,6 +319,10 @@ def prep(args):
              f"by {int(waited)}s spent on an earlier mutation run; run `verify prep` "
              "again")
         return STILL_RUNNING
+    # The acceptance run's result, for a script that checks the verifier's
+    # report against it (lib/held_back.py); null when the run was stopped.
+    (evidence / "prep.json").write_text(json.dumps({"acceptance_exit": code}) + "\n",
+                                        encoding="utf-8")
     conditions = art.spec_conditions(ad / "PLAN.md")
     owners = line_owners(lines, names)
     written = write_evidence(ad, conditions, names, command, code, lines, owners, budget)

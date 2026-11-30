@@ -9,10 +9,12 @@ brief lookup --out <dir> --set worktree=<repo> --set question='<question>'
     text, verbatim, when `init --ticket-text-file` stored it), the profile's
     test command and gate, the profile's property-based testing library (for
     the acceptance tester; `none`, with what to do, when the profile names
-    none), whether the run holds checks back (`held_back`: for the acceptance
-    tester `on` or `off`; for the verifier `none`, or the held-back checks'
-    conditions, their manifest and the one `run test` line that runs them, or
-    `lost` when their folder can't be found), the acceptance checks' files and
+    none), the run's further instructions (`run_notes` for the acceptance
+    tester and the verifier, `extra_rules` for the coder, the fixer and the
+    standard-risk reviewer: `none`, except on a run that holds checks back,
+    where they carry that worker's instructions from templates/held-back/,
+    for the verifier with the checks' conditions and the one `run test` line
+    that runs them), the acceptance checks' files and
     test names, the
     last survivors, the next review pass, the result file) and takes the rest
     from --set. The review judge's `tree` is the tree the panel reviewed, so
@@ -37,7 +39,9 @@ brief lookup --out <dir> --set worktree=<repo> --set question='<question>'
     lib/held_back.py), a verifier's or an acceptance tester's brief first puts
     the held-back folder back at <artifact-dir>/held-back/, and a coder's or a
     fixer's first moves it out of the worktree and records the brief in
-    state.json (`held_back.briefed`, with whether the folder was out).
+    state.json (`held_back.briefed`). When the folder can't be moved, the
+    brief is not written (exit 2, saying what to allow): a coder or a fixer is
+    never briefed with the held-back checks in the worktree.
     Prints the agent type to spawn and the one-line prompt to give it.
     With --out (the profiler always; a lookup before the run exists), the
     brief goes to <dir> with no state.json: a lookup's answer goes to
@@ -78,11 +82,19 @@ record <worker> <n>
     acceptance checks (lib/protected.py) that was whole at its brief.
     A required-changes file that reaches the coder unedited (the verifier's,
     the judge's, the triager's) must follow its template, and on a run that
-    holds checks back it names no held-back check's file or test name. Such a
-    run's held-back folder leaves the worktree once a tester's or a
-    verifier's return is recorded; a verifier's ok return also keeps its
-    Held-back checks numbers in state.json (`held_back.first`, set once, and
-    `held_back.latest`).
+    holds checks back it names no held-back check's file or test name. On
+    such a run a verifier's return is also held to what a script can see: its
+    Held-back checks rows may not report a check as passed or failed when no
+    run of the held-back files was made since its brief, none as failed when
+    the newest such run did not pass, or one as failed when it passed; its
+    Committed checks cells may not read failed when `verify prep`'s
+    acceptance run passed; and evidence/C<n>.txt, evidence/probe-plan.txt
+    and its spec-problems file name no held-back check. The held-back folder
+    leaves the worktree once a tester's or a verifier's return is recorded
+    (with the `run` records that name its files); a verifier's ok return
+    also keeps, per condition, the first result its held-back check gave
+    (`held_back.decided`, never overwritten; `held_back.first` sums them)
+    and the pass's counts (`held_back.latest`).
     The planner's result must agree with PLAN.md (its size check and its
     `Risk:` tier, which is high when it has Security/Compliance criteria), and
     the plan critic's with its review file (plan-review/<n>.md: the verdict,
@@ -143,7 +155,8 @@ check-artifact <file>
     in the report; a report without the section passes on every other run),
     held-back/HELD_BACK.md (its table, a failure as each Base run, and its
     `## Not written` section),
-    CODE_REVIEW.md, SECURITY_REVIEW.md, review/pass-<n>/R<k>.md and
+    CODE_REVIEW.md, SECURITY_REVIEW.md (neither names a held-back check on a
+    run that holds checks back), review/pass-<n>/R<k>.md and
     VOTES-R<k>.md, lint/<CHECK>.md, a required-changes file (corrections.md,
     triage/*.md; on a run that holds checks back it may not name a held-back
     check's file or test name), a spec-problems file
@@ -478,8 +491,12 @@ def auto_values(worker, n, state, ad, mode):
         "test_command": test or "none", "test_notes": s.get("test_notes") or "none",
         "mutation_cap": mutation_cap_text(state),
         "old_code_runs": old_code_runs_text(state),
-        "held_back": (held_back.verifier_text(ad, state, SCRIPTS / "autodev.py")
-                      if worker == "verifier" else held_back.tester_text(state)),
+        # `none` on every run but one that holds checks back (lib/held_back.py).
+        "run_notes": (held_back.verifier_text(
+            ad, state, SCRIPTS / "autodev.py",
+            ad / "spec-problems" / f"{worker}-{n}.md") if worker == "verifier"
+            else held_back.tester_text(state, ad, SKILL_DIR)),
+        "extra_rules": held_back.extra_rules(state, worker, ad),
         "gate_commands": gate or "none",
         "test_runs": (test_runs(found[1], ad, worker, s.get("gate", []), watched)
                       if found else "none"),
@@ -764,7 +781,10 @@ def write_brief(state, where, worker, mode, given, retry=None, note=None):
         n = next_number(directory, worker)
         # The held-back checks (an experiment): back for the verifier and the
         # tester, out of the worktree before a coder or a fixer is briefed.
-        held_back.note_brief(state, ad, worker, n)
+        try:
+            held_back.note_brief(state, ad, worker, n)
+        except held_back.NotMoved as exc:
+            raise Fail(str(exc), CANNOT_RUN, "ERROR") from None
         auto = auto_values(worker, n, state, ad, mode)
         if note is not None:
             # The replaced brief's issues still stand: the note goes after them.
@@ -1180,6 +1200,8 @@ def result_issues(worker, data, ad, state, n):
             issues.append(f"next is BLOCKED but {listed} does not exist")
     elif worker == "verifier":
         issues += derive_verifier(nxt, ad)
+        if nxt != "MUTATION_LEFT_CHANGES":
+            issues += held_back_report_issues(state, ad, n)
     elif worker == "reviewer":
         issues += derive_reviewer(data, ad, state)
     elif worker in ("security-reviewer", "security-reviewer-sensitive"):
@@ -1412,6 +1434,20 @@ def coder_bound(path, ad, what):
         return [f"{what}: {path} does not exist"]
     text = art.read(path)
     return [f"{what}: {p}" for p in check_corrections(text) + held_back_leaks(path, text)]
+
+
+def held_back_report_issues(state, ad, n):
+    """On a run that holds checks back: the verifier's Held-back checks rows
+    against the run it made since its brief, and its other files against
+    naming a held-back check (lib/held_back.py)."""
+    if not held_back.enabled(state):
+        return []
+    try:
+        since = (ad / "briefs" / f"verifier-{n}.md").stat().st_mtime - 1
+    except OSError:
+        since = 0
+    return held_back.report_issues(ad, state, since,
+                                   [ad / "spec-problems" / f"verifier-{n}.md"])
 
 
 def derive_verifier(nxt, ad):
@@ -1734,7 +1770,7 @@ def record_ok(state, ad, worker, n, data):
     # The held-back checks (an experiment) leave the worktree once the worker
     # that may read them has returned.
     if ok and worker == "acceptance-tester" and data.get("next") in ("WRITTEN", "REPAIRED"):
-        note = held_back.note_written(state, ad)
+        note = held_back.note_written(state, ad, n)
         if note:
             st.add_note(state, note)
     elif worker in ("acceptance-tester", "verifier"):
@@ -1781,10 +1817,11 @@ def check_file(path):
         if name == "CODE_REVIEW.md":
             return need_lines(text, ("**Overall confidence", "Latest pass:", "Tree:",
                                      "Must-fix:")) + need_sections(
-                text, ("Must-fix", "Pending re-vote", "Advisory", "Noise", "Passes"))
+                text, ("Must-fix", "Pending re-vote", "Advisory", "Noise", "Passes")
+            ) + held_back_leaks(path, text)
         if name == "SECURITY_REVIEW.md":
             return need_lines(text, ("**Overall confidence", "Tree:", "Must-fix:")) + \
-                need_sections(text, ("Findings", "Coverage"))
+                need_sections(text, ("Findings", "Coverage")) + held_back_leaks(path, text)
         if re.match(r"R\d\.md$", name):
             from .judgment import parse_report
             return need_sections(text, ("Findings", "Security leads", "Pre-existing")) + \

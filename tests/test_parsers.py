@@ -181,7 +181,8 @@ class HeldBackManifestTest(ArtifactCase):
         self.assertIn("a held-back check never goes in the repo's test files",
                       self.check().stdout)
         manifest.write_text(good.replace(HELD_BACK_NAMES["2"], "sorts earliest first"))
-        self.assertIn("has a committed check's test name", self.check().stdout)
+        self.assertIn("is, holds or is part of a committed check's test name",
+                      self.check().stdout)
         manifest.write_text(good)
         (folder / "checks" / "c2.test.ts").unlink()
         self.assertIn("gap: 2: its held-back check's file", self.check().stdout)
@@ -192,6 +193,26 @@ class HeldBackManifestTest(ArtifactCase):
                       self.check().stdout)
         base.unlink()
         self.assertIn("gap: 2: held-back/base-run/C2.txt has no Result", self.check().stdout)
+
+    def test_a_held_back_name_cannot_be_taken_for_a_committed_check_s(self):
+        folder = held_back_folder(self.dir)
+        manifest = folder / "HELD_BACK.md"
+        good = manifest.read_text()
+        part = "is, holds or is part of a committed check's test name"
+        for name, said in (("earliest first", "has fewer than 3 words"),
+                           ("SORTS  earliest first", part),
+                           ("the list sorts earliest first every time", part)):
+            manifest.write_text(good.replace(HELD_BACK_NAMES["2"], name))
+            r = self.check()
+            self.assertEqual(r.returncode, 1, name + r.stdout)
+            self.assertIn(f"gap: 2: its held-back check's test name (`{name}`) {said}",
+                          r.stdout)
+        # Nor may its file have a committed check file's name.
+        manifest.write_text(good.replace("checks/c2.test.ts",
+                                         "checks/sort.acceptance.test.ts"))
+        (folder / "checks" / "sort.acceptance.test.ts").write_text("test")
+        self.assertIn("gap: 2: its held-back check's file has a committed check file's "
+                      "name (`sort.acceptance.test.ts`)", self.check().stdout)
 
     def test_the_committed_manifest_never_lists_a_held_back_check(self):
         held_back_folder(self.dir)
@@ -216,6 +237,65 @@ class HeldBackManifestTest(ArtifactCase):
         self.assertIsNone(held_back.restore(self.dir, state))
         self.assertTrue((folder / "checks" / "c2.test.ts").is_file())
         self.assertFalse(held_back.stash_dir(state).exists())
+
+    def moves(self):
+        """lib.held_back with this test's store, and the run's state."""
+        from lib import held_back
+        os.environ["AUTO_DEV_HELD_BACK_DIR"] = self.env["AUTO_DEV_HELD_BACK_DIR"]
+        self.addCleanup(os.environ.pop, "AUTO_DEV_HELD_BACK_DIR", None)
+        return held_back, json.loads((self.dir / "state.json").read_text())
+
+    def test_a_move_cut_short_never_shadows_or_replaces_the_whole_copy(self):
+        held_back, state = self.moves()
+        folder = held_back_folder(self.dir)
+        self.assertIsNone(held_back.hide(self.dir, state))
+        store = held_back.stash_dir(state)
+        self.assertTrue(held_back.complete(store))
+        # A hide that died while deleting the source: a partial folder, with
+        # no marker, is left in the worktree beside the whole stored copy.
+        held_back_folder(self.dir, ids=("1",))
+        self.assertFalse(held_back.marked(folder))
+        self.assertEqual(held_back.where(self.dir, state), store)
+        self.assertEqual(self.check().returncode, 0, self.check().stdout)  # reads the store
+        # The next hide keeps the stored copy and deletes the leftover.
+        self.assertIsNone(held_back.hide(self.dir, state))
+        self.assertFalse(folder.exists())
+        self.assertTrue((store / "checks" / "c2.test.ts").is_file())
+        # And a restore replaces such a leftover with the whole copy.
+        held_back_folder(self.dir, ids=("1",))
+        self.assertIsNone(held_back.restore(self.dir, state))
+        self.assertTrue(held_back.complete(folder))
+        self.assertTrue((folder / "checks" / "c2.test.ts").is_file())
+        self.assertFalse(store.exists())
+        # A restore that died before it deleted the store: both are whole, and
+        # the worktree's copy, which the worker may have changed, is the one kept.
+        self.assertIsNone(held_back.hide(self.dir, state))
+        import shutil as sh
+        sh.copytree(store, folder)
+        (folder / "checks" / "c2.test.ts").write_text("test, repaired")
+        self.assertEqual(held_back.where(self.dir, state), folder)
+        self.assertIsNone(held_back.restore(self.dir, state))
+        self.assertIsNone(held_back.hide(self.dir, state))
+        self.assertEqual((store / "checks" / "c2.test.ts").read_text(), "test, repaired")
+        # A copy that died before its marker was written is never put back.
+        sh.rmtree(store)
+        half = store.with_name(store.name + ".new")
+        half.mkdir(parents=True)
+        (half / "HELD_BACK.md").write_text("half")
+        self.assertIsNone(held_back.restore(self.dir, state))
+        self.assertFalse(folder.exists())
+        self.assertIsNone(held_back.where(self.dir, state))
+
+    def test_a_folder_that_cannot_be_moved_stays_and_says_so(self):
+        held_back, state = self.moves()
+        folder = held_back_folder(self.dir)
+        blocker = self.tmp / "a-file"
+        blocker.write_text("x")
+        os.environ["AUTO_DEV_HELD_BACK_DIR"] = str(blocker / "store")
+        self.assertTrue(held_back.hide(self.dir, state))
+        self.assertTrue((folder / "checks" / "c2.test.ts").is_file())
+        with self.assertRaises(held_back.NotMoved):
+            held_back.note_brief({**state, "held_back": {}}, self.dir, "coder", 1)
 
     def test_a_held_back_check_judged_wrong_goes_to_repair_by_its_condition(self):
         self.spec_eval(v2="partial",

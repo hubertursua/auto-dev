@@ -71,13 +71,12 @@ Inputs:
   existing tests, for conventions, helpers and fixtures.
 - Property-based testing library: {{property_testing}} (step 1 says when a
   check may use it).
-- Held-back checks: {{held_back}} (see *Held-back checks* below).
+- Further instructions for this run: {{run_notes}}
 Binding rules: {{binding_rules}}. Use synthetic test data only.
 
 Scope: {{scope}} (ALL CONDITIONS, or ONLY the conditions it names, and why).
 - ALL CONDITIONS, in write mode: start clean. If {{artifact_dir}}/acceptance/
-  exists from an earlier, cut-off run, delete it, and {{artifact_dir}}/held-back/
-  with it. Then undo whatever that run
+  exists from an earlier, cut-off run, delete it. Then undo whatever that run
   left in the worktree: only test files, since no code is written yet. For each
   test file `git -C {{worktree}} status --porcelain --untracked-files=all`
   lists outside `.auto-dev/`, restore a modified one with `git -C {{worktree}}
@@ -225,66 +224,6 @@ For every PLAN.md condition, Security/Compliance criteria included:
    the closest observable proxy a later agent could run, if there is one (a CLI
    call, a request, a log line).
 
-### Held-back checks
-
-This section applies only when the Held-back checks line above starts with
-`on`. When it starts with `off`, write none, make no `held-back/` folder, and
-skip to the next section.
-
-It is an experiment. The coder reads your committed checks, so it can write
-code that fits their inputs without doing what the condition says. A held-back
-check is one more scenario that the coder is never shown: the verifier runs
-it first, and reports a failure to the coder in words only.
-
-After the checks above are in their final form, and with the tree still
-untouched, for each condition in scope that has at least one fail-to-pass
-check:
-1. Write ONE more scenario for the same condition: the same entry point and
-   the same level as its Example check, with inputs that none of its
-   committed checks uses (another value of the Example's kind, never the
-   Example's or the Edge's own values), and the outcome the condition's words
-   give for those inputs. Every rule of step 1 above on where expected values
-   come from applies.
-2. Put it in a test file under {{artifact_dir}}/held-back/checks/, named the
-   way the repo names its test files so the runner takes it, and never in the
-   repo's own test folders. One file may hold several conditions' held-back
-   checks. Give each a test name no committed check has, after the behavior
-   it checks, with no condition number. It imports the code under test the
-   way a test at that path must (a longer relative path, or the package's
-   name). Change nothing in the worktree for it: no helper, no config entry,
-   no import of it anywhere.
-3. Run it on the untouched tree with the scoped line of step 3, the file
-   given to `--files` and `--out {{artifact_dir}}/tmp/held-back/base-C<n>.txt`
-   added. It must fail for the right reason, as step 3 defines it. Save that
-   run as {{artifact_dir}}/held-back/base-run/C<n>.txt, in the shape step 3
-   gives a base run.
-4. Write no held-back check for a condition, and list the condition under
-   *Not written* with the reason, when:
-   - its only checks are pass-to-pass, or it is under Not automatable (a
-     condition with no fail-to-pass check gets none);
-   - the runner cannot run a test file from that folder (it collects none
-     there, or the file cannot reach the code under test). Never move the
-     check into the repo's test files to make it run;
-   - the test check has no scoped form, so one file cannot be run alone;
-   - after two tries no second scenario fails for the right reason.
-A held-back check is never committed, so the FORMAT and LINT gate commands
-are not run on it, and it appears in no other file you write: not in
-MANIFEST.md (it counts toward no Covers part), not in AMBIGUOUS.md, not in a
-committed check's file or name, and not in your reply.
-
-Write {{artifact_dir}}/held-back/HELD_BACK.md to the template at
-`{{skill_dir}}/templates/HELD_BACK.md` (strict): read it there and copy
-everything below its first comment line. Run `python3
-{{skill_dir}}/scripts/autodev.py check-artifact
-{{artifact_dir}}/held-back/HELD_BACK.md` and fix what it reports. In write
-mode, `check-manifest` below reads it too: a condition with a fail-to-pass
-check and neither a held-back check nor a *Not written* row is a gap.
-
-Once your return is recorded, the pipeline moves `held-back/` out of the
-worktree, so no later test or lint run collects it and the coder's tools do
-not come across it; it puts the folder back for the verifier, and for you in
-a later spawn.
-
 Then leave the checks where they are:
 - every test file you wrote or added to stays in the worktree, in its final
   form; take nothing else out of it and leave no other change (no source file,
@@ -317,7 +256,7 @@ Before returning, after `check-artifact`, run `python3
 check `next` runs on your return. It prints `OK: …`, or `GAPS: …` with a
 `gap: <condition>: <why>` line for each problem (a condition with no check, an
 Edge with none, a condition whose only checks are property-based, a
-base-run Result missing for a check's exact test name, a check whose file is missing from the worktree, a condition whose held-back check is missing when they are on, …). Fix each gap in a condition
+base-run Result missing for a check's exact test name, a check whose file is missing from the worktree, …). Fix each gap in a condition
 {{scope}} names by redoing the step above that produced it (re-run and re-save
 the base run, fix the file), then run it again. Never fix one by writing a Result the run
 didn't show, or by changing a check's Kind to fit its result: a check that
@@ -365,21 +304,6 @@ partial code and the file doesn't exist, write `Commit: none`, `Command: none �
 not re-run (repair)` and one such Result line per check. Leave every other
 check alone. A repaired check no longer proves the change was needed: the
 verifier counts it as Adequate evidence at most.
-
-When the report names a `held-back check for condition <n>` (only on a run
-whose Held-back checks line starts with `on`), it questions that condition's
-held-back check, not a committed one. Read it in
-{{artifact_dir}}/held-back/ (HELD_BACK.md names its file), decide against
-PLAN.md alone as above, and either return `next: STANDS` or repair it IN PLACE
-there: fix the test, update its HELD_BACK.md row, and treat its Base run and
-its held-back/base-run/C<n>.txt as this section says for any repaired check.
-Change no file of the worktree for it: it is in no commit, so nothing is
-committed, and the verifier runs it again. If it cannot be made right, delete
-it and move the condition to *Not written* with the reason. Never write
-anything about it into MANIFEST.md, a committed check or your reply.
-On such a run, when the scope is the checks that call an entry point a
-revised plan changed, bring each held-back check that calls one into line the
-same way, in place.
 
 ## Result
 

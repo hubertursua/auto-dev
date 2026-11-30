@@ -75,7 +75,8 @@ holds checks back (`held_back_checks: true`, an experiment; lib/held_back.py),
 a repair of a held-back check changes no file of the tree, so no tests commit
 and no new pass follows it: the pass's verifier is spawned once more to run
 the repaired check, and what it then finds open takes a round of its own
-(`pass-<n>-after-held-back`).
+(`pass-<n>-after-held-back`). When the run completes, its held-back folder
+outside the worktree is deleted.
 
 One iteration budget of rounds covers the run: the planner's one revision for
 the plan critic's blockers, and each fix loop (the correction after a review
@@ -833,6 +834,8 @@ def main(args):
             changed = metrics.clear_stop(c.state)
         if changed:
             c.quiet = True  # saved, but not an event of its own (as state["stop"])
+    if not c.readonly and result["code"] == NEXT_COMPLETE:
+        held_back.sweep(c.state)  # the run is over: its held-back checks go
     c.save()
     unsaved = result.pop(UNSAVED, None)
     if not c.readonly and result["code"] in (NEXT_COMPLETE, NEXT_STOP):
@@ -2368,12 +2371,19 @@ def held_back_repaired(c, corr):
     if not held_back.enabled(c.state) or not held.get("written") or not corr.get("checks"):
         return False
     tester = c.last("acceptance-tester", after=corr["seq"])
-    return bool(tester and tester["next"] == "REPAIRED")
+    # Only a repair that changed the held-back folder (its digest at the
+    # tester's brief against the one at its return: held_back.changed_by).
+    return bool(tester and tester["next"] == "REPAIRED"
+                and tester["n"] in (held.get("changed_by") or []))
 
 
 HELD_BACK_RECHECK = {"mode": "re-check",
                      "what_changed": "the acceptance tester's repair of a held-back "
                                      "check (the code did not change)"}
+
+
+HELD_BACK_RULE = ("a held-back check was repaired and the code did not change: the "
+                  "pass's verifier runs it again")
 
 
 def held_back_recheck(c, rec):
@@ -2619,7 +2629,8 @@ def review_step(c, p):
         return solo_step(c, p, vjobs, vrec)
     if vjobs:  # the panel waits for the verifier (mutation plants code in the tree)
         return out_again(c, p, spawn_many(
-            c, vjobs, "the verifier goes first on a high-risk run: it gets one re-spawn"
+            c, vjobs, HELD_BACK_RULE if vjobs == [("verifier", None, HELD_BACK_RECHECK)]
+            else "the verifier goes first on a high-risk run: it gets one re-spawn"
             if c.recs("verifier", after=p["seq"], ok=False)
             else "the verifier goes first on a high-risk run"))
     reviews = c.recs("code-reviewer", after=p["seq"], mode="review", ok=False)
@@ -2770,8 +2781,7 @@ def solo_step(c, p, vjobs, vrec):
     if vjobs or rjobs:
         again = vjobs == [("verifier", None, HELD_BACK_RECHECK)] and not rjobs
         return out_again(c, p, spawn_many(
-            c, vjobs + rjobs, "a held-back check was repaired and the code did not "
-            "change: the pass's verifier runs it again" if again else
+            c, vjobs + rjobs, HELD_BACK_RULE if again else
             "a worker of the pass failed: it gets one re-spawn"))
     rows = open_must_fix(art.read(c.ad / "CODE_REVIEW.md"))
     security_open = bool(confirmed_security(c))

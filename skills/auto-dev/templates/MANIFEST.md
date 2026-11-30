@@ -17,8 +17,7 @@ here. A repaired check reads `not re-run (repair)`. Covers may name more than
 one part (`Example, Edge`) when one check covers both. A property-based check
 has a row of its own whose Covers is Property: <the invariant>, never beside
 another part (`Example, Property: …`): it is extra to the condition's Example
-and Edge rows, and covers neither. A held-back check (only on a run whose
-brief turns them on) is never listed here: it has its own manifest.
+and Edge rows, and covers neither.
 
 ## Not automatable
 | # | Condition | Why no check can drive it | Proxy a verifier can run |

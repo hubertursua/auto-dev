@@ -27,8 +27,10 @@ check-manifest
     worktree): each condition with a fail-to-pass check has exactly one
     held-back check or a `Not written` row, and a condition with none has
     neither; a held-back check's file is under held-back/checks/, never in
-    the repo's test files, and MANIFEST.md lists none of them; its test name
-    is no committed check's; and held-back/base-run/C<n>.txt has its Result,
+    the repo's test files, and MANIFEST.md lists none of them; its file's
+    name is no committed check file's, and its test name has three words or
+    more and neither is, holds, nor is part of a committed check's (case and
+    spacing aside); and held-back/base-run/C<n>.txt has its Result,
     a failure (`not re-run (repair)` only for one written before). On any
     other run nothing of this is read.
     Prints `OK: <n> condition(s) covered`, or `GAPS: <n> condition(s) with

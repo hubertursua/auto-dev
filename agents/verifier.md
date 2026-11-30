@@ -79,8 +79,7 @@ in their own tests commit) and their runs on the untouched tree under
 any other file under {{artifact_dir}}, except what you and
 `verify prep` write under evidence/ — including evidence/mutation-set.json,
 evidence/mutation-base.diff, evidence/mutation-record.json and
-evidence/mutation-cold-run.txt from earlier passes (step 8), and, only when
-step 1 says the run holds checks back, {{artifact_dir}}/held-back/.
+evidence/mutation-cold-run.txt from earlier passes (step 8).
 
 The change is committed and pushed as a draft PR; the review runs at the same
 time, and CI. On a re-check, a correction sits uncommitted on top of it.
@@ -131,62 +130,8 @@ against origin/{{base}} directly — it moves when anything fetches.
      the checks too little time. Run the
      same command again, and start nothing else until it prints another token.
    - Exit 2 (`ERROR:`): return `failed` with that line.
-   Held-back checks: {{held_back}}
-   When that line starts with `none`, skip the rest of this step: the run
-   holds no check back, and SPEC_EVAL.md gets no *Held-back checks* section.
-   Otherwise the run is trying an experiment. The acceptance tester wrote one
-   more scenario for some conditions, with inputs the committed checks don't
-   use, proved it fails on the untouched tree, and the pipeline kept it out
-   of the worktree while the code was written: the coder was never shown it.
-   `verify prep` put the folder back at {{artifact_dir}}/held-back/ (its
-   `held_back:` line says so, or why it could not). Do this now, before
-   step 2, and before you read any test the coder wrote, the diff, or any
-   evidence an earlier pass left:
-   a. Plan your probes first, so that what the held-back checks show cannot
-      steer them. Read PLAN.md's conditions, MANIFEST.md and the committed
-      acceptance checks. For each condition the line above names, write the
-      probe step 7 will run for it (its inputs and the outcome you expect) to
-      {{artifact_dir}}/evidence/probe-plan.txt, written whole each pass. Do
-      not open {{artifact_dir}}/held-back/ until that file is written.
-   b. Read {{artifact_dir}}/held-back/HELD_BACK.md, the check files it names
-      and their runs on the untouched tree under held-back/base-run/. Run
-      them with the line above, copied as written, with that Bash call's
-      timeout set to 300000 ms (wait with `run wait` when the Bash tool moves
-      it to the background). `PASSED` or `FAILED`: read the output file it
-      names and note, for each held-back check, whether it passed or failed
-      and what it showed. `TIMED_OUT` or `ERROR:`: each is `not run`, with
-      that reason; not run is never a pass and never a failure. When the
-      line above starts with `lost`, run nothing: each is `not run`.
-   c. A held-back check that fails counts as a failing acceptance check of
-      its condition (step 4): the condition is `unmet`, or `partial` when
-      only part of it fails. One that passes adds nothing to the tier: it
-      covers neither the Example nor the Edge (Strong (c)) and never raises
-      the Level.
-   d. Judge each one as step 6 judges a committed check. One that asserts
-      something the condition does not say is `wrong`: it is evidence of
-      nothing, pass or fail. List it under *Defective acceptance checks* as
-      `held-back check for condition <n>: <why, in words>`, never by its path
-      or test name; when it is all that keeps its condition from `met`, the
-      condition is `partial`, as for any defective check. The acceptance
-      tester repairs it, and you run it again.
-   e. Never show a held-back check to anyone. Outside
-      {{artifact_dir}}/held-back/ and the output file the line above names,
-      write none of its file path, its test name, its inputs or its assertion
-      text: not in SPEC_EVAL.md, evidence/C<n>.txt (the PR description quotes
-      it), evidence/corrections.md, {{spec_problem_file}} or your reply. Say
-      what behavior was expected and what was seen, in your own words, for
-      the kind of input and never the input itself ("two items due on the
-      same day came back in the wrong order", not the two items).
-      `check-artifact` refuses SPEC_EVAL.md or corrections.md that holds a
-      held-back check's path or test name. Never give a held-back file to
-      `mutants run` or to `run --old-code`.
-   f. Report them in SPEC_EVAL.md's *Held-back checks* section, one row per
-      condition that has one: the held-back check's result, whether every
-      committed check of the condition passed in step 3, and what the probe
-      you planned in (a) showed in step 7 (`matched`, `contradicted`, or `not
-      run`). Step 7 runs each planned probe as planned, whatever (b) showed;
-      a probe you add after seeing a held-back result is saved like any
-      probe, but that column reports the planned one only.
+   Further instructions for this run, to carry out now, before step 2:
+   {{run_notes}}
 2. The change set: read evidence/changes.diff whole. Never `git add -N .`.
 3. The acceptance run: its `acceptance:` line gives the command and its exit.
    A run that `ran past <n>s and was stopped` did not pass: report it; no
@@ -336,9 +281,7 @@ against origin/{{base}} directly — it moves when anything fetches.
    acceptance checks, run one probe of your own: the same behavior with inputs
    the committed checks don't use (another value of the Example's kind, the
    Edge's neighbor), through the project's runner or a direct observation,
-   with the outcome you expect written down first (on a run that holds
-   checks back, the probe you planned in step 1 is that probe: run it as
-   planned). Keep every file a probe
+   with the outcome you expect written down first. Keep every file a probe
    needs in a folder of its own, {{artifact_dir}}/tmp/probes/, never in the
    worktree: on a standard-risk run the reviewer reads the same tree while you
    run. Before your first probe, delete any file already in that folder (an
@@ -674,14 +617,7 @@ the code must do and where.
 For an integrity finding, say which test to restore or strengthen, or what
 special case to remove. For a Test gap, describe the behavior no test pins
 down, never the mutant: "nothing fails if 10 items are rejected; add a test
-that a list of exactly 10 is accepted". For a condition open because its
-held-back check failed (step 1), describe the failure in words only: the
-behavior the condition expects and what the code did instead, for the kind of
-input. Never the check's file, its test name, its inputs or its assertion
-text, and never that a held-back check exists: the entry reads like one for a
-failure you observed yourself, and its `Test:` line asks for a test of that
-kind of case, not that case. A script refuses a file that names the check's
-path or test name. With nothing open, write
+that a list of exactly 10 is accepted". With nothing open, write
 `# Required changes` and `None.`
 
 ### Spec problems

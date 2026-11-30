@@ -282,19 +282,28 @@ Fields:
   inputs its committed checks don't use, and proves it fails on the
   untouched tree. It goes under `.auto-dev/held-back/`, never into the
   repo's test files or a commit. The coder and the fixer are not shown it:
-  their briefs never name it, their agent files tell them not to look, and
-  `autodev.py` moves the folder out of the worktree while they work (to
-  `~/.config/auto-dev/held-back/`, or `$AUTO_DEV_HELD_BACK_DIR`, or
-  `$XDG_CONFIG_HOME/auto-dev/held-back`), which also keeps a whole test or
-  lint run from collecting it. That is hiding by instruction and placement:
-  nothing stops a worker that runs as you from opening that folder, so
-  `state.json` (`held_back.briefed`) records each coder and fixer briefed
-  after the checks existed. The verifier runs them first on every pass
-  (`agents/verifier.md`, step 1), reports each in `SPEC_EVAL.md` by its
-  condition's number, and writes a failing one up for the coder in words
-  only. A condition whose only checks are pass-to-pass, or that is not
+  their briefs tell them not to look, and `autodev.py` moves the folder out
+  of the worktree before either is briefed, which also keeps a whole test
+  or lint run from collecting it. It goes to the first of
+  `$AUTO_DEV_HELD_BACK_DIR`, `$AUTO_DEV_PROFILES_DIR/_held-back`,
+  `$XDG_CONFIG_HOME/auto-dev/held-back` and `~/.config/auto-dev/held-back`
+  (then `<repo>/<branch>-<digest>/`), and is deleted when the run completes
+  or its worktree is removed; delete it by hand after a run you abandoned.
+  When the folder can't be moved there, `brief` could not run (exit 2) and
+  says what to allow: no coder or fixer is briefed with the checks in the
+  worktree. That is hiding by instruction and placement: nothing stops a
+  worker that runs as you from opening that folder, so `state.json`
+  (`held_back.briefed`) records each coder and fixer briefed after the
+  checks existed. The verifier runs them first on every pass, reports each
+  in `SPEC_EVAL.md` by its condition's number, and writes a failing one up
+  for the coder in words only; `record` holds its rows to the run it made.
+  With the switch off no worker hears of any of this: each worker's
+  instructions are in `templates/held-back/` and reach it through a brief
+  slot (`run_notes` or `extra_rules`) that reads `none` otherwise. A
+  condition whose only checks are pass-to-pass, or that is not
   automatable, gets none, and so does a repo whose test check has no
-  `files` form or whose runner cannot run a test file from that folder:
+  `files` form or whose runner cannot run a test file from that folder (it
+  ties tests to a package folder or a configured test root):
   the tester lists the condition under *Not written* with the reason. The
   ready-for-review gate, the PR description and `metrics.json` carry the
   run's three numbers (`skills/auto-dev/scripts/lib/held_back.py`).
