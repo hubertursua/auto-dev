@@ -8,11 +8,14 @@ Usage:
     lib_cli.py pr-body [--check FILE] --dir <artifact-dir> [--json]
     lib_cli.py gate-summary <post-plan|pr|ready|main> --dir <artifact-dir> [--json]
     lib_cli.py metrics --dir <artifact-dir> [--json]
+    lib_cli.py add-intent --dir <artifact-dir> [--json]
 
 Prints and exits as autodev.py would: `WRITTEN`, `CLEAN` or `PROBLEMS` (exit
 1) for pr-body; the summary and the question for gate-summary, exit 1 when a
 precondition fails; `WRITTEN <metrics.json>` and `COPIED <its copy>` for
-metrics (what `next` writes at exits 3 and 4); exit 2 when it could not run.
+metrics (what `next` writes at exits 3 and 4); `MARKED <worktree>` for
+add-intent (the quality gate's and a review pass's intent-to-add);
+exit 2 when it could not run.
 """
 
 import argparse
@@ -24,7 +27,7 @@ SCRIPTS = Path(__file__).resolve().parent.parent / "skills" / "auto-dev" / "scri
 sys.path.insert(0, str(SCRIPTS))
 
 from lib import artifacts as art  # noqa: E402
-from lib import cmd_review, cmd_ship, metrics  # noqa: E402
+from lib import cmd_checks, cmd_review, cmd_ship, metrics  # noqa: E402
 from lib import state as st  # noqa: E402
 from lib.output import CANNOT_RUN, FAILED, Fail, emit, report_failure  # noqa: E402
 
@@ -86,6 +89,13 @@ def write_metrics(args):
     return 0
 
 
+def add_intent(args):
+    state = st.load(args.dir)
+    cmd_checks.git_add_intent(state["worktree"], Path(args.dir))
+    emit(args.json, "MARKED", state["worktree"])
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
@@ -95,13 +105,14 @@ def main():
     gate.add_argument("gate", choices=sorted(cmd_review.GATE_OPTIONS))
     gate.add_argument("--pr")
     metrics_ = sub.add_parser("metrics")
-    for p in (body, gate, metrics_):
+    intent = sub.add_parser("add-intent")
+    for p in (body, gate, metrics_, intent):
         p.add_argument("--dir", required=True)
         p.add_argument("--json", action="store_true")
     args = parser.parse_args()
     try:
         return {"pr-body": pr_body, "gate-summary": gate_summary,
-                "metrics": write_metrics}[args.command](args)
+                "metrics": write_metrics, "add-intent": add_intent}[args.command](args)
     except Fail as exc:
         return report_failure(exc, args.json)
     except st.StateError as exc:

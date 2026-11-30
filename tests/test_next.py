@@ -2784,9 +2784,13 @@ class ShipTest(NextCase):
         report = " ".join(out["REPORT"])
         self.assertIn("1 file(s) the running app left in the worktree are still there: "
                       "dev.db", report)
-        self.assertIn("Ask the user to delete each one, or have git ignore it", report)
+        self.assertIn("Delete each one, or list it in the repository's local exclude file",
+                      report)
+        self.assertIn("kept only by naming it", report)
         self.assert_counted(14, "files the running app left in the worktree", 6)
-        # Asked again, the same stop: never a loop of commits refused.
+        # Asked again, the same stop: never a loop of commits refused. A run
+        # that rewrites the file (the coder's tests, say) takes nothing in.
+        (self.worktree / "dev.db").write_text("rows, and more rows\n")
         self.assertIn("dev.db", " ".join(self.next(4)["REPORT"]))
         self.assertNotIn("commit_attempt", self.state()["phase6"])
         # The user deletes it: the run goes on to the commit, nothing stale.

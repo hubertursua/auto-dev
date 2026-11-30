@@ -645,7 +645,8 @@ def ready_summary(state, ad, args):
     if left:
         lines.append(f"Left in the worktree by the running app ({len(left)}, not part of "
                      f"the change, not committed): {', '.join(left)}. A commit is refused "
-                     "while they are there: delete them, or have git ignore them, and fix "
+                     "while they are there: delete them, or list them in the repository's "
+                     "local exclude file, and fix "
                      "the run recipe")
     return lines, questions
 

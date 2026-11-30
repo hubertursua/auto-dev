@@ -3447,11 +3447,10 @@ def app_left_stop(c):
                   f"there: {', '.join(left)}. The verifier's `app down` found them new "
                   "after the app ran and left them in place; they are not part of the "
                   "change, and the next commit would take them. Nothing was committed. "
-                  "Ask the user to delete each one, or have git ignore it, and to fix the "
-                  "run recipe in the profile so the app writes only to ignored paths or to "
-                  "$AUTO_DEV_RUN_DIR; then `auto-dev continue`. A file that belongs in "
-                  "the change is kept by the fix option, whose fixer names it in its "
-                  "Changed list.")],
+                  f"Tell the user what to do: {appeared.remedy(c.wt, left)} (in the "
+                  "profile); then `auto-dev continue`. A file that belongs in the change "
+                  "is kept only by naming it: the fix option, whose fixer names it in its "
+                  "report's Changed list.")],
                 "files the running app left in the worktree", retry={"lift": True},
                 no_signoff="the files would be committed with the change", number=14)
 

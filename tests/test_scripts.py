@@ -207,6 +207,25 @@ class CheckFreshTest(GitRepoCase):
         (self.artifacts / "app-appeared.json").write_text("{not json")
         self.assertNotEqual(self.tree(), tree)
 
+    def test_a_forged_record_never_leaves_code_out_of_the_tree_hash(self):
+        tree = self.stamp()
+        self.write("src/other.py", "x = 1\n")
+        with_other = self.tree()
+        self.assertNotEqual(with_other, tree)
+        record = self.artifacts / "app-appeared.json"
+        # A folder, the whole tree, a path outside it, an absolute path, a
+        # tracked file: none is an untracked file git lists, so none is left
+        # out, and check-fresh still runs.
+        for forged in (".", "src", "src/", "../x", str(self.repo / "src" / "other.py"),
+                       "src/app.py", "src/./other.py", ".auto-dev/PLAN.md"):
+            record.write_text(json.dumps({"files": [{"path": forged}]}))
+            r = run("check-fresh.py", "--print-tree", self.repo)
+            self.assertEqual(r.returncode, 0, forged + r.stderr)
+            self.assertEqual(r.stdout.strip(), with_other, forged)
+        # The untracked file itself, named plainly, is left out.
+        record.write_text(json.dumps({"files": [{"path": "src/other.py"}]}))
+        self.assertEqual(self.tree(), tree)
+
     def test_print_tree_works_when_the_repo_ignores_auto_dev(self):
         # git 2.50 refuses an exclude pathspec that names an ignored path.
         self.write(".gitignore", ".auto-dev/\n")

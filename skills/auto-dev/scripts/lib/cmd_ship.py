@@ -22,7 +22,8 @@ commit --message "<type>(<scope>): <summary>" [--body TEXT]
     Refuses first, before anything is staged, while a file the running app
     left in the worktree is still there (`app down` lists it under
     appeared: and records it in <artifact-dir>/app-appeared.json): it names
-    each one; delete it, or have git ignore it, and fix the run recipe.
+    each one; delete it, or list it in the repository's local exclude file
+    (unstaging it first when it is in the index), and fix the run recipe.
     Exit: 0 committed and verified (push it); 1 refused: stale results (run
     `next`: it re-runs them), nothing to commit, an acceptance check changed,
     staged-set check or the commit failed; 2 could not run, as below, or a
@@ -397,9 +398,8 @@ def app_left_files(ad, wt):
         raise Fail(f"{len(left)} file(s) the running app left in the worktree are still "
                    f"there: {', '.join(left)}. `app down` listed them under appeared: and "
                    f"recorded them in {appeared.path(ad)}; they are not part of the change, "
-                   "and a commit would take them. Delete each one, or have git ignore it, "
-                   "and fix the run recipe so the app writes only to ignored paths or to "
-                   "$AUTO_DEV_RUN_DIR; then run `commit` again. Nothing was staged",
+                   f"and a commit would take them. {appeared.remedy(wt, left)}; then run "
+                   "`commit` again. Nothing was staged",
                    CANNOT_RUN, "ERROR")
 
 

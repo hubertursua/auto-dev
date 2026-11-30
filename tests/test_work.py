@@ -2871,16 +2871,23 @@ class RecordTest(WorkCase):
         return [e["path"] for e in json.loads(path.read_text())["files"]] \
             if path.exists() else []
 
-    def test_a_coder_that_edits_a_file_the_running_app_left_takes_it_into_the_change(self):
+    def test_a_coder_whose_run_rewrites_a_file_the_running_app_left_takes_nothing_in(self):
         self.app_left("data/dev.db", "logs/app.log")
         n = self.job("coder", "correction", corrections_file="the verifier's corrections")
-        (self.worktree / "data" / "dev.db").write_text("a fixture the change needs\n")
+        # The coder's own test run appends to the dev database.
+        (self.worktree / "data" / "dev.db").write_text("rows the tests wrote\n")
         self.returned("coder", n, next="BUILT", blocked="0", test_changes="none")
         r = self.cmd("record", "coder", str(n))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        # Edited, it is the coder's; the untouched log stays on the record.
-        self.assertEqual(self.recorded_app_files(), ["logs/app.log"])
-        self.assertIn("coder #1 took data/dev.db", json.dumps(self.state()["notes"]))
+        # Both stay recorded, the database with its new content: only a name
+        # takes a file into the change.
+        self.assertEqual(self.recorded_app_files(), ["data/dev.db", "logs/app.log"])
+        entry = json.loads((self.dir / "app-appeared.json").read_text())["files"][0]
+        blob = subprocess.run(["git", "-C", str(self.worktree), "hash-object", "--",
+                               "data/dev.db"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+        self.assertEqual(entry["content"], blob)
+        self.assertNotIn("took data/dev.db", json.dumps(self.state()["notes"]))
 
     def test_a_fixer_that_names_a_file_the_running_app_left_takes_it_into_the_change(self):
         self.checks("src/due.acceptance.test.ts", "src/sort.acceptance.test.ts")
