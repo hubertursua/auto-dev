@@ -261,8 +261,9 @@ Fields:
   reports both; when the recipe did it, fix the recipe. A file that appeared
   is also recorded (`.auto-dev/app-appeared.json`): it stays out of the
   change set and the tree hash, `autodev.py commit` refuses while it is
-  there, and `next` stops and asks the user to delete or ignore it before
-  the next commit, so it never ships in the PR.
+  there, and `next` stops and asks the user to delete it or list it in the
+  repository's local exclude file before the next commit, so it never ships
+  in the PR.
 
   The recipe is a profile key only. A repo's `.auto-dev.yml` may set
   `run_recipe: none`, which turns off the one the profile holds, and nothing

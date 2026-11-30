@@ -34,12 +34,16 @@ where it says otherwise; `validate-config.py` accepts them all):
   runs only the recipe's own commands, refuses to start when something
   already answers at the app's address, stops the app's process group (also
   on its own 15 minutes after it became ready), and puts back a tracked file
-  the recipe's commands changed. A new file the app leaves is never deleted: `app down`
+  the recipe's commands changed. A new file the app leaves is never deleted:
+  `app down` (or, when the app stopped on its own, the call that reports it)
   lists it and records it in the new `.auto-dev/app-appeared.json`, which
   keeps it out of `verify prep`'s change set and of the tree hash
   `check-fresh.py` computes; `autodev.py commit` refuses (exit 2, naming it)
   while it is there, and `next` stops and asks you before a commit, until it
-  is deleted, ignored or taken into the change by a coder or fixer. It writes `.auto-dev/evidence/running/`
+  is deleted, listed in the repository's local exclude file (unstaged first
+  if it is in the index), or named for the change by the fixer's Changed
+  list (your answer at the stop). A worker's own run rewriting the file
+  takes nothing in. It writes `.auto-dev/evidence/running/`
   (`transcript.jsonl`, each command's output, a folder per condition for files
   such as a screenshot); the recipe's commands share `.auto-dev/tmp/app/` as
   `$AUTO_DEV_RUN_DIR`. The profiler proposes a recipe from the repo's own run

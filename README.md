@@ -288,8 +288,11 @@ weakening them. Verification is built around that:
   their setup and tests would reach the same services. A new file
   the app leaves in the worktree is left where it is but recorded: it stays
   out of the change set and the tree hash, `autodev.py commit` refuses while
-  it is there, and the run stops and asks you to delete or ignore it (and fix
-  the recipe) before the next commit, so it never reaches the PR. No worker
+  it is there, and the run stops and asks you to delete it or list it in the
+  repository's local exclude file (and fix the recipe) before the next
+  commit, so it never reaches the PR. That holds when the app stopped on its
+  own too, and when a worker's own run rewrites the file: only naming it
+  keeps it in the change. No worker
   spawn is added: it is part of the verifier's pass. With no recipe, an app
   that would not start, or a system that isn't POSIX, the pass is reported
   as **not run**, with the reason: never a pass, and never a reason to stop
@@ -1115,7 +1118,7 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `briefs/`, `returns/` | `autodev.py`, each worker | each worker's brief, and the result it returned |
 | `tmp/` | workers; `autodev.py run` (`tmp/run/`); the run recipe's commands (`tmp/app/`) | long command output, what the run recipe's commands keep between them (`tmp/app/`, which they get as `$AUTO_DEV_RUN_DIR`), and the change's diff the reviewers hand `/security-review` (`security-review-cut.diff`); `tmp/run/records/` holds each `run`'s record and result, which `run wait` reads; `tmp/run/timings.json` holds how long each check's whole run took, measured by the quality gate and `verify prep`, for `run`'s default timeout |
 | `HANDOFF.md` | a checkpoint, or the user asking to stop | the brief for the next session |
-| `app-appeared.json` | `autodev.py app down` (Phase 6, for the verifier) | each new file the running app left in the worktree, with its session: kept out of the change set and the tree hash, and refused by `commit` (the run stops and asks you) until it is deleted, ignored, or a coder or fixer takes it into the change (`lib/appeared.py`) |
+| `app-appeared.json` | `autodev.py app down` (Phase 6, for the verifier) | each new file the running app left in the worktree, with its session: kept out of the change set and the tree hash, and refused by `commit` (the run stops and asks you) until it is deleted, listed in the repository's local exclude file (unstaged first if it is in the index), or named for the change: by the fixer's Changed list, which is how your answer at the stop keeps it. A worker's own run rewriting it takes nothing in (`lib/appeared.py`) |
 | `metrics.json` | `autodev.py next`, each time it completes or stops the run | the run's numbers for tuning auto-dev: spawns per worker, rounds spent, left and added, stops by their number, refused results, review findings kept and dropped, events and the build's diff size, and on a run that holds checks back the experiment's numbers (`held_back`). Counts only, no code or task text. `next` writes the same file to `~/.config/auto-dev/metrics/<repo>/<branch>.json` (or `$AUTO_DEV_METRICS_DIR`, or `$XDG_CONFIG_HOME/auto-dev/metrics`), so it outlives the worktree |
 | `PLAN.md` | Phase 2 | the plan: the conditions (the testable contract), size check, risk tier and build steps |
 | `plan-review/` | Phase 2 | the plan critic's review (`<n>.md`): verdict, risk tier, blockers with evidence |
