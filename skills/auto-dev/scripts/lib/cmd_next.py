@@ -3470,17 +3470,33 @@ def body_step(c, sha):
     running, missing, bad = cmd_pr.running_state(c.state, c.ad)
     if missing:
         return evidence_stop(c, missing, bad)
+    moved = cmd_pr.evidence_stamp(running) != (c.p6.get("evidence") or [])
+    # `pr publish` refused this description because its evidence had changed,
+    # and it has changed again: generating once more would only be refused
+    # once more, for as long as something rewrites the files.
+    refused = c.p6.get("publish_attempt") or {}
+    again = moved and body.get("sha") == sha and body.get("reviewed") == reviewed and \
+        refused.get("seq", 0) > max(body.get("seq", 0), c.resumed())
+    if again and body.get("evidence_moved"):
+        return stop([("The evidence from the running application changed between the "
+                      "PR description being generated and `pr publish`, twice running: "
+                      f"something rewrites the files under {c.ad}/evidence/running/. "
+                      "Nothing was published. Tell the user what `pr publish` printed:"),
+                     *refused.get("problems", []),
+                     ("Once nothing writes there any more, `auto-dev continue` generates "
+                      "the description again and publishes it.")],
+                    "the running-system evidence keeps changing", retry={"lift": True},
+                    no_signoff="nothing says which evidence is the run's", number=None)
     if body.get("sha") != sha or body.get("reviewed") != reviewed or \
             bool(body.get("ready")) != ready or triage_seq(c) > body.get("seq", 0) or \
-            reported_again(c, body) or \
-            cmd_pr.evidence_stamp(running) != (c.p6.get("evidence") or []):
+            reported_again(c, body) or moved:
         c.would("generate the PR description for the verified commit",
                 "the commit is pushed: the PR opens next" if reviewed is None else
                 "the reviews have settled: the PR's description gets them")
         path = cmd_pr.generate(c.state, c.ad, sha, reviewed=reviewed is not None,
                                ready=ready)
         body = {"sha": sha, "path": str(path), "seq": c.seq(), "reviewed": reviewed,
-                "ready": ready}
+                "ready": ready, **({"evidence_moved": True} if again else {})}
         c.p6["body"] = body
         c.dirty = True
     attempt = c.p6.get("publish_attempt")
@@ -3545,10 +3561,16 @@ def evidence_stop(c, problems, bad):
     passes = c.p6.get("passes") or []
     since = passes[-1]["seq"] if passes else 0
     vrec = c.last("verifier", after=since) if passes else None
+    tree = cmd_pr.report_tree(c.ad)
+    # A retry of this stop, for one of these conditions, that the evidence
+    # failed again after: with a verifier result, that result is the one the
+    # retry brought (it observed again); with none, the retry only looked again.
     retried = any(o.get("choice") == "retry" and (o.get("stop") or {}).get("kind") ==
                   "evidence" and o.get("seq", 0) > since
+                  and set((o["stop"].get("retry") or {}).get("evidence") or []) & set(bad)
+                  and (vrec is None or vrec.get("seq", 0) > o.get("seq", 0))
                   for o in c.state.get("overrides") or [])
-    way_on = retried or vrec is None
+    way_on = retried and bool(passes) and tree is not None
     again = ("Retrying has the verifier run again, which observes the running "
              "application anew" if vrec else
              "No verifier result of this pass is recorded to run again: retrying only "
@@ -3565,11 +3587,14 @@ def evidence_stop(c, problems, bad):
                  (f"{again}{signing}. Never edit the files under "
                   f"{c.ad}/evidence/running/ by hand.")],
                 "the running-system evidence is not what the report says",
-                retry={"aside": [job_of(vrec)]} if vrec else {"lift": True},
-                signoff={"unverified": sorted(bad), "tree": cmd_pr.report_tree(c.ad)}
+                retry={**({"aside": [job_of(vrec)]} if vrec else {"lift": True}),
+                       "evidence": sorted(bad)},
+                signoff={"unverified": sorted(bad), "tree": tree,
+                         "verifier": cmd_pr.latest_verifier(c.state)}
                 if way_on else None,
-                no_signoff="the verifier has not observed the running application again "
-                           "yet: retry first",
+                no_signoff="the evidence has not been looked for again yet: retry first"
+                if tree else "the report names no tree, so nothing says which code its "
+                             "evidence would be for",
                 kind="evidence", number=None)
 
 

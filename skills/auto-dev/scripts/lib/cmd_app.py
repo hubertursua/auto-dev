@@ -606,7 +606,10 @@ def do(args, ad, wt, rec, out, timeout=None):
                         "expected": args.expect.strip(), "expected_at": expected_at,
                         "via": via, "command": command, "exit": code, "seconds": seconds,
                         "output": str(output), "tail": lines[-app_run.TAIL:],
-                        "files": files})
+                        "files": files,
+                        # As the command left each one: a file changed since is
+                        # not what was observed (app_run.evidence_files).
+                        "hashes": {name: app_run.file_hash(name) for name in files}})
     shown = lines[-args.tail:] if args.tail else []
     fields = {"condition": cid, "expected": args.expect.strip(),
               "output": f"{output} ({len(lines)} lines)", "files": files, "tail": shown}

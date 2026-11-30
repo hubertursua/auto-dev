@@ -479,16 +479,26 @@ def post_plan_summary(state, ad, args):
     return lines, []
 
 
-def acceptance_block(ad):
+def acceptance_block(ad, state=None):
+    from .cmd_pr import unverified
     ev = art.spec_eval(ad / "SPEC_EVAL.md")
     verdicts, tiers = {}, {}
     named, below, running = [], [], 0
+    # Published without its evidence at the user's decision: never counted as
+    # checked against the running system.
+    waived = unverified(state, ad) if state else set()
     for row in ev["rows"]:
         verdict, tier = row["Verdict"].strip().lower(), row["Tier"].strip()
         verdicts[verdict] = verdicts.get(verdict, 0) + 1
         level = art.verified_level(row.get("Level", ""))
         if verdict != "manual" and level["level"] == art.RUNNING_LEVEL \
                 and not level["not_verified"]:
+            if row["#"].strip() in waived:
+                below.append(f"{row['#']} {art.NOT_RUNNING}: the report says the running "
+                             "app was used for it, and the evidence of that run was "
+                             "missing or changed; published without it at the user's "
+                             "decision")
+                continue
             running += 1
         if verdict != "manual" and level["not_verified"]:
             below.append(f"{row['#']} {art.NOT_RUNNING} (checked at: "
@@ -675,7 +685,7 @@ def pr_summary(state, ad, args, reviewed=True):
                                                if files else ""),
              "Quality gate: " + ", ".join(gate_entries)]
     if reviewed:
-        lines += acceptance_block(ad)
+        lines += acceptance_block(ad, state)
     questions = []
     if reviewed:
         review_lines, questions = review_block(ad)

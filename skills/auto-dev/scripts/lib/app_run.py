@@ -39,8 +39,9 @@ one JSON object per line, appended by the holder and by each `app do`:
 `step` is one of tree, ready-before, seed, start, ready, sign-in, exercise,
 stop, stopped, ready-after, end, restore. An `exercise` entry (one per `app
 do`) adds `condition`, `expected` (written before the command ran, at
-`expected_at`), `via` and `files` (what the command left in the condition's
-evidence folder, evidence/running/C<id>/, such as a screenshot). The `end`
+`expected_at`), `via`, `files` (what the command left in the condition's
+evidence folder, evidence/running/C<id>/, such as a screenshot) and `hashes`
+(each such file's SHA-256 as the command left it). The `end`
 entry closes a session: `outcome` (stopped, not_started, stop_failed,
 tree_changed), `message` and `changed` (the files that differ).
 """
@@ -734,9 +735,27 @@ def evidence_files(ad, entry):
         except OSError:
             problems.append(f"{path} is gone")
             continue
+        noted = (entry.get("hashes") or {}).get(str(path))
+        if noted and noted != digest.hexdigest():
+            # `app do` noted what the command left; this is no longer it.
+            problems.append(f"{path} changed since `app do` listed it (its SHA-256 was "
+                            f"{noted[:16]}…, and is {digest.hexdigest()[:16]}… now)")
+            continue
         files.append({"path": str(path), "name": path.name, "size": size,
                       "sha256": digest.hexdigest(), "image": image_kind(head)})
     return files, problems
+
+
+def file_hash(path):
+    """The SHA-256 of the file at `path`, read in chunks; "" when it can't be read."""
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+    except OSError:
+        return ""
+    return digest.hexdigest()
 
 
 def output_lines(entry):

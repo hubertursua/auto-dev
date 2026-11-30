@@ -276,9 +276,15 @@ def tester_tree_issues(state, ad, nxt, n):
     issued = next((b for b in state.get("briefs", [])
                    if b["worker"] == "acceptance-tester" and b["n"] == n), {})
     if issued.get("mode") == "fault":
-        # It adds a check to the built code and repairs none: every line a
-        # check file held at its brief is still there, as it was.
-        issues += kept_line_issues(wt, issued.get("check_blobs") or {})
+        # It adds a check to the built code and repairs none: every line of a
+        # file it names as holding a check is still there, as it was at its
+        # brief, whether that file held checks then or not.
+        if "check_blobs" not in issued or "tester_tree" not in issued:
+            raise Fail(f"acceptance-tester #{n}'s brief keeps no copy of the files as "
+                       "they were (it was written by an earlier version), so nothing "
+                       "says which lines it may not change: brief it again", CANNOT_RUN,
+                       "ERROR")
+        issues += kept_line_issues(wt, fault_before(wt, issued, checks))
     elif nxt == "WRITTEN":
         for rel in checks:
             try:
@@ -306,14 +312,62 @@ def tester_tree_issues(state, ad, nxt, n):
     return issues
 
 
+def fault_before(wt, issued, named):
+    """{path: (blob or None, mode or None)}: each check file as it was when a
+    fault-mode tester was briefed. A file that held checks then is in the
+    brief's `check_blobs`. Any other file MANIFEST.md names now (`named`) is
+    read from the brief's tree snapshot: as the snapshot has it when it was
+    changed then (the coder's uncommitted lines), else as HEAD had it. None:
+    it was not there. A path that was a link or a folder reads as
+    (LINKED, None): it is never a check file."""
+    snap = issued.get("tester_tree") or {}
+    files, head = snap.get("files") or {}, snap.get("head")
+    before = {}
+    for rel in sorted(set(issued.get("check_blobs") or {}) | set(named)):
+        state_then = files.get(rel, tree_guard.CLEAN)
+        blob, mode = (issued.get("check_blobs") or {}).get(rel), None
+        if state_then is None:
+            blob = None
+        elif state_then == tree_guard.CLEAN:
+            listed = subprocess.run(["git", "-C", str(wt), "ls-tree", str(head), "--", rel],
+                                    capture_output=True, text=True, check=False).stdout
+            parts = listed.split()
+            if len(parts) >= 3 and parts[1] == "blob" and parts[0] != "120000":
+                blob, mode = blob or parts[2], int(parts[0][-3:], 8)
+            elif parts:
+                blob = LINKED
+        elif state_then.startswith("link ") or state_then == tree_guard.SUBMODULE:
+            blob = LINKED
+        else:
+            sha, _, octal = state_then.partition(" ")
+            blob, mode = blob or sha, int(octal, 8) if octal else None
+        before[rel] = (blob, mode)
+    return before
+
+
+LINKED = "not a regular file"
+
+
 def kept_line_issues(wt, before):
-    """Fault mode only adds: each check file as it was at the brief (`before`,
-    {path: blob or None}) against the file now. A line changed or removed, or
-    a file that is gone, is refused; a file that was not there is all new."""
+    """Fault mode only adds: each file MANIFEST.md names or that held checks,
+    as it was at the brief (`before`, from fault_before) against the file
+    now. A line changed or removed, a file that is gone, one replaced by a
+    symbolic link, and a changed executable bit are refused; a file that was
+    not there is all new, and must be a regular file."""
     issues = []
-    for rel, blob in sorted(before.items()):
+    for rel, (blob, mode) in sorted(before.items()):
+        path = Path(wt) / rel
+        if path.is_symlink() or (path.exists() and not path.is_file()) or blob == LINKED:
+            if path.is_symlink() or blob == LINKED:
+                issues.append(f"{rel}: a check file is a regular file, never a symbolic "
+                              "link or a folder; put it back as it was")
+            continue
         if not blob:
             continue
+        if path.is_file() and mode is not None and \
+                bool(path.lstat().st_mode & 0o111) != bool(mode & 0o111):
+            issues.append(f"{rel}: you changed whether the file is executable; put its "
+                          "mode back")
         try:
             old = tree_guard.git(wt, "cat-file", "blob", blob).decode(
                 "utf-8", "surrogateescape").splitlines()
@@ -322,8 +376,8 @@ def kept_line_issues(wt, before):
                        "ERROR") from None
         path = Path(wt) / rel
         if not path.is_file():
-            issues.append(f"{rel}: you removed a file that holds committed checks; put it "
-                          "back as it was")
+            issues.append(f"{rel}: you removed a file that was there at your brief; "
+                          "put it back as it was")
             continue
         new = path.read_text(encoding="utf-8", errors="surrogateescape").splitlines()
         hit = sorted({i + 1 for tag, i1, i2, _, _ in
@@ -397,7 +451,7 @@ def fault_issues(state, ad, nxt, n):
     if nxt == "UNREACHABLE" and written:
         issues.append("next is UNREACHABLE, but MANIFEST.md lists a check written for "
                       "the fault: return WRITTEN")
-    return issues
+    return issues + held_back.fault_issues(state, ad)
 
 
 def check_files(ad):
@@ -595,7 +649,7 @@ def auto_values(worker, n, state, ad, mode):
         "run_notes": (held_back.verifier_text(
             ad, state, SCRIPTS / "autodev.py",
             ad / "spec-problems" / f"{worker}-{n}.md") if worker == "verifier"
-            else held_back.tester_text(state, ad, SKILL_DIR)),
+            else held_back.tester_text(state, ad, SKILL_DIR, mode)),
         "extra_rules": held_back.extra_rules(state, worker, ad),
         "gate_commands": gate or "none",
         "test_runs": (test_runs(found[1], ad, worker, s.get("gate", []), watched)

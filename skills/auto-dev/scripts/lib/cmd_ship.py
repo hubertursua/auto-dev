@@ -168,42 +168,125 @@ SECRET_RE = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN
 # quotes from the running application (redact). A line that holds only this
 # for a value is no secret: clean() and the lint read it as a short word.
 REDACTED = "<redacted>"
-SECRET_WORD = r"(?:password|passwd|secret|token|api[_-]?key)"
-# (pattern, replacement), in order. Values stop at a quote, so a header given
-# to a command inside quotes leaves the rest of the command as it was.
-REDACTIONS = tuple((re.compile(pattern, re.IGNORECASE), repl) for pattern, repl in (
-    # A JWT, wherever it stands.
-    (r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*", REDACTED),
-    # Known token shapes (the ones SECRET_RE knows).
-    (r"gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}", REDACTED),
-    # Headers that carry a credential: the whole value.
-    ((r"\b((?:proxy-)?authorization|(?:set-)?cookie|x-api-key|api-key|"
-      r"x-[\w-]*(?:token|key|secret|auth)[\w-]*)(\s*[:=]\s*)[^'\"\r\n]+"),
-     r"\1\2" + REDACTED),
-    (r"\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}", r"\1 " + REDACTED),
-    # user:password@ in a URL.
-    (r"(\b[a-z][a-z0-9+.-]*://)[^/\s:@'\"]+(?::[^/\s@'\"]*)?@", r"\1" + REDACTED + "@"),
-    # "password": "value" in JSON, then password=value and --password value.
-    (r"(\"[\w-]*" + SECRET_WORD + r"[\w-]*\"\s*:\s*)\"[^\"]*\"",
-     r'\1"' + REDACTED + '"'),
-    (r"(--?[\w-]*" + SECRET_WORD + r"[\w-]*)([ =]+)(?!" + re.escape(REDACTED) + r")"
-     r"[^\s'\"]+", r"\1\2" + REDACTED),
-    (r"(" + SECRET_WORD + r"\s*[=:]\s*)(?!" + re.escape(REDACTED) + r")[^\s'\",;&]+",
-     r"\1" + REDACTED),
-    # A command's user:password argument.
-    (r"((?:^|\s)(?:-u|--user)[ =]+)[^\s'\":]+:[^\s'\"]+", r"\1" + REDACTED),
-))
+# Where a whole line, or a run of lines (a private key), was held back.
+WITHHELD = "<redacted: withheld because it looked like a credential>"
+REDACT_MAX = 4000  # characters of one line redact() reads: every pattern is bounded
+# A name that holds a credential, as a flag, a field, a header, a variable or
+# a query parameter. A strong word counts inside a longer name
+# (AWS_SECRET_ACCESS_KEY, access_token, X-Amz-Signature) when no letter or
+# digit follows it (`--tokenizer` and `total_tokens` are no secrets); a short
+# one (key, sid, code) only as the whole name (`primary_key` is none).
+_STRONG = (r"(?:pass(?:word|wd)|pwd|secret|token|api[_-]?key|signature|csrf|xsrf|"
+           r"credentials?|private[_-]?key|access[_-]?key|session[_-]?id|jsessionid|"
+           r"phpsessid)")
+_SHORT = r"(?:key|code|sig|sid|auth|session)"
+_NAME = (r"(?:[\w-]{0,60}?" + _STRONG + r"(?![A-Za-z0-9])[\w-]{0,60}|(?<![\w-])" + _SHORT
+         + r"(?![\w-]))")
+# A header whose whole value is the credential, spaces and all.
+_HEADER = r"(?<![\w-])(?:(?:proxy-)?authorization|(?:set-)?cookie)(?![\w-])"
+# An optional quote around a name or a value: single, double, or either with
+# a backslash before it (JSON inside a quoted string).
+_Q = r"""(?:\\?["'])?"""
+_QUOTED = (r"""\\?"(?:[^"\\\n]|\\[^"\n]){0,2000}?\\?"|\\?'(?:[^'\\\n]|\\[^'\n]){0,2000}?\\?'"""
+           r"""|\[[^\]\n]{0,2000}\]""")
+_NOT_DONE = r"(?!" + re.escape(REDACTED) + r")"
+_BARE = _NOT_DONE + r"(?!" + TYPE_NAMES + r"(?![\w.]))" + r"""[^\s'",;&}\])]{1,2000}"""
+_TO_QUOTE = _NOT_DONE + r"""[^'"\r\n]{1,2000}"""
+# Token shapes that are a credential wherever they stand.
+_SHAPES = (
+    r"\beyJ[A-Za-z0-9_-]{5,2000}\.[A-Za-z0-9_-]{5,2000}\.[A-Za-z0-9_-]{0,2000}",  # a JWT
+    r"\bgh[pousr]_[A-Za-z0-9]{20,255}", r"\bgithub_pat_[A-Za-z0-9_]{20,255}",
+    r"\bglpat-[A-Za-z0-9_-]{20,255}", r"\b(?:AKIA|ASIA)[0-9A-Z]{16}",
+    r"\bxox[baprs]-[A-Za-z0-9-]{10,255}", r"\bsk-[A-Za-z0-9_-]{20,255}",
+    r"\b(?:sk|pk|rk)_(?:live|test)_[0-9A-Za-z]{16,255}", r"\bAIza[0-9A-Za-z_-]{35}",
+    r"\bya29\.[0-9A-Za-z_-]{20,2000}", r"\bnpm_[A-Za-z0-9]{36}",
+    r"\bSG\.[A-Za-z0-9_-]{16,255}\.[A-Za-z0-9_-]{16,255}", r"\bhf_[A-Za-z0-9]{30,255}",
+    r"\bdop_v1_[a-f0-9]{64}", r"\bshp(?:at|ss|ca|pa)_[a-fA-F0-9]{32}",
+    r"\bpypi-[A-Za-z0-9_-]{40,2000}")
+_FLAGS = re.IGNORECASE
+SHAPE_RE = re.compile("|".join(_SHAPES))
+SCHEME_RE = re.compile(r"\b(bearer|basic)\s+" + _NOT_DONE + r"[A-Za-z0-9._~+/=-]{6,2000}",
+                       _FLAGS)
+USERINFO_RE = re.compile(r"""(\b[a-z][a-z0-9+.-]{0,20}://)[^/\s:@'"]{1,200}"""
+                         r"""(?::[^/\s@'"]{0,200})?@""", _FLAGS)
+HEADER_RE = re.compile(r"(?P<pre>" + _HEADER + _Q + r"\s{0,10}[:=]\s{0,10})(?P<v>" + _QUOTED
+                       + "|" + _TO_QUOTE + ")", _FLAGS)
+FIELD_RE = re.compile(r"(?P<pre>" + _NAME + _Q + r"\s{0,10}[:=]\s{0,10})(?P<v>" + _QUOTED
+                      + "|" + _BARE + ")", _FLAGS)
+# `--password pw`, `--password 'pw'`: a flag and its value as the next word.
+FLAG_RE = re.compile(r"(?P<pre>(?<![\w-])--?(?:" + _NAME + r"|(?:cookie)(?![\w-]))[ \t]{1,10})"
+                     r"(?P<v>" + _QUOTED + "|(?!-)" + _BARE + ")", _FLAGS)
+# In a command only: the user flag's `name:password`, quoted or attached, and
+# a cookie flag's `name=value` (a cookie file's name has no `=`).
+USER_RE = re.compile(r"""(?P<pre>(?:^|(?<=\s))(?:--user[ =]{1,10}|-u ?))(?P<v>"""
+                     + _QUOTED + r"""|[^\s'":-][^\s'":]{0,200}:[^\s'"]{1,2000})""")
+COOKIE_FLAG_RE = re.compile(r"""(?P<pre>(?:^|(?<=\s))(?:--cookie[ =]{1,10}|-b ?))(?P<v>"""
+                            + _QUOTED + r"""|[^\s'"=-][^\s'"=]{0,200}=[^\s'"]{1,2000})""")
+KEY_BEGIN_RE = re.compile(r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY", re.IGNORECASE)
+KEY_END_RE = re.compile(r"-----END [A-Z0-9 ]{0,40}PRIVATE KEY", re.IGNORECASE)
 
 
-def redact(text):
-    """`text` with each credential's value replaced by REDACTED: an
-    Authorization, Cookie, Set-Cookie, Proxy-Authorization or API-key style
-    header, `Bearer <value>`, the userinfo of a URL, a JWT-shaped string, the
-    token shapes SECRET_RE knows and a password=, token= or secret= value. The
-    line stays, so a reader sees what was run and that a value was removed."""
-    for pattern, repl in REDACTIONS:
-        text = pattern.sub(repl, text)
+def _value(match, needs=""):
+    """`match` with its value replaced by REDACTED, inside the quotes or
+    brackets it had. `needs`: a character a quoted value must hold to count."""
+    value = match.group("v")
+    if value.startswith("["):
+        return match.group("pre") + "[" + REDACTED + "]"
+    opened = re.match(r"""\\?["']""", value)
+    if not opened:
+        return match.group("pre") + REDACTED
+    quote = opened.group(0)
+    inner = value[len(quote):len(value) - len(quote)]
+    if inner == REDACTED or (needs and needs not in inner):
+        return match.group(0)
+    return match.group("pre") + quote + REDACTED + quote
+
+
+def redact(text, command=False):
+    """One line of `text` with each credential's value replaced by REDACTED:
+    an Authorization, Proxy-Authorization, Cookie or Set-Cookie header (also
+    as a JSON key), `Bearer <value>`, the userinfo of a URL, a JWT and other
+    token shapes, and the value of a name that holds a credential (password,
+    secret, token, API key, signature, session id, csrf, credentials, private
+    key; key, code, sig, sid, auth and session as a whole name), written as
+    `name=value`, `name: value`, a JSON field or a flag, with or without
+    quotes. With `command`, also a user flag's `name:password` and a cookie
+    flag's `name=value`. The line stays, so a reader sees what was run and
+    that a value was removed. A deny-list: it catches the forms it knows and
+    is no guarantee. Only the first REDACT_MAX characters are read; a longer
+    line is cut there, at the last space, with `…`."""
+    if len(text) > REDACT_MAX:
+        text = text[:REDACT_MAX].rsplit(None, 1)[0][:REDACT_MAX] + "…" \
+            if " " in text[:REDACT_MAX] else "…"
+    text = SHAPE_RE.sub(REDACTED, text)
+    text = HEADER_RE.sub(_value, text)
+    text = SCHEME_RE.sub(lambda m: f"{m.group(1)} {REDACTED}", text)
+    text = USERINFO_RE.sub(lambda m: f"{m.group(1)}{REDACTED}@", text)
+    text = FIELD_RE.sub(_value, text)
+    text = FLAG_RE.sub(_value, text)
+    if command:
+        text = USER_RE.sub(_value, text)
+        text = COOKIE_FLAG_RE.sub(lambda m: _value(m, "="), text)
     return text
+
+
+def redact_lines(lines):
+    """`lines` of output, each redacted; every line from a `BEGIN … PRIVATE
+    KEY` line through its `END` line (or the last line, with no END) held
+    back as one WITHHELD line; and a line SECRET_RE still matches after that
+    replaced by WITHHELD, never dropped without a word."""
+    out, inside = [], False
+    for line in lines:
+        if inside:
+            inside = not KEY_END_RE.search(line)
+            continue
+        if KEY_BEGIN_RE.search(line):
+            out.append(WITHHELD)
+            inside = not KEY_END_RE.search(line)
+            continue
+        line = redact(line)
+        out.append(WITHHELD if looks_secret(line) else line)
+    return out
 
 
 def looks_secret(text):

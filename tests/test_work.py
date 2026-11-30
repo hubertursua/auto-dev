@@ -52,6 +52,12 @@ CORRECTION = ("# Required changes\n1. Show the due date next to the title in src
               "   Where: `src/list.ts:12` — the row renderer\n")
 
 
+# A MANIFEST.md row for a check written after the build (fault mode).
+FAULT_ROW = ('| 1 | due date shown | `src/due.acceptance.test.ts` :: "lists the due '
+             'date" | Other: the list shows it | integration | fail-to-pass | failed '
+             "on the built code: no due date in the list |\n")
+
+
 class WorkCase(RunCase):
     def setUp(self):
         super().setUp()
@@ -1271,6 +1277,49 @@ class HeldBackTest(WorkCase):
     ALL_PASS = (("1", "passed", "passed", "matched"), ("2", "passed", "passed", "matched"),
                 ("S1", "passed", "passed", "matched"))
     WHY = "held-back check for condition 1: it expects a time, and the condition gives a date"
+
+    def test_a_fault_mode_tester_holds_nothing_back_and_the_folder_is_hidden_again(self):
+        self.switch()
+        self.tester_returns()
+        self.assertFalse((self.dir / "held-back").exists())  # out of the worktree
+        before = sorted(p.name for p in self.store().rglob("*"))
+        n = self.job("acceptance-tester", "fault", report="the verifier's report",
+                     scope="ONLY conditions 1: the running application contradicted them")
+        self.assertTrue((self.dir / "held-back" / "HELD_BACK.md").is_file())  # back for it
+        notes = self.brief_values(self.dir / "briefs" / f"acceptance-tester-{n}.md")[
+            "run_notes"]
+        self.assertTrue(notes.startswith("this run holds checks back (an experiment), and "
+                                         "in this mode you hold none back."), notes)
+        text = (self.dir / "briefs" / f"acceptance-tester-{n}.md").read_text()
+        self.assertIn("Write no", text)
+        self.assertNotIn("for each condition in scope that has at least one", text)
+        check = self.worktree / "src" / "due.acceptance.test.ts"
+        check.write_text(check.read_text() + "\ntest: lists the due date\n")
+        (self.dir / "acceptance" / "MANIFEST.md").write_text(MANIFEST.replace(
+            "| 2 | sorted |", FAULT_ROW + "| 2 | sorted |"))
+        self.write("acceptance/base-run/C1.txt", "Commit: def\nCommand: npx vitest run\n"
+                   "Result: lists the due date: failed on the built code: no due date in "
+                   "the list\nOutput:\n x\n")
+        self.returned("acceptance-tester", n, next="WRITTEN", checks="1", ambiguous="none")
+        # A held-back check written (or changed) for the fault: refused.
+        extra = self.dir / "held-back" / "checks" / "fault.test.ts"
+        extra.write_text("test: one more\n")
+        r = self.cmd("record", "acceptance-tester", str(n))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("you changed held-back/: a check written for a fault the running "
+                      "application showed is committed with the repo's tests, never held "
+                      "back", r.stdout)
+        extra.unlink()
+        r = self.cmd("record", "acceptance-tester", str(n))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse((self.dir / "held-back").exists())  # hidden again on its return
+        self.assertEqual(sorted(p.name for p in self.store().rglob("*")), before)
+        held = self.state()["held_back"]
+        self.assertEqual((held["written"], held["hidden"]), (3, True))
+        self.assertNotIn(n, held.get("changed_by") or [])
+        # check-manifest asks for no held-back check for the new one.
+        r = self.cmd("check-manifest")
+        self.assertNotIn("held-back", r.stdout)
 
     def test_off_no_brief_mentions_the_experiment_and_nothing_is_kept(self):
         self.tester_returns(held=False)
@@ -2511,9 +2560,7 @@ class RecordTest(WorkCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("you changed app.ts but returned no repair", r.stdout)
 
-    FAULT_ROW = ('| 1 | due date shown | `src/due.acceptance.test.ts` :: "lists the due '
-                 'date" | Other: the list shows it | integration | fail-to-pass | failed '
-                 "on the built code: no due date in the list |\n")
+    FAULT_ROW = FAULT_ROW
     RUNNING_ROW = ("## Not automatable\n"
                    "| # | Condition | Why no check can drive it | Proxy a verifier can run |\n"
                    "|---|-----------|---------------------------|--------------------------|\n"
@@ -2596,11 +2643,86 @@ class RecordTest(WorkCase):
         other.unlink()
         r = record()
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("src/sort.acceptance.test.ts: you removed a file that holds "
-                      "committed checks", r.stdout)
+        self.assertIn("src/sort.acceptance.test.ts: you removed a file that was there "
+                      "at your brief", r.stdout)
         other.write_text(kept)
         r = record()  # only lines added
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    APP_ROW = ('| 1 | due date shown | `app.ts` :: "lists the due date" | Other: the '
+               "list shows it | integration | fail-to-pass | failed on the built code: no "
+               "due date in the list |\n")
+
+    def fault_on(self, row, dirty=None):
+        """A fault job whose tester names `row`'s file as holding its check;
+        `dirty`: app.ts as the coder left it, uncommitted, before the brief."""
+        self.tests_commit()
+        if dirty:
+            (self.worktree / "app.ts").write_text(dirty)
+        n = self.job("acceptance-tester", "fault", report="the verifier's report",
+                     scope="ONLY conditions 1: the running application contradicted them")
+        (self.dir / "acceptance" / "MANIFEST.md").write_text(
+            MANIFEST.replace("| 2 | sorted |", row + "| 2 | sorted |"))
+        self.write("acceptance/base-run/C1.txt", "Commit: def\nCommand: npx vitest run\n"
+                   "Result: lists the due date: failed on the built code: no due date in "
+                   "the list\nOutput:\n x\n")
+        self.returned("acceptance-tester", n, next="WRITTEN", checks="1", ambiguous="none")
+        return n
+
+    def test_a_fault_mode_tester_cannot_rewrite_a_file_by_naming_it_a_check_file(self):
+        # A tracked source file, named in MANIFEST.md only now: it is held to
+        # its lines as they were at the brief, like any check file.
+        coder = "export const one = 1;\nexport const two = 2;  // the coder's, uncommitted\n"
+        n = self.fault_on(self.APP_ROW, dirty=coder)
+        app = self.worktree / "app.ts"
+        for text, line in (("test: lists the due date\n", "1, 2"),
+                           (coder.replace("two = 2", "two = 3"), "2")):
+            app.write_text(text)
+            r = self.cmd("record", "acceptance-tester", str(n))
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn(f"app.ts: you changed or removed line(s) {line} that were there "
+                          "at your brief", r.stdout)
+        app.write_text(coder + "test: lists the due date\n")  # lines only added
+        r = self.cmd("record", "acceptance-tester", str(n))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_clean_tracked_file_named_as_a_check_file_is_held_to_head(self):
+        n = self.fault_on(self.APP_ROW)
+        (self.worktree / "app.ts").write_text("test: lists the due date\n")
+        r = self.cmd("record", "acceptance-tester", str(n))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("app.ts: you changed or removed line(s) 1 that were there", r.stdout)
+
+    def test_a_fault_mode_check_file_is_a_regular_file_with_its_mode_kept(self):
+        n = self.fault_on(self.FAULT_ROW)
+        check = self.worktree / "src" / "due.acceptance.test.ts"
+        was = check.read_text()
+        check.write_text(was + "\ntest: lists the due date\n")
+        check.chmod(0o755)
+        r = self.cmd("record", "acceptance-tester", str(n))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("src/due.acceptance.test.ts: you changed whether the file is "
+                      "executable", r.stdout)
+        check.chmod(0o644)
+        elsewhere = self.worktree / "src" / "elsewhere.ts"
+        elsewhere.write_text(check.read_text())
+        check.unlink()
+        check.symlink_to(elsewhere)
+        r = self.cmd("record", "acceptance-tester", str(n))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("src/due.acceptance.test.ts: a check file is a regular file, never "
+                      "a symbolic link", r.stdout)
+
+    def test_a_fault_brief_with_no_copy_of_the_files_could_not_be_checked(self):
+        # A brief an earlier version wrote: never a pass.
+        n = self.fault_on(self.FAULT_ROW)
+        state = self.state()
+        brief = next(b for b in state["briefs"] if b["worker"] == "acceptance-tester")
+        del brief["check_blobs"]
+        self.write_state(state)
+        r = self.cmd("record", "acceptance-tester", str(n))
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("keeps no copy of the files as they were", r.stdout + r.stderr)
 
     def test_an_earlier_pass_s_fault_check_does_not_answer_a_new_brief(self):
         # Pass 1 wrote a check for condition 1; pass 2 lists the condition again.

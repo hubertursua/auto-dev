@@ -158,6 +158,30 @@ class HeldBackManifestTest(ArtifactCase):
         held_back_folder(self.dir, ids=("1", "S1"), not_written=("2",))
         self.assertEqual(self.check().returncode, 0)
 
+    def test_a_check_written_after_the_build_is_never_held_back(self):
+        # Condition 2 guards old behavior (pass-to-pass), and a fault the
+        # running app showed got a check after the build: that check is
+        # committed and shown to the coder, so it asks for no held-back one.
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text(MANIFEST.replace(
+            "unit | fail-to-pass | failed: unsorted", "unit | pass-to-pass | passed").replace(
+            "| S1 | owner only |", CheckManifestTest.BUILT_ROW + "| S1 | owner only |"))
+        (self.dir / "acceptance" / "base-run" / "C2.txt").write_text(
+            BASE_RUNS["C2.txt"].replace("failed: unsorted", "passed")
+            + CheckManifestTest.BUILT_RUN)
+        state = json.loads((self.dir / "state.json").read_text())
+        state["briefs"] = [{"worker": "acceptance-tester", "n": 2, "mode": "fault"}]
+        (self.dir / "state.json").write_text(json.dumps(state))
+        held_back_folder(self.dir, ids=("1", "S1"))
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # And holding one back for it is a gap, as for any such condition.
+        held_back_folder(self.dir)
+        r = self.check()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("gap: 2: a held-back check, but the condition has no fail-to-pass",
+                      r.stdout)
+
     def test_a_pass_to_pass_condition_gets_none(self):
         manifest = self.dir / "acceptance" / "MANIFEST.md"
         manifest.write_text(MANIFEST.replace(

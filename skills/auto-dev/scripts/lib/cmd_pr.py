@@ -81,12 +81,17 @@ from .cmd_ship import (  # shared with the ship steps
     ARTIFACTS,
     ATTRIBUTION,
     BODY_LIMIT,
+    KEY_BEGIN_RE,
+    KEY_END_RE,
     NOT_VERIFIED_YET,
     QUOTED_RE,
     REDACTED,
     SECRET_RE,
+    WITHHELD,
     gh_cannot_run,
+    looks_secret,
     redact,
+    redact_lines,
 )
 from .output import CANNOT_RUN, FAILED, Fail, emit
 from .proc import git, run
@@ -183,9 +188,17 @@ DETAILS_CLOSE = "  </details>"
 FENCE = "  ```"
 FENCE_LINE_RE = re.compile(r"  `{3,}")
 BACKTICKS_RE = re.compile(r"`+")
-# The markers of a quoted region, as an output line may hold them: written
-# without the colon there, so output can neither open nor close a region.
-QUOTED_NAME, QUOTED_NAME_SHOWN = "auto-dev:quoted", "auto-dev quoted"
+# How an HTML comment opens, and how a quoted line shows it. The description's
+# own markers are comments (a quoted region's, a WRITE line, the closing
+# `<!-- auto-dev -->`), and the script finds them by their text: a line of
+# output, or a worker's words in a run's introduction, that held one would
+# open or close a region, turn a section into one to write, or be deleted.
+COMMENT_OPEN, COMMENT_SHOWN = "<!--", "<! --"
+# Whether the running application's command lines and output go into the
+# description (state.settings; `publish_app_output: false` keeps them out).
+APP_OUTPUT = "publish_app_output"
+APP_OUTPUT_OFF = ("(not shown: this repository keeps the running application's command "
+                  "lines and output out of PR descriptions)")
 # Where a block's output went: the whole block moved to the output comment...
 MOVED_LINE = '  (output in the comment "' + COMMENT_HEAD + ' {short}")'
 # ...or, inside the block, each run cut to its last lines.
@@ -206,9 +219,9 @@ def details(runs, note=None):
     `note` goes after the last run."""
     out = [DETAILS_OPEN, ""]
     for intro, output in runs:
-        output = [ln.replace(QUOTED_NAME, QUOTED_NAME_SHOWN) for ln in output]
+        output = [ln.replace(COMMENT_OPEN, COMMENT_SHOWN) for ln in output]
         fence = fence_for(output)
-        out += [f"  {intro.replace(QUOTED_NAME, QUOTED_NAME_SHOWN)}", fence,
+        out += [f"  {intro.replace(COMMENT_OPEN, COMMENT_SHOWN)}", fence,
                 *[f"  {ln}" for ln in output], fence]
     if note:
         out.append(f"  {note}")
@@ -707,11 +720,16 @@ def parse_details(lines):
     trimmed = bool(lines) and bool(TRIMMED_RE.match(lines[-1]))
     if trimmed:
         lines.pop()
-    runs = exact_runs(lines)
-    if runs:
-        return runs, trimmed
-    for starts_run in (INTRO_RE.match, lambda ln: ln.strip() and ln != FENCE):
-        runs = read_runs(lines, starts_run)
+    old = [lambda: read_runs(lines, INTRO_RE.match),
+           lambda: read_runs(lines, lambda ln: ln.strip() and ln != FENCE)]
+    # When every fence is the shortest one, the block may be from before the
+    # fence grew with its output, where a line of output could be a fence too:
+    # the reader that knows how a run starts goes first. (A block details()
+    # writes now reads the same either way: no line of its output is a fence.)
+    plain = all(ln == FENCE for ln in lines if FENCE_LINE_RE.fullmatch(ln))
+    for reader in (old[:1] + [lambda: exact_runs(lines)] + old[1:] if plain else
+                   [lambda: exact_runs(lines), *old]):
+        runs = reader()
         if runs:
             return runs, trimmed
     return None
@@ -821,6 +839,7 @@ def clean(text, worktree):
                      if not SECRET_RE.search(ln.replace(REDACTED, "x")))
 
 
+
 # A repaired check's test line, and the sentence under "How this was checked"
 # that goes with it: said only when a test line below says so.
 CORRECTED = "it was wrong and was corrected, so it never ran on the old code"
@@ -899,7 +918,8 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
             manual.append((cond, row))
             continue
         condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha,
-                        (running or {}).get(cond["id"]), cond["id"] in waived)
+                        (running or {}).get(cond["id"]), cond["id"] in waived,
+                        (state.get("settings") or {}).get(APP_OUTPUT) is not False)
     body.text("")
     body.text("### Checks for a person")
     person = person_checks(manual, na_rows, ev, conditions)
@@ -964,7 +984,7 @@ def test_lead(check):
 
 
 def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha, running=None,
-                    waived=False):
+                    waived=False, show_output=True):
     checks = [r for r in rows if r["#"].strip() == cond["id"]]
     plain = (row or {}).get("In plain words", "").strip() if row else ""
     # The verifier's own words (`In plain words`) go inside the quoted region:
@@ -1019,7 +1039,8 @@ def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha, running=No
                      + (f", expecting {expect}." if expect else "."),
                      evidence.get("Output", [])))
     for seen in running or []:
-        runs.append((running_intro(seen), running_output(seen["lines"])))
+        runs.append((running_intro(seen, show_output),
+                     running_output(seen["lines"]) if show_output else [APP_OUTPUT_OFF]))
     if runs:
         body.block(cond["text"], runs)
     body.unquote(start)
@@ -1109,13 +1130,25 @@ def unverified(state, ad):
     """The conditions SPEC_EVAL.md says were exercised in the running app that
     the user chose to publish without that evidence: a sign-off at the
     evidence stop (cmd_next.evidence_stop), for the report on the tree it was
-    given for. A report written since (another tree) is held to its evidence
-    again."""
+    given for and the verifier result it was given on. A report written since
+    (another tree, or a later verifier result on the same one) is held to its
+    evidence again."""
     tree = report_tree(ad)
-    return {str(cid) for o in (state or {}).get("overrides") or []
-            if o.get("choice") == "signoff" and (o.get("stop") or {}).get("kind") == "evidence"
-            and tree and ((o["stop"].get("signoff") or {}).get("tree") == tree)
-            for cid in (o["stop"].get("signoff") or {}).get("unverified") or []}
+    latest = latest_verifier(state)
+    waived = set()
+    for o in (state or {}).get("overrides") or []:
+        signoff = (o.get("stop") or {}).get("signoff") or {}
+        if o.get("choice") == "signoff" and o["stop"].get("kind") == "evidence" and tree \
+                and signoff.get("tree") == tree and signoff.get("verifier", latest) == latest:
+            waived |= {str(cid) for cid in signoff.get("unverified") or []}
+    return waived
+
+
+def latest_verifier(state):
+    """The seq of the latest verifier result the run reads (0: none)."""
+    return max([e.get("seq", 0) for e in (state or {}).get("log") or []
+                if e.get("worker") == "verifier" and not e.get("aside")
+                and e.get("status") == "ok"] + [0])
 
 
 def not_running_list(conditions, verdicts, waived=()):
@@ -1250,18 +1283,36 @@ def evidence_problems(state, ad):
     return []
 
 
-def running_intro(seen):
+def shown_words(text, command=False):
+    """`text` (a command, or the expectation a worker wrote) as an inline code
+    span: one line, each credential's value replaced, and the whole of it held
+    back when it still looks like a secret after that. Nothing in it is live
+    Markdown: a mention, a link, an HTML tag or a closing tag stays text."""
+    text = " ".join(str(text or "").split())
+    while True:  # a private key pasted on one line
+        begin = KEY_BEGIN_RE.search(text)
+        if not begin:
+            break
+        end = KEY_END_RE.search(text, begin.end())
+        text = text[:begin.start()] + REDACTED + (text[end.end():].lstrip("-") if end else "")
+    text = redact(text, command=command)
+    return code(WITHHELD if looks_secret(text) else text)
+
+
+def running_intro(seen, show_output=True):
     """The line that introduces one run against the running application: how
     it was exercised, what was expected (written down before it ran), what a
-    file it left is, and its exit code. All of it from the transcript."""
+    file it left is, and its exit code. All of it from the transcript. With
+    `show_output` false (`publish_app_output: false`), the command line is
+    left out, as its output is."""
     entry = seen["entry"]
     via = str(entry.get("via") or "")
-    # A credential in the command or the expectation is replaced, never
-    # published, and the line stays: clean() drops a line that looks secret.
-    expected = redact(" ".join(str(entry.get("expected") or "").split()).rstrip("."))
-    text = (f"Against the running application, through {WAYS.get(via, via)}, ran "
-            f"{code(redact(str(entry.get('command', ''))))}, expecting "
-            f"{expected or 'nothing stated'} (written down before it ran).")
+    expected = " ".join(str(entry.get("expected") or "").split()).rstrip(".")
+    ran = f"ran {shown_words(entry.get('command', ''), command=True)}" if show_output \
+        else "ran the recipe's command for that way"
+    text = (f"Against the running application, through {WAYS.get(via, via)}, {ran}, "
+            f"expecting {shown_words(expected or 'nothing stated')} (written down before "
+            "it ran).")
     for file in seen["files"]:
         what = f"a screenshot ({file['image']})" if file["image"] else "a file"
         if not file["size"]:
@@ -1275,11 +1326,15 @@ def running_intro(seen):
 def running_output(lines):
     """The last lines a run against the running application printed, each cut
     to RUNNING_WIDTH characters, without terminal colour codes, and with each
-    credential's value replaced (cmd_ship.redact)."""
+    credential's value replaced (cmd_ship.redact_lines: a private key's lines,
+    and a line that still looks like a secret, are held back as one line that
+    says so, never dropped without a word). A line is cut to a few times the
+    width before it is redacted, at a space, so a long line costs no more
+    than a short one and no part of a value is left at the cut."""
     from .app_run import TAIL as kept
     out = []
-    for line in lines[-kept:]:
-        line = redact(ANSI_RE.sub("", line).rstrip())
+    for line in redact_lines([cut_line(ANSI_RE.sub("", ln).rstrip())
+                              for ln in lines[-kept:]]):
         out.append(line if len(line) <= RUNNING_WIDTH else
                    line[:RUNNING_WIDTH - 1] + "…")
     while out and not out[-1].strip():
@@ -1287,6 +1342,15 @@ def running_output(lines):
     while out and not out[0].strip():
         out.pop(0)
     return out or ["(it printed nothing)"]
+
+
+def cut_line(line, limit=4 * RUNNING_WIDTH):
+    """`line` cut to `limit` characters before it is redacted: at the last
+    space, so the cut never leaves the start of a value standing."""
+    if len(line) <= limit:
+        return line
+    head = line[:limit]
+    return (head.rsplit(None, 1)[0] if " " in head.strip() else "") + " …"
 
 
 def parse_runs(path):
