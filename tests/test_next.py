@@ -5587,9 +5587,9 @@ class PublishTest(NextCase):
         runs = [("Now, ran `npx vitest run`, expecting 1 passed.", ["1 passed", "```", "done"]),
                 ("On the code as built, ran `npx vitest run` before the fix:",
                  ["1 failed", "```", "x"]),
-                ("Against the running application, through a request, ran `curl -s "
-                 "localhost:3000/todos`, expecting one todo (written down before it ran). "
-                 "It exited 0:", ["```", "[]"])]
+                (("Against the running application, through a request, ran `curl -s "
+                  "localhost:3000/todos`, expecting one todo (written down before it ran). "
+                  "It exited 0:"), ["```", "[]"])]
         lines = cmd_pr.details(runs)
         self.assertEqual(cmd_pr.parse_details(lines[1:-1]), (runs, False))
 

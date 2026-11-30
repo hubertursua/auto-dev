@@ -22,7 +22,9 @@ default 4. `next` spends a round before the action that needs it and prints a
 
 Each of these spends one round: the planner's one revision for the plan
 critic's blockers, and each correction after a review pass (one round for everything the pass left open: the verifier's
-items, the review's findings, a repair of the checks either calls wrong, and
+items, the review's findings, a repair of the checks either calls wrong, a
+check the acceptance tester writes for a fault the verifier saw in the running
+application before the coder fixes it, and
 red CI on the pushed commit, which joins it), for people's comments on the PR,
 or for red CI alone.
 

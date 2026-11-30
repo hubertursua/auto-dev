@@ -36,6 +36,18 @@ are yours, besides steps 3–9 below:
   a round, it also offers `Add a round and fix it`: for that answer run its
   `AFTER` line (it adds the round), then `next`, which starts the correction.
 
+- **A fault the running application showed.** When the verifier saw a fault
+  there that no committed check caught, `next` spawns the acceptance tester
+  (fault mode) before the coder, in the correction's one round, and commits
+  the check it writes as a tests commit of its own. You only spawn what `next`
+  names: never brief the coder first, and never write or edit a check.
+- **Evidence from the running application.** The description shows what
+  `autodev.py app` recorded for each requirement exercised in the running
+  app, and `next` checks that evidence before it generates the description.
+  When it is missing, empty, changed or for other code, `next` stops (exit 4)
+  and names each problem: tell the user, and never edit a file under
+  `.auto-dev/evidence/running/`. A retry has the verifier run again.
+
 ## 3. Commit
 
 `next` prints a `commit` command with `--message "<type>(<scope>): <summary>"`.
@@ -91,7 +103,11 @@ plain words and reasons, each check for a person, and the reviews' reasons and
 open findings, between the `<!-- auto-dev:quoted -->` markers), and each
 condition title and gate command it copies, is exempt from the ID,
 `.auto-dev/` path, term and tier checks; it is not in
-`pr-write.md`, and not yours to edit. Change nothing else in `pr-write.md`:
+`pr-write.md`, and not yours to edit. That includes each requirement's
+"Against the running application" lines (the command run, what was expected,
+its exit code and output, any screenshot named with its size and hash) and the
+list under _Not verified against the running system_: the script writes them
+from the verifier's report and `autodev.py app`'s transcript. Change nothing else in `pr-write.md`:
 the follow-ups the user sent to a separate PR at the ready-for-review gate are
 listed in the description once `next` publishes it again.
 `pr publish` ends everything it posts with `<!-- auto-dev -->`, which tells
@@ -104,7 +120,7 @@ Then run the `AFTER` line, `autodev.py pr publish`:
 | Exit | Do |
 |---|---|
 | 0 | published: run `next`. A failure to post the review findings (its `inline_comments` line) is saved; `next`'s final-report step names it |
-| 1 | IF it names a WRITE line or a problem in a section you wrote, fix them in `pr-write.md` and run it again. ELSE tell the user what it printed and stop |
+| 1 | IF it names a WRITE line or a problem in a section you wrote, fix them in `pr-write.md` and run it again. IF it names evidence from the running application (gone, empty, changed or for other code), run `next`, which stops and asks the user how to go on. ELSE tell the user what it printed and stop |
 | 2 | tell the user the error and stop |
 
 ## 6. Jira

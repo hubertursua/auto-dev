@@ -127,7 +127,8 @@ Orchestrator (main agent) ── runs the `next` loop and the human gates; never
             (high risk: verifier, then 3-reviewer panel + judge ∥ security reviewer, ∥ CI)
             Triager ......... reads red CI logs and human PR comments, so the orchestrator never does
             Planner ......... settles a step the coder stopped (Phases 4–6)
-            Acceptance tester  repairs a questioned check, or says why it is right (Phases 4–6)
+            Acceptance tester  repairs a questioned check, or says why it is right (Phases 4–6);
+                              writes a check for a fault the verifier saw in the running app
             Lookup .......... reads code, diffs or long files and answers the orchestrator in a line
             Fixer ........... at a stop, does what you said to fix it, and nothing more (any phase)
 ```
@@ -264,8 +265,17 @@ weakening them. Verification is built around that:
   script writes what ran and what came back to
   `.auto-dev/evidence/running/transcript.jsonl`, and always stops what it
   started. A condition exercised this way is reported at the `running system`
-  level; a fault seen there makes it unmet and goes back to the coder like
-  any other. With a recipe, such a condition is met at Strong only with that
+  level; a fault seen there makes it unmet. When no committed check caught
+  that fault, it becomes one before it is fixed: the acceptance tester (its
+  fault mode) writes a check for the case at the highest level the repo's
+  tests reach and shows it failing on the code as built, the pipeline commits
+  it as a tests commit of its own, guarded like the others, and only then
+  does the coder fix the code against it, all in the correction's one round.
+  That check was written after the code, and says so everywhere: its base run
+  reads `failed on the built code`, never as a run on the untouched tree. When
+  no test reaches the fault at any level, the tester says so in
+  `MANIFEST.md`'s Not automatable section, with the `app do` call as the proxy
+  the verifier runs again, and the coder goes next as before. With a recipe, such a condition is met at Strong only with that
   observation or an end-to-end check. With no recipe, or an app that would
   not start, the pass is reported as **not run**, with the reason (the
   blocker the script recorded): never a pass, and never a reason to stop the
@@ -348,10 +358,26 @@ weakening them. Verification is built around that:
   has never heard of auto-dev: for each requirement it links the test written
   before the code, with that test's result on the old code and now, and says
   the level it was checked at ("Checked against the running system" when the
-  verifier used the built app for it). A requirement checked below the level the plan
-  asked for reads "Not verified against the running system", with the reason,
-  even when its box is ticked; the ready-for-review gate's summary names it
-  too, and `pr publish` refuses a description that dropped the line. It also
+  verifier used the built app for it). For a requirement exercised in the
+  running app, its block shows what was observed, read by the script from
+  `autodev.py app`'s transcript and never typed by a worker: the command or
+  request as run and which way, the outcome written down before it ran, its
+  exit code and the last lines it printed. A screenshot or other file the
+  command left is named with its size and hash and said to be kept with the
+  run's evidence: a PR description cannot embed a local file, the pipeline
+  uploads nothing, and it never commits evidence to your branch. A requirement
+  checked below the level the plan
+  asked for reads "Not verified against the running system"
+  even when its box is ticked, and is listed once more, with the reason,
+  under a heading of that name beside the checks for a person; the
+  ready-for-review gate's summary names it
+  too, and `pr publish` refuses a description that dropped the line or the
+  item. Before a description is generated, and again when `pr publish` lints
+  it, the evidence it shows is checked: each such requirement still has a
+  valid observation on the tree the verifier's report names (the code being
+  shipped), and each file it cites is there, not empty, and unchanged since.
+  Evidence that fails this is never published and never left out quietly: the
+  run stops, and a retry has the verifier observe the running app again. It also
   lists every flagged test change with its reason, says how many planted bugs
   the tests caught, and turns each manual check into steps.
 
@@ -1030,11 +1056,11 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `metrics.json` | `autodev.py next`, each time it completes or stops the run | the run's numbers for tuning auto-dev: spawns per worker, rounds spent, left and added, stops by their number, refused results, review findings kept and dropped, events and the build's diff size. Counts only, no code or task text. `next` writes the same file to `~/.config/auto-dev/metrics/<repo>/<branch>.json` (or `$AUTO_DEV_METRICS_DIR`, or `$XDG_CONFIG_HOME/auto-dev/metrics`), so it outlives the worktree |
 | `PLAN.md` | Phase 2 | the plan: the conditions (the testable contract), size check, risk tier and build steps |
 | `plan-review/` | Phase 2 | the plan critic's review (`<n>.md`): verdict, risk tier, blockers with evidence |
-| `acceptance/` | Phase 3 (the tester; its repairs in Phases 4–6) | the checks' `MANIFEST.md` (the checks themselves are ordinary test files in the worktree, committed before the build), their runs on the old code (`base-run/`), and `AMBIGUOUS.md`, a condition the tester found reads two ways |
+| `acceptance/` | Phase 3 (the tester; its repairs in Phases 4–6) | the checks' `MANIFEST.md` (the checks themselves are ordinary test files in the worktree, committed before the build), their runs on the old code (`base-run/`; a check written after the build for a fault seen in the running app adds its run on the built code there), and `AMBIGUOUS.md`, a condition the tester found reads two ways |
 | `blocked/` | Phases 4–6, coder | build steps the coder stopped on, for the planner |
 | `lint/` | `autodev.py quality-gate` (Phases 5–6) | one report per quality-gate check |
 | `SPEC_EVAL.md`, `evidence/` | Phase 6, the verifier | the verifier's verdicts, with the level each condition was checked at, and what it ran: `verify prep`'s audit, change set, acceptance run and starting tree (`evidence/integrity.txt`, `changes.diff`, `acceptance.txt`, `tree-start.txt`) and one evidence file per condition (`evidence/C<n>.txt`); its probes' runs on the old code (`evidence/old-code/`); its required changes (`evidence/corrections.md`); the mutants it chose (`evidence/mutation-set.json`) and runs this pass (`mutants.json`); and the files `autodev.py mutants` writes and keeps across passes (`mutation-*`, `mutate.*`) |
-| `evidence/running/` | `autodev.py app` (Phase 6, for the verifier) | the running-system pass, written by the script (`check-artifact` cross-checks it against the recipe and the session's files before it accepts a `running system` level): `transcript.jsonl` (one JSON line per command the recipe ran and per `app do`: the command, its exit code, the time, the tree hash and its last output lines; an `app do` line also names the condition, the expectation written before it ran and any file it left), each command's whole output (`s<k>/`), a folder per condition for files such as a screenshot (`C<id>/`), the session's state (`session.json`), and a tracked file that changed while the app was up, as it was left, before `app down` put it back (`tree/s<k>/`) |
+| `evidence/running/` | `autodev.py app` (Phase 6, for the verifier) | the running-system pass, written by the script (`check-artifact` cross-checks it against the recipe and the session's files before it accepts a `running system` level): `transcript.jsonl` (one JSON line per command the recipe ran and per `app do`: the command, its exit code, the time, the tree hash and its last output lines; an `app do` line also names the condition, the expectation written before it ran and any file it left), each command's whole output (`s<k>/`), a folder per condition for files such as a screenshot (`C<id>/`), the session's state (`session.json`), and a tracked file that changed while the app was up, as it was left, before `app down` put it back (`tree/s<k>/`). The PR description's "against the running application" lines are generated from these files, which `next` and `pr publish` check before anything is published; nothing here is committed or uploaded |
 | `review/`, `CODE_REVIEW.md`, `SECURITY_REVIEW.md` | Phase 6 | the panel's raw reports and their merged list (`review/pass-<n>/findings.md`), the re-votes (`VOTES-R<k>.md`), the judge's calls, or the standard-risk reviewer's own (`JUDGMENT.md`), the code review built from them (with the report as it stood before the pass, `CODE_REVIEW.before.md`), the security review, and the review's required changes for the coder (`review/pass-<n>/corrections.md`, `review/security-corrections.md`) |
 | `pr-body.md`, `pr-write.md`, `pr-output-comment.md` | Phase 6 | the generated PR description; the sections of it the orchestrator writes (the Summary, the Assumptions, a template section), with the text they draw on, which `pr publish` puts into the description; and output moved out of it when too long |
 | `triage/` | Phase 6 | the triager's required changes for red CI and human comments, and the comments about an acceptance check, for the tester (`human-<n>-checks.md`) |
@@ -1071,7 +1097,8 @@ Autonomous but bounded:
   over. A later worker that finds a criterion wrong
   or missing reports it and the run stops (PR comment wording reaches the
   report only as the triager's summary, and CI logs never do); the acceptance
-  tester alone repairs a check, and a check it finds right against another
+  tester alone repairs a check or adds one (for a fault the running app
+  showed), and a check it finds right against another
   worker's objection stops the run too. The coder may build a plan step
   differently only to make it work, and every such deviation is shown to you.
   A worker that judges against `PLAN.md` and edits it is refused by
