@@ -117,6 +117,13 @@ Find, from the repo itself:
    the `path:line` that lists it. Omit property_testing otherwise: never
    name one the repo doesn't depend on, however common it is in the
    ecosystem, and never add an install of one to `setup`.
+   Also under this step, old_code_runs: the verifier may run a setup and a
+   test command a second time, in a throwaway copy of an older commit, while
+   the run's own copy is in use. Write `old_code_runs: false`, with an
+   EVIDENCE line, when a `setup` command or the test command creates,
+   migrates, resets or seeds a service both copies would share (a database,
+   a queue, a container it starts), so a second setup would disturb the
+   first. Omit the key otherwise.
 8. Files whose paths name no sensitive area but that hold sign-in, session,
    access-control, payment or secret-handling code (a request middleware that
    checks the signed-in user, a controller that grants roles): list globs for
@@ -152,10 +159,11 @@ symbol_lookup:                       # omit if none
   definition: "<command with <symbol>>"
   references: "<command with <symbol>>"
 property_testing: "<library>"        # omit if the repo depends on none
+old_code_runs: false               # only when setup or the tests write to a shared service; omit otherwise
 sensitive_paths: [<globs>]           # omit if none
 ci: <provider>
 ```
-EVIDENCE — one line per command, per sensitive_paths glob, and for property_testing: where you found it (`path:line`).
+EVIDENCE — one line per command, per sensitive_paths glob, and for property_testing and old_code_runs: where you found it (`path:line`).
 NOT ADOPTED — conventional checks for this ecosystem the repo doesn't use, and why.
 NOT INSTALLED — adopted tools missing from PATH (setup will fail on these).
 QUESTIONS — every guess the user should confirm, most important first; "none" if none.

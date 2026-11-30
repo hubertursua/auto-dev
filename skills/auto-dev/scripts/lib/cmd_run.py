@@ -4,11 +4,13 @@ background.
 
 Usage:
     autodev.py run gate <n | REPORT> --dir <artifact-dir> [--files <path> ...]
-                        [--tests <id> ...] [--out <file>] [--timeout <seconds>]
-                        [--tail <lines>] [--show] [--json] [-- <arg> ...]
+                        [--tests <id> ...] [--old-code] [--out <file>]
+                        [--timeout <seconds>] [--tail <lines>] [--show] [--json]
+                        [-- <arg> ...]
     autodev.py run test --dir <artifact-dir> [--files <path> ...]
-                        [--tests <id> ...] [--out <file>] [--timeout <seconds>]
-                        [--tail <lines>] [--show] [--json] [-- <arg> ...]
+                        [--tests <id> ...] [--old-code] [--out <file>]
+                        [--timeout <seconds>] [--tail <lines>] [--show] [--json]
+                        [-- <arg> ...]
     autodev.py run wait --dir <artifact-dir> [--wait <seconds>] [--tail <lines>]
                         [--json]
 
@@ -29,7 +31,7 @@ test
 wait
     Waits for the `run gate` or `run test` started last under --dir (one the
     Bash tool moved to the background) to end, then prints exactly what that
-    run printed, and exits with its code (0, 1 or 3). With no --tail of its
+    run printed, and exits with its code (0, 1, 3 or 5). With no --tail of its
     own it shows as many last lines as the run did. It waits at most --wait
     seconds (default and most 170: the Bash tool moves a call still running
     after 180 s to the background, so a longer wait would be moved too). A
@@ -83,6 +85,48 @@ worktree, so a default would find no run, or an old one.
     that ends in a backslash or holds `"`, `%` or `!` is exit 2, as a test ID
     is. `run wait` takes none.
 
+--old-code
+    Runs the same command on the old code instead: in a throwaway copy of the
+    commit the worktree was cut from (the merge base of origin/<base> and
+    HEAD, as `verify prep` finds it), never in the worktree. The verifier
+    uses it to run a probe on the code as it was before the change. The copy
+    is made in the system's temporary folder with an index of its own, so the
+    run's worktree, its index and its branches are not changed (no checkout,
+    no stash, no worktree entry, no git hook; a content filter the repository
+    configures does run as the files are written, and one that fetches large
+    files downloads them), and it is removed when
+    the command ends, passes its timeout or `run` is stopped; a copy a killed
+    run left is removed by the next `--old-code` run for the same --dir (a
+    command that run had started may go on until its own end). Only the files
+    are isolated, never the environment: setup and the command run as you,
+    with the same seeded env files, so whatever they do outside the copy
+    (create, migrate or reset a database, start a container, a global
+    install) happens again from the old code, to the same resource the
+    worktree uses. `old_code_runs: false` in the profile or .auto-dev.yml
+    turns these runs off: `--old-code` then prints OLD_CODE_NOT_RUN and runs
+    nothing. Git commands run in the copy see no repository (the copy is not
+    a checkout, and GIT_CEILING_DIRECTORIES stops them at its root). The
+    copy holds the commit's files, the verifier's probe files
+    (<artifact-dir>/tmp/probes/, at the same path, so --files can name one)
+    and the untracked files setup seeded into the worktree (profile.md's
+    `Worktree files seeded` line). The profile's `setup` commands run in it
+    first, in order, within 120 seconds in all. The command is resolved
+    against the worktree as without the flag (so a mistake in the arguments
+    is still exit 2), and then runs in the copy with a default timeout of 120
+    seconds. When it cannot run there (these runs are turned off, the cut
+    commit is not found, the copy can't be made or takes git more than 120
+    seconds, the commit has a submodule, which the copy would leave empty, a
+    --files path does not exist in the old code, a setup
+    command fails or setup takes too long), that is a result and not an
+    error: the output file holds `old code: could not run: <reason>` (then
+    the last lines a failed setup command printed), and `run` prints
+    `OLD_CODE_NOT_RUN` (exit 5). A command that ran prints PASSED, FAILED or
+    TIMED_OUT as usual, with `  tree: the old code: a copy of commit <sha>,
+    removed` after the scope line; its output goes to --out, or else to
+    <artifact-dir>/tmp/run/old-<gate-<n>|test>-<k>.txt. It prints no
+    whole-run warning, and a failed run is never counted as an attempt at
+    the check.
+
 --timeout <seconds>
     Stops the command after that many seconds (exit 3). With no --timeout,
     `run` stops it at a default: twice the newest whole run of the same
@@ -121,10 +165,12 @@ time taken, and the output's last --tail lines (default 40):
     PASSED: `<command>` exited 0 in <s>s
     FAILED: `<command>` exited <code> in <s>s
     TIMED_OUT: `<command>` ran past <s>s and was stopped
+    OLD_CODE_NOT_RUN: `<command>` could not run on the old code: <reason>
 With --json, `command`, `exit_code`, `seconds`, `output`, `lines`, `tail`,
 `scope` (`tests`, `files` or `whole`), `warning` (the whole warning text,
 its lines joined by newlines, or null), `timeout` (the seconds it used) and
-`attempt` (the failed attempt's number, or null).
+`attempt` (the failed attempt's number, or null) and `tree` (--old-code's
+`tree:` line, else null).
 
 Exit codes:
     0  PASSED, or --show printed the command
@@ -144,8 +190,12 @@ Exit codes:
        — `ERROR: …`
     3  TIMED_OUT: the command and everything it started were stopped
     4  RUNNING: wait only: the run is still going; run `run wait` again
+    5  OLD_CODE_NOT_RUN: --old-code only: the command could not run on the old
+       code; the output file holds the reason. Never a pass, and not a failure
+       of the command
 """
 
+import argparse
 import json
 import math
 import os
@@ -159,7 +209,7 @@ import time
 import unicodedata
 from pathlib import Path
 
-from . import cmd_init
+from . import cmd_init, old_code
 from . import state as st
 from .output import CANNOT_RUN, FAILED, OK, Fail, emit
 
@@ -204,6 +254,11 @@ def add_arguments(parser):
                                                       "many seconds (exit 3; default: "
                                                       "twice its measured whole run, at "
                                                       f"least {TIMEOUT_FLOOR})")
+    parser.add_argument("--old-code", action="store_true",
+                        help="run it in a throwaway copy of the commit the worktree "
+                             "was cut from, never in the worktree")
+    parser.add_argument("--setup-timeout", type=float, default=None,
+                        help=argparse.SUPPRESS)
     parser.add_argument("--show", action="store_true",
                         help="print the command it would run, and run nothing")
     parser.add_argument("--tail", type=int, default=None,
@@ -588,8 +643,10 @@ def on_signal(signum, _frame):
     raise Stopped(f"signal {signum}")
 
 
-def execute(command, worktree, path, timeout):
-    """(exit code or None on a timeout, seconds)."""
+def execute(command, worktree, path, timeout, env=None, on_start=None):
+    """(exit code or None on a timeout, seconds). `env` replaces the
+    environment the command gets; `on_start` is called with the ID of the
+    process group the command leads, once it has started."""
     start = time.monotonic()
     # A signal ignored on purpose (nohup's SIGHUP) stays ignored.
     caught = [s for s in ("SIGTERM", "SIGHUP", "SIGINT") if hasattr(signal, s)
@@ -603,7 +660,9 @@ def execute(command, worktree, path, timeout):
                 proc = subprocess.Popen(command, shell=True, cwd=worktree, stdout=log,
                                         stderr=subprocess.STDOUT,
                                         stdin=subprocess.DEVNULL, creationflags=flags,
-                                        start_new_session=(os.name != "nt"))
+                                        start_new_session=(os.name != "nt"), env=env)
+                if on_start:
+                    on_start(proc.pid)
                 code = proc.wait(timeout=timeout)
             except OSError as exc:
                 raise Fail(f"could not start `{command}`: {exc}", CANNOT_RUN,
@@ -696,6 +755,8 @@ def failed_attempts(ad, n, record):
             continue
         rec = read_record(path)
         if not rec or rec.get("what") != "gate" or rec.get("check") != n:
+            continue
+        if rec.get("old_code"):  # a run on the old code is no attempt at the check
             continue
         if start is not None and float(rec.get("started") or 0) < start:
             break
@@ -811,7 +872,8 @@ def report(args, rec, tail, source=None):
                           "exit_code": rec.get("exit_code"), "seconds": rec.get("seconds"),
                           "output": str(path), "lines": len(lines), "tail": shown,
                           "scope": rec["scope"], "warning": warning,
-                          "timeout": rec.get("timeout"), "attempt": rec.get("attempt")},
+                          "timeout": rec.get("timeout"), "attempt": rec.get("attempt"),
+                          "tree": rec.get("tree")},
                          indent=2, sort_keys=True))
         return rec["exit"]
     if hasattr(sys.stdout, "reconfigure"):
@@ -819,6 +881,8 @@ def report(args, rec, tail, source=None):
     print(f"{token}: {message}")
     why = rec.get("why")
     print(f"  scope: {rec['scope']}" + (f" — {why}" if why else ""))
+    if rec.get("tree"):
+        print(f"  tree: {rec['tree']}")
     if warning:
         first, *more = warning.split("\n")
         print(f"  warning: {first}")
@@ -847,6 +911,7 @@ def check_wait_arguments(args):
                                           ("--files", args.files), ("--tests", args.tests),
                                           ("--out", args.out), ("--timeout", args.timeout),
                                           ("--show", args.show or None),
+                                          ("--old-code", args.old_code or None),
                                           ("arguments after `--`",
                                            getattr(args, "extra", None) or None))
                  if value is not None]
@@ -956,37 +1021,51 @@ def main(args):
     if args.show:
         emit(args.json, "COMMAND", command)
         return OK
-    path = output_file(ad, args.out, "test" if args.what == "test" else f"gate-{n}")
-    warning = warning_text(Path(os.path.abspath(ad)), n, check, args.what, args.files,
-                           args.tests, scope)
+    old = bool(args.old_code)
+    label = "test" if args.what == "test" else f"gate-{n}"
+    path = output_file(ad, args.out, f"old-{label}" if old else label)
+    # A probe on the old code is scoped by its caller: no whole-run warning.
+    warning = None if old else warning_text(Path(os.path.abspath(ad)), n, check,
+                                            args.what, args.files, args.tests, scope)
     if args.timeout is not None:
         timeout, timeout_why = args.timeout, "given with --timeout"
+    elif old:
+        timeout, timeout_why = old_code.TIMEOUT, "the default for a run on the old code"
     else:
         timeout, timeout_why = default_timeout(ad, check)
     rec = {"pid": os.getpid(), "what": args.what, "check": n, "command": command,
            "output": str(path), "scope": scope, "why": why, "warning": warning,
            "tail": tail, "timeout": timeout, "timeout_why": timeout_why,
            "flagged": bool(args.files or args.tests), "attempt": None,
-           "started": time.time()}
+           "old_code": old, "tree": None, "started": time.time()}
     try:
         record = claim_record(ad)
     except OSError:
         record = None
     keep(record, rec)
+    not_run = None
     try:
-        code, seconds = execute(command, worktree, path, timeout)
+        if old:
+            code, seconds, rec["tree"], not_run = old_code.run(
+                ad, state, worktree, command, args.files, path, timeout,
+                args.setup_timeout)
+        else:
+            code, seconds = execute(command, worktree, path, timeout)
     except BaseException as exc:
         keep(record, {**rec, "token": "ERROR", "exit": CANNOT_RUN,
                       "message": str(exc) or type(exc).__name__})
         raise
-    if code is None:
+    if not_run:
+        token, result = "OLD_CODE_NOT_RUN", old_code.NOT_RUN
+        message = f"`{command}` could not run on the old code: {not_run}"
+    elif code is None:
         token, result = "TIMED_OUT", TIMED_OUT
         message = f"`{command}` ran past {timeout:g}s and was stopped"
     else:
         token, result = ("PASSED", OK) if code == 0 else ("FAILED", FAILED)
         message = f"`{command}` exited {code} in {seconds:g}s"
     rec.update(token=token, message=message, exit=result, exit_code=code, seconds=seconds)
-    if args.what == "gate" and token in ("FAILED", "TIMED_OUT"):
+    if args.what == "gate" and not old and token in ("FAILED", "TIMED_OUT"):
         rec["attempt"] = failed_attempts(ad, n, record)
     keep(record, rec)
     return report(args, rec, tail)

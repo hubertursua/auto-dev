@@ -665,6 +665,51 @@ class ReviewAndGateTest(RunCase):
         self.assertNotIn("not verified", summary)
         self.assertEqual(self.cmd("eval-status").stdout.split(":")[0], "ALL_MET")
 
+    def test_the_ready_gate_lists_each_behavior_change_no_condition_asked_for(self):
+        (self.worktree / "app.ts").write_text("export const one = 2;\n")
+        self.reports()
+        path = self.dir / "SPEC_EVAL.md"
+        report = path.read_text()
+        # A report with no such section (written before it existed) lists none.
+        r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("Behavior changes", r.stdout)
+        section = "\n## Behavior changes no condition asked for\n"
+        for body in ("None: 2 probes ran on the old code and behaved the same.\n",
+                     "Not checked: no probe could run on the old code.\n",
+                     "- None.\n", "- None: 2 probes ran on the old code.\n",
+                     "- Not checked: setup writes to a shared database.\n"):
+            path.write_text(report.replace("\n## Unresolved", section + body
+                                           + "\n## Unresolved"))
+            r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertNotIn("Behavior changes", r.stdout)
+        path.write_text(report.replace(
+            "\n## Unresolved", section
+            + "- Listing todos with none due: before, an empty list; now,\n"
+              "  an error. Seen by running `npx vitest run probes/empty.test.ts`.\n"
+              "- The export now ends with a newline.\n\n## Unresolved"))
+        r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        summary = json.loads(r.stdout)["summary"]
+        at = summary.index("  Behavior changes no condition asked for (2; confirm each "
+                           "is intended):")
+        self.assertEqual(summary[at + 1:at + 3], [
+            ("    - Listing todos with none due: before, an empty list; now, an error. "
+             "Seen by running `npx vitest run probes/empty.test.ts`."),
+            "    - The export now ends with a newline."])
+        # A change listed beside a "None" line, or continued on an unindented
+        # line, is still shown whole: never dropped.
+        path.write_text(report.replace(
+            "\n## Unresolved", section + "None: 2 probes ran on the old code.\n"
+            "- The export now ends\nwith a newline.\n\n## Unresolved"))
+        r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("    - The export now ends with a newline.",
+                      json.loads(r.stdout)["summary"])
+        # The conditions' verdicts stand: a change to confirm is not a failure.
+        self.assertIn("Acceptance — 3 met (2 Strong, 1 Adequate)", "\n".join(summary))
+
     def test_the_open_pr_gate_needs_no_review_and_asks_no_triage(self):
         self.reports()
         for name in ("CODE_REVIEW.md", "SECURITY_REVIEW.md"):  # no review has run yet

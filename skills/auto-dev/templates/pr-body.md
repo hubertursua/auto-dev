@@ -95,6 +95,12 @@ They caught <n>. <"Every one was caught." — or, per bug they missed:>
   so <the requirement above is partly met | it affects no requirement above>>
 <or: "Not run: <reason>." when the check was off or could not run>
 
+<only when SPEC_EVAL.md lists a behavior change no condition asked for:>
+### Behavior changes to confirm
+The same command was run on the old code and on this change, and what it showed
+differs in a way no requirement above asks for. Confirm each is intended:
+- <the change, as SPEC_EVAL.md lists it> <!-- auto-dev:quoted -->
+
 ## Quality gate
 The repo's own checks, run on commit <short sha>:
 - `<command>`: <passed | failed: <one line>> <!-- auto-dev:quoted -->
