@@ -1939,10 +1939,10 @@ class RecordTest(WorkCase):
 
         r = record()  # it says WRITTEN, and MANIFEST.md lists no such check
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("condition 1: MANIFEST.md has no check whose Base run starts "
+        self.assertIn("condition 1: MANIFEST.md has no new check whose Base run starts "
                       "`failed on the built code` and no Not automatable row `1 (Running)`",
                       r.stdout)
-        self.assertIn("next is WRITTEN, but MANIFEST.md has no check", r.stdout)
+        self.assertIn("next is WRITTEN, but MANIFEST.md has no new check", r.stdout)
         check.write_text(check.read_text() + "\ntest: lists the due date\n")
         manifest.write_text(MANIFEST.replace("| 2 | sorted |", self.FAULT_ROW +
                                              "| 2 | sorted |"))
@@ -1966,6 +1966,67 @@ class RecordTest(WorkCase):
         # only what it added (as a repair's does).
         brief = next(b for b in self.state()["briefs"] if b["worker"] == "acceptance-tester")
         self.assertIn("src/due.acceptance.test.ts", brief["check_blobs"])
+
+    def test_a_fault_mode_tester_may_not_change_or_drop_a_line_that_was_there(self):
+        n = self.fault_job()
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        check = self.worktree / "src" / "due.acceptance.test.ts"
+        was = check.read_text()
+        manifest.write_text(MANIFEST.replace("| 2 | sorted |", self.FAULT_ROW +
+                                             "| 2 | sorted |"))
+        self.write("acceptance/base-run/C1.txt", "Commit: def\nCommand: npx vitest run\n"
+                   "Result: lists the due date: failed on the built code: no due date in "
+                   "the list\nOutput:\n x\n")
+
+        def record():
+            self.returned("acceptance-tester", n, next="WRITTEN", checks="1",
+                          ambiguous="none")
+            return self.cmd("record", "acceptance-tester", str(n))
+
+        # The whole file replaced by the new test alone: the committed checks
+        # written before the build are gone.
+        check.write_text("test: lists the due date\n")
+        r = record()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("src/due.acceptance.test.ts: you changed or removed line(s) 1 that "
+                      "were there at your brief", r.stdout)
+        self.assertIn("in fault mode you only add your check", r.stdout)
+        # Another check file deleted.
+        check.write_text(was + "\ntest: lists the due date\n")
+        other = self.worktree / "src" / "sort.acceptance.test.ts"
+        kept = other.read_text()
+        other.unlink()
+        r = record()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("src/sort.acceptance.test.ts: you removed a file that holds "
+                      "committed checks", r.stdout)
+        other.write_text(kept)
+        r = record()  # only lines added
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_an_earlier_pass_s_fault_check_does_not_answer_a_new_brief(self):
+        # Pass 1 wrote a check for condition 1; pass 2 lists the condition again.
+        self.tests_commit()
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text(MANIFEST.replace("| 2 | sorted |", self.FAULT_ROW +
+                                             "| 2 | sorted |"))
+        self.write("acceptance/base-run/C1.txt", "Commit: def\nCommand: npx vitest run\n"
+                   "Result: lists the due date: failed on the built code: no due date in "
+                   "the list\nOutput:\n x\n")
+        n = self.job("acceptance-tester", "fault", report="the verifier's report",
+                     scope="ONLY conditions 1: the running application contradicted them")
+
+        def record(nxt):
+            self.returned("acceptance-tester", n, next=nxt, checks="0", ambiguous="none")
+            return self.cmd("record", "acceptance-tester", str(n))
+
+        r = record("WRITTEN")  # nothing new was written
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("next is WRITTEN, but MANIFEST.md has no new check", r.stdout)
+        manifest.write_text(manifest.read_text().replace("## Not automatable\nNone.",
+                                                         self.RUNNING_ROW))
+        r = record("UNREACHABLE")  # no test reaches this one: the row says so
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_a_fault_no_test_reaches_is_returned_with_its_row_and_an_untouched_tree(self):
         n = self.fault_job()
@@ -2791,7 +2852,9 @@ class CheckArtifactTest(WorkCase):
                 f"{faults}\n\n## Unresolved"))
 
         for faults in ("- 1: the list shows no due date; the condition says it does",
-                       "- condition 1: the list shows no due date", "None.", "- None."):
+                       "- condition 1: the list shows no due date", "None.", "- None.",
+                       "- C1: the list shows no due date\n  and the condition says it does",
+                       "<one line per fault,\nor None.>"):
             r = check(faults)
             self.assertEqual(r.returncode, 0, faults + "\n" + r.stdout)
         for faults, row, why in (
@@ -2802,7 +2865,12 @@ class CheckArtifactTest(WorkCase):
                 ("- 9: no due date", None,
                  f"{head} names condition 9, which the verdict table lacks"),
                 ("- the list shows no due date", None,
-                 "does not start with a condition's number and a colon")):
+                 "does not start with a condition's number and a colon"),
+                # Never dropped for its format: a line that is no bullet.
+                ("1: the list shows no due date", None, "is not a `- <condition #>: …` line"),
+                ("1. 1: the list shows no due date", None, "is not a `- <condition #>"),
+                ("Condition 1: the list shows no due date", None,
+                 "is not a `- <condition #>")):
             r = check(faults, *([row] if row else []))
             self.assertEqual(r.returncode, 1, faults + "\n" + r.stdout)
             self.assertIn(why, r.stdout)

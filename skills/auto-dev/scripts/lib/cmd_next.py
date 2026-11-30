@@ -2274,10 +2274,11 @@ def phase6(c):
         return start_pass(c, "first", None, "the draft PR is open: the verifier and the "
                           "review check the whole change while CI runs")
     if (p6.get("body") or {}).get("reviewed") != p6["passes"][-1]["n"] or \
-            reported_again(c, p6.get("body")) or publish_refused(c):
+            reported_again(c, p6.get("body")) or unpublished(c):
         # The description reports an earlier pass, or (the draft's) none yet,
-        # or a report the verifier has since written again; or `pr publish`
-        # refused it, which is a stop there, never a step to skip.
+        # or a report the verifier has since written again; or the one
+        # generated for this pass is not on the PR yet (`pr publish` was not
+        # run, or refused it, which is a stop there): never a step to skip.
         body = body_step(c, p6["verified_sha"])
         if body is not None:
             return body
@@ -3407,9 +3408,9 @@ def body_step(c, sha):
     from . import cmd_pr  # imported here: cmd_pr imports this module's helpers
     body = c.p6.get("body") or {}
     reviewed, ready = reviewed_pass(c), ready_answered(c)
-    running, missing = cmd_pr.running_evidence(c.state, c.ad)
+    running, missing, bad = cmd_pr.running_state(c.state, c.ad)
     if missing:
-        return evidence_stop(c, missing)
+        return evidence_stop(c, missing, bad)
     if body.get("sha") != sha or body.get("reviewed") != reviewed or \
             bool(body.get("ready")) != ready or triage_seq(c) > body.get("seq", 0) or \
             reported_again(c, body) or \
@@ -3455,11 +3456,13 @@ def body_step(c, sha):
     return write_body(c, body, "the commit is pushed: the draft PR opens next")
 
 
-def publish_refused(c):
-    """Whether `pr publish` refused the description as it stands (since it was
-    generated, and since the last resume or retry)."""
-    attempt, body = c.p6.get("publish_attempt"), c.p6.get("body") or {}
-    return bool(attempt) and attempt["seq"] > max(body.get("seq", 0), c.resumed())
+def unpublished(c):
+    """Whether the PR is open and the description generated last is not the
+    one on it: `pr publish` has not run since, or refused it. body_step
+    publishes it, or stops on the refusal; the run goes no further before."""
+    body = c.p6.get("body") or {}
+    return bool(c.p6.get("pr")) and bool(body) and \
+        (body.get("published_seq") or 0) < body.get("seq", 0)
 
 
 def reported_again(c, body):
@@ -3468,27 +3471,47 @@ def reported_again(c, body):
     return bool(body) and c.last("verifier", after=body.get("seq", 0)) is not None
 
 
-def evidence_stop(c, problems):
+def evidence_stop(c, problems, bad):
     """The stop for evidence from the running application that the PR
-    description would cite and that is missing, empty, changed or not recorded
-    on the code being shipped. Never dropped quietly, never published:
-    retrying sets the verifier's result aside, so the pass's verifier runs
-    again and observes the running app anew, as a stale result is re-run."""
+    description would cite and that is missing, changed or not recorded on the
+    code being shipped (`bad`: the conditions it is for). Never dropped
+    quietly, never published: retrying sets the verifier's result aside, so
+    the pass's verifier runs again and observes the running app anew, as a
+    stale result is re-run. Once a retry has run since the pass started and
+    the evidence fails again (or there is no verifier result to run again), a
+    sign-off is offered instead of the same stop for ever: the description is
+    published with those conditions marked as not verified against the
+    running system (cmd_pr.unverified), and the sign-off listed in it."""
+    from . import cmd_pr
     passes = c.p6.get("passes") or []
-    vrec = c.last("verifier", after=passes[-1]["seq"]) if passes else None
+    since = passes[-1]["seq"] if passes else 0
+    vrec = c.last("verifier", after=since) if passes else None
+    retried = any(o.get("choice") == "retry" and (o.get("stop") or {}).get("kind") ==
+                  "evidence" and o.get("seq", 0) > since
+                  for o in c.state.get("overrides") or [])
+    way_on = retried or vrec is None
+    again = ("Retrying has the verifier run again, which observes the running "
+             "application anew" if vrec else
+             "No verifier result of this pass is recorded to run again: retrying only "
+             "checks the evidence once more")
+    signing = ("; signing off publishes the description with "
+               + ("that requirement" if len(bad) == 1 else "those requirements")
+               + " marked as not verified against the running system" if way_on else "")
     return stop([("SPEC_EVAL.md says a requirement was checked against the running "
                   "application, and the evidence `autodev.py app` recorded for it is "
-                  "missing, empty, changed or for other code than the code being "
+                  "missing, changed or for other code than the code being "
                   "shipped. The PR description shows that evidence, so it was not "
                   "generated and nothing was published. Tell the user each one:"),
                  *problems,
-                 ("Retrying has the verifier run again, which observes the running "
-                  f"application anew; never edit the files under {c.ad}/evidence/running/ "
-                  "by hand.")],
+                 (f"{again}{signing}. Never edit the files under "
+                  f"{c.ad}/evidence/running/ by hand.")],
                 "the running-system evidence is not what the report says",
                 retry={"aside": [job_of(vrec)]} if vrec else {"lift": True},
-                no_signoff="the description would show evidence that is not there",
-                number=None)
+                signoff={"unverified": sorted(bad), "tree": cmd_pr.report_tree(c.ad)}
+                if way_on else None,
+                no_signoff="the verifier has not observed the running application again "
+                           "yet: retry first",
+                kind="evidence", number=None)
 
 
 def write_body(c, body, rule, refused=None):

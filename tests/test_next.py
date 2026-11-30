@@ -4228,17 +4228,102 @@ class LeanTest(NextCase):
         self.answer(*ver, "ALL_MET", tree="x", corrections="0")
         out = self.next(0)
         self.assertIn("pr publish", out["ACTION"], json.dumps(out, indent=2))
-        Path(ran["files"][0]).write_bytes(b"")
+        Path(ran["files"][0]).unlink()
         published = self.published()
-        gh = json.loads((self.tmp / "gh.json").read_text())
-        self.script_gh([{"args": ["pr", "view", "12", "--json", "body"],
-                         "stdout": json.dumps({"body": published})}] + gh)
-        r = self.autodev("pr", "publish", "--dir", self.dir)
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("list.png is empty", r.stdout)
+        r = self.publish_refused()
+        self.assertIn("list.png is gone", r.stdout)
         self.assertEqual(self.published(), published)
         out = self.next(4)  # never published on trust: the user is told
-        self.assertIn("list.png is empty", " ".join(out["REPORT"]))
+        self.assertIn("list.png is gone", " ".join(out["REPORT"]))
+        # The verifier has not looked again yet: a retry, no sign-off.
+        self.assertNotIn("Sign off and go on", out["QUESTION"])
+        self.assertIn("Retrying has the verifier run again", " ".join(out["REPORT"]))
+
+    def publish_refused(self):
+        """Run `pr publish` on the open PR, expecting it refused."""
+        gh = json.loads((self.tmp / "gh.json").read_text())
+        self.script_gh([{"args": ["pr", "view", "12", "--json", "body"],
+                         "stdout": json.dumps({"body": self.published()})}] + gh)
+        r = self.autodev("pr", "publish", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        return r
+
+    def test_evidence_that_fails_again_after_a_retry_can_be_published_as_unverified(self):
+        # The same stop is never offered for ever: once the verifier has
+        # observed again and the evidence still fails, the user may publish
+        # with the condition marked as not verified against the running system.
+        self.draft_pr()
+        ver, _ = self.solo(verifier=None)
+        ran = self.running_eval(verdict="met", fault=False)
+        self.answer(*ver, "ALL_MET", tree="x", corrections="0")
+        Path(ran["files"][0]).unlink()
+        self.assertNotIn("Sign off and go on", self.next(4)["QUESTION"])
+        r = self.autodev("override", "retry", "--text", "observe it again", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, jobs = self.expect("verifier")
+        ran = self.running_eval(verdict="met", fault=False)
+        self.answer(*jobs[0], "ALL_MET", tree="x", corrections="0")
+        Path(ran["files"][0]).unlink()  # the same again
+        spawns = self.spawns()
+        out = self.next(4)
+        self.assertIn("signing off publishes the description with that requirement "
+                      "marked as not verified against the running system",
+                      " ".join(out["REPORT"]))
+        self.sign_off(out, "publish it without the screenshot")
+        self.refresh_body()
+        self.assertEqual(self.spawns(), spawns)  # no third verifier
+        text = self.published()
+        self.assertNotIn("Against the running application", text)
+        self.assertNotIn("Checked against the running system", text)
+        self.assertIn("**Not verified against the running system.** The report says the "
+                      "running application was used for it (why is in the list under that "
+                      "heading below).", text)
+        self.assertIn("he evidence recorded for that run was missing, changed or for "
+                      "other code, and this was published without it at the user's "
+                      "decision", text)
+        self.assertIn("publish it without the screenshot",
+                      text.split("## Overrides by the user")[1])
+        self.assertIn("ready gate", self.next(5)["QUESTION"])
+
+    def test_an_empty_file_the_command_left_is_listed_and_never_strands_the_run(self):
+        self.draft_pr()
+        ver, _ = self.solo(verifier=None)
+        self.running_eval(verdict="met", fault=False)
+        ran = self.app_ran(output="buy milk, due 2026-01-02\n",
+                           files=[("list.png", self.PNG), ("body.txt", b"")])
+        self.assertEqual(Path(ran["files"][1]).read_bytes(), b"")
+        self.answer(*ver, "ALL_MET", tree="x", corrections="0")
+        self.refresh_body()
+        text = self.published()
+        self.assertIn("It left a screenshot (PNG), `list.png`", text)
+        self.assertIn("It left an empty file, `body.txt`. It exited 0:", text)
+
+    def test_a_refused_refresh_is_published_after_the_retry_not_skipped(self):
+        # A refusal that has nothing to do with evidence: the description is
+        # still not on the PR, so the run does not go on to the gate without it.
+        self.draft_pr()
+        self.solo()
+        out = self.next(0)
+        self.assertIn("pr publish", out["ACTION"], json.dumps(out, indent=2))
+        body = self.dir / "pr-body.md"
+        good = body.read_text()
+        body.write_text(good.replace("## Quality gate\n", "## Quality gate\nSee "
+                                     ".auto-dev/lint/TEST.md.\n", 1))
+        r = self.publish_refused()
+        self.assertIn("names a .auto-dev/ path", r.stdout)
+        out = self.next(4)
+        self.assertIn("`pr publish` refused the PR description", " ".join(out["REPORT"]))
+        body.write_text(good)
+        r = self.autodev("override", "retry", "--text", "I fixed the description", "--dir",
+                         self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.refresh_body()  # `next` asks for the publish again, as the stop said
+        self.assertIn("ready gate", self.next(5)["QUESTION"])
+        # And a description generated but never published is asked for again.
+        state = self.state()
+        state["phase6"]["body"]["published_seq"] = 0
+        self.write_state(state)
+        self.assertIn("pr publish", self.next(0)["ACTION"])
 
     def test_a_standard_run_verifies_with_probes_and_a_small_mutation_cap(self):
         self.draft_pr()
@@ -5342,7 +5427,6 @@ class PublishTest(NextCase):
                 (lambda: output.write_text("typed by hand\n"),
                  "no longer ends with the lines the transcript noted"),
                 (shot.unlink, "list.png is gone"),
-                (lambda: shot.write_bytes(b""), "list.png is empty"),
                 (lambda: self.app_ran(tree="1" * 40),
                  "its `app do` runs were on other code than tree"),
                 (lambda: (self.dir / "evidence" / "running" / "transcript.jsonl").unlink(),
@@ -5357,6 +5441,87 @@ class PublishTest(NextCase):
         state["settings"]["run_recipe"] = None
         self.write_state(state)
         self.assertIn("the run has no run recipe to run", self.refused_body())
+
+    def running_body(self, output, **change):
+        """The description for a run against the app that printed `output`."""
+        self.with_recipe()
+        self.app_ran(output=output, **change)
+        return self.level_body(cell="running system")
+
+    def lints(self, text):
+        body = self.dir / "pr-body.md"
+        body.write_text(re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.", text))
+        return self.lib("pr-body", "--check", body, "--dir", self.dir)
+
+    def test_output_from_the_app_never_leaves_its_code_fence(self):
+        hostile = ["```", "</details>", "@octocat ping", "# Heading",
+                   "<img src=x onerror=1>", "````", "<!-- /auto-dev:quoted -->",
+                   "condition C1 failed, see .auto-dev/evidence/C1.txt",
+                   "<!-- auto-dev:quoted -->"]
+        text = self.running_body("\n".join(hostile) + "\n")
+        block = text.split("It exited 0:\n")[1].split(
+            "\n  </details>\n  <!-- /auto-dev:quoted -->")[0]
+        lines = block.splitlines()
+        # A fence longer than any run of backticks in the output opens it, and
+        # every line of output sits before the same fence closes it.
+        self.assertEqual(lines[0], "  `````")
+        self.assertEqual(lines.index("  `````", 1), len(hostile) + 1)
+        shown = [ln[2:] for ln in lines[1:len(hostile) + 1]]
+        self.assertEqual(shown[:6], hostile[:6])
+        # The markers of a quoted region never appear in output as such, so
+        # the region still ends where generate ended it and the lint skips it.
+        self.assertEqual(shown[6], "<!-- /auto-dev quoted -->")
+        self.assertEqual(shown[8], "<!-- auto-dev quoted -->")
+        self.assertEqual(text.count("<!-- /auto-dev:quoted -->"),
+                         text.count("<!-- auto-dev:quoted -->"))
+        r = self.lints(text)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # The block still reads back run by run, for the cut to fit.
+        cmd_pr = self.cmd_pr()
+        runs = [("Now, ran `x`.", ["a", "```", "````", "  ```", "b"]),
+                ("Also ran `y`.", ["`````"]), ("Output:", [])]
+        made = cmd_pr.details(runs)
+        self.assertEqual([ln for ln in made if ln.lstrip().startswith("```")],
+                         ["  `````", "  ```", "  ````", "    ```", "  `````",
+                          "  ``````", "  `````", "  ``````", "  ```", "  ```"])
+        self.assertEqual(cmd_pr.parse_details(made[1:-1]), (runs, False))
+
+    def test_a_command_with_backticks_stays_one_code_span(self):
+        text = self.running_body("ok\n", command="node dist/cli.js list --due `date` ``x``")
+        self.assertIn("ran ``` node dist/cli.js list --due `date` ``x`` ```, expecting",
+                      self.block(text))
+
+    def test_credentials_in_the_command_and_output_are_redacted_not_published(self):
+        secrets = ("sessionvalue123", "abc.def-123456", "hunter2", "s3cr3tvalue",
+                   "keyvalue99", "eyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJSM", "proxyvalue77",
+                   "jsonvalue55")
+        text = self.running_body(
+            "HTTP/1.1 200 OK\n"
+            "Set-Cookie: session=sessionvalue123; Path=/; HttpOnly\n"
+            "Authorization: Bearer abc.def-123456\n"
+            "Proxy-Authorization: Basic proxyvalue77\n"
+            "X-Api-Key: keyvalue99\n"
+            "sent with Bearer abc.def-123456 to http://bob:hunter2@localhost:3000/todos\n"
+            "id_token eyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJSM\n"
+            '{"access_token": "jsonvalue55", "title": "buy milk"}\n',
+            command="node dist/cli.js list --due --token=s3cr3tvalue -H 'Cookie: "
+                    "session=sessionvalue123' http://bob:hunter2@localhost:3000")
+        for secret in secrets:
+            self.assertNotIn(secret, text)
+        block = self.block(text)
+        # The line that says what was run survives, with the values replaced.
+        self.assertIn("ran `node dist/cli.js list --due --token=<redacted> -H 'Cookie: "
+                      "<redacted>' http://<redacted>@localhost:3000`, expecting the todo is "
+                      "listed with its due date (written down before it ran).", block)
+        for line in ("  Set-Cookie: <redacted>", "  Authorization: <redacted>",
+                     "  Proxy-Authorization: <redacted>", "  X-Api-Key: <redacted>",
+                     "  sent with Bearer <redacted> to http://<redacted>@localhost:3000/todos",
+                     "  id_token <redacted>",
+                     '  {"access_token": "<redacted>", "title": "buy milk"}',
+                     "  HTTP/1.1 200 OK"):
+            self.assertIn(line + "\n", block)
+        r = self.lints(text)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_the_lint_refuses_evidence_that_changed_since_the_description(self):
         self.with_recipe()

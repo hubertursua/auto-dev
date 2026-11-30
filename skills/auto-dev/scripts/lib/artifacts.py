@@ -390,34 +390,50 @@ def behavior_changes(body):
 # committed check catches (agents/verifier.md, step 9): one bullet each,
 # `- <condition #>: <what a user or caller gets, and what the condition says>`.
 RUNNING_FAULTS = "Faults the running system showed"
-FAULT_RE = re.compile(r"^[`*_\s]*(?:condition\s+)?(S?\d+)[`*_\s]*:\s*(\S.*)$", re.IGNORECASE)
+FAULT_RE = re.compile(r"^[`*_\s]*(?:condition\s+)?C?(S?\d+)[`*_\s]*:\s*(\S.*)$",
+                      re.IGNORECASE)
 
 
 def running_faults(body):
     """([(condition id, what was seen)], problems) from the RUNNING_FAULTS
     section's body: each `- <condition #>: <text>` bullet, with the lines that
-    continue it. A section that says `None…`, as plain text or as its one
-    bullet, lists none, and so does one missing (a report written before the
-    section existed) or holding only the template's note. A bullet that names
-    no condition is a problem: a fault is never dropped for its format."""
+    continue it (`C2:` reads as `2:`). A section that says `None…`, as plain
+    text or as its one bullet, lists none, and so does one missing (a report
+    written before the section existed) or holding only the template's note (a
+    paragraph in `<…>`). Any other line is a problem, whether a bullet that
+    names no condition or text that is no bullet (`2: …`, `1. 2: …`): a fault
+    is never dropped for its format."""
     faults, problems, current = [], [], None
-    for line in (body or "").splitlines():
-        if line.startswith(("- ", "* ")):
-            current = None
-            item = line[2:].strip()
-            if item.lower().startswith("none"):
+    head = f"`## {RUNNING_FAULTS}`"
+    for part in re.split(r"\n[ \t]*\n", (body or "").strip()):
+        part = part.strip("\n")
+        if part.strip().startswith("<") and part.strip().endswith(">"):
+            continue  # the template's own note, left in
+        current = None
+        for line in part.splitlines():
+            if not line.strip():
                 continue
-            match = FAULT_RE.match(item)
-            if match:
-                current = [match.group(1).upper(), match.group(2).strip()]
-                faults.append(current)
+            if line.startswith(("- ", "* ")):
+                current = None
+                item = line[2:].strip()
+                if item.lower().startswith("none"):
+                    continue
+                match = FAULT_RE.match(item)
+                if match:
+                    current = [match.group(1).upper(), match.group(2).strip()]
+                    faults.append(current)
+                else:
+                    problems.append(f"{head}: `{item[:60]}` does not start with a "
+                                    "condition's number and a colon (`- 2: …`)")
+            elif current is not None and line[:1] in " \t":
+                current[1] += " " + line.strip()
+            elif line.strip().lower().startswith("none"):
+                current = None
             else:
-                problems.append(f"`## {RUNNING_FAULTS}`: `{item[:60]}` does not start "
-                                "with a condition's number and a colon (`- 2: …`)")
-        elif current is not None and line.strip() and line[:1] in " \t":
-            current[1] += " " + line.strip()
-        else:
-            current = None
+                current = None
+                problems.append(f"{head}: `{line.strip()[:60]}` is not a `- <condition "
+                                "#>: …` line, a line that continues one (indented), or "
+                                "`None.`")
     return [(cid, text) for cid, text in faults], problems
 
 

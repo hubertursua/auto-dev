@@ -83,8 +83,10 @@ from .cmd_ship import (  # shared with the ship steps
     BODY_LIMIT,
     NOT_VERIFIED_YET,
     QUOTED_RE,
+    REDACTED,
     SECRET_RE,
     gh_cannot_run,
+    redact,
 )
 from .output import CANNOT_RUN, FAILED, Fail, emit
 from .proc import git, run
@@ -175,7 +177,15 @@ class Body:
 # line is indented two spaces); the comment shows the same lines unindented.
 DETAILS_OPEN = "  <details><summary>Command and output</summary>"
 DETAILS_CLOSE = "  </details>"
+# The shortest fence. details() opens and closes each run's output with a
+# fence one backtick longer than the longest run of backticks in it, so no
+# line of output can close it and be published as live Markdown or HTML.
 FENCE = "  ```"
+FENCE_LINE_RE = re.compile(r"  `{3,}")
+BACKTICKS_RE = re.compile(r"`+")
+# The markers of a quoted region, as an output line may hold them: written
+# without the colon there, so output can neither open nor close a region.
+QUOTED_NAME, QUOTED_NAME_SHOWN = "auto-dev:quoted", "auto-dev quoted"
 # Where a block's output went: the whole block moved to the output comment...
 MOVED_LINE = '  (output in the comment "' + COMMENT_HEAD + ' {short}")'
 # ...or, inside the block, each run cut to its last lines.
@@ -196,11 +206,30 @@ def details(runs, note=None):
     `note` goes after the last run."""
     out = [DETAILS_OPEN, ""]
     for intro, output in runs:
-        out += [f"  {intro}", FENCE, *[f"  {ln}" for ln in output], FENCE]
+        output = [ln.replace(QUOTED_NAME, QUOTED_NAME_SHOWN) for ln in output]
+        fence = fence_for(output)
+        out += [f"  {intro.replace(QUOTED_NAME, QUOTED_NAME_SHOWN)}", fence,
+                *[f"  {ln}" for ln in output], fence]
     if note:
         out.append(f"  {note}")
     out.append(DETAILS_CLOSE)
     return out
+
+
+def fence_for(output):
+    """The fence line for `output`: longer than any run of backticks in it."""
+    longest = max((len(m.group(0)) for ln in output for m in BACKTICKS_RE.finditer(ln)),
+                  default=0)
+    return "  " + "`" * max(3, longest + 1)
+
+
+def code(text):
+    """`text` as an inline code span no backtick in it can end."""
+    text = " ".join(str(text).split())
+    longest = max((len(m.group(0)) for m in BACKTICKS_RE.finditer(text)), default=0)
+    ticks = "`" * (longest + 1)
+    pad = " " if longest else ""
+    return f"{ticks}{pad}{text}{pad}{ticks}"
 
 
 class Raw(tuple):
@@ -666,19 +695,49 @@ def output_blocks(text, trusted):
 def parse_details(lines):
     """([(intro, output lines)], trimmed) from the lines between a block's
     DETAILS_OPEN and DETAILS_CLOSE, or None when details() did not write them.
-    A run's output ends at the first fence after which the lines end or the
-    next run starts: an INTRO_RE line, then a fence; failing that, any line."""
+    details() gives each run a fence no line of its output can be, so a run's
+    output ends at the next line that is its opening fence (exact_runs). A
+    block written before that (every fence three backticks, which a line of
+    output could be too) is read as before: a run's output ends at the first
+    fence after which the lines end or the next run starts: an INTRO_RE line,
+    then a fence; failing that, any line."""
     lines = list(lines)
     while lines and not lines[0].strip():
         lines.pop(0)
     trimmed = bool(lines) and bool(TRIMMED_RE.match(lines[-1]))
     if trimmed:
         lines.pop()
+    runs = exact_runs(lines)
+    if runs:
+        return runs, trimmed
     for starts_run in (INTRO_RE.match, lambda ln: ln.strip() and ln != FENCE):
         runs = read_runs(lines, starts_run)
         if runs:
             return runs, trimmed
     return None
+
+
+def exact_runs(lines):
+    """[(intro, output lines)] read from `lines` as details() writes its runs:
+    an introduction, a fence, the output, the same fence again. None when
+    they are not that, or when a run's output holds a line that could be its
+    fence (a block from before the fence grew with its output)."""
+    runs, i, n = [], 0, len(lines)
+    while i < n:
+        if i + 1 >= n or not lines[i].strip() or not FENCE_LINE_RE.fullmatch(lines[i + 1]):
+            return None
+        fence = lines[i + 1]
+        try:
+            j = lines.index(fence, i + 2)
+        except ValueError:
+            return None
+        output = [undent(ln) for ln in lines[i + 2:j]]
+        if fence_for(output) != fence:
+            return None
+        intro = lines[i][2:] if lines[i].startswith("  ") else lines[i].strip()
+        runs.append((intro, output))
+        i = j + 1
+    return runs or None
 
 
 def read_runs(lines, starts_run):
@@ -758,7 +817,8 @@ def clean(text, worktree):
         text = text.replace(str(worktree), ".")
     if home and home != "/":
         text = text.replace(home, "~")
-    return "\n".join(ln for ln in text.split("\n") if not SECRET_RE.search(ln))
+    return "\n".join(ln for ln in text.split("\n")
+                     if not SECRET_RE.search(ln.replace(REDACTED, "x")))
 
 
 # A repaired check's test line, and the sentence under "How this was checked"
@@ -798,6 +858,7 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
     verdict, the checks written before the code, what was seen in the running
     application (`running`, from running_evidence), and the tests' changes."""
     checked = [r for r in rows if r["#"].strip() in verdicts]
+    waived = unverified(state, ad)
     files = sorted({p for r in checked if (p := art.check_path(
         r["Check (path :: test name)"]))})
     if files:
@@ -838,7 +899,7 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
             manual.append((cond, row))
             continue
         condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha,
-                        (running or {}).get(cond["id"]))
+                        (running or {}).get(cond["id"]), cond["id"] in waived)
     body.text("")
     body.text("### Checks for a person")
     person = person_checks(manual, na_rows, ev, conditions)
@@ -848,7 +909,7 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
     else:
         body.text("None: every requirement was checked automatically.")
     body.text("")
-    unseen = not_running_list(conditions, verdicts)
+    unseen = not_running_list(conditions, verdicts, waived)
     if unseen:
         body.text(NOT_RUNNING_HEADING)
         for line in NOT_RUNNING_INTRO:
@@ -902,7 +963,8 @@ def test_lead(check):
     return AFTER_BUILD_LEAD if art.after_build(check) else "Test written before the code"
 
 
-def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha, running=None):
+def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha, running=None,
+                    waived=False):
     checks = [r for r in rows if r["#"].strip() == cond["id"]]
     plain = (row or {}).get("In plain words", "").strip() if row else ""
     # The verifier's own words (`In plain words`) go inside the quoted region:
@@ -918,7 +980,7 @@ def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha, running=No
         start = body.quote()
         body.text(f"  {plain or 'see the output below'}")
     if row:
-        body.text(f"  {level_line(cond, row)}")
+        body.text(f"  {level_line(cond, row, waived)}")
     base_run = parse_runs(ad / "acceptance" / "base-run" / f"C{cond['id']}.txt")
     for check in checks:
         cell = check["Check (path :: test name)"]
@@ -995,17 +1057,30 @@ NOT_ATTACHED = ("kept with the run's evidence on the machine that ran it and not
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
-def level_found(cond, row):
+# A condition the report says was exercised in the running app, published
+# without that evidence at the user's decision (unverified): never shown as
+# checked there.
+WAIVED_AT = "The report says the running application was used for it"
+WAIVED_WHY = ("the evidence recorded for that run was missing, changed or for other code, "
+              "and this was published without it at the user's decision (see _Overrides "
+              "by the user_)")
+
+
+def level_found(cond, row, waived=False):
     """(the line that states the level condition `cond` was checked at, the
     reason it counts as not verified against the running system or None),
     from the verifier's Level cell. The level is stated for every condition,
     and nothing is filled in for the verifier: a cell that says the level was
     not reached reads as not verified, and so does a cell that names no level.
-    A report from before the column existed says the level was not recorded."""
+    A report from before the column existed says the level was not recorded.
+    `waived`: the cell says the running app was used, and the user published
+    without the evidence of it: not verified, with that as the reason."""
     if "Level" not in row:
         return "The level this was checked at was not recorded.", None
     found = art.verified_level(row["Level"])
     level, want = found["level"], art.asked_level(cond["verify"])
+    if waived and level == art.RUNNING_LEVEL and not found["not_verified"]:
+        return f"{NOT_RUNNING_LEAD} {WAIVED_AT} {NOT_RUNNING_POINTER}.", WAIVED_WHY
     if level is None:
         return (f"{NOT_RUNNING_LEAD} The level it was checked at was not stated.",
                 "the report does not say what level it was checked at")
@@ -1025,12 +1100,25 @@ def level_found(cond, row):
     return f"{at}{', as the plan asked' if want else ''}.", None
 
 
-def level_line(cond, row):
+def level_line(cond, row, waived=False):
     """The line under a condition that states the level it was checked at."""
-    return level_found(cond, row)[0]
+    return level_found(cond, row, waived)[0]
 
 
-def not_running_list(conditions, verdicts):
+def unverified(state, ad):
+    """The conditions SPEC_EVAL.md says were exercised in the running app that
+    the user chose to publish without that evidence: a sign-off at the
+    evidence stop (cmd_next.evidence_stop), for the report on the tree it was
+    given for. A report written since (another tree) is held to its evidence
+    again."""
+    tree = report_tree(ad)
+    return {str(cid) for o in (state or {}).get("overrides") or []
+            if o.get("choice") == "signoff" and (o.get("stop") or {}).get("kind") == "evidence"
+            and tree and ((o["stop"].get("signoff") or {}).get("tree") == tree)
+            for cid in (o["stop"].get("signoff") or {}).get("unverified") or []}
+
+
+def not_running_list(conditions, verdicts, waived=()):
     """One item per condition a tool checked that the report marks as not
     verified against the running system: its title, and the verifier's reason
     (its own words, so quoted). Each fact is said once: the level under the
@@ -1040,7 +1128,7 @@ def not_running_list(conditions, verdicts):
         row = verdicts.get(cond["id"])
         if not row or row["Verdict"].strip().lower() == "manual":
             continue
-        reason = level_found(cond, row)[1]
+        reason = level_found(cond, row, cond["id"] in waived)[1]
         if reason is not None:
             lines += [f"- **{cond['text']}** {QUOTE_OPEN}",
                       f"  {reason[:1].upper()}{reason[1:]}.", QUOTE_CLOSE]
@@ -1058,7 +1146,14 @@ def report_tree(ad):
 
 
 def running_evidence(state, ad):
-    """({condition id: [{entry, lines, files}]}, [problems]): what `autodev.py
+    """(what is shown, the problems): running_state without the conditions."""
+    shown, problems, _ = running_state(state, ad)
+    return shown, problems
+
+
+def running_state(state, ad):
+    """({condition id: [{entry, lines, files}]}, [problems], [the conditions
+    with a problem]): what `autodev.py
     app` recorded for each condition SPEC_EVAL.md's Level column says was
     exercised in the running app, read from its transcript and the files that
     names. A condition is shown only on a valid observation (app_run.
@@ -1066,25 +1161,30 @@ def running_evidence(state, ad):
     ended with the tree unchanged) on the tree the report's Tree line names,
     which is the code being shipped once check-fresh.py has passed. Its latest
     RUNNING_SHOWN runs are shown; the files the last one left in the
-    condition's evidence folder are listed with it. A problem is a condition
+    condition's evidence folder are listed with it (an empty one too: the
+    command left it so). A problem is a condition
     the report says was exercised with no such observation, an output file
     that is gone or no longer ends as the transcript noted, or a listed file
-    that is gone, empty or elsewhere: the description is then not generated
-    and not published, never written without the evidence."""
+    that is gone or elsewhere: the description is then not generated
+    and not published, never written without the evidence. A condition the
+    user chose to publish without its evidence (unverified) is not shown, and
+    reads as not verified."""
     from . import app_run, recipe
     ad = Path(ad)
     try:
         rows = art.spec_eval(ad / "SPEC_EVAL.md")["rows"]
     except art.ArtifactError:
-        return {}, []
-    claimed = []
+        return {}, [], []
+    waived = unverified(state, ad)
+    claimed, bad = [], []
     for row in rows:
         level = art.verified_level(row.get("Level", ""))
         if row["Verdict"].strip().lower() != "manual" and \
-                level["level"] == art.RUNNING_LEVEL and not level["not_verified"]:
+                level["level"] == art.RUNNING_LEVEL and not level["not_verified"] \
+                and row["#"].strip() not in waived:
             claimed.append(row["#"].strip())
     if not claimed:
-        return {}, []
+        return {}, [], []
     rec, no_recipe = recipe.usable(state, ad)
     tree = report_tree(ad)
     shown, problems = {}, []
@@ -1093,26 +1193,31 @@ def running_evidence(state, ad):
                 "system, but ")
         if rec is None:
             problems.append(f"{says}the run has no run recipe to run ({no_recipe})")
+            bad.append(cid)
             continue
         if tree is None:
             problems.append(f"{says}its Tree line names no tree, so nothing says which "
                             "code was observed")
+            bad.append(cid)
             continue
         entries, why = app_run.observations(ad, cid, rec, tree)
         if not entries:
             problems.append(f"{says}{why} ({app_run.path(ad, 'transcript')})")
+            bad.append(cid)
             continue
         runs = []
         for entry in entries[-RUNNING_SHOWN:]:
             lines, wrong = app_run.output_lines(entry)
             files, lost = ([], []) if entry is not entries[-1] else \
                 app_run.evidence_files(ad, entry)
+            wrong = ([wrong] if wrong else []) + lost
             problems += [f"condition {cid}: its run against the running app cites "
-                         f"evidence that is not there: {p}"
-                         for p in ([wrong] if wrong else []) + lost]
+                         f"evidence that is not there: {p}" for p in wrong]
+            if wrong and cid not in bad:
+                bad.append(cid)
             runs.append({"entry": entry, "lines": lines, "files": files})
         shown[cid] = runs
-    return shown, problems
+    return shown, problems, bad
 
 
 def evidence_stamp(running):
@@ -1151,24 +1256,30 @@ def running_intro(seen):
     file it left is, and its exit code. All of it from the transcript."""
     entry = seen["entry"]
     via = str(entry.get("via") or "")
-    expected = " ".join(str(entry.get("expected") or "").split()).rstrip(".")
+    # A credential in the command or the expectation is replaced, never
+    # published, and the line stays: clean() drops a line that looks secret.
+    expected = redact(" ".join(str(entry.get("expected") or "").split()).rstrip("."))
     text = (f"Against the running application, through {WAYS.get(via, via)}, ran "
-            f"`{entry.get('command', '')}`, expecting {expected or 'nothing stated'} "
-            "(written down before it ran).")
+            f"{code(redact(str(entry.get('command', ''))))}, expecting "
+            f"{expected or 'nothing stated'} (written down before it ran).")
     for file in seen["files"]:
         what = f"a screenshot ({file['image']})" if file["image"] else "a file"
-        text += (f" It left {what}, `{file['name']}` ({file['size']:,} bytes, SHA-256 "
+        if not file["size"]:
+            text += f" It left an empty file, {code(file['name'])}."
+            continue
+        text += (f" It left {what}, {code(file['name'])} ({file['size']:,} bytes, SHA-256 "
                  f"`{file['sha256'][:16]}`), {NOT_ATTACHED}.")
     return text + f" It exited {entry.get('exit')}:"
 
 
 def running_output(lines):
     """The last lines a run against the running application printed, each cut
-    to RUNNING_WIDTH characters, without terminal colour codes."""
+    to RUNNING_WIDTH characters, without terminal colour codes, and with each
+    credential's value replaced (cmd_ship.redact)."""
     from .app_run import TAIL as kept
     out = []
     for line in lines[-kept:]:
-        line = ANSI_RE.sub("", line).rstrip()
+        line = redact(ANSI_RE.sub("", line).rstrip())
         out.append(line if len(line) <= RUNNING_WIDTH else
                    line[:RUNNING_WIDTH - 1] + "…")
     while out and not out[-1].strip():

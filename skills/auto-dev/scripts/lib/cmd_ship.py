@@ -162,6 +162,53 @@ SECRET_RE = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN
                        r"PRIVATE KEY|xox[baprs]-[A-Za-z0-9-]{10,}|"
                        r"(?:password|passwd|secret|token|api[_-]?key)\s*[=:]\s*"
                        + SECRET_VALUE + ")", re.IGNORECASE)
+# What stands where a credential was, in the command and output a description
+# quotes from the running application (redact). A line that holds only this
+# for a value is no secret: clean() and the lint read it as a short word.
+REDACTED = "<redacted>"
+SECRET_WORD = r"(?:password|passwd|secret|token|api[_-]?key)"
+# (pattern, replacement), in order. Values stop at a quote, so a header given
+# to a command inside quotes leaves the rest of the command as it was.
+REDACTIONS = tuple((re.compile(pattern, re.IGNORECASE), repl) for pattern, repl in (
+    # A JWT, wherever it stands.
+    (r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*", REDACTED),
+    # Known token shapes (the ones SECRET_RE knows).
+    (r"gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}", REDACTED),
+    # Headers that carry a credential: the whole value.
+    ((r"\b((?:proxy-)?authorization|(?:set-)?cookie|x-api-key|api-key|"
+      r"x-[\w-]*(?:token|key|secret|auth)[\w-]*)(\s*[:=]\s*)[^'\"\r\n]+"),
+     r"\1\2" + REDACTED),
+    (r"\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}", r"\1 " + REDACTED),
+    # user:password@ in a URL.
+    (r"(\b[a-z][a-z0-9+.-]*://)[^/\s:@'\"]+(?::[^/\s@'\"]*)?@", r"\1" + REDACTED + "@"),
+    # "password": "value" in JSON, then password=value and --password value.
+    (r"(\"[\w-]*" + SECRET_WORD + r"[\w-]*\"\s*:\s*)\"[^\"]*\"",
+     r'\1"' + REDACTED + '"'),
+    (r"(--?[\w-]*" + SECRET_WORD + r"[\w-]*)([ =]+)(?!" + re.escape(REDACTED) + r")"
+     r"[^\s'\"]+", r"\1\2" + REDACTED),
+    (r"(" + SECRET_WORD + r"\s*[=:]\s*)(?!" + re.escape(REDACTED) + r")[^\s'\",;&]+",
+     r"\1" + REDACTED),
+    # A command's user:password argument.
+    (r"((?:^|\s)(?:-u|--user)[ =]+)[^\s'\":]+:[^\s'\"]+", r"\1" + REDACTED),
+))
+
+
+def redact(text):
+    """`text` with each credential's value replaced by REDACTED: an
+    Authorization, Cookie, Set-Cookie, Proxy-Authorization or API-key style
+    header, `Bearer <value>`, the userinfo of a URL, a JWT-shaped string, the
+    token shapes SECRET_RE knows and a password=, token= or secret= value. The
+    line stays, so a reader sees what was run and that a value was removed."""
+    for pattern, repl in REDACTIONS:
+        text = pattern.sub(repl, text)
+    return text
+
+
+def looks_secret(text):
+    """SECRET_RE's matches in `text`, a REDACTED value not counted as one."""
+    return SECRET_RE.findall(text.replace(REDACTED, "x"))
+
+
 CHECKED_RE = re.compile(r"Checked at commit\s+([0-9a-f]{7,64})")
 # gh failing before GitHub answered: misused, signed out, or offline. Checked
 # before HEAD_MOVED_RE, since gh's usage text names --match-head-commit.
@@ -714,14 +761,14 @@ def lint_body(text, state, checklist=True):
                               (os.path.expanduser("~"), "a home directory", False)):
         if path_shown(text, path, whole):
             problems.append(f"shows {what}; replace it with `.` or `~`")
-    secrets = SECRET_RE.findall(text)
+    secrets = looks_secret(text)
     if secrets:
         problems.append(f"{len(secrets)} line(s) look like a secret; drop them")
     # The draft's description lists no verdict (the verifier runs on the draft).
     # Each line as generate writes it: the words elsewhere (a Summary
     # sentence, a reason) don't stand in for a condition's own line.
     expected = Counter() if NOT_VERIFIED_YET in text else Counter(
-        not_running_lines(state.get("artifact_dir")))
+        not_running_lines(state.get("artifact_dir"), state))
     dropped = sum(max(0, n - text.count(line)) for line, n in expected.items())
     if dropped > 0:
         problems.append(f"{dropped} requirement(s) the verifier marked `{art.NOT_RUNNING}` "
@@ -744,21 +791,23 @@ def lint_body(text, state, checklist=True):
     return problems
 
 
-def not_running_lines(artifact_dir):
+def not_running_lines(artifact_dir, state=None):
     """The line the PR description carries under each condition it marks as not
     verified against the running system, as cmd_pr.level_line writes it from
     SPEC_EVAL.md's Level column (none with no report yet, or one that can't be
     read). The reason is in the list under cmd_pr.NOT_RUNNING_HEADING."""
     if not artifact_dir:
         return []
-    from .cmd_pr import NOT_RUNNING_LEAD, level_line
+    from .cmd_pr import NOT_RUNNING_LEAD, level_line, unverified
     root = Path(artifact_dir)
     try:
         rows = {r["#"].strip(): r for r in art.spec_eval(root / "SPEC_EVAL.md")["rows"]}
         conditions = art.spec_conditions(root / "PLAN.md")
     except art.ArtifactError:
         return []
-    lines = [level_line(c, rows[c["id"]]) for c in conditions if c["id"] in rows
+    waived = unverified(state, root) if state else set()
+    lines = [level_line(c, rows[c["id"]], c["id"] in waived)
+             for c in conditions if c["id"] in rows
              and rows[c["id"]]["Verdict"].strip().lower() != "manual"]
     return [line for line in lines if line.startswith(NOT_RUNNING_LEAD)]
 

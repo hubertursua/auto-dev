@@ -711,9 +711,11 @@ def image_kind(head):
 def evidence_files(ad, entry):
     """([{path, name, size, sha256, image}], [what is wrong]) for the files
     `exercise` entry `entry` says its command left in the condition's
-    evidence folder (evidence/running/C<id>/). A file counts only there,
-    present and not empty: one that is gone, empty or elsewhere is a problem,
-    never left out quietly."""
+    evidence folder (evidence/running/C<id>/). A file counts only there and
+    present: one that is gone or elsewhere is a problem, never left out
+    quietly. An empty file is listed as one (size 0): the command left it so,
+    and running it again would leave it so again. Read in chunks: a recording
+    can be large."""
     home = (folder(ad) / f"C{entry.get('condition')}").resolve()
     files, problems = [], []
     for name in entry.get("files") or []:
@@ -722,17 +724,18 @@ def evidence_files(ad, entry):
             problems.append(f"{path} is not in {home}/, where `app do` keeps a "
                             "condition's files")
             continue
+        digest, size, head = hashlib.sha256(), 0, b""
         try:
-            data = path.read_bytes()
+            with open(path, "rb") as handle:
+                for chunk in iter(lambda: handle.read(1 << 20), b""):
+                    head = head or chunk[:16]
+                    size += len(chunk)
+                    digest.update(chunk)
         except OSError:
             problems.append(f"{path} is gone")
             continue
-        if not data:
-            problems.append(f"{path} is empty")
-            continue
-        files.append({"path": str(path), "name": path.name, "size": len(data),
-                      "sha256": hashlib.sha256(data).hexdigest(),
-                      "image": image_kind(data[:16])})
+        files.append({"path": str(path), "name": path.name, "size": size,
+                      "sha256": digest.hexdigest(), "image": image_kind(head)})
     return files, problems
 
 
