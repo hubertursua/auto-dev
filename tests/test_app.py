@@ -449,6 +449,22 @@ class AppNotRunTest(AppCase):
         self.assertIn("the sign-in command", r.stdout)
         self.assertTrue(self.gone(self.pid()))
 
+    def test_it_refuses_while_a_run_on_the_old_code_is_going(self):
+        records = self.ad / "tmp" / "run" / "records"
+        records.mkdir(parents=True)
+        going = {"pid": os.getpid(), "old_code": True, "started": time.time(),
+                 "command": "npm test"}
+        (records / "1.json").write_text(json.dumps(going))
+        r = self.up()
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("a run on the old code is going", r.stderr)
+        self.assertIsNone(self.pid())
+        # One that has ended, or a run on the new code, holds nothing back.
+        (records / "1.json").write_text(json.dumps({**going, "token": "PASSED"}))
+        (records / "2.json").write_text(json.dumps({**going, "old_code": False}))
+        self.assertEqual(self.up().returncode, 0)
+        self.assertEqual(self.app("down").returncode, 0)
+
     def test_it_refuses_while_a_mutation_run_may_have_a_mutant_in_the_tree(self):
         evidence = self.ad / "evidence"
         evidence.mkdir()

@@ -42,8 +42,10 @@ up
     by the next `app up`, which starts nothing; the `app up` after that starts
     anew. After a STOP_FAILED, `app up` starts nothing until what was left
     running is gone (its process group empty and `ready` failing). It refuses
-    to start while a mutation run is going or left files to put back: the app
-    never runs on a tree that may hold a mutant. --grace is the seconds
+    to start while a mutation run is going or left files to put back (the app
+    never runs on a tree that may hold a mutant), and while a run on the old
+    code (`autodev.py run … --old-code`) is going; `run --old-code` in turn
+    refuses while the app is up. --grace is the seconds
     between SIGTERM and SIGKILL at the stop (default 10), and how long `ready`
     may go on passing after it.
 do
@@ -117,8 +119,8 @@ Exit codes:
     1  RAN: the command exited non-zero (what came back is still recorded)
     2  could not run — NOT_STARTED, or `ERROR: …` (no state, bad arguments, no
        app up for `do` or one being stopped, an unknown condition or way, a
-       mutation run going, a lock file the filesystem can't `flock`) — never
-       a pass
+       mutation run or a run on the old code going, a lock file the
+       filesystem can't `flock`) — never a pass
     3  TIMED_OUT (`do`)
     4  STARTING or STOPPING: run the same command again
     5  STOP_FAILED (also from `app up`, while what an earlier stop left is
@@ -132,7 +134,7 @@ import os
 import time
 from pathlib import Path
 
-from . import app_run, cmd_run, mutation_run, recipe, tree_guard
+from . import app_run, cmd_init, cmd_run, mutation_run, recipe, tree_guard
 from . import artifacts as art
 from . import state as st
 from .output import CANNOT_RUN, FAILED, OK, Fail
@@ -143,6 +145,7 @@ DO_TIMEOUT = 120
 RUN_MAX, RUN_STOP = 280, 20  # `app run` as a whole, and what it keeps for the stop
 TAIL = cmd_run.TAIL
 POLL = 0.2
+OLD_CODE_WINDOW = 3600  # seconds a record with no result can be a run still going
 START_TRIES = 25  # tries at the holder's lock while a probe or a dying holder has it
 CODES = {"stopped": OK, "not_started": CANNOT_RUN, "stop_failed": STOP_FAILED,
          "tree_changed": TREE_CHANGED}
@@ -265,6 +268,24 @@ def no_mutant(ad):
                    CANNOT_RUN, "ERROR")
 
 
+def no_old_code_run(ad):
+    """Refuse while a run on the old code (`autodev.py run … --old-code`) is
+    going under this artifact dir: its setup and the app would reach the same
+    services. A record with no result yet whose process is alive is one."""
+    try:
+        records = sorted(cmd_run.records_dir(ad).iterdir())
+    except OSError:
+        return
+    for record in records:
+        rec = cmd_run.read_record(record) or {}
+        recent = time.time() - float(rec.get("started") or 0) < OLD_CODE_WINDOW
+        if (rec.get("old_code") and not rec.get("token") and recent
+                and cmd_init.runner_alive(rec.get("pid") or -1)):
+            raise Fail("a run on the old code is going (`autodev.py run … --old-code`): "
+                       "wait for it with `autodev.py run wait`. The app is started only "
+                       "once every old-code run has ended", CANNOT_RUN, "ERROR")
+
+
 def wait_for(ad, states, seconds):
     """The session record once its state is one of `states` or its holder is
     gone (then as `settle` records it), else None after `seconds`."""
@@ -307,6 +328,7 @@ def failed_stop(ad, session, out, why=""):
 def up(args, ad, wt, rec, out, deadline, watch=None):
     from .cmd_work import print_tree
     no_mutant(ad)
+    no_old_code_run(ad)
     session = app_run.settle(ad)
     alive = going(ad)
     if alive and session and being_stopped(ad, session):

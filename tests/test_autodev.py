@@ -3842,6 +3842,20 @@ class RunOldCodeTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
 
+    def test_nothing_runs_on_the_old_code_while_the_run_recipe_s_app_is_up(self):
+        import fcntl
+        self.write(".auto-dev/evidence/running/holder.lock", "")
+        with open(self.ad / "evidence" / "running" / "holder.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # as the app's holder holds it
+            r = self.run_("test", "--old-code")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("nothing is set up or run on the old code while the app runs",
+                      r.stderr)
+        self.assertEqual(list(self.temp.iterdir()), [])  # no copy was made
+        # The lock released, the same run goes ahead; a run on the new code
+        # was never held back.
+        self.assertEqual(self.run_("test", "--old-code").returncode, 0)
+
     def test_old_code_runs_false_runs_nothing_and_says_why(self):
         marker = self.tmp / "ran.txt"
         touch = f"{self.py} -c 'open({json.dumps(str(marker))}, \"w\").write(\"x\")'"

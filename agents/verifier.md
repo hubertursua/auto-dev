@@ -474,6 +474,10 @@ against origin/{{base}} directly — it moves when anything fetches.
    refuses while a mutation run is going and `mutants run` refuses while the
    app is up, so no mutant is ever in the tree while the app runs. Start no
    mutation run between `app up` and `app down`.
+   Step 7's runs on the old code never overlap this pass either: start `app
+   up` only after every `run … --old-code` has printed its result, and start
+   no old-code run while the app is up. Both would reach the same services
+   and ports, and each script refuses while the other is going.
    On a standard-risk run the reviewer may still be reading the same tree:
    the recipe's commands must leave every tracked file as it is, which `app
    down` checks, and you write nothing into the worktree for this step.
@@ -510,7 +514,8 @@ against origin/{{base}} directly — it moves when anything fetches.
       - `STOPPING` (exit 4): an app left up on other code is still being
         stopped; run the same command again.
       - `ERROR:` naming a mutation run: wait for it with `mutants wait`, then
-        run `app up` again. Any other `ERROR:` (exit 2): not run, with that
+        run `app up` again. `ERROR:` naming a run on the old code: wait for it
+        with `run wait`, then run `app up` again. Any other `ERROR:` (exit 2): not run, with that
         line as the reason.
    d. Exercise each chosen condition once, through the script:
         python3 {{skill_dir}}/scripts/autodev.py app do --dir {{artifact_dir}} --condition <id> --expect "<the outcome you wrote down>" --via <request | cli | browser> -- <arguments>

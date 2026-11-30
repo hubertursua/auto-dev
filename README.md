@@ -271,7 +271,8 @@ weakening them. Verification is built around that:
   blocker the script recorded): never a pass, and never a reason to stop the
   run. The pass runs after the mutation run has finished, and each script
   refuses to start while the other is going, so a planted bug is never in the
-  tree while the app runs. A tracked file that was changed or deleted while
+  tree while the app runs. A run on the old code and the app never overlap
+  either: `app up` and `run --old-code` each refuse while the other is going. A tracked file that was changed or deleted while
   the app was up is put back (the changed version is kept), a file that
   appeared is listed and left where it is, and nothing exercised in that
   session counts as observed; when the recipe's commands did it, that is a
