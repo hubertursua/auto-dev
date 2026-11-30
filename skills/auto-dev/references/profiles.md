@@ -275,6 +275,31 @@ Fields:
   so, and `SPEC_EVAL.md` reads `Not checked`. The profiler sets it when it
   sees such a setup; `.auto-dev.yml` can set it either way. `profile.md`
   records it on its Old-code runs line.
+- **`held_back_checks`** (optional, default `false`) — an experiment, and
+  never on unless you set it to `true` here or in `.auto-dev.yml`; the
+  profiler never proposes it. With `true`, the acceptance tester writes one
+  more scenario for each condition that has a fail-to-pass check, with
+  inputs its committed checks don't use, and proves it fails on the
+  untouched tree. It goes under `.auto-dev/held-back/`, never into the
+  repo's test files or a commit. The coder and the fixer are not shown it:
+  their briefs never name it, their agent files tell them not to look, and
+  `autodev.py` moves the folder out of the worktree while they work (to
+  `~/.config/auto-dev/held-back/`, or `$AUTO_DEV_HELD_BACK_DIR`, or
+  `$XDG_CONFIG_HOME/auto-dev/held-back`), which also keeps a whole test or
+  lint run from collecting it. That is hiding by instruction and placement:
+  nothing stops a worker that runs as you from opening that folder, so
+  `state.json` (`held_back.briefed`) records each coder and fixer briefed
+  after the checks existed. The verifier runs them first on every pass
+  (`agents/verifier.md`, step 1), reports each in `SPEC_EVAL.md` by its
+  condition's number, and writes a failing one up for the coder in words
+  only. A condition whose only checks are pass-to-pass, or that is not
+  automatable, gets none, and so does a repo whose test check has no
+  `files` form or whose runner cannot run a test file from that folder:
+  the tester lists the condition under *Not written* with the reason. The
+  ready-for-review gate, the PR description and `metrics.json` carry the
+  run's three numbers (`skills/auto-dev/scripts/lib/held_back.py`).
+  `profile.md` records the switch on its Held-back checks line; a run
+  started before the key existed has none, which reads as off.
 - **`sensitive_paths`** (optional) — globs of files the repo declares
   sensitive: sign-in, session, access-control, payment or secret-handling code
   under a path whose words don't name the area (`src/middleware.ts`). Once the
@@ -477,6 +502,7 @@ symbol_lookup:                # code-index commands instead of grep; <symbol> is
 property_testing: "<library>" # the repo's property-based testing library; `none` turns the profile's off
 run_recipe: none              # turn off the profile's run recipe: the only value accepted here
 old_code_runs: true         # false: the verifier never runs a probe on the old code (setup or the suite writes to a shared service)
+held_back_checks: false     # true: an experiment; one extra check per condition that the coder is not shown and no commit holds
 sensitive_paths: ["src/middleware.ts"]  # files the risk re-check treats as sensitive; replaces the profile's list
 security_docs:                # the security directives every worker must obey, used
   - "SECURITY.md"             # instead of the repo defaults; [] turns them off, and

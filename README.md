@@ -300,6 +300,29 @@ weakening them. Verification is built around that:
   verdict, and is shown to you at the ready-for-review gate and in the PR
   description as something to confirm. It is a spot check, not a comparison
   of everything the change touches.
+- **Held-back checks (an experiment, off by default).** The coder reads the
+  committed checks, and a guard on their lines stops an edit, not code
+  written to fit their inputs. With `held_back_checks: true` in the profile
+  or `.auto-dev.yml`, the acceptance tester also writes one more scenario for
+  each condition that has a new-behavior check (other inputs, the same
+  level), proves it fails on the old code, and keeps it out of the repo's
+  test files: it is never committed and is not in the PR. The verifier runs
+  these first on every pass. One that fails opens its condition like a
+  failing acceptance check, and the correction describes the failure in
+  words; a script refuses a correction or a report that names such a check's
+  file or test name. A condition whose only checks guard existing behavior,
+  or that no test can drive, gets none. This hides by instruction and
+  placement, not by a lock: the coder and the fixer are told not to look,
+  their briefs never name these checks, and the folder is moved out of the
+  worktree while they work, but a worker that runs as you can still find it.
+  So `state.json` records each coder or fixer briefed after the checks
+  existed. The run reports three numbers at the ready-for-review gate, in
+  the PR description and in `metrics.json`: how many were written, how many
+  failed on the first verification while every committed check of the
+  condition passed, and how many of those the verifier's own probe, planned
+  before it read them, caught too. No worker spawn is added. It stays off
+  the default path until eval results show it catches what the probes miss
+  (`skills/auto-dev/scripts/lib/held_back.py`).
 - **A test-integrity audit.** `skills/auto-dev/scripts/check-tests.py` flags
   deleted, skipped or focused tests, removed assertions, new tests that assert
   nothing, changes to the test runner's config, and any change to a line a
@@ -784,7 +807,9 @@ covers it; the orchestrator never touches the file.
   `"sandbox": { "filesystem": { "allowWrite": ["~/.config/auto-dev"] } }` to
   `~/.claude/settings.json`, so the script can save there: the profile, and
   each run's `metrics.json` copy (the moved directory instead, if you set
-  `AUTO_DEV_PROFILES_DIR`, `AUTO_DEV_METRICS_DIR` or `XDG_CONFIG_HOME`).
+  `AUTO_DEV_PROFILES_DIR`, `AUTO_DEV_METRICS_DIR` or `XDG_CONFIG_HOME`). A
+  run with `held_back_checks: true` keeps those checks there too
+  (`AUTO_DEV_HELD_BACK_DIR` moves them).
 - The directory is deliberately not under `~/.claude/`: Claude Code protects
   that folder, and every write there prompts whatever your rules say.
 
@@ -883,6 +908,7 @@ The keys most runs touch:
 | `property_testing` | the property-based testing library the repo already depends on, for a check of a condition that states an invariant (default: none, example-based checks only; `none` turns the profile's off; auto-dev never installs one) |
 | `run_recipe` | how to start, use and stop the repo's app for the verifier's running-system pass: `seed`, `start`, `ready`, `ready_timeout`, `stop`, `sign_in`, `exercise`. A profile key: in `.auto-dev.yml` only `run_recipe: none` is accepted, which turns the profile's off (default: none, the pass is reported as not run) |
 | `old_code_runs` | whether the verifier may run a command on the old code as well, in a throwaway copy the profile's `setup` prepares (default `true`; set `false` when setup or the tests write to a shared service such as a database) |
+| `held_back_checks` | an experiment, default `false`: with `true`, the acceptance tester writes one extra check per condition that the coder is not shown and that is never committed, and the verifier runs it first (see *How the build is verified*) |
 | `sensitive_paths` | globs of files the risk re-check treats as sensitive (replaces the profile's list) |
 | `pr_review.inline_comments` | post the open and advisory review findings on the PR, once the reviews settle |
 | `checkpoint_events` | events one session records before it checkpoints (default 80) |
@@ -1027,10 +1053,11 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `briefs/`, `returns/` | `autodev.py`, each worker | each worker's brief, and the result it returned |
 | `tmp/` | workers; `autodev.py run` (`tmp/run/`); the run recipe's commands (`tmp/app/`) | long command output, what the run recipe's commands keep between them (`tmp/app/`, which they get as `$AUTO_DEV_RUN_DIR`), and the change's diff the reviewers hand `/security-review` (`security-review-cut.diff`); `tmp/run/records/` holds each `run`'s record and result, which `run wait` reads; `tmp/run/timings.json` holds how long each check's whole run took, measured by the quality gate and `verify prep`, for `run`'s default timeout |
 | `HANDOFF.md` | a checkpoint, or the user asking to stop | the brief for the next session |
-| `metrics.json` | `autodev.py next`, each time it completes or stops the run | the run's numbers for tuning auto-dev: spawns per worker, rounds spent, left and added, stops by their number, refused results, review findings kept and dropped, events and the build's diff size. Counts only, no code or task text. `next` writes the same file to `~/.config/auto-dev/metrics/<repo>/<branch>.json` (or `$AUTO_DEV_METRICS_DIR`, or `$XDG_CONFIG_HOME/auto-dev/metrics`), so it outlives the worktree |
+| `metrics.json` | `autodev.py next`, each time it completes or stops the run | the run's numbers for tuning auto-dev: spawns per worker, rounds spent, left and added, stops by their number, refused results, review findings kept and dropped, events and the build's diff size, and on a run that holds checks back the experiment's numbers (`held_back`). Counts only, no code or task text. `next` writes the same file to `~/.config/auto-dev/metrics/<repo>/<branch>.json` (or `$AUTO_DEV_METRICS_DIR`, or `$XDG_CONFIG_HOME/auto-dev/metrics`), so it outlives the worktree |
 | `PLAN.md` | Phase 2 | the plan: the conditions (the testable contract), size check, risk tier and build steps |
 | `plan-review/` | Phase 2 | the plan critic's review (`<n>.md`): verdict, risk tier, blockers with evidence |
 | `acceptance/` | Phase 3 (the tester; its repairs in Phases 4–6) | the checks' `MANIFEST.md` (the checks themselves are ordinary test files in the worktree, committed before the build), their runs on the old code (`base-run/`), and `AMBIGUOUS.md`, a condition the tester found reads two ways |
+| `held-back/` | Phase 3, the tester, only with `held_back_checks: true` (an experiment) | the held-back checks: their manifest (`HELD_BACK.md`), the test files (`checks/`), their runs on the old code (`base-run/`) and later runs' output (`runs/`, moved in from `tmp/held-back/`). The folder is here only while the tester or the verifier works; otherwise `autodev.py` keeps it at `~/.config/auto-dev/held-back/<repo>/<branch>-<digest>/` (or under `$AUTO_DEV_HELD_BACK_DIR`, or `$XDG_CONFIG_HOME/auto-dev/held-back`), and `cleanup-worktree` deletes it there |
 | `blocked/` | Phases 4–6, coder | build steps the coder stopped on, for the planner |
 | `lint/` | `autodev.py quality-gate` (Phases 5–6) | one report per quality-gate check |
 | `SPEC_EVAL.md`, `evidence/` | Phase 6, the verifier | the verifier's verdicts, with the level each condition was checked at, and what it ran: `verify prep`'s audit, change set, acceptance run and starting tree (`evidence/integrity.txt`, `changes.diff`, `acceptance.txt`, `tree-start.txt`) and one evidence file per condition (`evidence/C<n>.txt`); its probes' runs on the old code (`evidence/old-code/`); its required changes (`evidence/corrections.md`); the mutants it chose (`evidence/mutation-set.json`) and runs this pass (`mutants.json`); and the files `autodev.py mutants` writes and keeps across passes (`mutation-*`, `mutate.*`) |
