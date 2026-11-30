@@ -717,7 +717,7 @@ def lint_body(text, state, checklist=True):
     condition's item in the list of the same name; or citing evidence from
     the running application that is no longer there (cmd_pr.evidence_problems:
     a condition the report says was exercised with no valid `autodev.py app`
-    observation on the report's tree, an output or listed file gone, empty or
+    observation on the report's tree, an output or listed file gone or
     changed since the description was generated).
     The ID, term and tier checks skip what generate quoted word for word
     between `<!-- auto-dev:quoted -->` markers, and the condition titles and

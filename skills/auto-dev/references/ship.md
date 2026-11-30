@@ -44,9 +44,14 @@ are yours, besides steps 3–9 below:
 - **Evidence from the running application.** The description shows what
   `autodev.py app` recorded for each requirement exercised in the running
   app, and `next` checks that evidence before it generates the description.
-  When it is missing, empty, changed or for other code, `next` stops (exit 4)
+  When it is missing, changed or for other code, `next` stops (exit 4)
   and names each problem: tell the user, and never edit a file under
-  `.auto-dev/evidence/running/`. A retry has the verifier run again.
+  `.auto-dev/evidence/running/`. A retry has the verifier run again; when the
+  evidence fails again after it, the stop also offers a sign-off, which
+  publishes the description with those requirements marked as not verified
+  against the running system. A description `next` generated is always
+  published before the run goes on: after a refused `pr publish` and a retry,
+  `next` asks for the publish again.
 
 ## 3. Commit
 
@@ -105,7 +110,8 @@ condition title and gate command it copies, is exempt from the ID,
 `.auto-dev/` path, term and tier checks; it is not in
 `pr-write.md`, and not yours to edit. That includes each requirement's
 "Against the running application" lines (the command run, what was expected,
-its exit code and output, any screenshot named with its size and hash) and the
+its exit code and output, with any credential in them replaced by
+`<redacted>`, and any screenshot named with its size and hash) and the
 list under _Not verified against the running system_: the script writes them
 from the verifier's report and `autodev.py app`'s transcript. Change nothing else in `pr-write.md`:
 the follow-ups the user sent to a separate PR at the ready-for-review gate are
@@ -120,7 +126,7 @@ Then run the `AFTER` line, `autodev.py pr publish`:
 | Exit | Do |
 |---|---|
 | 0 | published: run `next`. A failure to post the review findings (its `inline_comments` line) is saved; `next`'s final-report step names it |
-| 1 | IF it names a WRITE line or a problem in a section you wrote, fix them in `pr-write.md` and run it again. IF it names evidence from the running application (gone, empty, changed or for other code), run `next`, which stops and asks the user how to go on. ELSE tell the user what it printed and stop |
+| 1 | IF it names a WRITE line or a problem in a section you wrote, fix them in `pr-write.md` and run it again. IF it names evidence from the running application (gone, changed or for other code), run `next`, which stops and asks the user how to go on. ELSE tell the user what it printed and stop |
 | 2 | tell the user the error and stop |
 
 ## 6. Jira

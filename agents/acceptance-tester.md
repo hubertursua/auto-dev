@@ -317,7 +317,9 @@ The task above applies, scoped to those conditions, with these changes. Never
 start clean, whatever the scope says: the tree holds the built change, so
 restore or delete no file you did not write. Leave every check that is
 already there as it is, with its MANIFEST row and its base run: you add a
-check, you repair none.
+check, you repair none. In a check file you only add lines: `record` refuses
+a return that changed or removed a line the file held at your brief, or that
+names as new a check an earlier pass wrote.
 
 For each condition in {{scope}}:
 1. Read what was seen: its line in SPEC_EVAL.md's section the report names,
@@ -348,7 +350,9 @@ For each condition in {{scope}}:
    `fail-to-pass`; Base run `failed on the built code: <the one-line
    reason>`), and add one more group at the end of the condition's
    base-run/C<n>.txt, leaving the groups above it untouched:
-     Commit: <git -C {{worktree}} rev-parse HEAD: the built code it ran on>
+     Commit: <git -C {{worktree}} rev-parse HEAD, then `plus uncommitted changes`
+       when `git -C {{worktree}} status --porcelain` lists a file outside
+       `.auto-dev/` besides your check: the tree as it is, which it ran on>
      Command: <the command as run, as in the task's step 3>
      Result: <test name>: failed on the built code: <reason>
      Output:

@@ -197,7 +197,9 @@ against origin/{{base}} directly — it moves when anything fetches.
      group in the base-run file ran on the code as built then, never on the
      untouched tree. It meets (b) when that group shows it failing for the
      right reason, and it is extra to the Example and Edge checks: never
-     count it toward (c).
+     count it toward (c). It never carries (b) alone: when the condition's
+     other fail-to-pass checks do not meet (b), the condition does not, however
+     this one failed.
      (c) Together the checks cover the whole condition: its Example and its
      Edge (a security criterion has no Edge line; an Edge line starting with
      `none` needs no check). MANIFEST.md's Covers column says which check

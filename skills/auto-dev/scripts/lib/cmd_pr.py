@@ -17,7 +17,7 @@ of the same heading:
    recorded for each condition SPEC_EVAL.md says was exercised there): each
    such condition still has a valid observation on the tree the report
    names, each output file still ends as the transcript noted, each file a
-   run left is there and not empty, and none changed since the description
+   run left is there, and none changed since the description
    was generated. Evidence that is not there is never published, and never
    dropped quietly. Once the PR has a description, the template's checklist
    is the live one: its boxes and items stand, and are not checked again.
@@ -60,7 +60,7 @@ Exit codes:
     1  refused: a WRITE line is left; pr-write.md lost its mark line, or a
        heading in it is not one it was written with, or leaves a section
        unwritten; the lint failed (evidence from the running application
-       that is missing, empty, changed or for other code included); or
+       that is missing, changed or for other code included); or
        GitHub did not take it
     2  could not run (no state, no description generated yet, gh missing, signed
        out or offline, or the PR could not be read back)

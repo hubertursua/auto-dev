@@ -362,7 +362,14 @@ weakening them. Verification is built around that:
   running app, its block shows what was observed, read by the script from
   `autodev.py app`'s transcript and never typed by a worker: the command or
   request as run and which way, the outcome written down before it ran, its
-  exit code and the last lines it printed. A screenshot or other file the
+  exit code and the last lines it printed. That output stays inside a code
+  block whatever it holds, and what looks like a credential in the command or
+  the output (an `Authorization` or cookie header, a bearer token, a password
+  in a URL, a `token=` value) is replaced by `<redacted>`. Since each exercise
+  command line and its last output lines are published this way, keep
+  credentials in the recipe's sign-in step or the environment, never in an
+  exercise command's arguments
+  (`skills/auto-dev/references/profiles.md`). A screenshot or other file the
   command left is named with its size and hash and said to be kept with the
   run's evidence: a PR description cannot embed a local file, the pipeline
   uploads nothing, and it never commits evidence to your branch. A requirement
@@ -375,9 +382,12 @@ weakening them. Verification is built around that:
   item. Before a description is generated, and again when `pr publish` lints
   it, the evidence it shows is checked: each such requirement still has a
   valid observation on the tree the verifier's report names (the code being
-  shipped), and each file it cites is there, not empty, and unchanged since.
+  shipped), and each file it cites is there and unchanged since.
   Evidence that fails this is never published and never left out quietly: the
-  run stops, and a retry has the verifier observe the running app again. It also
+  run stops, and a retry has the verifier observe the running app again. If
+  it fails again after that, you can sign off, and the description is
+  published with that requirement marked as not verified against the running
+  system. It also
   lists every flagged test change with its reason, says how many planted bugs
   the tests caught, and turns each manual check into steps.
 
@@ -1117,6 +1127,12 @@ Autonomous but bounded:
   tracked file changed while the app was up is put back with a copy kept,
   and a new file is left. An app that would not start is reported
   as not verified, never as a pass, and never stops the run.
+- **It never publishes evidence that is not there.** When the verifier's
+  report says a requirement was checked against the running app and the
+  script's record of that run is missing, changed or for other code, the run
+  stops before the PR description is written; a retry has the verifier
+  observe again, and only you can choose to publish without it, marked as
+  not verified.
 - **It never acts on stale results.** No gate is asked, and no PR description
   written, on results checked against other code. A result that is stale again
   right after its own re-run stops the run.

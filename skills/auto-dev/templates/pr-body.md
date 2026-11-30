@@ -62,7 +62,9 @@ is under _Checks for a person_. Checked at commit <sha>.">
   attached: nothing here uploads a file, and evidence is never committed to
   the branch.> It exited <code>:
   ```
-  <the last lines it printed, each cut to 400 characters>
+  <the last lines it printed, each cut to 400 characters, a credential's value
+  replaced by <redacted>; the fence is one backtick longer than the longest
+  run of backticks in them>
   ```
   </details>
   <!-- /auto-dev:quoted -->

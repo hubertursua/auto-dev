@@ -233,7 +233,17 @@ Fields:
     the profiler found on the machine or among the repo's dependencies), plus
     `address`, where the app answers. Each command takes the verifier's
     arguments where it has `<args>` (else at its end), each quoted as one
-    word; write `<args>` unquoted, as for a gate command.
+    word; write `<args>` unquoted, as for a gate command. What an exercise
+    command runs is published: each command line as run, and the last lines
+    of its output, go into the PR description for the condition it was run
+    for. So a credential never goes in an exercise command or its arguments:
+    the `sign_in` step leaves what later commands need in `$AUTO_DEV_RUN_DIR`
+    (a session file, a cookie jar), or the environment holds it. The
+    description replaces what looks like a credential with `<redacted>` (an
+    `Authorization`, `Cookie`, `Set-Cookie` or API-key header, `Bearer
+    <value>`, `user:password@` in a URL, a JWT-shaped string, a `token=` or
+    `password=` value), which is a net under this rule, not a reason to rely
+    on it.
 
   Only `autodev.py app` runs these commands (`up`, `do`, `down`), exactly as
   written, on a POSIX system; the verifier adds arguments, never a command

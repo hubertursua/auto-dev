@@ -84,8 +84,12 @@ before, and a later fault on that condition goes straight to the coder.
 Before the PR description is generated, and again when `pr publish` lints it,
 the evidence it shows from the running application is checked against
 `autodev.py app`'s transcript and the files that names. Evidence that is
-missing, empty, changed or for other code is a stop: retrying has the pass's
-verifier run again, which observes the running application anew.
+missing, changed or for other code is a stop: retrying has the pass's
+verifier run again, which observes the running application anew; when it fails
+again after that, a sign-off publishes the description with those conditions
+marked as not verified against the running system. A description generated
+for an open PR is published before the run goes on: one `pr publish` refused,
+or never ran on, is asked for again.
 
 One iteration budget of rounds covers the run: the planner's one revision for
 the plan critic's blockers, and each fix loop (the correction after a review
