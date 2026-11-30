@@ -101,8 +101,8 @@ import re
 import sys
 from pathlib import Path
 
+from . import appeared, held_back, overrides
 from . import artifacts as art
-from . import held_back, overrides
 from . import state as st
 from .cmd_ship import check_fresh
 from .output import CANNOT_RUN, FAILED, Fail, emit
@@ -641,6 +641,12 @@ def ready_summary(state, ad, args):
     if recheck.get("high"):
         lines.append("Risk: high after the build (" + "; ".join(recheck.get("why") or [])
                      + ")")
+    left = appeared.current(ad, state["worktree"], write=False)
+    if left:
+        lines.append(f"Left in the worktree by the running app ({len(left)}, not part of "
+                     f"the change, not committed): {', '.join(left)}. A commit is refused "
+                     "while they are there: delete them, or have git ignore them, and fix "
+                     "the run recipe")
     return lines, questions
 
 
@@ -678,7 +684,9 @@ def pr_summary(state, ad, args, reviewed=True):
     cut = cut_commit(wt, state["repo"]["base"])
     names = git(wt, "diff", "--name-only", "--no-renames", cut).splitlines()
     names += git(wt, "ls-files", "--others", "--exclude-standard").splitlines()
-    files = sorted({f for f in names if f and not f.startswith(".auto-dev/")})
+    left = set(appeared.current(ad, wt, write=False))  # not part of the change
+    files = sorted({f for f in names if f and not f.startswith(".auto-dev/")
+                    and f not in left})
     lines = [f"Branch {state['branch']} → {state['repo']['base']}",
              f"Files changed: {len(files)}" + (f" ({', '.join(files[:8])}"
                                                f"{', …' if len(files) > 8 else ''})"

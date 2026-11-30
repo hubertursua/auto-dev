@@ -22,7 +22,11 @@ through a copy of the worktree's index, so the real index is left alone (git
 does store the files' contents in .git/objects, as `git add` would). A submodule
 counts by the commit it has checked out; edits inside it don't count, and nor do
 edits inside a nested repository that is not a submodule, or to a file marked
-assume-unchanged.
+assume-unchanged. Nor does a file the running app left in the worktree, which
+`autodev.py app down` recorded in .auto-dev/app-appeared.json, while it is not
+at HEAD: it is not part of the change (`commit` refuses while it is there), so
+neither its appearing during a pass nor its deletion makes a result stale. A
+record that can't be read leaves nothing out.
 With --ref, the hash is `<rev>^{tree}` instead: the code a commit carries
 (`--ref HEAD` after a commit, `--ref origin/<branch>` for what a PR holds).
 
@@ -49,6 +53,7 @@ Exit codes:
 """
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -61,6 +66,8 @@ EXIT_FRESH, EXIT_STALE, EXIT_CANNOT_RUN = 0, 1, 2
 
 # The scratch directory: never part of the change, whatever .gitignore says.
 ARTIFACTS_DIR = ".auto-dev"
+# Files the running app left (lib/appeared.py): not part of the change either.
+APPEARED = "app-appeared.json"
 
 # `Tree: <hash>`, also as a list item or in bold: `- **Tree:** `<hash>``.
 # SHA-1 trees are 40 hex digits, SHA-256 trees 64.
@@ -119,9 +126,34 @@ def working_tree_hash(top):
         # Drop anything under .auto-dev/ the real index somehow held.
         git(top, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--",
             f"{ARTIFACTS_DIR}/", env=env)
+        left = appeared(top)
+        if left:
+            git(top, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", *left,
+                env={**env, "GIT_LITERAL_PATHSPECS": "1"})
         return git(top, "write-tree", env=env).strip()
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def appeared(top):
+    """The files the running app left that are not at HEAD: the paths
+    .auto-dev/app-appeared.json records, less those HEAD holds. Nothing when
+    the record is missing or can't be read."""
+    try:
+        entries = json.loads((top / ARTIFACTS_DIR / APPEARED).read_text(encoding="utf-8"))
+        paths = sorted({e["path"] for e in entries["files"]
+                        if isinstance(e.get("path"), str) and e["path"]})
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+    if not paths:
+        return []
+    env = {**os.environ, "GIT_LITERAL_PATHSPECS": "1"}
+    try:
+        at_head = set(git(top, "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", *paths,
+                          env=env).split("\0"))
+    except CannotRun:  # no commit yet: nothing is at HEAD
+        at_head = set()
+    return [p for p in paths if p not in at_head]
 
 
 def ref_tree_hash(top, ref):

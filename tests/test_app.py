@@ -741,6 +741,33 @@ class AppTreeTest(AppCase):
         self.assertEqual(self.app("down").returncode, 7)  # said again, done once
         self.assertEqual(self.transcript()[-1]["step"], "restore")
 
+    def test_down_records_each_new_file_with_its_session(self):
+        self.set_recipe(self.recipe(seed=[self.dirty()]))
+        self.assertEqual(self.up().returncode, 0)
+        r = self.app("down")
+        self.assertEqual(r.returncode, 7, r.stdout + r.stderr)
+        record = self.ad / "app-appeared.json"
+        self.assertIn(f"  appeared: new.ts (a new file, left in place and recorded in "
+                      f"{record}", r.stdout)
+        self.assertIn("`autodev.py commit` refuses while it is there", r.stdout)
+        files = json.loads(record.read_text())["files"]
+        self.assertEqual([(f["path"], f["session"]) for f in files], [("new.ts", "s1")])
+        self.assertTrue(files[0]["content"])
+        # Said again, recorded once; the file is still never deleted.
+        self.assertEqual(self.app("down").returncode, 7)
+        self.assertEqual(len(json.loads(record.read_text())["files"]), 1)
+        self.assertTrue((self.wt / "new.ts").exists())
+        # A later session finds it there: it is put back, not recorded again.
+        self.assertEqual(self.up().returncode, 0)
+        r = self.app("down")
+        files = json.loads(record.read_text())["files"]
+        self.assertEqual([(f["path"], f["session"]) for f in files], [("new.ts", "s1")])
+
+    def test_a_clean_session_records_nothing(self):
+        self.assertEqual(self.up().returncode, 0)
+        self.assertEqual(self.app("down").returncode, 0)
+        self.assertFalse((self.ad / "app-appeared.json").exists())
+
     def test_an_outside_edit_while_the_app_is_up_is_not_blamed_on_the_recipe(self):
         self.assertEqual(self.up().returncode, 0)
         # Someone else writes while the app is up: an edit and a new file.

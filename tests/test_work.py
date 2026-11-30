@@ -2835,6 +2835,47 @@ class RecordTest(WorkCase):
         self.assertIn("src/due.acceptance.test.ts at line(s) 3", r.stdout)
         self.assertNotIn("line(s) 1", r.stdout)
 
+    def app_left(self, *paths):
+        """Files the running app left, recorded as `app down` records them."""
+        entries = []
+        for rel in paths:
+            full = self.worktree / rel
+            full.parent.mkdir(parents=True, exist_ok=True)
+            full.write_text(f"{rel} as the app wrote it\n")
+            blob = subprocess.run(["git", "-C", str(self.worktree), "hash-object",
+                                   "--no-filters", "--", rel], capture_output=True,
+                                  text=True, check=True).stdout.strip()
+            entries.append({"path": rel, "session": "s1", "content": blob})
+        (self.dir / "app-appeared.json").write_text(json.dumps({"files": entries}))
+
+    def recorded_app_files(self):
+        path = self.dir / "app-appeared.json"
+        return [e["path"] for e in json.loads(path.read_text())["files"]] \
+            if path.exists() else []
+
+    def test_a_coder_that_edits_a_file_the_running_app_left_takes_it_into_the_change(self):
+        self.app_left("data/dev.db", "logs/app.log")
+        n = self.job("coder", "correction", corrections_file="the verifier's corrections")
+        (self.worktree / "data" / "dev.db").write_text("a fixture the change needs\n")
+        self.returned("coder", n, next="BUILT", blocked="0", test_changes="none")
+        r = self.cmd("record", "coder", str(n))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # Edited, it is the coder's; the untouched log stays on the record.
+        self.assertEqual(self.recorded_app_files(), ["logs/app.log"])
+        self.assertIn("coder #1 took data/dev.db", json.dumps(self.state()["notes"]))
+
+    def test_a_fixer_that_names_a_file_the_running_app_left_takes_it_into_the_change(self):
+        self.checks("src/due.acceptance.test.ts", "src/sort.acceptance.test.ts")
+        self.app_left("data/seed.json", "logs/app.log")
+        n = self.job("fixer", stopped="files the running app left",
+                     instruction="keep data/seed.json in the change")
+        self.write(f"override/fixer-{n}.md", "# Fix\n\n## Changed\n- `data/seed.json` — "
+                   "kept: the change needs it\n")
+        self.returned("fixer", n, next="FIXED", fix_report="x", changed="1")
+        r = self.cmd("record", "fixer", str(n))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.recorded_app_files(), ["logs/app.log"])
+
     def test_each_documented_result_block_is_accepted(self):
         agents = Path(__file__).resolve().parents[1] / "agents"
         for agent in sorted(agents.glob("*.md")):

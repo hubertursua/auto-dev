@@ -1222,6 +1222,37 @@ class ShipTest(RunCase):
         self.assertEqual(sorted(files), ["app.ts", "due.ts"])
         self.assertIn("Co-Authored-By: Claude Code", self.git("log", "-1", "--format=%B"))
 
+    def test_commit_refuses_while_a_file_the_running_app_left_is_there(self):
+        self.change()
+        (self.worktree / "dev.db").write_text("rows\n")
+        (self.worktree / "uploads").mkdir()
+        (self.worktree / "uploads" / "a.png").write_text("png\n")
+        record = self.dir / "app-appeared.json"
+        record.write_text(json.dumps({"files": [
+            {"path": "dev.db", "session": "s1"}, {"path": "uploads/a.png", "session": "s1"}]}))
+        self.stamp()
+        r = self.cmd("commit", "--message", "feat: x")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("2 file(s) the running app left in the worktree are still there: "
+                      "dev.db, uploads/a.png", r.stderr)
+        self.assertIn("Delete each one, or have git ignore it, and fix the run recipe",
+                      r.stderr)
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+        self.assertNotIn("commit_attempt", self.state()["phase6"])
+        # Deleted or ignored, each drops off the record, and the commit goes on
+        # without them; the results stay fresh, as the tree hash never held them.
+        (self.worktree / "dev.db").unlink()
+        info = Path(self.git("rev-parse", "--git-path", "info/exclude").strip())
+        info = info if info.is_absolute() else self.worktree / info
+        info.parent.mkdir(parents=True, exist_ok=True)
+        with open(info, "a") as f:
+            f.write("uploads/\n")
+        r = self.cmd("commit", "--message", "feat: x")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        files = self.git("show", "--name-only", "--format=", "HEAD").split()
+        self.assertEqual(sorted(files), ["app.ts", "due.ts"])
+        self.assertFalse(record.exists())
+
     def test_commit_refuses_stale_results_and_stages_nothing(self):
         self.change()
         self.stamp()
@@ -4891,6 +4922,32 @@ class VerifyPrepTest(unittest.TestCase):
         self.assertNotIn("warning:", r.stdout)
         # Each condition's checks run at the level its Verify by asks.
         self.assertIn("  level: 1: unit\n  level: 2: unit\n", r.stdout)
+
+    def test_prep_leaves_a_file_the_running_app_left_out_of_the_change(self):
+        self.write("data/dev.db", "rows the app wrote\n")
+        self.write(".auto-dev/app-appeared.json", json.dumps(
+            {"files": [{"path": "data/dev.db", "session": "s1"}]}))
+        r = self.verify("prep")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        diff = self.evidence("changes.diff")
+        self.assertIn("src/due.ts", diff)
+        self.assertNotIn("dev.db", diff)
+        self.assertIn(" lines, 3 files)", r.stdout)
+        # Never marked intent-to-add: git still sees it untracked.
+        self.assertIn("?? data/dev.db", self.git("status", "--porcelain", "-uall"))
+        # Marked by an earlier run, it is still left out of the diff.
+        self.git("add", "-N", "data/dev.db")
+        r = self.verify("prep")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        diff = self.evidence("changes.diff")
+        self.assertNotIn("dev.db", diff)
+        self.assertIn("src/due.ts", diff)
+        self.assertIn("export const todo = 2;", diff)
+        self.assertIn(" lines, 3 files)", r.stdout)
+        # The tree hash prep saves leaves it out too, so the pass is not stale.
+        (self.wt / "data" / "dev.db").unlink()
+        self.git("rm", "-q", "--cached", "data/dev.db")
+        self.assertEqual(self.verify("tree").returncode, 0)
 
     def test_prep_says_which_condition_s_checks_run_below_its_verify_by(self):
         self.write(".auto-dev/PLAN.md", VERIFY_SPEC.replace(

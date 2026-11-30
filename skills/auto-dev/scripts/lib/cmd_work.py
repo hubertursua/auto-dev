@@ -185,8 +185,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from . import artifacts as art
 from . import (
+    appeared,
     briefs,
     cmd_gate,
     cmd_run,
@@ -195,6 +195,7 @@ from . import (
     protected,
     tree_guard,
 )
+from . import artifacts as art
 from . import state as st
 from .cmd_review import pending_rows
 from .output import CANNOT_RUN, FAILED, Fail, emit
@@ -1502,6 +1503,15 @@ def fixer_issues(nxt, ad, state, n):
     return issues
 
 
+def fixer_changed(ad, n):
+    """The paths fixer-<n>'s report names in its Changed section."""
+    try:
+        text = (ad / overrides.FIX_DIR / f"fixer-{n}.md").read_text(encoding="utf-8")
+    except OSError:
+        return set()
+    return set(re.findall(r"`([^`]+)`", art.find_section(text, "Changed") or ""))
+
+
 def amended_issues(state, ad, issued):
     """After `amend-checks`: each test the fixer dropped is gone from its
     file, and no condition that had a check before the fix is left with none
@@ -1931,6 +1941,13 @@ def record_ok(state, ad, worker, n, data):
         log[again] = entry
     st.add_note(state, f"{worker} #{n} returned {data.get('status')} "
                 f"{data.get('next', '')}".rstrip())
+    if worker in ("coder", "fixer"):
+        # A file the running app left that this worker took into its change
+        # is part of the change from now on (lib/appeared.py).
+        named = fixer_changed(ad, n) if worker == "fixer" else ()
+        for rel in appeared.adopt(ad, state["worktree"], named):
+            st.add_note(state, f"{worker} #{n} took {rel}, which the running app left, "
+                        "into its change")
     # The held-back checks (an experiment) leave the worktree once the worker
     # that may read them has returned.
     if ok and worker == "acceptance-tester" and data.get("next") in ("WRITTEN", "REPAIRED"):

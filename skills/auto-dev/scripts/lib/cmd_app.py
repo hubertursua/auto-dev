@@ -67,9 +67,12 @@ down
     the grace time. Then the tree is compared with the one `up` found. A file
     that was there and was changed or deleted while the app was up (one git
     tracks or would add; ignored files don't count) is copied to
-    evidence/running/tree/<session>/ and put back as it was. A file that
-    appeared is never deleted: it is listed, to be removed or ignored if the
-    recipe made it. Files are put back only by the call that saw the app
+    evidence/running/tree/s<k>/ (s<k>: the session) and put back as it was.
+    A file that appeared is never deleted: it is listed, and recorded in
+    <artifact-dir>/app-appeared.json (lib/appeared.py), which keeps it out
+    of `verify prep`'s change set and of the tree hash, and makes `autodev.py
+    commit` refuse while it is there: delete it, or have git ignore it, and
+    fix the recipe if it made it. Files are put back only by the call that saw the app
     stop; an app that had stopped by itself earlier is only reported. It
     needs no usable recipe, only a session, and waits up to --wait seconds
     (STOPPING, exit 4, past that). Asked while the app is still starting, it
@@ -111,7 +114,7 @@ Each prints one token:
         that is gone
     TREE_CHANGED: <n> file(s) changed while the app was up — `restored:`
         lines (put back; the changed versions are kept), `appeared:` lines
-        (new files, left in place) and `changed:` lines (nothing put back:
+        (new files, left in place and recorded) and `changed:` lines (nothing put back:
         the app had stopped before this call)
 
 Exit codes:
@@ -135,6 +138,7 @@ import time
 from pathlib import Path
 
 from . import app_run, cmd_init, cmd_run, mutation_run, recipe, tree_guard
+from . import appeared as appeared_files
 from . import artifacts as art
 from . import state as st
 from .output import CANNOT_RUN, FAILED, OK, Fail
@@ -480,6 +484,10 @@ def report_end(ad, wt, session, out, restore):
     if restore and done is None:
         restored, appeared, left_over = put_back(ad, wt, session)
         done = {"restored": restored, "appeared": appeared, "left": left_over}
+        if appeared:
+            # Kept out of the change, and out of a commit, until it is gone,
+            # ignored, or a coder or fixer takes it in (lib/appeared.py).
+            appeared_files.record(ad, wt, appeared, session.get("id"))
         if restored or appeared:
             app_run.append(ad, {"session": session.get("id"), "at": app_run.now(),
                                 "step": "restore", "tree": session.get("tree"), **done})
@@ -513,8 +521,10 @@ def report_end(ad, wt, session, out, restore):
         fields = {
             "restored": [f"{name} (put back as `app up` found it; the changed version is "
                          f"in {backup}/)" for name in restored],
-            "appeared": [f"{name} (a new file, left in place: remove it, or have git "
-                         "ignore it, if the recipe made it)"
+            "appeared": [f"{name} (a new file, left in place and recorded in "
+                         f"{appeared_files.path(ad)}: it is kept out of the change, and "
+                         "`autodev.py commit` refuses while it is there. Delete it, or have "
+                         "git ignore it, and fix the recipe if it made it)"
                          for name in done.get("appeared") or []],
             "unrestored": [f"{name} (could not be put back: restore it by hand)"
                            for name in left_over],

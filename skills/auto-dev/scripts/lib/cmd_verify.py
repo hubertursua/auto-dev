@@ -31,7 +31,10 @@ prep
     3. The code's tree hash (`check-fresh.py --print-tree`), saved to
        evidence/tree-start.txt.
     4. The change set: untracked files are marked intent-to-add, and `git diff
-       <cut>` is saved to evidence/changes.diff.
+       <cut>` is saved to evidence/changes.diff. A file the running app left
+       in the worktree (`app down`'s `appeared:`, recorded in
+       <artifact-dir>/app-appeared.json) is neither: it is not part of the
+       change, and `commit` refuses while it is there.
     5. The acceptance run: the profile's test check (the first `kind: test`
        check with a `files` form, else the first; `autodev.py run test`),
        scoped to the files that hold the checks when it has a `files` form,
@@ -89,8 +92,8 @@ import sys
 import time
 from pathlib import Path
 
+from . import appeared, cmd_run, cmd_work, held_back, mutation_run, old_code
 from . import artifacts as art
-from . import cmd_run, cmd_work, held_back, mutation_run, old_code
 from . import state as st
 from .output import CANNOT_RUN, FAILED, OK, Fail, emit
 
@@ -181,15 +184,23 @@ def audit(ad, wt, cut, state):
 
 
 def change_set(ad, wt, cut):
-    """Mark untracked files intent-to-add, save `git diff <cut>`; (lines, files)."""
+    """Mark untracked files intent-to-add, save `git diff <cut>`; (lines, files).
+    A file the running app left (lib/appeared.py) is not part of the change:
+    it is never marked, and never in the diff."""
+    left = {os.fsencode(p) for p in appeared.current(ad, wt, write=False)}
     untracked = [p for p in git(wt, "ls-files", "-z", "--others",
-                                "--exclude-standard").split(b"\0") if p]
+                                "--exclude-standard").split(b"\0") if p and p not in left]
     for i in range(0, len(untracked), 200):
         git(wt, "add", "-N", "--", *[os.fsdecode(p) for p in untracked[i:i + 200]])
-    diff = git(wt, "diff", "--no-color", "--no-ext-diff", cut)
-    (ad / "evidence" / "changes.diff").write_bytes(diff)
     names = [n for n in git(wt, "diff", "--no-ext-diff", "--name-only", "-z", cut)
              .split(b"\0") if n]
+    if left & set(names):  # marked by an earlier run: the diff names the rest only
+        names = [n for n in names if n not in left]
+        diff = git(wt, "diff", "--no-color", "--no-ext-diff", "--no-renames", cut, "--",
+                   *[os.fsdecode(n) for n in names]) if names else b""
+    else:
+        diff = git(wt, "diff", "--no-color", "--no-ext-diff", cut)
+    (ad / "evidence" / "changes.diff").write_bytes(diff)
     return diff.count(b"\n"), len(names)
 
 

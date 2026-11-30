@@ -185,6 +185,28 @@ class CheckFreshTest(GitRepoCase):
         self.assertEqual(self.git("status", "--porcelain"), before)
         self.assertIn("?? src/new.py", before)
 
+    def test_a_file_the_running_app_left_is_not_in_the_tree_hash(self):
+        tree = self.stamp()
+        # `app down` recorded dev.db: its appearing, and its deletion, leave
+        # every result fresh; the committed change.ts still counts.
+        self.write("data/dev.db", "rows\n")
+        (self.artifacts / "app-appeared.json").write_text(json.dumps(
+            {"files": [{"path": "data/dev.db", "session": "s1"}]}))
+        self.assertEqual(self.tree(), tree)
+        self.assertEqual(self.check().returncode, 0)
+        (self.repo / "data" / "dev.db").unlink()
+        self.assertEqual(self.tree(), tree)
+        # Once it is at HEAD it is part of the code, as any file is.
+        self.write("data/dev.db", "rows\n")
+        self.git("add", "data/dev.db")
+        self.git("commit", "-q", "-m", "keep the db")
+        self.assertNotEqual(self.tree(), tree)
+        self.git("rm", "-q", "--cached", "data/dev.db")
+        self.git("commit", "-q", "-m", "drop it again")
+        # A record that can't be read leaves nothing out: never a false fresh.
+        (self.artifacts / "app-appeared.json").write_text("{not json")
+        self.assertNotEqual(self.tree(), tree)
+
     def test_print_tree_works_when_the_repo_ignores_auto_dev(self):
         # git 2.50 refuses an exclude pathspec that names an ignored path.
         self.write(".gitignore", ".auto-dev/\n")
