@@ -63,23 +63,26 @@ do
 down
     Asks the holder to stop the app and waits for it: the recipe's `stop`
     command, SIGTERM to the start command's process group, SIGKILL to what is
-    left after the grace time, then `ready` again, which must fail within
-    the grace time. Then the tree is compared with the one `up` found. A file
-    that was there and was changed or deleted while the app was up (one git
-    tracks or would add; ignored files don't count) is copied to
-    evidence/running/tree/s<k>/ (s<k>: the session) and put back as it was.
-    A file that appeared is never deleted: it is listed, and recorded in
-    <artifact-dir>/app-appeared.json (lib/appeared.py), which keeps it out
-    of `verify prep`'s change set and of the tree hash, and makes `autodev.py
-    commit` refuse while it is there: delete it, or have git ignore it, and
-    fix the recipe if it made it. Files are put back only by the call that saw the app
-    stop; an app that had stopped by itself earlier is only reported. It
-    needs no usable recipe, only a session, and waits up to --wait seconds
-    (STOPPING, exit 4, past that). Asked while the app is still starting, it
-    ends the start at once: the session ends NOT_STARTED, saying `app down`
-    asked. While an app is being stopped it is not up: `app do` is refused
-    and `app up` waits for the stop. A holder still alive 600 seconds after
-    `app down` first asked is STOP_FAILED.
+    left after the grace time, then `ready` again, which must fail within the
+    grace time. Then the tree is compared with the one `up` found. A file that
+    was there and was changed or deleted while the app was up (one git tracks
+    or would add; ignored files don't count) is copied to
+    evidence/running/tree/s<k>/ (s<k>: the session) and put back as it was. A
+    file that appeared is never deleted: it is listed, and recorded in
+    <artifact-dir>/app-appeared.json (lib/appeared.py), which keeps it out of
+    `verify prep`'s change set and of the tree hash, and makes `autodev.py
+    commit` refuse while it is there: delete it, or list it in the repository's
+    local exclude file, and fix the recipe if it made it. Files are put back
+    only by the call that saw the app stop; an app that had stopped by itself
+    earlier (the hold time passed, or the call that owned it died) is only
+    reported, by this call or the next `app up`, and a new file of its
+    `changed:` list (untracked, not ignored, not in the snapshot `up` took) is
+    recorded all the same. It needs no usable recipe, only a session, and waits
+    up to --wait seconds (STOPPING, exit 4, past that). Asked while the app is
+    still starting, it ends the start at once: the session ends NOT_STARTED,
+    saying `app down` asked. While an app is being stopped it is not up: `app
+    do` is refused and `app up` waits for the stop. A holder still alive 600
+    seconds after `app down` first asked is STOP_FAILED.
 run
     `up`, one `do`, `down`, in one call kept under 280 seconds as a whole:
     the start gets --wait, the `do` its --timeout or what is left of the 280
@@ -114,8 +117,9 @@ Each prints one token:
         that is gone
     TREE_CHANGED: <n> file(s) changed while the app was up — `restored:`
         lines (put back; the changed versions are kept), `appeared:` lines
-        (new files, left in place and recorded) and `changed:` lines (nothing put back:
-        the app had stopped before this call)
+        (new files, left in place and recorded) and `changed:` lines (nothing
+        put back: the app had stopped before this call; a new file among them
+        is recorded too)
 
 Exit codes:
     0  UP, DOWN, or RAN with the command exiting 0
@@ -469,6 +473,23 @@ def put_back(ad, wt, session):
     return rest, appeared, left_over
 
 
+def record_unwatched(ad, wt, session):
+    """For a session whose stop nobody saw: record each path of its `changed`
+    list that git lists as an untracked file it would add and that the
+    snapshot `up` took did not hold (it appeared while the app was up).
+    Recording only marks a file; nothing is deleted or put back."""
+    try:
+        before = json.loads(app_run.path(ad, "before").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    files = before.get("files") or {}
+    new = [name for name in session.get("changed") or []
+           if name in appeared_files.untracked(wt, [name]) and name not in files]
+    if new:
+        appeared_files.record(ad, wt, new, session.get("id"))
+    return new
+
+
 def report_end(ad, wt, session, out, restore):
     """Print how the session ended; with `restore` (this call saw it end), put
     back the files that were changed or deleted while the app was up."""
@@ -489,6 +510,11 @@ def report_end(ad, wt, session, out, restore):
         elif outcome == "tree_changed":
             outcome = "stopped"  # nothing differs from what `up` found
         session = {**session, "outcome": outcome, "restore": done}
+    elif (outcome == "tree_changed" and session.get("restore") is None
+          and session.get("recorded") is None):
+        # It stopped with nobody watching (the hold time, a dead verifier):
+        # nothing is put back, but a new file is recorded all the same.
+        session = {**session, "recorded": record_unwatched(ad, wt, session)}
     session = {**session, "reported": True}
     app_run.write_session(ad, session)
     message = session.get("message") or ""
@@ -516,14 +542,19 @@ def report_end(ad, wt, session, out, restore):
                          f"in {backup}/)" for name in restored],
             "appeared": [f"{name} (a new file, left in place and recorded in "
                          f"{appeared_files.path(ad)}: it is kept out of the change, and "
-                         "`autodev.py commit` refuses while it is there. Delete it, or have "
-                         "git ignore it, and fix the recipe if it made it)"
+                         "`autodev.py commit` refuses while it is there. Delete it, or "
+                         "list it in the repository's local exclude file, and fix the "
+                         "recipe if it made it)"
                          for name in done.get("appeared") or []],
             "unrestored": [f"{name} (could not be put back: restore it by hand)"
                            for name in left_over],
             "changed": ([] if session.get("restore") else
                         [f"{name} (not put back: the app had stopped before this call, and "
-                         "something else may have written since)"
+                         "something else may have written since"
+                         + ("; a new file, recorded in "
+                            f"{appeared_files.path(ad)}: it is kept out of the change, "
+                            "and `autodev.py commit` refuses while it is there)"
+                            if name in (session.get("recorded") or []) else ")")
                          for name in session.get("changed") or []])}
     out.emit(TOKENS[outcome], message, session=session.get("id"), **fields,
              output=session.get("lines"), notes=session.get("notes"))
