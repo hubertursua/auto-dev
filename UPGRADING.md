@@ -33,8 +33,17 @@ where it says otherwise; `validate-config.py` accepts them all):
   expectation recorded before the command runs), and stopping it. The script
   runs only the recipe's own commands, refuses to start when something
   already answers at the app's address, stops the app's process group (also
-  on its own after 15 minutes), and puts back a tracked file the recipe's
-  commands changed. It writes `.auto-dev/evidence/running/`
+  on its own 15 minutes after it became ready), and puts back a tracked file
+  the recipe's commands changed. A new file the app leaves is never deleted:
+  `app down` (or, when the app stopped on its own, the call that reports it)
+  lists it and records it in the new `.auto-dev/app-appeared.json`, which
+  keeps it out of `verify prep`'s change set and of the tree hash
+  `check-fresh.py` computes; `autodev.py commit` refuses (exit 2, naming it)
+  while it is there, and `next` stops and asks you before a commit, until it
+  is deleted, listed in the repository's local exclude file (unstaged first
+  if it is in the index), or named for the change by the fixer's Changed
+  list (your answer at the stop). A worker's own run rewriting the file
+  takes nothing in. It writes `.auto-dev/evidence/running/`
   (`transcript.jsonl`, each command's output, a folder per condition for files
   such as a screenshot); the recipe's commands share `.auto-dev/tmp/app/` as
   `$AUTO_DEV_RUN_DIR`. The profiler proposes a recipe from the repo's own run
@@ -89,7 +98,8 @@ where it says otherwise; `validate-config.py` accepts them all):
   isolated: setup and the probe run as you, with the same env files, so set
   `old_code_runs: false` for a repo whose setup or tests create, migrate or
   reset a shared service. `app up` and `run --old-code` each refuse while the
-  other is going.
+  other is going, and so do `run --old-code` and `mutants run` (exit 2,
+  nothing copied or planted).
 - **A few mutants on standard-risk runs.** A standard-risk run now plants up to
   `mutation.standard_max` mutants (3 by default), only on lines a condition's
   outcome turns on. The reviewer reads the same tree, so the runner plants
@@ -116,7 +126,8 @@ where it says otherwise; `validate-config.py` accepts them all):
   `$XDG_CONFIG_HOME/auto-dev/held-back`), and deleted there when the run
   completes or `cleanup-worktree` runs; delete it by hand after a run you
   abandon. The verifier runs these checks first and reports them in
-  `SPEC_EVAL.md`'s `## Held-back checks` section; the ready-for-review gate,
+  `SPEC_EVAL.md`'s `## Held-back checks` section (`mutants run` and `run
+  --old-code` refuse a held-back file); the ready-for-review gate,
   the PR description and `metrics.json` (`held_back`) give the run's three
   numbers. The workers' instructions for it are in
   `skills/auto-dev/templates/held-back/` (with `templates/HELD_BACK.md`), and
@@ -136,7 +147,9 @@ where it says otherwise; `validate-config.py` accepts them all):
   evidence fails again after that, the stop also offers a sign-off, which
   publishes the description with those requirements marked not verified. Two
   `pr publish` refusals in a row because the evidence changed after the
-  description was generated stop the run too. With held-back checks on, a
+  description was generated stop the run too. A file the running app left in
+  the worktree stops the run before the next commit (stop 14), naming each
+  one, and the ready-for-review gate lists them. With held-back checks on, a
   folder that can't be moved out of the worktree stops the run before a coder
   or fixer is briefed, saying what to allow. A stop of the app that failed is
   not a run stop: the verifier lists it, the ready-for-review gate names the

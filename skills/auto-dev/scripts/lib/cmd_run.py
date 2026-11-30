@@ -125,7 +125,10 @@ worktree, so a default would find no run, or an old one.
     removed` after the scope line; its output goes to --out, or else to
     <artifact-dir>/tmp/run/old-<gate-<n>|test>-<k>.txt. It prints no
     whole-run warning, and a failed run is never counted as an attempt at
-    the check.
+    the check. It refuses (exit 2, nothing copied) while the run recipe's app
+    is up, and while a mutation run (`autodev.py mutants run`) is going or
+    left files to put back: their setup and tests would reach the same
+    services. `app up` and `mutants run` refuse in turn while it goes.
 
 --timeout <seconds>
     Stops the command after that many seconds (exit 3). With no --timeout,
@@ -191,7 +194,10 @@ Exit codes:
     3  TIMED_OUT: the command and everything it started were stopped
     4  RUNNING: wait only: the run is still going; run `run wait` again
     2  also: --old-code while the run recipe's app is up (`autodev.py app
-       down` first)
+       down` first), or while a mutation run is going or left files to put
+       back (`autodev.py mutants wait` first), or, on a run that holds checks
+       back (`held_back_checks: true`, an experiment), with a --files path
+       under the held-back folder; nothing is copied
     5  OLD_CODE_NOT_RUN: --old-code only: the command could not run on the old
        code; the output file holds the reason. Never a pass, and not a failure
        of the command
@@ -831,6 +837,30 @@ def write_record(path, rec):
         raise
 
 
+OLD_CODE_WINDOW = 3600  # seconds a record with no result can be a run still going
+
+
+def old_code_run_live(ad):
+    """Whether a run on the old code (`run … --old-code`) is going under this
+    artifact dir: a record of one with no result yet, started within
+    OLD_CODE_WINDOW seconds, whose process is alive. `app up` and `mutants
+    run` refuse while one is."""
+    try:
+        records = sorted(records_dir(Path(ad)).iterdir())
+    except OSError:
+        return False
+    for record in records:
+        rec = read_record(record) or {}
+        try:
+            recent = time.time() - float(rec.get("started") or 0) < OLD_CODE_WINDOW
+        except (TypeError, ValueError):
+            recent = False
+        if (rec.get("old_code") and not rec.get("token") and recent
+                and cmd_init.runner_alive(rec.get("pid") or -1)):
+            return True
+    return False
+
+
 def read_record(path):
     """The record as a dict, or None while it can't be read (being written)."""
     try:
@@ -1025,12 +1055,25 @@ def main(args):
         return OK
     old = bool(args.old_code)
     if old:
-        from . import app_run
+        from . import app_run, held_back, mutation_run
+        held = held_back.held_files(state, ad, args.files)
+        if held:
+            # The old code never sees a held-back check: it stays with the
+            # verifier and its own runs (templates/held-back/verifier.md).
+            raise Fail(f"{', '.join(held)} is a held-back file: it is never run on the old "
+                       "code. Run the probe's own files there", CANNOT_RUN, "ERROR")
         if app_run.holder_alive(ad):
             # The old code's setup and the app would reach the same services.
             raise Fail("the run recipe's app is up (`autodev.py app up`): run `autodev.py "
                        "app down` first; nothing is set up or run on the old code while "
                        "the app runs", CANNOT_RUN, "ERROR")
+        if (mutation_run.runner_alive(ad) or mutation_run.mutate_backup(ad).exists()
+                or mutation_run.mutate_lock(ad).exists()):
+            # Its setup and the mutation run's tests would reach the same services.
+            raise Fail("a mutation run is going, or left files to put back: wait for it "
+                       "(`autodev.py mutants wait`), or run `verify prep`, which puts them "
+                       "back. Nothing is set up or run on the old code while a mutation run "
+                       "goes", CANNOT_RUN, "ERROR")
     label = "test" if args.what == "test" else f"gate-{n}"
     path = output_file(ad, args.out, f"old-{label}" if old else label)
     # A probe on the old code is scoped by its caller: no whole-run warning.

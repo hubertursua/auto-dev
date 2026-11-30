@@ -741,6 +741,33 @@ class AppTreeTest(AppCase):
         self.assertEqual(self.app("down").returncode, 7)  # said again, done once
         self.assertEqual(self.transcript()[-1]["step"], "restore")
 
+    def test_down_records_each_new_file_with_its_session(self):
+        self.set_recipe(self.recipe(seed=[self.dirty()]))
+        self.assertEqual(self.up().returncode, 0)
+        r = self.app("down")
+        self.assertEqual(r.returncode, 7, r.stdout + r.stderr)
+        record = self.ad / "app-appeared.json"
+        self.assertIn(f"  appeared: new.ts (a new file, left in place and recorded in "
+                      f"{record}", r.stdout)
+        self.assertIn("`autodev.py commit` refuses while it is there", r.stdout)
+        files = json.loads(record.read_text())["files"]
+        self.assertEqual([(f["path"], f["session"]) for f in files], [("new.ts", "s1")])
+        self.assertTrue(files[0]["content"])
+        # Said again, recorded once; the file is still never deleted.
+        self.assertEqual(self.app("down").returncode, 7)
+        self.assertEqual(len(json.loads(record.read_text())["files"]), 1)
+        self.assertTrue((self.wt / "new.ts").exists())
+        # A later session finds it there: it is put back, not recorded again.
+        self.assertEqual(self.up().returncode, 0)
+        r = self.app("down")
+        files = json.loads(record.read_text())["files"]
+        self.assertEqual([(f["path"], f["session"]) for f in files], [("new.ts", "s1")])
+
+    def test_a_clean_session_records_nothing(self):
+        self.assertEqual(self.up().returncode, 0)
+        self.assertEqual(self.app("down").returncode, 0)
+        self.assertFalse((self.ad / "app-appeared.json").exists())
+
     def test_an_outside_edit_while_the_app_is_up_is_not_blamed_on_the_recipe(self):
         self.assertEqual(self.up().returncode, 0)
         # Someone else writes while the app is up: an edit and a new file.
@@ -773,6 +800,36 @@ class AppTreeTest(AppCase):
         # Something else may have written since: the files stay as they are.
         self.assertTrue((self.wt / "new.ts").exists())
         self.assertIn("// generated", (self.wt / "src" / "app.ts").read_text())
+
+    def test_a_new_file_of_a_stop_nobody_watched_is_recorded_all_the_same(self):
+        self.write("src/kept.ts", "an uncommitted correction\n")
+        self.set_recipe(self.recipe(seed=[self.dirty()]))
+        self.assertEqual(self.up("--hold", "5").returncode, 0)
+        self.ended()
+        r = self.app("down")
+        self.assertEqual(r.returncode, 7, r.stdout + r.stderr)
+        record = self.ad / "app-appeared.json"
+        # Only the new file: not the edited tracked one, not the untracked
+        # file that was there before `app up`, not the ignored build output.
+        files = json.loads(record.read_text())["files"]
+        self.assertEqual([(f["path"], f["session"]) for f in files], [("new.ts", "s1")])
+        self.assertIn(f"  changed: new.ts (not put back: the app had stopped before this "
+                      f"call, and something else may have written since; a new file, "
+                      f"recorded in {record}", r.stdout)
+        self.assertIn("  changed: src/app.ts (not put back: the app had stopped before "
+                      "this call, and something else may have written since)", r.stdout)
+        # Recording only marks it: nothing is deleted or put back.
+        self.assertTrue((self.wt / "new.ts").exists())
+        self.assertIn("// generated", (self.wt / "src" / "app.ts").read_text())
+
+    def test_the_next_app_up_records_a_new_file_of_a_stop_nobody_reported(self):
+        self.set_recipe(self.recipe(seed=[self.dirty()]))
+        self.assertEqual(self.up("--hold", "5").returncode, 0)
+        self.ended()
+        r = self.up()  # reports the session that ended; starts nothing
+        self.assertEqual(r.returncode, 7, r.stdout + r.stderr)
+        files = json.loads((self.ad / "app-appeared.json").read_text())["files"]
+        self.assertEqual([f["path"] for f in files], ["new.ts"])
 
     def test_writes_to_ignored_paths_and_the_run_dir_leave_the_tree_clean(self):
         seed = (f"{self.py} -c \"import os; os.makedirs('build', exist_ok=True); "

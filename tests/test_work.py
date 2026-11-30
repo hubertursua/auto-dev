@@ -1949,6 +1949,24 @@ class VerifierMutationBriefTest(VerifierBriefCase):
         self.assertIn("holds its mutants until that file exists", result)
         self.assertIn("read no file of the repo and run nothing after it", result)
 
+    def test_the_app_s_hold_is_counted_as_the_holder_counts_it(self):
+        hold = int(re.search(r"^HOLD, HOLD_MIN, HOLD_MAX = (\d+),",
+                             (SCRIPTS / "lib" / "app_run.py").read_text(), re.M).group(1))
+        text = re.sub(r"\s+", " ", (SCRIPTS.parents[2] / "agents" / "verifier.md").read_text())
+        # The holder starts the clock once the app is ready, not at `app up`.
+        self.assertIn(f"The app stops by itself {hold} seconds after it became ready", text)
+        self.assertNotIn("seconds after `app up`", text)
+
+    def test_mutation_off_goes_on_to_the_running_system_pass(self):
+        text = re.sub(r"\s+", " ", (SCRIPTS.parents[2] / "agents" / "verifier.md").read_text())
+        step = text[text.index("8. Mutation check"):text.index("9. Running-system pass")]
+        # Step 9 follows step 8: cap 0 ends the mutation step, never the pass.
+        self.assertIn('At cap 0, write "off" in the Mutation section, skip the rest of this '
+                      "step and go on to step 9.", step)
+        self.assertNotIn("stop here", step)
+        running = text[text.index("9. Running-system pass"):text.index("Spec kept:")]
+        self.assertIn("with mutation off, straight after step 7", running)
+
     def test_a_high_risk_run_with_mutation_max_zero_turns_mutation_off(self):
         self.mark_risk(True, mutation_max=0)
         brief, _ = self.verifier_brief()
@@ -2834,6 +2852,54 @@ class RecordTest(WorkCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("src/due.acceptance.test.ts at line(s) 3", r.stdout)
         self.assertNotIn("line(s) 1", r.stdout)
+
+    def app_left(self, *paths):
+        """Files the running app left, recorded as `app down` records them."""
+        entries = []
+        for rel in paths:
+            full = self.worktree / rel
+            full.parent.mkdir(parents=True, exist_ok=True)
+            full.write_text(f"{rel} as the app wrote it\n")
+            blob = subprocess.run(["git", "-C", str(self.worktree), "hash-object",
+                                   "--no-filters", "--", rel], capture_output=True,
+                                  text=True, check=True).stdout.strip()
+            entries.append({"path": rel, "session": "s1", "content": blob})
+        (self.dir / "app-appeared.json").write_text(json.dumps({"files": entries}))
+
+    def recorded_app_files(self):
+        path = self.dir / "app-appeared.json"
+        return [e["path"] for e in json.loads(path.read_text())["files"]] \
+            if path.exists() else []
+
+    def test_a_coder_whose_run_rewrites_a_file_the_running_app_left_takes_nothing_in(self):
+        self.app_left("data/dev.db", "logs/app.log")
+        n = self.job("coder", "correction", corrections_file="the verifier's corrections")
+        # The coder's own test run appends to the dev database.
+        (self.worktree / "data" / "dev.db").write_text("rows the tests wrote\n")
+        self.returned("coder", n, next="BUILT", blocked="0", test_changes="none")
+        r = self.cmd("record", "coder", str(n))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # Both stay recorded, the database with its new content: only a name
+        # takes a file into the change.
+        self.assertEqual(self.recorded_app_files(), ["data/dev.db", "logs/app.log"])
+        entry = json.loads((self.dir / "app-appeared.json").read_text())["files"][0]
+        blob = subprocess.run(["git", "-C", str(self.worktree), "hash-object", "--",
+                               "data/dev.db"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+        self.assertEqual(entry["content"], blob)
+        self.assertNotIn("took data/dev.db", json.dumps(self.state()["notes"]))
+
+    def test_a_fixer_that_names_a_file_the_running_app_left_takes_it_into_the_change(self):
+        self.checks("src/due.acceptance.test.ts", "src/sort.acceptance.test.ts")
+        self.app_left("data/seed.json", "logs/app.log")
+        n = self.job("fixer", stopped="files the running app left",
+                     instruction="keep data/seed.json in the change")
+        self.write(f"override/fixer-{n}.md", "# Fix\n\n## Changed\n- `data/seed.json` — "
+                   "kept: the change needs it\n")
+        self.returned("fixer", n, next="FIXED", fix_report="x", changed="1")
+        r = self.cmd("record", "fixer", str(n))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.recorded_app_files(), ["logs/app.log"])
 
     def test_each_documented_result_block_is_accepted(self):
         agents = Path(__file__).resolve().parents[1] / "agents"

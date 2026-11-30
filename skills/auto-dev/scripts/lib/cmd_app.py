@@ -26,28 +26,28 @@ never supply one. POSIX only: on Windows every action prints NO_RECIPE.
 up
     Starts the app and waits until it is ready, in a holder of its own that
     outlives this call (lib/app_run.py): the tree hash is noted; `ready` is run
-    once first and must fail (when it passes, something else answers there,
-    and nothing is started); each `seed` command runs; `start` runs in a
-    process group of its own; `ready` is run until it exits 0 (`ready_timeout`
-    seconds, default 120); each `sign_in` command runs. A recipe with no
-    `start` only runs its `seed` commands. The app then stays up until `app
-    down`, or --hold seconds (default 900, 5 to 3600) with no `app down`,
+    once first and must fail (when it passes, something else answers there, and
+    nothing is started); each `seed` command runs; `start` runs in a process
+    group of its own; `ready` is run until it exits 0 (`ready_timeout` seconds,
+    default 120); each `sign_in` command runs. A recipe with no `start` only
+    runs its `seed` commands. The app then stays up until `app down`, or --hold
+    seconds (default 900, 5 to 3600) from when it is ready with no `app down`,
     after which the holder stops it by itself. The whole call waits up to
     --wait seconds (default and most 170: the Bash tool moves a longer call to
     the background), stopping an app left up on other code included; an app
     still starting then is STARTING (one still stopping, STOPPING): run `app
-    up` again, which waits for the same one. An app already up on the same
-    code is reported as UP again; one left up on other code is stopped first.
-    A session that ended with nobody told (after a STARTING, say) is reported
-    by the next `app up`, which starts nothing; the `app up` after that starts
+    up` again, which waits for the same one. An app already up on the same code
+    is reported as UP again; one left up on other code is stopped first. A
+    session that ended with nobody told (after a STARTING, say) is reported by
+    the next `app up`, which starts nothing; the `app up` after that starts
     anew. After a STOP_FAILED, `app up` starts nothing until what was left
     running is gone (its process group empty and `ready` failing). It refuses
     to start while a mutation run is going or left files to put back (the app
     never runs on a tree that may hold a mutant), and while a run on the old
     code (`autodev.py run … --old-code`) is going; `run --old-code` in turn
-    refuses while the app is up. --grace is the seconds
-    between SIGTERM and SIGKILL at the stop (default 10), and how long `ready`
-    may go on passing after it.
+    refuses while the app is up. --grace is the seconds between SIGTERM and
+    SIGKILL at the stop (default 10), and how long `ready` may go on passing
+    after it.
 do
     Runs one of the recipe's `exercise` commands against the app that is up,
     for one PLAN.md condition, with the words after `--` where the command has
@@ -63,20 +63,26 @@ do
 down
     Asks the holder to stop the app and waits for it: the recipe's `stop`
     command, SIGTERM to the start command's process group, SIGKILL to what is
-    left after the grace time, then `ready` again, which must fail within
-    the grace time. Then the tree is compared with the one `up` found. A file
-    that was there and was changed or deleted while the app was up (one git
-    tracks or would add; ignored files don't count) is copied to
-    evidence/running/tree/<session>/ and put back as it was. A file that
-    appeared is never deleted: it is listed, to be removed or ignored if the
-    recipe made it. Files are put back only by the call that saw the app
-    stop; an app that had stopped by itself earlier is only reported. It
-    needs no usable recipe, only a session, and waits up to --wait seconds
-    (STOPPING, exit 4, past that). Asked while the app is still starting, it
-    ends the start at once: the session ends NOT_STARTED, saying `app down`
-    asked. While an app is being stopped it is not up: `app do` is refused
-    and `app up` waits for the stop. A holder still alive 600 seconds after
-    `app down` first asked is STOP_FAILED.
+    left after the grace time, then `ready` again, which must fail within the
+    grace time. Then the tree is compared with the one `up` found. A file that
+    was there and was changed or deleted while the app was up (one git tracks
+    or would add; ignored files don't count) is copied to
+    evidence/running/tree/s<k>/ (s<k>: the session) and put back as it was. A
+    file that appeared is never deleted: it is listed, and recorded in
+    <artifact-dir>/app-appeared.json (lib/appeared.py), which keeps it out of
+    `verify prep`'s change set and of the tree hash, and makes `autodev.py
+    commit` refuse while it is there: delete it, or list it in the repository's
+    local exclude file, and fix the recipe if it made it. Files are put back
+    only by the call that saw the app stop; an app that had stopped by itself
+    earlier (the hold time passed, or the call that owned it died) is only
+    reported, by this call or the next `app up`, and a new file of its
+    `changed:` list (untracked, not ignored, not in the snapshot `up` took) is
+    recorded all the same. It needs no usable recipe, only a session, and waits
+    up to --wait seconds (STOPPING, exit 4, past that). Asked while the app is
+    still starting, it ends the start at once: the session ends NOT_STARTED,
+    saying `app down` asked. While an app is being stopped it is not up: `app
+    do` is refused and `app up` waits for the stop. A holder still alive 600
+    seconds after `app down` first asked is STOP_FAILED.
 run
     `up`, one `do`, `down`, in one call kept under 280 seconds as a whole:
     the start gets --wait, the `do` its --timeout or what is left of the 280
@@ -111,8 +117,9 @@ Each prints one token:
         that is gone
     TREE_CHANGED: <n> file(s) changed while the app was up — `restored:`
         lines (put back; the changed versions are kept), `appeared:` lines
-        (new files, left in place) and `changed:` lines (nothing put back:
-        the app had stopped before this call)
+        (new files, left in place and recorded) and `changed:` lines (nothing
+        put back: the app had stopped before this call; a new file among them
+        is recorded too)
 
 Exit codes:
     0  UP, DOWN, or RAN with the command exiting 0
@@ -134,7 +141,8 @@ import os
 import time
 from pathlib import Path
 
-from . import app_run, cmd_init, cmd_run, mutation_run, recipe, tree_guard
+from . import app_run, cmd_run, mutation_run, recipe, tree_guard
+from . import appeared as appeared_files
 from . import artifacts as art
 from . import state as st
 from .output import CANNOT_RUN, FAILED, OK, Fail
@@ -145,7 +153,6 @@ DO_TIMEOUT = 120
 RUN_MAX, RUN_STOP = 280, 20  # `app run` as a whole, and what it keeps for the stop
 TAIL = cmd_run.TAIL
 POLL = 0.2
-OLD_CODE_WINDOW = 3600  # seconds a record with no result can be a run still going
 START_TRIES = 25  # tries at the holder's lock while a probe or a dying holder has it
 CODES = {"stopped": OK, "not_started": CANNOT_RUN, "stop_failed": STOP_FAILED,
          "tree_changed": TREE_CHANGED}
@@ -271,19 +278,11 @@ def no_mutant(ad):
 def no_old_code_run(ad):
     """Refuse while a run on the old code (`autodev.py run … --old-code`) is
     going under this artifact dir: its setup and the app would reach the same
-    services. A record with no result yet whose process is alive is one."""
-    try:
-        records = sorted(cmd_run.records_dir(ad).iterdir())
-    except OSError:
-        return
-    for record in records:
-        rec = cmd_run.read_record(record) or {}
-        recent = time.time() - float(rec.get("started") or 0) < OLD_CODE_WINDOW
-        if (rec.get("old_code") and not rec.get("token") and recent
-                and cmd_init.runner_alive(rec.get("pid") or -1)):
-            raise Fail("a run on the old code is going (`autodev.py run … --old-code`): "
-                       "wait for it with `autodev.py run wait`. The app is started only "
-                       "once every old-code run has ended", CANNOT_RUN, "ERROR")
+    services."""
+    if cmd_run.old_code_run_live(ad):
+        raise Fail("a run on the old code is going (`autodev.py run … --old-code`): "
+                   "wait for it with `autodev.py run wait`. The app is started only "
+                   "once every old-code run has ended", CANNOT_RUN, "ERROR")
 
 
 def wait_for(ad, states, seconds):
@@ -409,8 +408,10 @@ def report_up(ad, rec, session, out):
              session=session.get("id"), tree=session.get("tree"),
              address=exercise.get("address"),
              way=[f"{way}: `{exercise[way]}`" for way in recipe.ways(rec)],
-             stops=(f"by itself {session.get('hold')}s after {session.get('started')} "
-                    "unless `app down` runs first"),
+             # The hold counts from when the app became ready (app_run's hold).
+             stops=(f"by itself {session.get('hold')}s after "
+                    f"{session.get('up_at') or session.get('started')}, when it became "
+                    "ready, unless `app down` runs first"),
              transcript=str(app_run.path(ad, "transcript")))
     return OK
 
@@ -472,6 +473,23 @@ def put_back(ad, wt, session):
     return rest, appeared, left_over
 
 
+def record_unwatched(ad, wt, session):
+    """For a session whose stop nobody saw: record each path of its `changed`
+    list that git lists as an untracked file it would add and that the
+    snapshot `up` took did not hold (it appeared while the app was up).
+    Recording only marks a file; nothing is deleted or put back."""
+    try:
+        before = json.loads(app_run.path(ad, "before").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    files = before.get("files") or {}
+    new = [name for name in session.get("changed") or []
+           if name in appeared_files.untracked(wt, [name]) and name not in files]
+    if new:
+        appeared_files.record(ad, wt, new, session.get("id"))
+    return new
+
+
 def report_end(ad, wt, session, out, restore):
     """Print how the session ended; with `restore` (this call saw it end), put
     back the files that were changed or deleted while the app was up."""
@@ -480,6 +498,10 @@ def report_end(ad, wt, session, out, restore):
     if restore and done is None:
         restored, appeared, left_over = put_back(ad, wt, session)
         done = {"restored": restored, "appeared": appeared, "left": left_over}
+        if appeared:
+            # Kept out of the change, and out of a commit, until it is gone,
+            # ignored, or a coder or fixer takes it in (lib/appeared.py).
+            appeared_files.record(ad, wt, appeared, session.get("id"))
         if restored or appeared:
             app_run.append(ad, {"session": session.get("id"), "at": app_run.now(),
                                 "step": "restore", "tree": session.get("tree"), **done})
@@ -488,6 +510,11 @@ def report_end(ad, wt, session, out, restore):
         elif outcome == "tree_changed":
             outcome = "stopped"  # nothing differs from what `up` found
         session = {**session, "outcome": outcome, "restore": done}
+    elif (outcome == "tree_changed" and session.get("restore") is None
+          and session.get("recorded") is None):
+        # It stopped with nobody watching (the hold time, a dead verifier):
+        # nothing is put back, but a new file is recorded all the same.
+        session = {**session, "recorded": record_unwatched(ad, wt, session)}
     session = {**session, "reported": True}
     app_run.write_session(ad, session)
     message = session.get("message") or ""
@@ -513,14 +540,21 @@ def report_end(ad, wt, session, out, restore):
         fields = {
             "restored": [f"{name} (put back as `app up` found it; the changed version is "
                          f"in {backup}/)" for name in restored],
-            "appeared": [f"{name} (a new file, left in place: remove it, or have git "
-                         "ignore it, if the recipe made it)"
+            "appeared": [f"{name} (a new file, left in place and recorded in "
+                         f"{appeared_files.path(ad)}: it is kept out of the change, and "
+                         "`autodev.py commit` refuses while it is there. Delete it, or "
+                         "list it in the repository's local exclude file, and fix the "
+                         "recipe if it made it)"
                          for name in done.get("appeared") or []],
             "unrestored": [f"{name} (could not be put back: restore it by hand)"
                            for name in left_over],
             "changed": ([] if session.get("restore") else
                         [f"{name} (not put back: the app had stopped before this call, and "
-                         "something else may have written since)"
+                         "something else may have written since"
+                         + ("; a new file, recorded in "
+                            f"{appeared_files.path(ad)}: it is kept out of the change, "
+                            "and `autodev.py commit` refuses while it is there)"
+                            if name in (session.get("recorded") or []) else ")")
                          for name in session.get("changed") or []])}
     out.emit(TOKENS[outcome], message, session=session.get("id"), **fields,
              output=session.get("lines"), notes=session.get("notes"))

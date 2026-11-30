@@ -185,6 +185,47 @@ class CheckFreshTest(GitRepoCase):
         self.assertEqual(self.git("status", "--porcelain"), before)
         self.assertIn("?? src/new.py", before)
 
+    def test_a_file_the_running_app_left_is_not_in_the_tree_hash(self):
+        tree = self.stamp()
+        # `app down` recorded dev.db: its appearing, and its deletion, leave
+        # every result fresh; the committed change.ts still counts.
+        self.write("data/dev.db", "rows\n")
+        (self.artifacts / "app-appeared.json").write_text(json.dumps(
+            {"files": [{"path": "data/dev.db", "session": "s1"}]}))
+        self.assertEqual(self.tree(), tree)
+        self.assertEqual(self.check().returncode, 0)
+        (self.repo / "data" / "dev.db").unlink()
+        self.assertEqual(self.tree(), tree)
+        # Once it is at HEAD it is part of the code, as any file is.
+        self.write("data/dev.db", "rows\n")
+        self.git("add", "data/dev.db")
+        self.git("commit", "-q", "-m", "keep the db")
+        self.assertNotEqual(self.tree(), tree)
+        self.git("rm", "-q", "--cached", "data/dev.db")
+        self.git("commit", "-q", "-m", "drop it again")
+        # A record that can't be read leaves nothing out: never a false fresh.
+        (self.artifacts / "app-appeared.json").write_text("{not json")
+        self.assertNotEqual(self.tree(), tree)
+
+    def test_a_forged_record_never_leaves_code_out_of_the_tree_hash(self):
+        tree = self.stamp()
+        self.write("src/other.py", "x = 1\n")
+        with_other = self.tree()
+        self.assertNotEqual(with_other, tree)
+        record = self.artifacts / "app-appeared.json"
+        # A folder, the whole tree, a path outside it, an absolute path, a
+        # tracked file: none is an untracked file git lists, so none is left
+        # out, and check-fresh still runs.
+        for forged in (".", "src", "src/", "../x", str(self.repo / "src" / "other.py"),
+                       "src/app.py", "src/./other.py", ".auto-dev/PLAN.md"):
+            record.write_text(json.dumps({"files": [{"path": forged}]}))
+            r = run("check-fresh.py", "--print-tree", self.repo)
+            self.assertEqual(r.returncode, 0, forged + r.stderr)
+            self.assertEqual(r.stdout.strip(), with_other, forged)
+        # The untracked file itself, named plainly, is left out.
+        record.write_text(json.dumps({"files": [{"path": "src/other.py"}]}))
+        self.assertEqual(self.tree(), tree)
+
     def test_print_tree_works_when_the_repo_ignores_auto_dev(self):
         # git 2.50 refuses an exclude pathspec that names an ignored path.
         self.write(".gitignore", ".auto-dev/\n")

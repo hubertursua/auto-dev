@@ -389,11 +389,15 @@ def security_reviewer(args):
     return 0
 
 
-def git_add_intent(worktree):
-    """Mark untracked files intent-to-add so every diff sees them."""
+def git_add_intent(worktree, ad=None):
+    """Mark untracked files intent-to-add so every diff sees them, except a
+    file the running app left in the worktree (lib/appeared.py): it is not
+    part of the change."""
+    from . import appeared
+    left = set(appeared.current(ad or Path(worktree) / ".auto-dev", worktree, write=False))
     out = subprocess.run(["git", "ls-files", "-z", "--others", "--exclude-standard"],
                          cwd=worktree, capture_output=True, text=True, check=False).stdout
-    paths = [p for p in out.split("\0") if p]
+    paths = [p for p in out.split("\0") if p and p not in left]
     if paths:
         with tempfile.TemporaryFile("w+") as fh:
             fh.write("\0".join(paths))

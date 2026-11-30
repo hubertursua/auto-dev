@@ -363,6 +363,43 @@ def prefix(ad, worktree):
     return Path(rel).as_posix().rstrip("/") + "/"
 
 
+def is_held(ad, worktree, path, state=None):
+    """Whether `path` (worktree-relative, or absolute) is in this run's own
+    held-back folder: <artifact-dir>/held-back/, or the store it is kept in
+    while out of the worktree (with `state`). A repo's own folder that happens
+    to be named held-back/ is not. A link is judged by its own name and by
+    what it points to."""
+    worktree = Path(worktree)
+    given = Path(path) if Path(path).is_absolute() else worktree / path
+    names = [Path(os.path.normpath(given))]
+    try:
+        names.append(given.resolve())
+    except (OSError, RuntimeError):
+        pass
+    roots = [folder(Path(ad).absolute())] + ([stash_dir(state)] if state else [])
+    for root in list(roots):
+        try:
+            roots.append(root.resolve())
+        except (OSError, RuntimeError):
+            pass
+    for name in names:
+        for root in roots:
+            try:
+                Path(os.path.normpath(name)).relative_to(os.path.normpath(root))
+                return True
+            except ValueError:
+                continue
+    return False
+
+
+def held_files(state, ad, paths):
+    """The `paths` that are held-back files, on a run that holds checks back;
+    [] on any other run, whatever they are."""
+    if not enabled(state):
+        return []
+    return [p for p in paths or () if is_held(ad, state["worktree"], p, state)]
+
+
 CAMEL_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 WORD_RE = re.compile(r"[a-z0-9]+")
 

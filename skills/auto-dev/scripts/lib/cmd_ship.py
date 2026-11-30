@@ -19,9 +19,16 @@ commit --message "<type>(<scope>): <summary>" [--body TEXT]
     again on the clean tree and it checks that commit instead of committing.
     `next` uses the same path for commits pushed to the PR branch outside the
     pipeline, once they are brought into the worktree and re-checked.
+    Refuses first, before anything is staged, while a file the running app
+    left in the worktree is still there (`app down` lists it under
+    appeared: and records it in <artifact-dir>/app-appeared.json): it names
+    each one; delete it, or list it in the repository's local exclude file
+    (unstaging it first when it is in the index), and fix the run recipe.
     Exit: 0 committed and verified (push it); 1 refused: stale results (run
     `next`: it re-runs them), nothing to commit, an acceptance check changed,
-    staged-set check or the commit failed; 3 committed but NOT verified: do
+    staged-set check or the commit failed; 2 could not run, as below, or a
+    file the running app left is there (`next` stops and asks the user
+    before it would ask for a commit); 3 committed but NOT verified: do
     not push, stop and report.
     A refusal is recorded for `next` as `commit_attempt`, except "nothing to
     commit" (`next` never asks for a commit with nothing changed: when a
@@ -109,8 +116,8 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
+from . import appeared, held_back
 from . import artifacts as art
-from . import held_back
 from . import state as st
 from .output import CANNOT_RUN, FAILED, Fail, emit
 from .proc import git, run
@@ -383,8 +390,22 @@ def commit(args):
         raise
 
 
+def app_left_files(ad, wt):
+    """Refuse while a file the running app left in the worktree is there:
+    `commit` stages every untracked path, so it would ship with the change."""
+    left = appeared.current(ad, wt)
+    if left:
+        raise Fail(f"{len(left)} file(s) the running app left in the worktree are still "
+                   f"there: {', '.join(left)}. `app down` listed them under appeared: and "
+                   f"recorded them in {appeared.path(ad)}; they are not part of the change, "
+                   f"and a commit would take them. {appeared.remedy(wt, left)}; then run "
+                   "`commit` again. Nothing was staged",
+                   CANNOT_RUN, "ERROR")
+
+
 def make_commit(args, state):
     wt, ad = state["worktree"], state["artifact_dir"]
+    app_left_files(ad, wt)
     add, remove = changed_paths(wt)
     phase6 = state.setdefault("phase6", {})
     unverified = phase6.get("unverified_commit")

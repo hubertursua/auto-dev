@@ -2771,6 +2771,33 @@ class ShipTest(NextCase):
         self.assertIn("the committed acceptance checks changed", r.stdout + r.stderr)
         self.assertNotIn("verified_sha", self.state()["phase6"])  # nothing pushed
 
+    def test_a_file_the_running_app_left_stops_the_run_before_a_commit(self):
+        self.ship_ready()
+        self.lint()
+        self.spec_eval()
+        self.assertIn("commit: run", self.next(0)["ACTION"])
+        # The verifier's `app down` left dev.db in place and recorded it.
+        (self.worktree / "dev.db").write_text("rows\n")
+        (self.dir / "app-appeared.json").write_text(json.dumps(
+            {"files": [{"path": "dev.db", "session": "s1"}]}))
+        out = self.next(4)
+        report = " ".join(out["REPORT"])
+        self.assertIn("1 file(s) the running app left in the worktree are still there: "
+                      "dev.db", report)
+        self.assertIn("Delete each one, or list it in the repository's local exclude file",
+                      report)
+        self.assertIn("kept only by naming it", report)
+        self.assert_counted(14, "files the running app left in the worktree", 6)
+        # Asked again, the same stop: never a loop of commits refused. A run
+        # that rewrites the file (the coder's tests, say) takes nothing in.
+        (self.worktree / "dev.db").write_text("rows, and more rows\n")
+        self.assertIn("dev.db", " ".join(self.next(4)["REPORT"]))
+        self.assertNotIn("commit_attempt", self.state()["phase6"])
+        # The user deletes it: the run goes on to the commit, nothing stale.
+        (self.worktree / "dev.db").unlink()
+        self.assertIn("commit: run", self.next(0)["ACTION"])
+        self.assertFalse((self.dir / "app-appeared.json").exists())
+
     def test_a_commit_made_but_not_checked_is_checked_not_refused(self):
         self.ship_ready()
         self.lint()
@@ -9065,6 +9092,32 @@ class RiskAtTheReadyGateTest(NextCase):
         self.assertIn("ready gate", out["QUESTION"])
         self.assertIn("Risk: high after the build (it touches src/auth/token.ts)",
                       out["SUMMARY"])
+
+
+class AppLeftFilesAtTheReadyGateTest(NextCase):
+    ship_ready = ShipTest.ship_ready
+    to_body = ShipTest.to_body
+    draft_pr = ShipTest.draft_pr
+    reviewed_pr = ShipTest.reviewed_pr
+    refresh_body = ShipTest.refresh_body
+    published = ShipTest.published
+
+    def test_the_ready_gate_names_files_the_running_app_left(self):
+        self.reviewed_pr()
+        (self.worktree / "logs").mkdir()
+        (self.worktree / "logs" / "app.log").write_text("started\n")
+        (self.dir / "app-appeared.json").write_text(json.dumps(
+            {"files": [{"path": "logs/app.log", "session": "s2"}]}))
+        out = self.next(5)
+        self.assertIn("ready gate", out["QUESTION"])
+        summary = "\n".join(out["SUMMARY"])
+        self.assertIn("Left in the worktree by the running app (1, not part of the change, "
+                      "not committed): logs/app.log", summary)
+        changed = next(line for line in out["SUMMARY"] if line.startswith("Files changed"))
+        self.assertNotIn("logs/app.log", changed)
+        # Gone, it is no longer shown.
+        (self.worktree / "logs" / "app.log").unlink()
+        self.assertNotIn("Left in the worktree", "\n".join(self.next(5)["SUMMARY"]))
 
 
 class DeclaredPathAtTheReadyGateTest(NextCase):

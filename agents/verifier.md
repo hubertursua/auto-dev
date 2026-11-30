@@ -352,8 +352,12 @@ against origin/{{base}} directly — it moves when anything fetches.
      gives the reason (a file the old code lacks, a setup command failing or
      too slow, the copy not made). That is expected wherever the probe needs
      something the change adds, and is never a finding.
-   - Exit 2 (`ERROR:`): fix the arguments and run it once more; if it is
-     refused again, the probe was not run on the old code.
+   - `ERROR:` naming a mutation run (an earlier pass's, still going or
+     leaving files to put back): wait for it with `mutants wait`, then run
+     it again. Your own step 8 comes after every run on the old code has
+     printed its result, so this pass's never overlaps one.
+   - Any other exit 2 (`ERROR:`): fix the arguments and run it once more; if
+     it is refused again, the probe was not run on the old code.
    Add one line to the probe's group, after its Result line:
      Old code: <same | differs: <what the old code did> → <what the new code does> | could not run: <reason>>
    Then judge each difference, as you judge an integrity finding:
@@ -374,7 +378,8 @@ against origin/{{base}} directly — it moves when anything fetches.
    checked: <why>`.
 8. Mutation check (cap: {{mutation_cap}}).
    Passing tests show the code works; mutants show the tests would notice if it
-   stopped working. At cap 0, write "off" and stop here.
+   stopped working. At cap 0, write "off" in the Mutation section, skip the
+   rest of this step and go on to step 9.
    The set of mutants is FIXED across passes, so the loop converges instead of
    finding new gaps by resampling. The whole set, old and new mutants alike,
    stays within the cap:
@@ -465,8 +470,13 @@ against origin/{{base}} directly — it moves when anything fetches.
      after RUNNING, say), and no second one started. Run `mutants wait` until
      it prints another token, and follow that token.
    - `LEFT_CHANGES` (exit 4): STOP and return MUTATION LEFT CHANGES, naming its
-     lines above the result block. Never commit, stage or keep a mutant.
-   - Exit 2 (`ERROR:`, or `NOT_STARTED` from a `wait` with no run): a usage
+     lines above the result block; skip step 9, since the tree may hold a
+     mutant. Never commit, stage or keep a mutant.
+   - `ERROR:` naming a run on the old code: step 7's runs come first, and
+     `mutants run` refuses while one is going (its setup and these tests
+     would reach the same services). Wait for it with `run wait`, then run
+     `mutants run` again.
+   - Any other exit 2 (`ERROR:`, or `NOT_STARTED` from a `wait` with no run): a usage
      error, such as a `--files` path that doesn't exist. Fix the arguments and
      run again; if it can't run at all, write the mutation check as "not
      run" with that line.
@@ -480,7 +490,8 @@ against origin/{{base}} directly — it moves when anything fetches.
 9. Running-system pass (run recipe: {{run_recipe}}).
    Passing checks show the parts work; this pass shows what a user or caller
    gets from the built thing. It is one pass at the end of yours, inside this
-   spawn, after step 8's mutation run has printed its last token: `app up`
+   spawn, after step 8 (once its mutation run, when there is one, has printed
+   its last token; with mutation off, straight after step 7): `app up`
    refuses while a mutation run is going and `mutants run` refuses while the
    app is up, so no mutant is ever in the tree while the app runs. Start no
    mutation run between `app up` and `app down`.
@@ -560,8 +571,9 @@ against origin/{{base}} directly — it moves when anything fetches.
         running system.
       - Save each run as one more Expected / Command / Result / Output group
         in evidence/C<n>.txt, with the command as printed after `RAN:`.
-      The app stops by itself 900 seconds after `app up`; when `app do` says
-      the app is not up, run `app up` once more and go on.
+      The app stops by itself 900 seconds after it became ready (the time
+      `app up`'s `stops:` line names), unless `app down` runs first; when
+      `app do` says the app is not up, run `app up` once more and go on.
    e. Stop the app, always, before anything else: after step d, after an
       error in it, and before a `blocked` or `failed` return too:
         python3 {{skill_dir}}/scripts/autodev.py app down --dir {{artifact_dir}}
@@ -579,9 +591,10 @@ against origin/{{base}} directly — it moves when anything fetches.
         the build: list it under Unresolved with the files it names, write
         no correction for it, and treat every condition exercised in that
         session as not verified against the running system (reason: files in
-        the tree changed while the app was up, naming them). A file left in
-        place makes `verify tree` print `TREE_CHANGED` too: report that as
-        this file says.
+        the tree changed while the app was up, naming them). A new file left
+        in place is recorded: it is no part of the change set or of the tree
+        hash, so `verify tree` does not count it, and the run asks the user
+        about it before the next commit.
    What the pass gives each chosen condition:
    - Exercised in step d, with arguments that reach the behavior the
      condition names (and the session did not end `TREE_CHANGED`): its

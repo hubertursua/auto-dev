@@ -243,8 +243,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import artifacts as art
 from . import (
+    appeared,
     briefs,
     cmd_checks,
     cmd_gate,
@@ -259,6 +259,7 @@ from . import (
     overrides,
     tree_guard,
 )
+from . import artifacts as art
 from . import state as st
 from .cmd_ship import changed_paths
 from .cmd_state import spend_round
@@ -2323,7 +2324,7 @@ def open_correction(c):
         # working tree against `since` holds the commits and any edit the
         # correction made on top (the coder's), new files included.
         if not c.readonly:
-            cmd_checks.git_add_intent(c.wt)
+            cmd_checks.git_add_intent(c.wt, c.ad)
         files = [f for f in git(c.wt, "diff", "--name-only", corr["since"]).splitlines()
                  if f and not f.startswith(".auto-dev/")]
         return start_pass(c, "outside", files, "the outside commits are re-checked: the "
@@ -2359,7 +2360,7 @@ def open_correction(c):
         if not reviewed_whole(c):
             return None
         if not c.readonly:
-            cmd_checks.git_add_intent(c.wt)
+            cmd_checks.git_add_intent(c.wt, c.ad)
         files = [f for f in git(c.wt, "diff", "--name-only", sha).splitlines()
                  if f and not f.startswith(".auto-dev/")]
         return start_pass(c, "outside", files, (
@@ -2577,7 +2578,7 @@ def start_pass(c, scope, files, rule, since=None):
             + ("the panel and the security reviewer" if high else "the reviewer"), rule)
     c.p6["review_pass"] = n
     (c.ad / "review" / f"pass-{n}").mkdir(parents=True, exist_ok=True)
-    cmd_checks.git_add_intent(c.wt)
+    cmd_checks.git_add_intent(c.wt, c.ad)
     tree = cmd_review.print_tree(c.wt)
     if scope == "first":
         files = first_pass_files(c)
@@ -3242,7 +3243,7 @@ def moved_in_pass(c, sha, head):
             "correction's review pass was out: the pass read none of the commits")
     c.p6["unverified_commit"] = head
     c.dirty = True
-    cmd_checks.git_add_intent(c.wt)
+    cmd_checks.git_add_intent(c.wt, c.ad)
     files = [f for f in git(c.wt, "diff", "--name-only", sha).splitlines()
              if f and not f.startswith(".auto-dev/")]
     return start_pass(c, "outside", files, "the correction was committed outside the "
@@ -3436,7 +3437,28 @@ def stale_again(c, detail, since=None):
                             since=since)
 
 
+def app_left_stop(c):
+    """The stop for files the running app left in the worktree, before a
+    commit would take them (`commit` refuses them too), or None."""
+    left = appeared.current(c.ad, c.wt, write=not c.readonly)
+    if not left:
+        return None
+    return stop([(f"{len(left)} file(s) the running app left in the worktree are still "
+                  f"there: {', '.join(left)}. The verifier's `app down` found them new "
+                  "after the app ran and left them in place; they are not part of the "
+                  "change, and the next commit would take them. Nothing was committed. "
+                  f"Tell the user what to do: {appeared.remedy(c.wt, left)} (in the "
+                  "profile); then `auto-dev continue`. A file that belongs in the change "
+                  "is kept only by naming it: the fix option, whose fixer names it in its "
+                  "report's Changed list.")],
+                "files the running app left in the worktree", retry={"lift": True},
+                no_signoff="the files would be committed with the change", number=14)
+
+
 def commit_step(c):
+    left = app_left_stop(c)
+    if left:
+        return left
     attempt = c.p6.get("commit_attempt")
     since = max([last_asked(c)] + [k["seq"] for k in c.p6["corrections"]])
     if attempt and attempt["seq"] > since:
