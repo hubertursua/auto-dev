@@ -1235,14 +1235,16 @@ class ShipTest(RunCase):
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("2 file(s) the running app left in the worktree are still there: "
                       "dev.db, uploads/a.png", r.stderr)
-        self.assertIn("Delete each one, or have git ignore it, and fix the run recipe",
+        self.assertIn("Delete each one, or list it in the repository's local exclude file",
                       r.stderr)
+        self.assertIn("Then fix the run recipe", r.stderr)
         self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
         self.assertNotIn("commit_attempt", self.state()["phase6"])
         # Deleted or ignored, each drops off the record, and the commit goes on
         # without them; the results stay fresh, as the tree hash never held them.
         (self.worktree / "dev.db").unlink()
         info = Path(self.git("rev-parse", "--git-path", "info/exclude").strip())
+        self.assertIn(str(info if info.is_absolute() else self.worktree / info), r.stderr)
         info = info if info.is_absolute() else self.worktree / info
         info.parent.mkdir(parents=True, exist_ok=True)
         with open(info, "a") as f:
@@ -1252,6 +1254,51 @@ class ShipTest(RunCase):
         files = self.git("show", "--name-only", "--format=", "HEAD").split()
         self.assertEqual(sorted(files), ["app.ts", "due.ts"])
         self.assertFalse(record.exists())
+
+    def test_an_intent_to_add_file_the_app_left_is_refused_until_it_is_unstaged(self):
+        self.change()
+        (self.worktree / "dev.db").write_text("rows\n")
+        (self.dir / "app-appeared.json").write_text(json.dumps(
+            {"files": [{"path": "dev.db", "session": "s1"}]}))
+        self.stamp()
+        # Marked intent-to-add, then listed in the local exclude file: git
+        # never calls a file in the index ignored, and a commit would take it.
+        self.git("add", "-N", "dev.db")
+        info = Path(self.git("rev-parse", "--git-path", "info/exclude").strip())
+        info = info if info.is_absolute() else self.worktree / info
+        info.parent.mkdir(parents=True, exist_ok=True)
+        with open(info, "a") as f:
+            f.write("dev.db\n")
+        r = self.cmd("commit", "--message", "feat: x")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("dev.db is in the index already, where no exclude file reaches: "
+                      f"unstage it first with `git -C {self.worktree} rm --cached -- dev.db`",
+                      r.stderr)
+        self.git("rm", "-q", "--cached", "--", "dev.db")
+        r = self.cmd("commit", "--message", "feat: x")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        files = self.git("show", "--name-only", "--format=", "HEAD").split()
+        self.assertEqual(sorted(files), ["app.ts", "due.ts"])
+
+    def test_a_record_that_is_not_one_is_could_not_run(self):
+        self.change()
+        self.stamp()
+        (self.dir / "app-appeared.json").write_text("{not json")
+        r = self.cmd("commit", "--message", "feat: x")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("is not a record of files the running app left", r.stderr)
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+        # A forged path is dropped from the record, with a warning: never a
+        # failure on every later call.
+        (self.dir / "app-appeared.json").write_text(json.dumps({"files": [
+            {"path": "../outside"}, {"path": "/etc/passwd"}, {"path": "."},
+            {"path": "src/./x"}, {"path": ".auto-dev/state.json"}]}))
+        r = self.cmd("commit", "--message", "feat: x")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("dropped ../outside: holds an empty, `.` or `..` segment", r.stderr)
+        self.assertIn("dropped /etc/passwd: not a relative path", r.stderr)
+        self.assertIn("dropped .auto-dev/state.json: lies under .auto-dev/", r.stderr)
+        self.assertFalse((self.dir / "app-appeared.json").exists())
 
     def test_commit_refuses_stale_results_and_stages_nothing(self):
         self.change()
@@ -3963,6 +4010,15 @@ class RunOldCodeTest(unittest.TestCase):
         (evidence / "mutants.json.backup").unlink()
         self.assertEqual(self.run_("test", "--old-code").returncode, 0)
 
+    def test_a_repo_s_own_held_back_folder_runs_on_the_old_code(self):
+        # Only the run's own held-back folder is refused, never a repo folder
+        # that happens to share its name.
+        self.write("src/held-back/probe.test.ts", "test: the repo's own\n")
+        self.save(setup=[], held_back_checks=True)
+        r = self.run_("test", "--old-code", "--files", "src/held-back/probe.test.ts")
+        self.assertNotEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertNotIn("held-back file", r.stdout + r.stderr)
+
     def test_a_held_back_file_never_runs_on_the_old_code(self):
         self.write(".auto-dev/held-back/checks/due.test.ts", "test: a later date\n")
         self.write(".auto-dev/tmp/probes/p.test.ts", "test: a probe\n")
@@ -4983,6 +5039,11 @@ class VerifyPrepTest(unittest.TestCase):
         self.assertIn(" lines, 3 files)", r.stdout)
         # Never marked intent-to-add: git still sees it untracked.
         self.assertIn("?? data/dev.db", self.git("status", "--porcelain", "-uall"))
+        # The tree hash prep saves leaves it out too: deleting it leaves the
+        # pass fresh.
+        (self.wt / "data" / "dev.db").unlink()
+        self.assertEqual(self.verify("tree").returncode, 0)
+        self.write("data/dev.db", "rows the app wrote\n")
         # Marked by an earlier run, it is still left out of the diff.
         self.git("add", "-N", "data/dev.db")
         r = self.verify("prep")
@@ -4992,10 +5053,6 @@ class VerifyPrepTest(unittest.TestCase):
         self.assertIn("src/due.ts", diff)
         self.assertIn("export const todo = 2;", diff)
         self.assertIn(" lines, 3 files)", r.stdout)
-        # The tree hash prep saves leaves it out too, so the pass is not stale.
-        (self.wt / "data" / "dev.db").unlink()
-        self.git("rm", "-q", "--cached", "data/dev.db")
-        self.assertEqual(self.verify("tree").returncode, 0)
 
     def test_prep_says_which_condition_s_checks_run_below_its_verify_by(self):
         self.write(".auto-dev/PLAN.md", VERIFY_SPEC.replace(
@@ -7249,6 +7306,27 @@ class QualityGateTest(RunCase):
     def summary(self):
         r = self.lib("gate-summary", "--dir", self.dir, "pr", "--json")
         return r, (json.loads(r.stdout)["summary"] if r.returncode == 0 else [])
+
+    def test_a_file_the_running_app_left_is_not_marked_or_counted_as_changed(self):
+        self.the_change()
+        self.write_wt("data/dev.db", "rows\n")
+        (self.dir / "app-appeared.json").write_text(json.dumps(
+            {"files": [{"path": "data/dev.db", "session": "s1"}]}))
+        # The intent-to-add `next` runs before the gate and a review pass.
+        r = self.lib("add-intent", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        status = self.git_wt("status", "--porcelain", "-uall")
+        self.assertIn(" A src/b.test.ts", status)
+        self.assertIn("?? data/dev.db", status)
+        # The gate summary's Files changed leaves it out.
+        self.set_ci("github-actions")
+        self.set_gate(self.lint_check(), self.unit_check())
+        self.assertEqual(self.gate().returncode, 0)
+        r, summary = self.summary()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        changed = next(line for line in summary if line.startswith("Files changed"))
+        self.assertIn("src/b.test.ts", changed)
+        self.assertNotIn("dev.db", changed)
 
     def test_the_gate_summary_names_checks_run_on_the_change_s_tests_and_left_to_ci(self):
         self.the_change()
