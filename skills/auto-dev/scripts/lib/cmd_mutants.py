@@ -125,7 +125,9 @@ Exit codes:
     1  record: INCOMPLETE — run the named mutants again in one run, then record
     2  could not run (no or unreadable mutation-set.json, not a git worktree,
        record without --tree, `run` while the run recipe's app is up: run
-       `autodev.py app down` first) — `ERROR: …`; carry nothing forward
+       `autodev.py app down` first; `run` while a run on the old code
+       (`autodev.py run … --old-code`) is going: `autodev.py run wait`
+       first) — `ERROR: …`; carry nothing forward
     3  record: KEPT — nothing recorded; run/wait: RUNNING
     run/wait also: 1 INCOMPLETE, 4 LEFT_CHANGES, 5 FAILING, 6 NOT_RUN,
        7 MALFORMED, 8 ALL_INVALID, 9 KEPT, 10 BUSY; 2 NOT_STARTED
@@ -211,6 +213,11 @@ def run(args):
         raise Fail("the run recipe's app is up (`autodev.py app up`): run `autodev.py app "
                    "down` first; no mutant is planted while the app runs", CANNOT_RUN,
                    "ERROR")
+    if cmd_run.old_code_run_live(ad):
+        # Its setup and the mutation run's tests would reach the same services.
+        raise Fail("a run on the old code is going (`autodev.py run … --old-code`): wait "
+                   "for it with `autodev.py run wait`; no mutation run starts until every "
+                   "old-code run has ended", CANNOT_RUN, "ERROR")
     # The scoped command, resolved now: a bad --files path is a usage error.
     wt = Path(state["worktree"])
     n, check = cmd_run.pick(state["settings"].get("gate", []), "test", None)

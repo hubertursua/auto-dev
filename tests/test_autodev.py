@@ -3940,6 +3940,29 @@ class RunOldCodeTest(unittest.TestCase):
         # was never held back.
         self.assertEqual(self.run_("test", "--old-code").returncode, 0)
 
+    def test_nothing_runs_on_the_old_code_while_a_mutation_run_is_going(self):
+        evidence = self.ad / "evidence"
+        evidence.mkdir(parents=True, exist_ok=True)
+        # A live runner (its lock names a live pid), a mutate.py lock, or a
+        # backup a run left: each may mean a mutant in the tree, and its tests
+        # reach what the old code's setup would.
+        for name, text in (("mutation-run.lock", f"{os.getpid()}\n"),
+                           ("mutants.json.lock", f"{os.getpid()}\n"),
+                           ("mutants.json.backup", "")):
+            (evidence / name).write_text(text)
+            r = self.run_("test", "--old-code")
+            self.assertEqual(r.returncode, 2, name + r.stdout + r.stderr)
+            self.assertIn("Nothing is set up or run on the old code while a mutation run "
+                          "goes", r.stderr)
+            self.assertEqual(list(self.temp.iterdir()), [])  # no copy was made
+            (evidence / name).unlink()
+        # Once it has ended, the same run goes ahead; a run on the new code
+        # was never held back.
+        (evidence / "mutants.json.backup").write_text("")
+        self.assertEqual(self.run_("test").returncode, 0)
+        (evidence / "mutants.json.backup").unlink()
+        self.assertEqual(self.run_("test", "--old-code").returncode, 0)
+
     def test_old_code_runs_false_runs_nothing_and_says_why(self):
         marker = self.tmp / "ran.txt"
         touch = f"{self.py} -c 'open({json.dumps(str(marker))}, \"w\").write(\"x\")'"
@@ -5632,6 +5655,22 @@ class MutationRunTest(unittest.TestCase):
         self.assertFalse((self.ad / "evidence" / "mutation-run.lock").exists())
         # A leftover lock file nobody holds, whatever pid it names, blocks nothing.
         self.write(".auto-dev/evidence/running/holder.lock", f"{os.getpid()}\n")
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_no_mutation_run_starts_while_a_run_on_the_old_code_is_going(self):
+        records = self.ad / "tmp" / "run" / "records"
+        records.mkdir(parents=True)
+        going = {"pid": os.getpid(), "old_code": True, "started": time.time(),
+                 "command": "npm test"}
+        (records / "1.json").write_text(json.dumps(going))
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--wait", "0")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("a run on the old code is going", r.stderr)
+        self.assertFalse((self.ad / "evidence" / "mutation-run.lock").exists())
+        # One that has ended, or a run on the new code, holds nothing back.
+        (records / "1.json").write_text(json.dumps({**going, "token": "PASSED"}))
+        (records / "2.json").write_text(json.dumps({**going, "old_code": False}))
         r = self.mutants_cmd("run", "--files", "check.py", "--new-set")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 

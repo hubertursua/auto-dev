@@ -137,7 +137,7 @@ import os
 import time
 from pathlib import Path
 
-from . import app_run, cmd_init, cmd_run, mutation_run, recipe, tree_guard
+from . import app_run, cmd_run, mutation_run, recipe, tree_guard
 from . import appeared as appeared_files
 from . import artifacts as art
 from . import state as st
@@ -149,7 +149,6 @@ DO_TIMEOUT = 120
 RUN_MAX, RUN_STOP = 280, 20  # `app run` as a whole, and what it keeps for the stop
 TAIL = cmd_run.TAIL
 POLL = 0.2
-OLD_CODE_WINDOW = 3600  # seconds a record with no result can be a run still going
 START_TRIES = 25  # tries at the holder's lock while a probe or a dying holder has it
 CODES = {"stopped": OK, "not_started": CANNOT_RUN, "stop_failed": STOP_FAILED,
          "tree_changed": TREE_CHANGED}
@@ -275,19 +274,11 @@ def no_mutant(ad):
 def no_old_code_run(ad):
     """Refuse while a run on the old code (`autodev.py run … --old-code`) is
     going under this artifact dir: its setup and the app would reach the same
-    services. A record with no result yet whose process is alive is one."""
-    try:
-        records = sorted(cmd_run.records_dir(ad).iterdir())
-    except OSError:
-        return
-    for record in records:
-        rec = cmd_run.read_record(record) or {}
-        recent = time.time() - float(rec.get("started") or 0) < OLD_CODE_WINDOW
-        if (rec.get("old_code") and not rec.get("token") and recent
-                and cmd_init.runner_alive(rec.get("pid") or -1)):
-            raise Fail("a run on the old code is going (`autodev.py run … --old-code`): "
-                       "wait for it with `autodev.py run wait`. The app is started only "
-                       "once every old-code run has ended", CANNOT_RUN, "ERROR")
+    services."""
+    if cmd_run.old_code_run_live(ad):
+        raise Fail("a run on the old code is going (`autodev.py run … --old-code`): "
+                   "wait for it with `autodev.py run wait`. The app is started only "
+                   "once every old-code run has ended", CANNOT_RUN, "ERROR")
 
 
 def wait_for(ad, states, seconds):
