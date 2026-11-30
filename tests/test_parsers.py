@@ -44,6 +44,42 @@ CODE_REVIEW = (FIXTURES / "CODE_REVIEW.md").read_text()
 SECURITY_REVIEW = (FIXTURES / "SECURITY_REVIEW.md").read_text()
 
 
+HELD_BACK_NAMES = {"1": "a todo due next year shows that date",
+                   "2": "three todos list in date order",
+                   "S1": "a stranger setting a due date is refused"}
+
+
+def held_back_folder(ad, ids=("1", "2", "S1"), not_written=()):
+    """A tester's held-back/ folder in artifact dir `ad`: one check per id."""
+    folder = Path(ad) / "held-back"
+    (folder / "checks").mkdir(parents=True, exist_ok=True)
+    (folder / "base-run").mkdir(exist_ok=True)
+    rows = []
+    for cid in ids:
+        name = HELD_BACK_NAMES[cid]
+        (folder / "checks" / f"c{cid.lower()}.test.ts").write_text("test")
+        (folder / "base-run" / f"C{cid}.txt").write_text(
+            f"Commit: abc\nCommand: npx vitest run\nResult: {name}: failed: no field\n"
+            "Output:\n x\n")
+        rows.append(f"| {cid} | `.auto-dev/held-back/checks/c{cid.lower()}.test.ts` :: "
+                    f'"{name}" | integration | failed: no field |')
+    skipped = "\n".join(["| # | Why no held-back check was written |", "|---|---|"]
+                        + [f"| {cid} | its only checks are pass-to-pass |"
+                           for cid in not_written]) if not_written else "None."
+    (folder / "HELD_BACK.md").write_text(
+        "# Held-back checks — due dates\n\n"
+        "| # | Check (path :: test name) | Level | Base run |\n|---|---|---|---|\n"
+        + "\n".join(rows) + f"\n\n## Not written\n{skipped}\n")
+    return folder
+
+
+def held_back_section(rows):
+    """SPEC_EVAL.md's Held-back checks section from (id, held, committed, probe)."""
+    return ("## Held-back checks\n| # | Held-back check | Committed checks | Own probe |\n"
+            "|---|---|---|---|\n"
+            + "".join(f"| {' | '.join(r)} |\n" for r in rows) + "\n")
+
+
 def autodev(*args, cwd=None, env=None):
     return subprocess.run([sys.executable, str(AUTODEV), *map(str, args)],
                           capture_output=True, text=True, cwd=cwd, env=env, check=False)
@@ -80,6 +116,231 @@ class ArtifactCase(unittest.TestCase):
                   defective="None."):
         self.write("SPEC_EVAL.md", SPEC_EVAL.format(tree="0" * 40, v1=v1, v2=v2, e2=e2,
                                                     judgment=judgment, defective=defective))
+
+
+class HeldBackManifestTest(ArtifactCase):
+    """check-manifest and eval-status on a run that holds checks back."""
+
+    def setUp(self):
+        super().setUp()
+        self.env = {**os.environ, "AUTO_DEV_HELD_BACK_DIR": str(self.tmp / "store")}
+        self.switch(True)
+
+    def switch(self, on):
+        (self.dir / "state.json").write_text(json.dumps({
+            "schema": 5, "worktree": str(self.tmp), "artifact_dir": str(self.dir),
+            "repo": {"name": "app"}, "branch": "feat/due",
+            "settings": {"held_back_checks": on}}))
+
+    def check(self):
+        return autodev("check-manifest", "--dir", self.dir, env=self.env)
+
+    def test_off_the_folder_is_never_read(self):
+        self.switch(False)
+        r = self.check()  # no held-back/ folder, and none asked for
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        (self.dir / "held-back").mkdir()
+        (self.dir / "held-back" / "HELD_BACK.md").write_text("not a manifest")
+        self.assertEqual(self.check().returncode, 0)
+
+    def test_on_each_condition_with_a_fail_to_pass_check_needs_one(self):
+        r = self.check()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        for cid in ("1", "2", "S1"):
+            self.assertIn(f"gap: {cid}: no held-back check and no Not written row",
+                          r.stdout)
+        held_back_folder(self.dir)
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        held_back_folder(self.dir, ids=("1", "S1"))
+        r = self.check()
+        self.assertIn("gap: 2: no held-back check and no Not written row", r.stdout)
+        held_back_folder(self.dir, ids=("1", "S1"), not_written=("2",))
+        self.assertEqual(self.check().returncode, 0)
+
+    def test_a_pass_to_pass_condition_gets_none(self):
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text(MANIFEST.replace(
+            "unit | fail-to-pass | failed: unsorted", "unit | pass-to-pass | passed"))
+        (self.dir / "acceptance" / "base-run" / "C2.txt").write_text(
+            BASE_RUNS["C2.txt"].replace("failed: unsorted", "passed"))
+        held_back_folder(self.dir, ids=("1", "S1"))
+        self.assertEqual(self.check().returncode, 0, self.check().stdout)
+        held_back_folder(self.dir)
+        r = self.check()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("gap: 2: a held-back check, but the condition has no fail-to-pass",
+                      r.stdout)
+
+    def test_a_held_back_check_is_under_its_folder_fails_first_and_has_its_own_name(self):
+        folder = held_back_folder(self.dir)
+        manifest = folder / "HELD_BACK.md"
+        good = manifest.read_text()
+        manifest.write_text(good.replace(".auto-dev/held-back/checks/c2.test.ts",
+                                         "src/sort.acceptance.test.ts"))
+        self.assertIn("a held-back check never goes in the repo's test files",
+                      self.check().stdout)
+        manifest.write_text(good.replace(HELD_BACK_NAMES["2"], "sorts earliest first"))
+        self.assertIn("is, holds or is part of a committed check's test name",
+                      self.check().stdout)
+        manifest.write_text(good)
+        (folder / "checks" / "c2.test.ts").unlink()
+        self.assertIn("gap: 2: its held-back check's file", self.check().stdout)
+        (folder / "checks" / "c2.test.ts").write_text("test")
+        base = folder / "base-run" / "C2.txt"
+        base.write_text(base.read_text().replace("failed: no field", "passed"))
+        self.assertIn("gap: 2: its held-back check did not fail on the untouched tree",
+                      self.check().stdout)
+        base.unlink()
+        self.assertIn("gap: 2: held-back/base-run/C2.txt has no Result", self.check().stdout)
+
+    def test_a_held_back_name_cannot_be_taken_for_a_committed_check_s(self):
+        folder = held_back_folder(self.dir)
+        manifest = folder / "HELD_BACK.md"
+        good = manifest.read_text()
+        part = "is, holds or is part of a committed check's test name"
+        for name, said in (("earliest first", "has fewer than 3 words"),
+                           ("SORTS  earliest first", part),
+                           ("the list sorts earliest first every time", part)):
+            manifest.write_text(good.replace(HELD_BACK_NAMES["2"], name))
+            r = self.check()
+            self.assertEqual(r.returncode, 1, name + r.stdout)
+            self.assertIn(f"gap: 2: its held-back check's test name (`{name}`) {said}",
+                          r.stdout)
+        # A committed name that is only part of a word is no clash.
+        committed = self.dir / "acceptance" / "MANIFEST.md"
+        committed.write_text(MANIFEST.replace("sorts earliest first", "list"))
+        base = self.dir / "acceptance" / "base-run" / "C2.txt"
+        base.write_text(BASE_RUNS["C2.txt"].replace("sorts earliest first", "list"))
+        manifest.write_text(good.replace(HELD_BACK_NAMES["2"],
+                                         "three todos are listed by date"))
+        (folder / "base-run" / "C2.txt").write_text(
+            "Commit: abc\nCommand: x\nResult: three todos are listed by date: failed: "
+            "x\nOutput:\n x\n")
+        self.assertEqual(self.check().returncode, 0, self.check().stdout)
+        manifest.write_text(good)  # "three todos list in date order" holds `list`
+        self.assertIn("is, holds or is part of a committed check's test name (`list`)",
+                      self.check().stdout)
+        committed.write_text(MANIFEST)
+        base.write_text(BASE_RUNS["C2.txt"])
+        # Nor may its file have a committed check file's name.
+        manifest.write_text(good.replace("checks/c2.test.ts",
+                                         "checks/sort.acceptance.test.ts"))
+        (folder / "checks" / "sort.acceptance.test.ts").write_text("test")
+        self.assertIn("gap: 2: its held-back check's file has a committed check file's "
+                      "name (`sort.acceptance.test.ts`)", self.check().stdout)
+
+    def test_a_test_name_written_as_an_identifier_has_its_words(self):
+        folder = held_back_folder(self.dir)
+        manifest = folder / "HELD_BACK.md"
+        good = manifest.read_text()
+        for name in ("TestThreeTodosListInDateOrder", "test_three_todos_list_in_date_order",
+                     "three-todos-list-in-date-order", "Todos > list > three in date order",
+                     "todos.list: threeInDateOrder", "HTTPListKeepsDateOrder"):
+            manifest.write_text(good.replace(HELD_BACK_NAMES["2"], name))
+            (folder / "base-run" / "C2.txt").write_text(
+                f"Commit: abc\nCommand: x\nResult: {name}: failed: x\nOutput:\n x\n")
+            r = self.check()
+            self.assertEqual(r.returncode, 0, name + r.stdout)
+        # An identifier is compared by its words too.
+        clash = ("is, holds or is part of a committed check's test name "
+                 "(`sorts earliest first`)")
+        for name, said in (("TestSort", "has fewer than 3 words"),
+                           ("test_it_sorts_earliest_first", clash)):
+            manifest.write_text(good.replace(HELD_BACK_NAMES["2"], name))
+            self.assertIn(said, self.check().stdout, name)
+
+    def test_the_committed_manifest_never_lists_a_held_back_check(self):
+        held_back_folder(self.dir)
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text(MANIFEST.replace(
+            "\n\n## Not automatable",
+            "\n| 2 | sorted | `.auto-dev/held-back/checks/c2.test.ts` :: \"x\" | Edge | "
+            "unit | fail-to-pass | failed: x |\n\n## Not automatable"))
+        self.assertIn("a held-back check: it belongs in held-back/HELD_BACK.md only",
+                      self.check().stdout)
+
+    def test_the_folder_is_read_where_the_pipeline_keeps_it(self):
+        folder = held_back_folder(self.dir)
+        from lib import held_back
+        state = json.loads((self.dir / "state.json").read_text())
+        os.environ["AUTO_DEV_HELD_BACK_DIR"] = self.env["AUTO_DEV_HELD_BACK_DIR"]
+        self.addCleanup(os.environ.pop, "AUTO_DEV_HELD_BACK_DIR", None)
+        self.assertIsNone(held_back.hide(self.dir, state))
+        self.assertFalse(folder.exists())
+        self.assertTrue((held_back.stash_dir(state) / "HELD_BACK.md").is_file())
+        self.assertEqual(self.check().returncode, 0, self.check().stdout)
+        self.assertIsNone(held_back.restore(self.dir, state))
+        self.assertTrue((folder / "checks" / "c2.test.ts").is_file())
+        self.assertFalse(held_back.stash_dir(state).exists())
+
+    def moves(self):
+        """lib.held_back with this test's store, and the run's state."""
+        from lib import held_back
+        os.environ["AUTO_DEV_HELD_BACK_DIR"] = self.env["AUTO_DEV_HELD_BACK_DIR"]
+        self.addCleanup(os.environ.pop, "AUTO_DEV_HELD_BACK_DIR", None)
+        return held_back, json.loads((self.dir / "state.json").read_text())
+
+    def test_a_move_cut_short_never_shadows_or_replaces_the_whole_copy(self):
+        held_back, state = self.moves()
+        folder = held_back_folder(self.dir)
+        self.assertIsNone(held_back.hide(self.dir, state))
+        store = held_back.stash_dir(state)
+        self.assertTrue(held_back.complete(store))
+        # A hide that died while deleting the source: a partial folder, with
+        # no marker, is left in the worktree beside the whole stored copy.
+        held_back_folder(self.dir, ids=("1",))
+        self.assertFalse(held_back.marked(folder))
+        self.assertEqual(held_back.where(self.dir, state), store)
+        self.assertEqual(self.check().returncode, 0, self.check().stdout)  # reads the store
+        # The next hide keeps the stored copy and deletes the leftover.
+        self.assertIsNone(held_back.hide(self.dir, state))
+        self.assertFalse(folder.exists())
+        self.assertTrue((store / "checks" / "c2.test.ts").is_file())
+        # And a restore replaces such a leftover with the whole copy.
+        held_back_folder(self.dir, ids=("1",))
+        self.assertIsNone(held_back.restore(self.dir, state))
+        self.assertTrue(held_back.complete(folder))
+        self.assertTrue((folder / "checks" / "c2.test.ts").is_file())
+        self.assertFalse(store.exists())
+        # A restore that died before it deleted the store: both are whole, and
+        # the worktree's copy, which the worker may have changed, is the one kept.
+        self.assertIsNone(held_back.hide(self.dir, state))
+        import shutil as sh
+        sh.copytree(store, folder)
+        (folder / "checks" / "c2.test.ts").write_text("test, repaired")
+        self.assertEqual(held_back.where(self.dir, state), folder)
+        self.assertIsNone(held_back.restore(self.dir, state))
+        self.assertIsNone(held_back.hide(self.dir, state))
+        self.assertEqual((store / "checks" / "c2.test.ts").read_text(), "test, repaired")
+        # A copy that died before its marker was written is never put back.
+        sh.rmtree(store)
+        half = store.with_name(store.name + ".new")
+        half.mkdir(parents=True)
+        (half / "HELD_BACK.md").write_text("half")
+        self.assertIsNone(held_back.restore(self.dir, state))
+        self.assertFalse(folder.exists())
+        self.assertIsNone(held_back.where(self.dir, state))
+
+    def test_a_folder_that_cannot_be_moved_stays_and_says_so(self):
+        held_back, state = self.moves()
+        folder = held_back_folder(self.dir)
+        blocker = self.tmp / "a-file"
+        blocker.write_text("x")
+        os.environ["AUTO_DEV_HELD_BACK_DIR"] = str(blocker / "store")
+        self.assertTrue(held_back.hide(self.dir, state))
+        self.assertTrue((folder / "checks" / "c2.test.ts").is_file())
+        with self.assertRaises(held_back.NotMoved):
+            held_back.note_brief({**state, "held_back": {}}, self.dir, "coder", 1)
+
+    def test_a_held_back_check_judged_wrong_goes_to_repair_by_its_condition(self):
+        self.spec_eval(v2="partial",
+                       defective="held-back check for condition 2: it asserts an order "
+                                 "the condition does not give")
+        r = autodev("eval-status", "--dir", self.dir, env=self.env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("REPAIR", r.stdout)
+        self.assertIn("repair: 2", r.stdout)
 
 
 class CheckManifestTest(ArtifactCase):

@@ -102,7 +102,7 @@ import sys
 from pathlib import Path
 
 from . import artifacts as art
-from . import overrides
+from . import held_back, overrides
 from . import state as st
 from .cmd_ship import check_fresh
 from .output import CANNOT_RUN, FAILED, Fail, emit
@@ -530,6 +530,10 @@ def acceptance_block(ad):
         lines.append(f"  Behavior changes no condition asked for ({len(changes)}; confirm "
                      "each is intended):")
         lines += [f"    - {' '.join(c.split())[:300]}" for c in changes]
+    try:  # an experiment (lib/held_back.py): nothing on a run that holds none back
+        lines += held_back.gate_lines(st.load(ad))
+    except st.StateError:
+        pass
     return lines
 
 

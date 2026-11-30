@@ -21,6 +21,18 @@ check-manifest
     them). A check's Result is the
     base-run line for its exact test name, else the one line whose name
     contains it.
+    On a run that holds checks back (`held_back_checks: true`, an experiment;
+    lib/held_back.py) it also reads held-back/HELD_BACK.md, where the folder
+    is now (the artifact dir, or where the pipeline keeps it out of the
+    worktree): each condition with a fail-to-pass check has exactly one
+    held-back check or a `Not written` row, and a condition with none has
+    neither; a held-back check's file is under held-back/checks/, never in
+    the repo's test files, and MANIFEST.md lists none of them; its file's
+    name is no committed check file's, and its test name has three words or
+    more and neither is, holds, nor is part of a committed check's (case and
+    spacing aside); and held-back/base-run/C<n>.txt has its Result,
+    a failure (`not re-run (repair)` only for one written before). On any
+    other run nothing of this is read.
     Prints `OK: <n> condition(s) covered`, or `GAPS: <n> condition(s) with
     gaps` with a `gap: <condition>: <why>` line for each gap and `respawn:
     <conditions>` naming what to re-spawn the tester for (Scope "ONLY
@@ -39,7 +51,9 @@ eval-status [--mutation-left-changes]
       ALL_MET                 nothing open; manual conditions go to the ready gate
     A condition with a check listed under `## Defective acceptance checks` (as
     MANIFEST.md names it, `path` :: "test name", matched exactly; or by path
-    alone when only that condition has checks in that file) goes to `repair:`.
+    alone when only that condition has checks in that file) goes to `repair:`,
+    and so does a condition the section names as `held-back check for
+    condition <n>` (a held-back check is named by its condition alone).
     A `partial` one is settled by the repair alone; an `unmet` one (a check
     failed, maybe on a real bug) is also corrected. A listed check whose
     condition is met changes nothing. CORRECT with a `repair:` line means
@@ -66,6 +80,7 @@ import tempfile
 from pathlib import Path
 
 from . import artifacts as art
+from . import held_back
 from . import state as st
 from .output import CANNOT_RUN, FAILED, Fail, emit
 
@@ -155,6 +170,7 @@ def check_manifest(args):
                 continue
             if not (worktree / path).is_file():
                 gap(cid, f"{path} is not in the worktree: write the check there")
+    held_back_gaps(ad, conditions, rows, gap)
     if gaps:
         ids = sorted(gaps, key=sort_key)
         emit(args.json, "GAPS", f"{len(ids)} condition(s) with gaps",
@@ -163,6 +179,22 @@ def check_manifest(args):
         return FAILED
     emit(args.json, "OK", f"{len(conditions)} condition(s) covered")
     return 0
+
+
+def held_back_gaps(ad, conditions, rows, gap):
+    """The held-back checks' gaps, on a run that holds checks back (an
+    experiment: lib/held_back.py); nothing on any other run."""
+    try:
+        state = st.load(ad)
+    except st.StateError:
+        return
+    if not held_back.enabled(state):
+        return
+
+    def base_result(path, name):
+        return result_for(art.base_run_results(path), name)
+
+    held_back.manifest_gaps(ad, state, conditions, rows, gap, base_result)
 
 
 def committed_checks(ad):
@@ -286,6 +318,8 @@ def defective_conditions(ad, section):
     that condition has checks in that file."""
     if not section:
         return set()
+    # A held-back check is named by its condition alone, never by path or name.
+    held = set(held_back.DEFECTIVE_RE.findall(section))
     rows, _ = art.manifest(ad / "acceptance" / "MANIFEST.md")
     named = {(p.strip(), n.strip()) for p, n in CHECK_REF_RE.findall(section)}
     paths = {p.strip() for p in PATH_REF_RE.findall(section)}
@@ -297,8 +331,8 @@ def defective_conditions(ad, section):
             path, name = match.group(1).strip(), match.group(2).strip()
             checks.append((cid, path, name))
             owners.setdefault(path, set()).add(cid)
-    return {cid for cid, path, name in checks
-            if (path, name) in named or (path in paths and owners[path] == {cid})}
+    return held | {cid for cid, path, name in checks
+                   if (path, name) in named or (path in paths and owners[path] == {cid})}
 
 
 def security_criteria(ad):

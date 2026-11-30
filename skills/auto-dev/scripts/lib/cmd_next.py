@@ -70,7 +70,13 @@ spec-problems/<worker>-<n>.md, and `next` stops and asks the user before it
 acts on that result. A check the verifier, the code review or a PR comment
 questions goes to the acceptance tester's repair mode; if it rules the check
 right as written (STANDS), `next` stops and asks the user. What the user keeps
-at either stop is told to every later worker that judges it.
+at either stop is told to every later worker that judges it. On a run that
+holds checks back (`held_back_checks: true`, an experiment; lib/held_back.py),
+a repair of a held-back check changes no file of the tree, so no tests commit
+and no new pass follows it: the pass's verifier is spawned once more to run
+the repaired check, and what it then finds open takes a round of its own
+(`pass-<n>-after-held-back`). When the run completes, its held-back folder
+outside the worktree is deleted.
 
 One iteration budget of rounds covers the run: the planner's one revision for
 the plan critic's blockers, and each fix loop (the correction after a review
@@ -227,6 +233,7 @@ from . import (
     cmd_ship,
     cmd_tests,
     cmd_work,
+    held_back,
     judgment,
     metrics,
     mutation_run,
@@ -827,6 +834,8 @@ def main(args):
             changed = metrics.clear_stop(c.state)
         if changed:
             c.quiet = True  # saved, but not an event of its own (as state["stop"])
+    if not c.readonly and result["code"] == NEXT_COMPLETE:
+        held_back.sweep(c.state)  # the run is over: its held-back checks go
     c.save()
     unsaved = result.pop(UNSAVED, None)
     if not c.readonly and result["code"] in (NEXT_COMPLETE, NEXT_STOP):
@@ -2339,6 +2348,10 @@ def open_correction(c):
             "(a base merged in by hand, say)") + ": the pass checks everything "
             "since it", since=sha)
     if unchanged(c):  # nothing to review or commit: the verified commit stands
+        if held_back_repaired(c, corr):
+            # The tester's repair changed a held-back check, which is in no
+            # commit: the pass's verifier runs it again (verifier_part).
+            corr["held_back_recheck"] = True
         mark_committed(c, "the correction changed nothing")
         return None
     if not reviewed_whole(c):
@@ -2348,6 +2361,38 @@ def open_correction(c):
     return start_pass(c, "after-commit", None, "the correction is made and the gate is "
                       "green: the verifier and the review check it before it is "
                       "committed on top")
+
+
+def held_back_repaired(c, corr):
+    """Whether correction `corr` sent a check to the tester on a run that
+    holds checks back (lib/held_back.py) and the tester repaired one: with the
+    tree unchanged, what it repaired is a held-back check."""
+    held = c.state.get("held_back") or {}
+    if not held_back.enabled(c.state) or not held.get("written") or not corr.get("checks"):
+        return False
+    tester = c.last("acceptance-tester", after=corr["seq"])
+    # Only a repair that changed the held-back folder (its digest at the
+    # tester's brief against the one at its return: held_back.changed_by).
+    return bool(tester and tester["next"] == "REPAIRED"
+                and tester["n"] in (held.get("changed_by") or []))
+
+
+HELD_BACK_RECHECK = {"mode": "re-check",
+                     "what_changed": "the acceptance tester's repair of a held-back "
+                                     "check (the code did not change)"}
+
+
+HELD_BACK_RULE = ("a held-back check was repaired and the code did not change: the "
+                  "pass's verifier runs it again")
+
+
+def held_back_recheck(c, rec):
+    """Whether the verifier's result `rec` predates a repair of a held-back
+    check that changed nothing in the tree: no new pass follows such a repair,
+    so the pass's verifier goes once more."""
+    corr = (c.p6.get("corrections") or [None])[-1]
+    return bool(corr and corr.get("held_back_recheck") and corr.get("closed")
+                and corr["seq"] > rec["seq"])
 
 
 def first_of(c, corr):
@@ -2584,7 +2629,8 @@ def review_step(c, p):
         return solo_step(c, p, vjobs, vrec)
     if vjobs:  # the panel waits for the verifier (mutation plants code in the tree)
         return out_again(c, p, spawn_many(
-            c, vjobs, "the verifier goes first on a high-risk run: it gets one re-spawn"
+            c, vjobs, HELD_BACK_RULE if vjobs == [("verifier", None, HELD_BACK_RECHECK)]
+            else "the verifier goes first on a high-risk run: it gets one re-spawn"
             if c.recs("verifier", after=p["seq"], ok=False)
             else "the verifier goes first on a high-risk run"))
     reviews = c.recs("code-reviewer", after=p["seq"], mode="review", ok=False)
@@ -2696,6 +2742,8 @@ def verifier_part(c, p):
                                  retry={"aside": [job_of(rec)]},
                                  no_signoff="the tree may hold a planted change; check "
                                             "it, then retry", number=10)
+        if held_back_recheck(c, rec):
+            return [("verifier", None, dict(HELD_BACK_RECHECK))], None, None
         return [], rec, None
     twice = failed_twice(c, recs, "verifier")
     if twice is not None:
@@ -2731,8 +2779,10 @@ def solo_step(c, p, vjobs, vrec):
             return twice
         rjobs = [("reviewer", None, solo_sets(c, p))]
     if vjobs or rjobs:
-        return out_again(c, p, spawn_many(c, vjobs + rjobs, "a worker of the pass "
-                                          "failed: it gets one re-spawn"))
+        again = vjobs == [("verifier", None, HELD_BACK_RECHECK)] and not rjobs
+        return out_again(c, p, spawn_many(
+            c, vjobs + rjobs, HELD_BACK_RULE if again else
+            "a worker of the pass failed: it gets one re-spawn"))
     rows = open_must_fix(art.read(c.ad / "CODE_REVIEW.md"))
     security_open = bool(confirmed_security(c))
     pass_ended(c, p)  # every worker of the pass has returned: before any stop
@@ -2981,6 +3031,11 @@ def must_fix(c, file, tag, rule, checks=None, coder=True, security=False, also=N
     if overrides.signed_off(c.state, spend_id):
         return None  # the user signed the open findings off: the gate names them
     closed = closed_correction(c, spend_id)
+    if closed and closed.get("held_back_recheck"):
+        # That correction repaired a held-back check and the verifier ran
+        # again: what is open now is new, and takes a round of its own.
+        spend_id = f"{tag}-after-held-back"
+        closed = closed_correction(c, spend_id)
     if closed and kept_checks(c, closed):
         return None  # the user kept the questioned checks: the gate names the rest
     if closed:

@@ -100,7 +100,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import recipe
+from . import held_back, recipe
 from . import state as st
 from .output import CANNOT_RUN, Fail, emit
 from .proc import CommandError, git, run
@@ -399,6 +399,8 @@ def create_run(repo, worktree, branch, config, args, base, prefix, seed_from=Non
         # false: `run --old-code` runs nothing (setup or the suite writes to a
         # shared service, which a second setup from the old code would disturb).
         "old_code_runs": config.get("old_code_runs", True) is not False,
+        # An experiment, off unless set to true (lib/held_back.py).
+        held_back.SETTING: config.get(held_back.SETTING) is True,
         # Globs the risk re-check treats as sensitive (5.1); [] when none.
         "sensitive_paths": list(config.get("sensitive_paths") or []),
         # How to run the app (5.2): the recipe, `none` (turned off), or None.
@@ -412,6 +414,7 @@ def create_run(repo, worktree, branch, config, args, base, prefix, seed_from=Non
                  "prefix": prefix}
     state = st.new_state(task, repo_info, worktree, branch, settings,
                          config.get("iteration_budget", DEFAULTS["iteration_budget"]))
+    held_back.sweep(state)  # an earlier run in this worktree's place left its own
     st.set_phase(state, 1, "in-progress")
     if missing:
         st.add_note(state, "worktree_files not found in the main checkout: "
@@ -630,6 +633,9 @@ def render_profile(state, config, args, seeded, missing, missing_docs=()):
         f"- **Run recipe:** {recipe.profile_line(config)}",
         "- **Old-code runs:** " + ("on" if s["old_code_runs"] else
                                       "off — `old_code_runs: false`"),
+        # Only on a run that holds checks back: every worker reads this file.
+        *([f"- **Held-back checks:** {held_back.profile_line(config)}"]
+          if config.get(held_back.SETTING) is True else []),
         f"- **Sensitive paths:** {sensitive_paths_text(s)}",
         f"- **`.auto-dev.yml`:** {override}",
         f"- **Post-plan gate:** {'on — gates.post_plan' if s['post_plan_gate'] else 'off'}",

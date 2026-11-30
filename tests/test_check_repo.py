@@ -52,6 +52,39 @@ class CheckRepoTest(unittest.TestCase):
                     "evals/files/no-such-dir"):
             self.assertTrue(any(f"names {ref}," in e for e in errors), (ref, errors))
 
+    def held_back_errors(self, edits=None, drop_note=None):
+        """check_held_back on a copy of agents/ with `edits` ({file: fn(text)})
+        applied, and of templates/held-back/ less `drop_note`."""
+        tool = load_tool()
+        with tempfile.TemporaryDirectory() as tmp:
+            agents, notes = Path(tmp) / "agents", Path(tmp) / "held-back"
+            shutil.copytree(ROOT_DIR / "agents", agents)
+            shutil.copytree(ROOT_DIR / "skills/auto-dev/templates/held-back", notes)
+            for name, edit in (edits or {}).items():
+                path = agents / name
+                path.write_text(edit(path.read_text(encoding="utf-8")), encoding="utf-8")
+            if drop_note:
+                (notes / drop_note).unlink()
+            tool.check_held_back(agents, notes)
+        return tool.errors
+
+    def test_the_held_back_experiment_reaches_workers_only_through_its_slots(self):
+        self.assertEqual(self.held_back_errors(), [])
+        # The tester's and verifier's slot never goes to a worker that writes code.
+        for name in ("coder.md", "fixer.md"):
+            errors = self.held_back_errors({name: lambda t: t + "\n{{run_notes}}\n"})
+            self.assertTrue([e for e in errors if f"agents/{name}: uses {{{{run_notes}}}}"
+                             in e], errors)
+        # No agent file says anything of the experiment in its own words.
+        for words in ("A run may hold some checks back from you.",
+                      "See the held-back checks.", "the held_back folder"):
+            errors = self.held_back_errors({"coder.md": lambda t, w=words: t + w})
+            self.assertTrue([e for e in errors
+                             if "agents/coder.md: mentions held-back checks" in e], errors)
+        errors = self.held_back_errors(drop_note="reviewer.md")
+        self.assertTrue([e for e in errors if "agents/reviewer.md" in e
+                         and "templates/held-back/reviewer.md does not exist" in e], errors)
+
     def test_runbook_setup_check_flags_setup_commands(self):
         tool = load_tool()
         tool.check_runbook_setup()  # the repo's own plan.md and SKILL.md

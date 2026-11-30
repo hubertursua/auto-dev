@@ -816,6 +816,17 @@ class ValidateConfigTest(unittest.TestCase):
             self.assertEqual(r.returncode, 1, bad)
             self.assertIn("property_testing", r.stderr)
 
+    def test_held_back_checks_is_true_or_false(self):
+        for value in ("true", "false"):
+            r = self.validate(f"held_back_checks: {value}\n")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = self.validate_profile(self.PROFILE + f"held_back_checks: {value}\n")
+            self.assertEqual(r.returncode, 0, r.stderr)  # a profile key too
+        for bad in ('"on"', "1", "[true]"):
+            r = self.validate(f"held_back_checks: {bad}\n")
+            self.assertEqual(r.returncode, 1, bad)
+            self.assertIn("held_back_checks", r.stderr)
+
     RECIPE = ('run_recipe:\n  seed: ["npm run build"]\n  start: "npm run dev"\n'
               '  ready: "node scripts/ready.js"\n  ready_timeout: 60\n'
               '  stop: "npm run dev:stop"\n  sign_in: ["node scripts/sign-in.js"]\n'

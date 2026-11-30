@@ -66,7 +66,7 @@ from collections import Counter
 from pathlib import Path
 
 from . import artifacts as art
-from . import cmd_run, overrides
+from . import cmd_run, held_back, overrides
 from . import state as st
 from .cmd_ship import (  # shared with the ship steps
     ARTIFACTS,
@@ -828,7 +828,7 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
     quoted_lines(body, test_changes(ev, url, sha, cut, wt))
     body.text("")
     body.text("### Test strength")
-    quoted_lines(body, test_strength(ev, state))
+    quoted_lines(body, test_strength(ev, state) + held_back.pr_lines(state))
     body.text("")
     if ev["behavior_changes"]:
         body.text(BEHAVIOR_CHANGES_HEADING)
