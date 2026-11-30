@@ -454,7 +454,8 @@ class InitTest(RunCase):
         r = self.init()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIs(self.state()["settings"]["held_back_checks"], False)
-        self.assertIn("- **Held-back checks:** off\n", (self.dir / "profile.md").read_text())
+        # With it off, profile.md, which every worker reads, says nothing of it.
+        self.assertNotRegex((self.dir / "profile.md").read_text().lower(), "held|experiment")
         self.assertNotIn("held_back", self.state())
         self.assertFalse((self.dir / "held-back").exists())
 
@@ -482,7 +483,7 @@ class InitTest(RunCase):
         r = self.init()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIs(self.state()["settings"]["held_back_checks"], False)
-        self.assertIn("- **Held-back checks:** off\n", (self.dir / "profile.md").read_text())
+        self.assertNotIn("Held-back", (self.dir / "profile.md").read_text())
 
     def test_the_profile_s_property_testing_library_reaches_profile_md(self):
         self.profile.write_text(PROFILE + 'property_testing: "prop-lib"\n')

@@ -307,7 +307,7 @@ Fields:
   the tester lists the condition under *Not written* with the reason. The
   ready-for-review gate, the PR description and `metrics.json` carry the
   run's three numbers (`skills/auto-dev/scripts/lib/held_back.py`).
-  `profile.md` records the switch on its Held-back checks line; a run
+  `profile.md` has a Held-back checks line only when the switch is on; a run
   started before the key existed has none, which reads as off.
 - **`sensitive_paths`** (optional) — globs of files the repo declares
   sensitive: sign-in, session, access-control, payment or secret-handling code

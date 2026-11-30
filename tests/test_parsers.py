@@ -207,12 +207,48 @@ class HeldBackManifestTest(ArtifactCase):
             self.assertEqual(r.returncode, 1, name + r.stdout)
             self.assertIn(f"gap: 2: its held-back check's test name (`{name}`) {said}",
                           r.stdout)
+        # A committed name that is only part of a word is no clash.
+        committed = self.dir / "acceptance" / "MANIFEST.md"
+        committed.write_text(MANIFEST.replace("sorts earliest first", "list"))
+        base = self.dir / "acceptance" / "base-run" / "C2.txt"
+        base.write_text(BASE_RUNS["C2.txt"].replace("sorts earliest first", "list"))
+        manifest.write_text(good.replace(HELD_BACK_NAMES["2"],
+                                         "three todos are listed by date"))
+        (folder / "base-run" / "C2.txt").write_text(
+            "Commit: abc\nCommand: x\nResult: three todos are listed by date: failed: "
+            "x\nOutput:\n x\n")
+        self.assertEqual(self.check().returncode, 0, self.check().stdout)
+        manifest.write_text(good)  # "three todos list in date order" holds `list`
+        self.assertIn("is, holds or is part of a committed check's test name (`list`)",
+                      self.check().stdout)
+        committed.write_text(MANIFEST)
+        base.write_text(BASE_RUNS["C2.txt"])
         # Nor may its file have a committed check file's name.
         manifest.write_text(good.replace("checks/c2.test.ts",
                                          "checks/sort.acceptance.test.ts"))
         (folder / "checks" / "sort.acceptance.test.ts").write_text("test")
         self.assertIn("gap: 2: its held-back check's file has a committed check file's "
                       "name (`sort.acceptance.test.ts`)", self.check().stdout)
+
+    def test_a_test_name_written_as_an_identifier_has_its_words(self):
+        folder = held_back_folder(self.dir)
+        manifest = folder / "HELD_BACK.md"
+        good = manifest.read_text()
+        for name in ("TestThreeTodosListInDateOrder", "test_three_todos_list_in_date_order",
+                     "three-todos-list-in-date-order", "Todos > list > three in date order",
+                     "todos.list: threeInDateOrder", "HTTPListKeepsDateOrder"):
+            manifest.write_text(good.replace(HELD_BACK_NAMES["2"], name))
+            (folder / "base-run" / "C2.txt").write_text(
+                f"Commit: abc\nCommand: x\nResult: {name}: failed: x\nOutput:\n x\n")
+            r = self.check()
+            self.assertEqual(r.returncode, 0, name + r.stdout)
+        # An identifier is compared by its words too.
+        clash = ("is, holds or is part of a committed check's test name "
+                 "(`sorts earliest first`)")
+        for name, said in (("TestSort", "has fewer than 3 words"),
+                           ("test_it_sorts_earliest_first", clash)):
+            manifest.write_text(good.replace(HELD_BACK_NAMES["2"], name))
+            self.assertIn(said, self.check().stdout, name)
 
     def test_the_committed_manifest_never_lists_a_held_back_check(self):
         held_back_folder(self.dir)

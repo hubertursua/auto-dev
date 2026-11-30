@@ -21,8 +21,9 @@ b. Read {artifact_dir}/held-back/HELD_BACK.md, the check files it names and
    `TIMED_OUT` or `ERROR:`: each is `not run`, with that reason; not run is
    never a pass and never a failure. `record` compares your rows with that
    run: it refuses rows that all read `passed` after a run that failed or
-   was stopped, a `failed` row after a run that passed, and a `passed` or
-   `failed` row when no such run was made in this spawn.
+   was stopped (at least one is then `failed`, `wrong` or `not run`), a
+   `failed` row after a run that passed, and a `passed` or `failed` row when
+   no such run was made in this spawn.
 c. A held-back check that fails counts as a failing acceptance check of its
    condition: the condition is `unmet`, or `partial` when only part of it
    fails. One that passes adds nothing to the tier: it covers neither the

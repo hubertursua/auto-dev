@@ -57,6 +57,7 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
 from pathlib import Path
 
 from . import artifacts as art
@@ -75,6 +76,8 @@ CELL = "Check (path :: test name)"
 NOT_WRITTEN = "Not written"
 LABEL = "experiment"
 NAME_WORDS = 3  # a held-back check's test name has at least this many words
+PROSE_WORDS = 4  # a name of fewer words is a leak only where it is quoted
+QUOTED_RE = re.compile(r"[`\"]([^`\"\n]+)[`\"]")
 NOTES = Path(__file__).resolve().parents[2] / "templates" / FOLDER
 NONE = "none"
 UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
@@ -100,7 +103,7 @@ def enabled(state):
 
 
 def profile_line(config):
-    """profile.md's Held-back checks line."""
+    """profile.md's Held-back checks line, written only when the switch is on."""
     return (f"on — an {LABEL} (`{SETTING}: true`)" if config.get(SETTING) is True
             else "off")
 
@@ -127,7 +130,13 @@ def stash_root():
 
 
 def stash_dir(state):
-    """Where this run's held-back folder goes while it is out of the worktree."""
+    """Where this run's held-back folder goes while it is out of the worktree:
+    the path state.json saved when the folder last left (`held_back.store`)
+    while a folder is there, so a later session with other environment
+    variables finds it; else the path the environment gives now."""
+    saved = ((state or {}).get("held_back") or {}).get("store")
+    if saved and _is_dir(Path(saved)):  # nothing is there: the environment decides anew
+        return Path(saved)
     key = hashlib.sha256(str(state.get("worktree", "")).encode("utf-8")).hexdigest()[:8]
     return (stash_root() / safe((state.get("repo") or {}).get("name"))
             / f"{safe(state.get('branch'))}-{key}")
@@ -241,6 +250,8 @@ def hide(ad, state):
             error = _move(src, dst)
             if error:
                 return error
+            if isinstance(state.get("held_back"), dict):
+                state["held_back"]["store"] = str(dst)
     except OSError as exc:
         return str(exc)
     return None if not os.path.lexists(src) else f"{src} could not be removed"
@@ -352,9 +363,27 @@ def prefix(ad, worktree):
     return Path(rel).as_posix().rstrip("/") + "/"
 
 
+CAMEL_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+WORD_RE = re.compile(r"[a-z0-9]+")
+
+
+def words(text):
+    """The words of a test name or of prose, lowercased, however they are
+    joined: by spaces, by `_`, `-`, `.`, `:` or `>` (any punctuation), or by
+    capital letters, so a name that is an identifier has the words a sentence
+    name has."""
+    return WORD_RE.findall(CAMEL_RE.sub(" ", str(text)).lower())
+
+
 def norm(text):
-    """Text as it is compared: lowercased, each run of whitespace one space."""
-    return " ".join(str(text).lower().split())
+    """Text as it is compared: its words, one space between each."""
+    return " ".join(words(text))
+
+
+def holds(outer, inner):
+    """Whether the words `inner` appear in `outer` (both `norm`ed) as whole
+    words, in order and together."""
+    return bool(inner) and f" {inner} " in f" {outer} "
 
 
 def manifest_gaps(ad, state, conditions, rows, gap, base_result):
@@ -380,7 +409,7 @@ def manifest_gaps(ad, state, conditions, rows, gap, base_result):
     except art.ArtifactError as exc:
         held, skipped, missing = [], [], str(exc)
     skipped_ids = {r["#"].strip() for r in skipped}
-    committed_names = {norm(r[CELL].split("::", 1)[-1].strip().strip('"'))
+    committed_names = {norm(r[CELL].split("::", 1)[-1])
                        for r in rows} - {""}
     committed_files = {Path(art.check_path(r[CELL]) or "").name.lower()
                        for r in rows} - {""}
@@ -415,14 +444,15 @@ def manifest_gaps(ad, state, conditions, rows, gap, base_result):
                 gap(cid, f"its held-back check's file has a committed check file's "
                          f"name (`{Path(path).name}`): give it a name of its own")
             mine_name = norm(name)
+            clash = next((other for other in sorted(committed_names)
+                          if holds(mine_name, other) or holds(other, mine_name)), None)
             if len(mine_name.split()) < NAME_WORDS:
                 gap(cid, f"its held-back check's test name (`{name}`) has fewer than "
                          f"{NAME_WORDS} words: name it after the behavior it checks")
-            elif any(mine_name in other or other in mine_name
-                     for other in committed_names):
+            elif clash:
                 gap(cid, f"its held-back check's test name (`{name}`) is, holds or is "
-                         "part of a committed check's test name: give it a name of "
-                         "its own")
+                         f"part of a committed check's test name (`{clash}`): give it "
+                         "a name of its own")
             base = home / "base-run" / f"C{cid}.txt"
             result = base_result(base, name) if base.is_file() else None
             if result is None:
@@ -611,17 +641,41 @@ def leaks(text, ad, state):
     problems = []
     marker = f"{FOLDER}/{CHECKS}/"
     low, flat = text.lower(), norm(text)
+    # A file's name alone counts only where it stands as a whole name, and
+    # not when a tracked file of the repo has the same name (a citation of
+    # that file is no leak; the path under held-back/checks/ still is).
     names = {Path(r["path"]).name.lower() for r in rows if r["path"]} - {""}
-    if marker in low or any(name in low for name in names):
+    names -= tracked_names(state)
+    if marker in low or any(re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-])", low)
+                            for name in names):
         problems.append(f"names a held-back check's file (a path under {marker}, or "
                         "the file's name): the coder is never shown a held-back "
                         "check. Describe the behavior expected and what was seen, "
                         "in words")
+    quoted = [norm(q) for q in QUOTED_RE.findall(text)]
     for row in rows:
-        if row["name"] and norm(row["name"]) in flat:
+        name = norm(row["name"])
+        # A short name can be ordinary prose: it counts only where it is quoted.
+        found = holds(flat, name) if len(name.split()) >= PROSE_WORDS else any(
+            holds(q, name) for q in quoted)
+        if name and found:
             problems.append(f"quotes the held-back check's test name for condition "
                             f"{row['id']}: describe the failure in words instead")
     return problems
+
+
+def tracked_names(state):
+    """The names (lowercased) of the files git tracks in the run's worktree;
+    empty when git can't say."""
+    try:
+        out = subprocess.run(["git", "-C", str(state.get("worktree") or "."), "ls-files",
+                              "-z"], capture_output=True, text=True, check=False,
+                             errors="replace")
+    except OSError:
+        return set()
+    if out.returncode != 0:
+        return set()
+    return {Path(p).name.lower() for p in out.stdout.split("\0") if p}
 
 
 def spec_eval_problems(text, ev, ad, state):
@@ -719,9 +773,11 @@ def report_issues(ad, state, since, extra=()):
         issues.append(f"`## {SECTION}` reports a held-back check as passed or failed, "
                       f"but no run of them was made in this spawn: run them with {line}, "
                       "or write `not run: <why>` for each")
-    elif decisive and token != "PASSED" and not any(r["held"] == "failed" for r in rows):
-        issues.append(f"`## {SECTION}` reports no held-back check as failed, but the "
-                      f"newest run of them {'was ' + token if token else 'did not end'}: "
+    elif rows and token != "PASSED" and all(r["held"] == "passed" for r in rows):
+        # A run that failed or was stopped left at least one check that did
+        # not pass: failed, judged wrong, or not run.
+        issues.append(f"`## {SECTION}` reports every held-back check as passed, but "
+                      f"the newest run of them {'was ' + token if token else 'did not end'}: "
                       "read its output again; a check the run did not finish is "
                       "`not run`")
     elif token == "PASSED" and any(r["held"] == "failed" for r in rows):

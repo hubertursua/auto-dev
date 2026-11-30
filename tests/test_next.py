@@ -11872,7 +11872,7 @@ class HeldBackRunTest(NextCase):
     def run_held_back(self, n):
         """The simulated verifier runs the held-back checks with the line its
         brief gives; the run fails when a row it will report says failed."""
-        fails = any(r[1].startswith("failed") for r in self.rows or ())
+        fails = any(r[1].startswith(("failed", "wrong")) for r in self.rows or ())
         state = self.state()
         state["settings"]["gate"][0]["files"] = ("false" if fails else "true") + " <files>"
         self.write_state(state)

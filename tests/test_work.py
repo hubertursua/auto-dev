@@ -1249,6 +1249,18 @@ class HeldBackTest(WorkCase):
                                 judgment="Justified", defective=defective)
         return text.replace("## Unresolved", held_back_section(rows) + "## Unresolved")
 
+    def report_issues(self, n):
+        """What `record` would say of verifier #n's Held-back checks rows."""
+        code = ("import json, sys; sys.path.insert(0, sys.argv[1]); "
+                "from pathlib import Path; from lib import cmd_work, state; "
+                "ad = Path(sys.argv[2]); "
+                "print(json.dumps(cmd_work.held_back_report_issues("
+                "state.load(ad), ad, int(sys.argv[3]))))")
+        r = subprocess.run([sys.executable, "-c", code, str(SCRIPTS), str(self.dir),
+                            str(n)], capture_output=True, text=True, env=self.env,
+                           check=True)
+        return json.loads(r.stdout)
+
     def record_verifier(self, n, nxt="ALL_MET"):
         if nxt == "CORRECT":
             self.write("evidence/corrections.md", CORRECTION)
@@ -1267,7 +1279,7 @@ class HeldBackTest(WorkCase):
         self.job("verifier", mode="first pass")
         briefs = sorted((self.dir / "briefs").glob("*.md"))
         self.assertEqual(len(briefs), 4)
-        for brief in briefs:
+        for brief in [*briefs, self.dir / "profile.md"]:  # every worker reads profile.md
             self.assertNotRegex(brief.read_text().lower(), r"held|experiment", brief.name)
         for worker, slot in (("acceptance-tester", "run_notes"), ("verifier", "run_notes"),
                              ("coder", "extra_rules"), ("fixer", "extra_rules")):
@@ -1500,10 +1512,34 @@ class HeldBackTest(WorkCase):
         self.write("SPEC_EVAL.md", self.report(self.ALL_PASS))
         r = self.record_verifier(n)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("reports no held-back check as failed, but the newest run of them "
-                      "was FAILED", r.stdout)
+        self.assertIn("reports every held-back check as passed, but the newest run of "
+                      "them was FAILED", r.stdout)
+        # The check that made the run fail may be one judged wrong, or one
+        # that could not be run: neither is a mislabelled pass.
+        for first in ("wrong: it expects a time", "not run: its file could not be loaded"):
+            rows = (("1", first, "passed", "matched"), *self.ALL_PASS[1:])
+            self.write("SPEC_EVAL.md", self.report(rows, v1="partial", defective=self.WHY))
+            self.returned("verifier", n, next="REPAIR", tree="x", corrections="0")
+            r = self.cmd("check-artifact", self.dir / "returns" / f"verifier-{n}.json")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            issues = self.report_issues(n)
+            self.assertEqual(issues, [], first)
         self.write("SPEC_EVAL.md", self.report(failing, v1="unmet"))
         r = self.record_verifier(n, "CORRECT")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # A run that was stopped: refused only when every row says passed.
+        n = self.verifier("re-check", run="false", what_changed="a correction")
+        for rec in (self.dir / "tmp" / "run" / "records").glob("*.json"):
+            data = json.loads(rec.read_text())
+            data["token"] = "TIMED_OUT"
+            rec.write_text(json.dumps(data))
+        self.write("SPEC_EVAL.md", self.report(self.ALL_PASS))
+        self.assertIn("reports every held-back check as passed, but the newest run of "
+                      "them was TIMED_OUT", " ".join(self.report_issues(n)))
+        rows = (("1", "not run: the run was stopped", "passed", "matched"),
+                *self.ALL_PASS[1:])
+        self.write("SPEC_EVAL.md", self.report(rows))
+        r = self.record_verifier(n)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         # The run passed, and a row says failed.
         n = self.verifier("re-check", what_changed="a correction")
@@ -1600,6 +1636,15 @@ class HeldBackTest(WorkCase):
             r = self.cmd("check-artifact", self.dir / "evidence" / "corrections.md")
             self.assertEqual(r.returncode, 1, now + r.stdout + r.stderr)
             self.assertIn(said, r.stdout)
+        # A file's name counts only as a whole name, and not when a tracked
+        # file of the repo has it too; a short test name only where quoted.
+        (self.worktree / "src" / "legacy").mkdir(parents=True)
+        (self.worktree / "src" / "legacy" / "c1.test.ts").write_text("old\n")
+        self.sh("git", "add", "src/legacy/c1.test.ts", cwd=self.worktree)
+        for now in ("src/abc2.test.ts passed", "src/legacy/c1.test.ts:40 is unrelated"):
+            self.write("evidence/corrections.md", f"{CORRECTION}   Now: {now}\n")
+            r = self.cmd("check-artifact", self.dir / "evidence" / "corrections.md")
+            self.assertEqual(r.returncode, 0, now + r.stdout + r.stderr)
         # A committed check's own name and file may be quoted.
         self.write("evidence/corrections.md",
                    f'{CORRECTION}   Now: "sorts earliest first" fails in '
@@ -1645,6 +1690,38 @@ class HeldBackTest(WorkCase):
         r = self.lib("pr-body", "--check", body, "--dir", self.dir)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn(quoted, r.stdout)
+
+    def test_a_short_test_name_is_a_leak_only_where_it_is_quoted(self):
+        self.switch()
+        folder = held_back_folder(self.dir)
+        manifest = folder / "HELD_BACK.md"
+        manifest.write_text(manifest.read_text().replace(self.NAME_2, "returns an error"))
+        path = self.write("evidence/corrections.md",
+                          f"{CORRECTION}   Now: the handler returns an error, as asked\n")
+        self.assertEqual(self.cmd("check-artifact", path).returncode, 0)
+        for quoted in ('"returns an error"', "`returns_an_error`", '"ReturnsAnError"'):
+            self.write("evidence/corrections.md", f"{CORRECTION}   Now: {quoted} fails\n")
+            r = self.cmd("check-artifact", path)
+            self.assertEqual(r.returncode, 1, quoted)
+            self.assertIn("quotes the held-back check's test name for condition 2", r.stdout)
+
+    def test_the_folder_is_found_where_it_was_first_kept_whatever_the_environment(self):
+        self.switch()
+        self.tester_returns()
+        store = self.store()
+        self.assertEqual(self.state()["held_back"]["store"], str(store))
+        # A later session with other variables: the saved path is the one used.
+        self.env["AUTO_DEV_HELD_BACK_DIR"] = str(self.tmp / "elsewhere")
+        self.job("verifier", mode="first pass")
+        self.assertTrue((self.dir / "held-back" / "checks" / "c1.test.ts").is_file())
+        self.assertNotIn("lost", (self.dir / "briefs" / "verifier-1.md").read_text())
+        self.assertFalse((self.tmp / "elsewhere").exists())
+        # Moved out again with nothing left at the saved path, the folder goes
+        # where the environment says now, and that path is the one saved.
+        self.job("coder", "build")
+        self.assertFalse((self.dir / "held-back").exists())
+        self.assertEqual(self.state()["held_back"]["store"], str(self.store()))
+        self.assertIn(str(self.tmp / "elsewhere"), str(self.store()))
 
     def test_the_held_back_manifest_follows_its_template(self):
         folder = held_back_folder(self.dir, ids=("1", "S1"), not_written=("2",))

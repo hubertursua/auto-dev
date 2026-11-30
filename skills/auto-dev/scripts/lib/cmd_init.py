@@ -633,7 +633,9 @@ def render_profile(state, config, args, seeded, missing, missing_docs=()):
         f"- **Run recipe:** {recipe.profile_line(config)}",
         "- **Old-code runs:** " + ("on" if s["old_code_runs"] else
                                       "off — `old_code_runs: false`"),
-        f"- **Held-back checks:** {held_back.profile_line(config)}",
+        # Only on a run that holds checks back: every worker reads this file.
+        *([f"- **Held-back checks:** {held_back.profile_line(config)}"]
+          if config.get(held_back.SETTING) is True else []),
         f"- **Sensitive paths:** {sensitive_paths_text(s)}",
         f"- **`.auto-dev.yml`:** {override}",
         f"- **Post-plan gate:** {'on — gates.post_plan' if s['post_plan_gate'] else 'off'}",
