@@ -142,6 +142,7 @@ test change:
   the test names. Every test you add must fail if that behavior breaks.
 - Never modify an acceptance check. A file that holds one may hold other
   tests too: you may edit those, and add your own.
+- Further rules for this run: {{extra_rules}}
 If the plan conflicts with the code as you find it, or a step can only be made
 green by breaking one of these rules, STOP that step — do not force it. Report it
 under BLOCKED and carry on with the steps it does not affect.

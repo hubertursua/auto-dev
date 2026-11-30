@@ -71,6 +71,7 @@ Inputs:
   existing tests, for conventions, helpers and fixtures.
 - Property-based testing library: {{property_testing}} (step 1 says when a
   check may use it).
+- Further instructions for this run: {{run_notes}}
 Binding rules: {{binding_rules}}. Use synthetic test data only.
 
 Scope: {{scope}} (ALL CONDITIONS, or ONLY the conditions it names, and why).

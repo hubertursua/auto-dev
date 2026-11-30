@@ -13,7 +13,10 @@ prep
     In order, stopping at the first that fails:
     0. An earlier pass's runs on the old code (evidence/old-code/) are
        deleted, and so is a copy of the old code a killed `run --old-code`
-       left in the system's temporary folder.
+       left in the system's temporary folder. On a run that holds checks
+       back (`held_back_checks: true`, an experiment), their folder is put
+       back at <artifact-dir>/held-back/ from where the pipeline keeps it
+       out of the worktree (lib/held_back.py).
     1. An earlier pass's mutation run still going (`mutants run`'s runner, or
        mutate.py) is waited for, up to --wait seconds (default 170, no longer
        than `mutants wait`; a run still alive then is STILL_RUNNING); then a
@@ -32,7 +35,9 @@ prep
     5. The acceptance run: the profile's test check (the first `kind: test`
        check with a `files` form, else the first; `autodev.py run test`),
        scoped to the files that hold the checks when it has a `files` form,
-       saved to evidence/acceptance.txt; it gets what is left of 570
+       saved to evidence/acceptance.txt, and its exit code to
+       evidence/prep.json (`acceptance_exit`, null when it was stopped); it
+       gets what is left of 570
        seconds after the wait in 1, at least 60, and is stopped past that.
        A whole run that finished saves its time to tmp/run/timings.json, for
        `autodev.py run`'s default timeout.
@@ -49,8 +54,10 @@ prep
                  (`<id>: <the lowest Level MANIFEST.md gives its checks>`,
                  then `, below Verify by <level>: <that check's Level cell>`
                  when PLAN.md asks for a higher one: what SPEC_EVAL.md's
-                 Level column starts from) and one `unnamed:` line per check
-                 MANIFEST.md lists that no line of the run's output names
+                 Level column starts from), one `unnamed:` line per check
+                 MANIFEST.md lists that no line of the run's output names,
+                 and, only on a run that holds checks back, `held_back:`
+                 (their folder, or why they can't be run)
       MUTATION_LEFT_CHANGES: `mutate.py --restore` could not put a file back
                  — its output follows
       STILL_RUNNING: an earlier mutation run is still alive after --wait
@@ -74,6 +81,7 @@ Exit codes:
 """
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -82,7 +90,7 @@ import time
 from pathlib import Path
 
 from . import artifacts as art
-from . import cmd_run, cmd_work, mutation_run, old_code
+from . import cmd_run, cmd_work, held_back, mutation_run, old_code
 from . import state as st
 from .output import CANNOT_RUN, FAILED, OK, Fail, emit
 
@@ -94,7 +102,8 @@ POLL = 5
 # gets what the wait left of BUDGET, and never less than MIN_RUN.
 BUDGET, MIN_RUN = 570, 60
 TAIL = 30
-PREP_FILES = ("integrity.txt", "tree-start.txt", "changes.diff", "acceptance.txt")
+PREP_FILES = ("integrity.txt", "tree-start.txt", "changes.diff", "acceptance.txt",
+              "prep.json")
 EXPECTED = "the tests written before the code to pass"
 
 
@@ -280,6 +289,14 @@ def prep(args):
     if not (evidence / "old-code").is_symlink():
         shutil.rmtree(evidence / "old-code", ignore_errors=True)
     old_code.sweep(ad)
+    held = None
+    if held_back.enabled(state) and (state.get("held_back") or {}).get("written"):
+        # An experiment: the verifier runs the held-back checks first.
+        error = held_back.restore(ad, state)
+        held = (f"could not be put back ({error}): report each as not run" if error
+                else str(held_back.folder(ad)) if held_back.complete(held_back.folder(ad))
+                or (held_back.folder(ad) / held_back.MANIFEST).is_file()
+                else "lost: report each as not run")
     started = time.monotonic()
     left = restore(ad, wt, args.wait)
     if left:
@@ -302,6 +319,10 @@ def prep(args):
              f"by {int(waited)}s spent on an earlier mutation run; run `verify prep` "
              "again")
         return STILL_RUNNING
+    # The acceptance run's result, for a script that checks the verifier's
+    # report against it (lib/held_back.py); null when the run was stopped.
+    (evidence / "prep.json").write_text(json.dumps({"acceptance_exit": code}) + "\n",
+                                        encoding="utf-8")
     conditions = art.spec_conditions(ad / "PLAN.md")
     owners = line_owners(lines, names)
     written = write_evidence(ad, conditions, names, command, code, lines, owners, budget)
@@ -323,7 +344,8 @@ def prep(args):
                      + ("" if scoped else " (the whole suite: the test check has no "
                                           "scoped form)")),
          warning=warning, evidence=", ".join(written) or "none",
-         level=check_levels(conditions, rows), unnamed=unnamed)
+         level=check_levels(conditions, rows), unnamed=unnamed,
+         **({"held_back": held} if held else {}))
     return OK
 
 

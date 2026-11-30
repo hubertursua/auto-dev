@@ -130,6 +130,8 @@ against origin/{{base}} directly — it moves when anything fetches.
      the checks too little time. Run the
      same command again, and start nothing else until it prints another token.
    - Exit 2 (`ERROR:`): return `failed` with that line.
+   Further instructions for this run, to carry out now, before step 2:
+   {{run_notes}}
 2. The change set: read evidence/changes.diff whole. Never `git add -N .`.
 3. The acceptance run: its `acceptance:` line gives the command and its exit.
    A run that `ran past <n>s and was stopped` did not pass: report it; no

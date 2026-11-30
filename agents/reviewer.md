@@ -79,7 +79,8 @@ the one `{{scope}}` names (Scopes, below).
    hunks, its tests, {{artifact_dir}}/PLAN.md, the acceptance checks
    {{artifact_dir}}/acceptance/MANIFEST.md names, the security directives
    named in {{artifact_dir}}/profile.md, and the binding rules
-   ({{binding_rules}}). Try to break the change:
+   ({{binding_rules}}). Further rules for this run: {{extra_rules}}
+   Try to break the change:
    - Correctness: edge cases, error paths, off-by-one, nil/empty/boundary
      inputs, concurrency, data loss, wrong assumptions about callers.
    - Tests: does each changed behavior have a test that would FAIL if the
