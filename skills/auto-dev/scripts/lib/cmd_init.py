@@ -399,6 +399,9 @@ def create_run(repo, worktree, branch, config, args, base, prefix, seed_from=Non
         # false: `run --old-code` runs nothing (setup or the suite writes to a
         # shared service, which a second setup from the old code would disturb).
         "old_code_runs": config.get("old_code_runs", True) is not False,
+        # false: the PR description shows no command line and no output of the
+        # running app, only the way, the expectation and the exit code.
+        "publish_app_output": config.get("publish_app_output", True) is not False,
         # An experiment, off unless set to true (lib/held_back.py).
         held_back.SETTING: config.get(held_back.SETTING) is True,
         # Globs the risk re-check treats as sensitive (5.1); [] when none.
@@ -633,6 +636,8 @@ def render_profile(state, config, args, seeded, missing, missing_docs=()):
         f"- **Run recipe:** {recipe.profile_line(config)}",
         "- **Old-code runs:** " + ("on" if s["old_code_runs"] else
                                       "off — `old_code_runs: false`"),
+        "- **App output in the PR:** " + ("shown" if s["publish_app_output"] else
+                                              "not shown — `publish_app_output: false`"),
         # Only on a run that holds checks back: every worker reads this file.
         *([f"- **Held-back checks:** {held_back.profile_line(config)}"]
           if config.get(held_back.SETTING) is True else []),

@@ -13,7 +13,7 @@ Usage:
 --profile checks a saved profile (the file scripts/profile-path.py names)
 instead: only the profile keys are allowed (stack, setup, gate, test_notes,
 worktree_files, symbol_lookup, property_testing, run_recipe,
-old_code_runs, held_back_checks, sensitive_paths, ci), and
+old_code_runs, publish_app_output, held_back_checks, sensitive_paths, ci), and
 `setup` and `gate` are required. A missing or empty saved profile is invalid
 (exit 1), not a pass.
 
@@ -85,6 +85,8 @@ TOP_LEVEL = {
     "run_recipe": (dict, ("how to start, use and stop the repo's app (a profile key; "
                           ".auto-dev.yml may only set it to `none`)")),
     "old_code_runs": (bool, "whether the verifier may run a probe on the old code"),
+    "publish_app_output": (bool, ("whether the PR description shows the running app's "
+                                  "command lines and output")),
     "held_back_checks": (bool, ("an experiment, off by default: one extra check per "
                                 "condition that the coder is not shown")),
     "worktree_files": (list, "gitignored files to seed each worktree with"),
@@ -104,7 +106,7 @@ TOP_LEVEL = {
 # checks itself. Repo policy (branches, budget, gates, Jira) stays in .auto-dev.yml.
 PROFILE_KEYS = ("stack", "setup", "gate", "test_notes", "worktree_files",
                 "symbol_lookup", "property_testing", "run_recipe", "old_code_runs",
-                "held_back_checks", "sensitive_paths", "ci")
+                "publish_app_output", "held_back_checks", "sensitive_paths", "ci")
 PROFILE_REQUIRED = ("setup", "gate")
 assert set(PROFILE_KEYS) <= set(TOP_LEVEL), "PROFILE_KEYS must be TOP_LEVEL keys"
 BRANCHES = {"base": str, "prefix": str}

@@ -194,6 +194,14 @@ against origin/{{base}} directly — it moves when anything fetches.
      (an assertion; the entry point absent or wrong; a compile error that names
      it), not a crash in the check's own setup. A missing base-run file fails
      (b). Never re-run the checks on the old code yourself. A repaired check never meets (b).
+     A check whose Base run reads `failed on the built code` was written
+     after the build, for a fault an earlier running-system pass showed: its
+     group in the base-run file ran on the code as built then, never on the
+     untouched tree. It meets (b) when that group shows it failing for the
+     right reason, and it is extra to the Example and Edge checks: never
+     count it toward (c). It never carries (b) alone: when the condition's
+     other fail-to-pass checks do not meet (b), the condition does not, however
+     this one failed.
      (c) Together the checks cover the whole condition: its Example and its
      Edge (a security criterion has no Edge line; an Edge line starting with
      `none` needs no check). MANIFEST.md's Covers column says which check
@@ -496,7 +504,10 @@ against origin/{{base}} directly — it moves when anything fetches.
    b. For each, write down one flow and the outcome you expect before the app
       is up: the condition's Example, done as a user or caller would do it.
       One primary flow per condition. This pass is not exhaustive coverage;
-      the checks and probes are.
+      the checks and probes are. The one addition: a row MANIFEST.md lists
+      under Not automatable as `<n> (Running)` is a fault an earlier pass
+      showed here that no test can reach. Run its proxy too, as step d runs
+      any flow.
    c. Start the app, with that Bash call's timeout set to 300000 ms:
         python3 {{skill_dir}}/scripts/autodev.py app up --dir {{artifact_dir}}
       It runs the recipe's own commands and waits until the app answers.
@@ -579,7 +590,15 @@ against origin/{{base}} directly — it moves when anything fetches.
      contradicted the condition, that is evidence like any other: the
      condition is `unmet`, or `partial` when only part of it failed, and it
      gets an entry in evidence/corrections.md that says what a user or
-     caller gets now and what the condition says they should.
+     caller gets now and what the condition says they should. When none of
+     its acceptance checks failed in step 3 (they passed, or it has none),
+     no committed check catches the fault: also list it in SPEC_EVAL.md
+     under *Faults the running system showed*, one `- <condition #>: <what a
+     user or caller gets, and what the condition says>` line. The acceptance
+     tester then writes a check for it, shown to fail on this code, before
+     the coder's fix, so write that entry's `Test:` line as `the acceptance
+     tester adds the check for this case first; make it pass`. A fault one
+     of its checks already fails for is not listed there.
    - Not exercised (the pass not run, the app not started, a missing way or
      step, a timeout): its Level is the level of its checks, with
      ` — not verified against the running system: <reason>`. Its verdict

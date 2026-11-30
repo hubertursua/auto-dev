@@ -39,12 +39,14 @@ one JSON object per line, appended by the holder and by each `app do`:
 `step` is one of tree, ready-before, seed, start, ready, sign-in, exercise,
 stop, stopped, ready-after, end, restore. An `exercise` entry (one per `app
 do`) adds `condition`, `expected` (written before the command ran, at
-`expected_at`), `via` and `files` (what the command left in the condition's
-evidence folder, evidence/running/C<id>/, such as a screenshot). The `end`
+`expected_at`), `via`, `files` (what the command left in the condition's
+evidence folder, evidence/running/C<id>/, such as a screenshot) and `hashes`
+(each such file's SHA-256 as the command left it). The `end`
 entry closes a session: `outcome` (stopped, not_started, stop_failed,
 tree_changed), `message` and `changed` (the files that differ).
 """
 
+import hashlib
 import json
 import os
 import shlex
@@ -636,21 +638,21 @@ def form_prefix(form):
     return form.split(cmd_run.ARGS_PLACEHOLDER)[0].strip()
 
 
-def observed(ad, cid, rec, tree=None):
-    """(True, "") when the transcript and the session's files show condition
-    `cid` exercised against the app recipe `rec` runs: an `exercise` entry
-    that ran to its end, on `tree` when one is given, whose command is the
-    recipe's for its way and whose output file is in its session's folder; in
-    a session the holder opened (its `tree` entry, and for a recipe with
-    `start` a readiness check that passed, before it) and closed without the
-    tree changing. Else (False, why not). This cross-checks what the script
-    wrote; it cannot tell a transcript forged with all of that in place."""
+def observations(ad, cid, rec, tree=None):
+    """(the `exercise` entries that show condition `cid` exercised against the
+    app recipe `rec` runs, oldest first; why the last one that does not, or
+    ""). An entry counts when it ran to its end, on `tree` when one is given,
+    its command is the recipe's for its way and its output file is in its
+    session's folder; in a session the holder opened (its `tree` entry, and
+    for a recipe with `start` a readiness check that passed, before it) and
+    closed without the tree changing. This cross-checks what the script wrote;
+    it cannot tell a transcript forged with all of that in place."""
     entries = transcript(ad)
     mine = [e for e in entries if e.get("step") == "exercise"
             and str(e.get("condition")) == str(cid)]
     if not mine:
-        return False, "`autodev.py app do` recorded no run for it"
-    why = ""
+        return [], "`autodev.py app do` recorded no run for it"
+    found, why = [], ""
     for entry in mine:
         sid = entry.get("session")
         session = [e for e in entries if e.get("session") == sid]
@@ -679,8 +681,102 @@ def observed(ad, cid, rec, tree=None):
             why = ("files in the tree changed while the app was up in that session, so "
                    "what ran was not the code as committed")
         else:
-            return True, ""
-    return False, why
+            found.append(entry)
+    return found, why
+
+
+def observed(ad, cid, rec, tree=None):
+    """(True, "") when the transcript and the session's files show condition
+    `cid` exercised against the app recipe `rec` runs (`observations` says
+    what counts), else (False, why not)."""
+    found, why = observations(ad, cid, rec, tree)
+    return (True, "") if found else (False, why)
+
+
+# What a picture starts with: a file is listed as a screenshot for the bytes
+# it holds, never for its name.
+IMAGE_SIGNATURES = ((b"\x89PNG\r\n\x1a\n", "PNG"), (b"\xff\xd8\xff", "JPEG"),
+                    (b"GIF87a", "GIF"), (b"GIF89a", "GIF"), (b"BM", "BMP"))
+
+
+def image_kind(head):
+    """The kind of picture a file starting with the bytes `head` is, or None."""
+    for signature, kind in IMAGE_SIGNATURES:
+        if head.startswith(signature):
+            return kind
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "WebP"
+    return None
+
+
+def evidence_files(ad, entry):
+    """([{path, name, size, sha256, image}], [what is wrong]) for the files
+    `exercise` entry `entry` says its command left in the condition's
+    evidence folder (evidence/running/C<id>/). A file counts only there and
+    present: one that is gone or elsewhere is a problem, never left out
+    quietly. An empty file is listed as one (size 0): the command left it so,
+    and running it again would leave it so again. Read in chunks: a recording
+    can be large."""
+    home = (folder(ad) / f"C{entry.get('condition')}").resolve()
+    files, problems = [], []
+    for name in entry.get("files") or []:
+        path = Path(str(name))
+        if path.resolve().parent != home:
+            problems.append(f"{path} is not in {home}/, where `app do` keeps a "
+                            "condition's files")
+            continue
+        digest, size, head = hashlib.sha256(), 0, b""
+        try:
+            with open(path, "rb") as handle:
+                for chunk in iter(lambda: handle.read(1 << 20), b""):
+                    head = head or chunk[:16]
+                    size += len(chunk)
+                    digest.update(chunk)
+        except OSError:
+            problems.append(f"{path} is gone")
+            continue
+        noted = (entry.get("hashes") or {}).get(str(path))
+        if noted and noted != digest.hexdigest():
+            # `app do` noted what the command left; this is no longer it.
+            problems.append(f"{path} changed since `app do` listed it (its SHA-256 was "
+                            f"{noted[:16]}…, and is {digest.hexdigest()[:16]}… now)")
+            continue
+        files.append({"path": str(path), "name": path.name, "size": size,
+                      "sha256": digest.hexdigest(), "image": image_kind(head)})
+    return files, problems
+
+
+def file_hash(path):
+    """The SHA-256 of the file at `path`, read in chunks; "" when it can't be read."""
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+    except OSError:
+        return ""
+    return digest.hexdigest()
+
+
+def output_lines(entry):
+    """(the lines of the output file `exercise` entry `entry` names, what is
+    wrong with it or ""). The file must still end with the lines the script
+    noted when the command ended (`tail`). A command that printed nothing left
+    an empty file, which is what its entry says too."""
+    path = Path(str(entry.get("output") or ""))
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return [], f"{path} is gone"
+    if "tail" not in entry:
+        return lines, ""
+    noted = [str(line) for line in entry.get("tail") or []]
+    if noted and not lines:
+        return lines, (f"{path} is empty, and the transcript noted {len(noted)} line(s) "
+                       "of output")
+    if (lines[-len(noted):] if noted else lines) != noted:
+        return lines, f"{path} no longer ends with the lines the transcript noted"
+    return lines, ""
 
 
 def left_running(ad):

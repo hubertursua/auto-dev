@@ -22,7 +22,9 @@ default 4. `next` spends a round before the action that needs it and prints a
 
 Each of these spends one round: the planner's one revision for the plan
 critic's blockers, and each correction after a review pass (one round for everything the pass left open: the verifier's
-items, the review's findings, a repair of the checks either calls wrong, and
+items, the review's findings, a repair of the checks either calls wrong, a
+check the acceptance tester writes for a fault the verifier saw in the running
+application before the coder fixes it, and
 red CI on the pushed commit, which joins it), for people's comments on the PR,
 or for red CI alone.
 
@@ -105,6 +107,22 @@ They are different states.
 Every other stop (exit 4) leaves the phase open, and `next` decides again in
 the next session:
 
+- **Evidence from the running application that is not there** (no number):
+  the PR description shows what `autodev.py app` recorded for each condition
+  the verifier's report says was exercised in the running app, and `next`
+  checks it before generating the description (and `pr publish` again). When
+  a condition has no valid observation on the report's tree, or a file its
+  run names is gone or changed, `next` stops and names each one; nothing is
+  published. _I fixed it myself_ sets the pass's verifier result aside: the
+  verifier runs again and observes the app anew (with no verifier result in
+  the pass, it only checks the evidence again). When the evidence fails again
+  after that, the stop offers a sign-off: the description is published with
+  those conditions marked "Not verified against the running system", and the
+  sign-off listed in it; a later verifier result is held to its evidence
+  again. When `pr publish` refuses twice running because the evidence changed
+  after the description was generated, `next` stops instead of generating a
+  third time; `auto-dev continue` goes on once nothing writes there. Never
+  edit a file under `.auto-dev/evidence/running/`.
 - A stop on a **worker** (#6, #7), a refused `pr publish`, a red CI run the
   code can't fix (#15) and a CI watch on another commit (#23) are lifted when
   the user fixes the cause and says `auto-dev continue`: the worker is spawned
@@ -131,7 +149,7 @@ correction its new result calls for is paid as usual.
 | a typed instruction | `override fix --text "<the user's words>"` | the **fixer** is spawned with the words, its consent. It does what they say and nothing more: in the code, the tests, or the run's PLAN.md or acceptance checks when they name them. `FIXED`: the step that stopped runs again, and so does what depends on what changed (the quality gate on changed code; in Phase 6, a pass, the verifier and the review, on the changed files, the verifier's first pass when PLAN.md changed). `record` refuses a report that leaves out a path the fixer changed. A check the fixer edits in the worktree is committed as a new tests commit once its fix is recorded, and `check-tests.py` guards it from then on; for a change to MANIFEST.md's rows it runs `autodev.py amend-checks`, which works only while its fix is open. `record` refuses a dropped test still in its file, a condition left with no check and no Not automatable row, and `FIXED` with a status other than ok. A change to the run's settings in `state.json` (a gate check's command) counts as a changed path: kept with `FIXED`, put back otherwise. Auto mode can refuse an agent's own edit of those files as test removal. `NEEDS_CONSENT` (the fix needs more than the words allow) or `CANNOT_FIX`: whatever it changed is put back, and the question comes again, with its proposal or its reason |
 | Approve the fixer's proposal | `override approve` | the fixer runs again, told to do what it proposed |
 | I fixed it myself | `override retry` | the result that stopped is set aside and its step runs again; a worker that failed twice, a refused `pr publish`, red CI or a CI watch on another commit (#6, #7, #12, #15, #17, #23) get what `auto-dev continue` gives them |
-| Sign off and go on | `override signoff --text "<why>"` | the result is accepted as if it had passed: a red gate as green (for the rest of the run, while only the checks signed off fail), a disputed check as standing and a wrong criterion as written (each later worker that judges it is told the user kept it, `checks_kept` or `spec_kept` in its brief), open findings as known (the ready-for-review gate names them), an `OVERSIZED` task as fitting. Named in `WORK_LOG.md`, the ready-for-review gate's summary and the PR body. Never offered on red CI, a confirmed security finding, a mutation that may have left changes, a stale report, impossible conditions or commits the pipeline didn't check |
+| Sign off and go on | `override signoff --text "<why>"` | the result is accepted as if it had passed: a red gate as green (for the rest of the run, while only the checks signed off fail), a disputed check as standing and a wrong criterion as written (each later worker that judges it is told the user kept it, `checks_kept` or `spec_kept` in its brief), open findings as known (the ready-for-review gate names them), an `OVERSIZED` task as fitting, evidence from the running application that failed its check again after a retry as absent (the description marks those conditions "Not verified against the running system"). Named in `WORK_LOG.md`, the ready-for-review gate's summary and the PR body. Never offered on red CI, a confirmed security finding, a mutation that may have left changes, a stale report, impossible conditions or commits the pipeline didn't check |
 | Let's talk it through | `override talk` (records nothing) | talk it over with the user, sending a `lookup` for any fact about the code; then `next` asks again |
 | Leave it stopped | `override leave` | the stop is reported without the question for the rest of the session; `auto-dev continue` asks again |
 

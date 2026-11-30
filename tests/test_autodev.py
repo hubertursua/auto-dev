@@ -550,6 +550,21 @@ class InitTest(RunCase):
         self.assertIs(self.state()["settings"]["old_code_runs"], True)
         self.assertIn("- **Old-code runs:** on\n", (self.dir / "profile.md").read_text())
 
+    def test_the_app_s_output_is_published_unless_the_profile_or_override_says_no(self):
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIs(self.state()["settings"]["publish_app_output"], True)
+        self.assertIn("- **App output in the PR:** shown\n",
+                      (self.dir / "profile.md").read_text())
+
+    def test_the_override_keeps_the_app_s_output_out_of_the_pr(self):
+        (self.repo / ".auto-dev.yml").write_text("publish_app_output: false\n")
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIs(self.state()["settings"]["publish_app_output"], False)
+        self.assertIn("- **App output in the PR:** not shown — `publish_app_output: "
+                      "false`\n", (self.dir / "profile.md").read_text())
+
     def test_the_override_turns_old_code_runs_off(self):
         (self.repo / ".auto-dev.yml").write_text("old_code_runs: false\n")
         r = self.init()

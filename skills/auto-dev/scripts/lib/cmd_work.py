@@ -77,7 +77,14 @@ record <worker> <n>
     against its triage files (blockers in `triage_file`, acceptance check
     comments in `checks_file`); the lookup's answer at lookups/<n>.md; for
     the acceptance tester, that each file MANIFEST.md names is in the
-    worktree (it leaves its checks there; `next` commits them). A coder's
+    worktree (it leaves its checks there; `next` commits them), and in fault
+    mode that MANIFEST.md has, for each condition of its scope, a check whose
+    Base run starts `failed on the built code` (with that Result in its
+    base-run file) or a Not automatable row `<n> (Running)`: WRITTEN with at
+    least one such check, UNREACHABLE with none and the worktree as it was.
+    The verifier's SPEC_EVAL.md may list a fault under `## Faults the running
+    system showed` only for an open condition whose Level is `running
+    system`. A coder's
     return is refused when it changed or removed a line of the committed
     acceptance checks (lib/protected.py) that was whole at its brief.
     A required-changes file that reaches the coder unedited (the verifier's,
@@ -168,6 +175,7 @@ All exit 2 when they could not run — never a pass.
 """
 
 import copy
+import difflib
 import hashlib
 import json
 import os
@@ -265,7 +273,19 @@ def tester_tree_issues(state, ad, nxt, n):
     wt = state["worktree"]
     checks = check_files(ad)
     issues = []
-    if nxt == "WRITTEN":
+    issued = next((b for b in state.get("briefs", [])
+                   if b["worker"] == "acceptance-tester" and b["n"] == n), {})
+    if issued.get("mode") == "fault":
+        # It adds a check to the built code and repairs none: every line of a
+        # file it names as holding a check is still there, as it was at its
+        # brief, whether that file held checks then or not.
+        if "check_blobs" not in issued or "tester_tree" not in issued:
+            raise Fail(f"acceptance-tester #{n}'s brief keeps no copy of the files as "
+                       "they were (it was written by an earlier version), so nothing "
+                       "says which lines it may not change: brief it again", CANNOT_RUN,
+                       "ERROR")
+        issues += kept_line_issues(wt, fault_before(wt, issued, checks))
+    elif nxt == "WRITTEN":
         for rel in checks:
             try:
                 tree_guard.git(wt, "cat-file", "-e", f"HEAD:{rel}")
@@ -279,8 +299,6 @@ def tester_tree_issues(state, ad, nxt, n):
                 issues.append(f"{rel}: you changed or removed line(s) "
                               + ", ".join(map(str, hit)) + " the repo already had; add your "
                               "checks to the file, and leave its own lines as they were")
-    issued = next((b for b in state.get("briefs", [])
-                   if b["worker"] == "acceptance-tester" and b["n"] == n), {})
     before = issued.get("tester_tree")
     if before:
         after = tree_guard.snapshot(wt, ad)
@@ -294,9 +312,89 @@ def tester_tree_issues(state, ad, nxt, n):
     return issues
 
 
+def fault_before(wt, issued, named):
+    """{path: (blob or None, mode or None)}: each check file as it was when a
+    fault-mode tester was briefed. A file that held checks then is in the
+    brief's `check_blobs`. Any other file MANIFEST.md names now (`named`) is
+    read from the brief's tree snapshot: as the snapshot has it when it was
+    changed then (the coder's uncommitted lines), else as HEAD had it. None:
+    it was not there. A path that was a link or a folder reads as
+    (LINKED, None): it is never a check file."""
+    snap = issued.get("tester_tree") or {}
+    files, head = snap.get("files") or {}, snap.get("head")
+    before = {}
+    for rel in sorted(set(issued.get("check_blobs") or {}) | set(named)):
+        state_then = files.get(rel, tree_guard.CLEAN)
+        blob, mode = (issued.get("check_blobs") or {}).get(rel), None
+        if state_then is None:
+            blob = None
+        elif state_then == tree_guard.CLEAN:
+            listed = subprocess.run(["git", "-C", str(wt), "ls-tree", str(head), "--", rel],
+                                    capture_output=True, text=True, check=False).stdout
+            parts = listed.split()
+            if len(parts) >= 3 and parts[1] == "blob" and parts[0] != "120000":
+                blob, mode = blob or parts[2], int(parts[0][-3:], 8)
+            elif parts:
+                blob = LINKED
+        elif state_then.startswith("link ") or state_then == tree_guard.SUBMODULE:
+            blob = LINKED
+        else:
+            sha, _, octal = state_then.partition(" ")
+            blob, mode = blob or sha, int(octal, 8) if octal else None
+        before[rel] = (blob, mode)
+    return before
+
+
+LINKED = "not a regular file"
+
+
+def kept_line_issues(wt, before):
+    """Fault mode only adds: each file MANIFEST.md names or that held checks,
+    as it was at the brief (`before`, from fault_before) against the file
+    now. A line changed or removed, a file that is gone, one replaced by a
+    symbolic link, and a changed executable bit are refused; a file that was
+    not there is all new, and must be a regular file."""
+    issues = []
+    for rel, (blob, mode) in sorted(before.items()):
+        path = Path(wt) / rel
+        if path.is_symlink() or (path.exists() and not path.is_file()) or blob == LINKED:
+            if path.is_symlink() or blob == LINKED or blob:
+                issues.append(f"{rel}: a check file is a regular file, never a symbolic "
+                              "link or a folder; put it back as it was")
+            continue
+        if not blob:
+            continue
+        if path.is_file() and mode is not None and \
+                bool(path.lstat().st_mode & 0o111) != bool(mode & 0o111):
+            issues.append(f"{rel}: you changed whether the file is executable; put its "
+                          "mode back")
+        try:
+            old = tree_guard.git(wt, "cat-file", "blob", blob).decode(
+                "utf-8", "surrogateescape").splitlines()
+        except Fail as exc:
+            raise Fail(f"cannot read {rel} as it was at the brief: {exc}", CANNOT_RUN,
+                       "ERROR") from None
+        path = Path(wt) / rel
+        if not path.is_file():
+            issues.append(f"{rel}: you removed a file that was there at your brief; "
+                          "put it back as it was")
+            continue
+        new = path.read_text(encoding="utf-8", errors="surrogateescape").splitlines()
+        hit = sorted({i + 1 for tag, i1, i2, _, _ in
+                      difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
+                      if tag in ("replace", "delete") for i in range(i1, i2)})
+        if hit:
+            issues.append(f"{rel}: you changed or removed line(s) "
+                          + ", ".join(map(str, hit[:20])) + " that were there at your "
+                          "brief (a committed check, or the coder's test): in fault mode "
+                          "you only add your check; put those lines back as they were")
+    return issues
+
+
 def tester_untouched_issues(state, ad, n):
-    """A tester that ruled its checks right as written (STANDS), or stopped
-    without a result, changed nothing in the worktree since its brief."""
+    """A tester that ruled its checks right as written (STANDS), found no test
+    that reaches a fault (UNREACHABLE), or stopped without a result, changed
+    nothing in the worktree since its brief."""
     issued = next((b for b in state.get("briefs", [])
                    if b["worker"] == "acceptance-tester" and b["n"] == n), {})
     before = issued.get("tester_tree")
@@ -307,8 +405,53 @@ def tester_untouched_issues(state, ad, n):
     if not changed:
         return []
     return ["you changed " + ", ".join(changed) + " but returned no repair: a check you "
-            "rule right as written (STANDS), or a return that isn't ok, leaves the "
-            "worktree as it was. Put each back"]
+            "rule right as written (STANDS), a fault no test reaches (UNREACHABLE), or a "
+            "return that isn't ok, leaves the worktree as it was. Put each back"]
+
+
+def fault_issues(state, ad, nxt, n):
+    """A fault-mode tester's return against MANIFEST.md: each condition its
+    scope names has a check this spawn wrote after the build (a row whose Base
+    run starts `failed on the built code`, with that Result in its base-run
+    file, and that was not there at its brief: an earlier pass's check for
+    the same condition doesn't count) or a Not automatable row `<n> (Running)`
+    saying no test reaches the fault; WRITTEN means at least one such check,
+    UNREACHABLE none."""
+    from .cmd_checks import result_for
+    issued = next((b for b in state.get("briefs", [])
+                   if b["worker"] == "acceptance-tester" and b["n"] == n), {})
+    ids = art.only_ids((issued.get("sets") or {}).get("scope", ""))
+    rows, na_rows = art.manifest(ad / "acceptance" / "MANIFEST.md")
+    na_ids = {" ".join(r.get("#", "").split()).lower() for r in na_rows}
+    issues, written = [], 0
+    earlier = {tuple(pair) for pair in issued.get("built_checks") or []}
+    for cid in ids:
+        checks = [r for r in rows if r["#"].strip() == cid and art.after_build(r)
+                  and (cid, " ".join(r["Check (path :: test name)"].split()))
+                  not in earlier]
+        written += len(checks)
+        if not checks and f"{cid} {art.RUNNING_ROW}".lower() not in na_ids:
+            issues.append(f"condition {cid}: MANIFEST.md has no new check whose Base run "
+                          f"starts `{art.BUILT_FAIL}` and no Not automatable row "
+                          f"`{cid} {art.RUNNING_ROW}`: write the check for the fault, or "
+                          "the row that says why no test reaches it")
+        path = ad / "acceptance" / "base-run" / f"C{cid}.txt"
+        results = art.base_run_results(path) if path.is_file() else {}
+        for row in checks:
+            name = row["Check (path :: test name)"].split("::", 1)[-1].strip().strip('"')
+            result = result_for(results, name.strip())
+            if result is None or not result.lower().startswith(art.BUILT_FAIL):
+                issues.append(f"`{name}`: base-run/C{cid}.txt has no Result for it that "
+                              f"starts `{art.BUILT_FAIL}`: add the group for its run on "
+                              "the code as it is, where it must fail")
+    if nxt == "WRITTEN" and not written:
+        issues.append(f"next is WRITTEN, but MANIFEST.md has no new check whose Base "
+                      f"run starts `{art.BUILT_FAIL}` for the conditions in your scope: "
+                      "return UNREACHABLE when you wrote none")
+    if nxt == "UNREACHABLE" and written:
+        issues.append("next is UNREACHABLE, but MANIFEST.md lists a check written for "
+                      "the fault: return WRITTEN")
+    return issues + held_back.fault_issues(state, ad)
 
 
 def check_files(ad):
@@ -319,6 +462,17 @@ def check_files(ad):
     except art.ArtifactError:
         return []
     return sorted(test_names(rows))
+
+
+def built_checks(ad):
+    """[[condition, check cell]] of MANIFEST.md's rows for checks written after
+    the build; [] when it can't be read."""
+    try:
+        rows, _ = art.manifest(Path(ad) / "acceptance" / "MANIFEST.md")
+    except art.ArtifactError:
+        return []
+    return [[r["#"].strip(), " ".join(r["Check (path :: test name)"].split())]
+            for r in rows if art.after_build(r)]
 
 
 def check_snapshot(state, ad):
@@ -495,7 +649,7 @@ def auto_values(worker, n, state, ad, mode):
         "run_notes": (held_back.verifier_text(
             ad, state, SCRIPTS / "autodev.py",
             ad / "spec-problems" / f"{worker}-{n}.md") if worker == "verifier"
-            else held_back.tester_text(state, ad, SKILL_DIR)),
+            else held_back.tester_text(state, ad, SKILL_DIR, mode)),
         "extra_rules": held_back.extra_rules(state, worker, ad),
         "gate_commands": gate or "none",
         "test_runs": (test_runs(found[1], ad, worker, s.get("gate", []), watched)
@@ -846,9 +1000,13 @@ def write_brief(state, where, worker, mode, given, retry=None, note=None):
             # It may change only its check files: compared at `record`.
             entry["tester_tree"] = tree_guard.snapshot(auto["worktree"], ad)
         if retry is None and (worker == "fixer" or (worker == "acceptance-tester"
-                                                    and mode == "repair")):
+                                                    and mode in ("repair", "fault"))):
             # The check files as they are: its tests commit takes only its change.
             entry["check_blobs"] = check_snapshot(state, ad)
+        if retry is None and worker == "acceptance-tester" and mode == "fault":
+            # The checks written after the build that are there already (an
+            # earlier pass's): only a new one answers this brief.
+            entry["built_checks"] = built_checks(ad)
         if worker == "fixer" and retry is None:
             # What it changes is listed, and put back if it ends without fixing.
             entry["fix_tree"] = tree_guard.snapshot(auto["worktree"], ad)
@@ -869,7 +1027,8 @@ def watch_spec(state, ad, worker, retry, entry):
     if retry is not None:
         old = next((b for b in state.get("briefs", [])
                     if b["worker"] == worker and b["n"] == retry), {})
-        for key in ("spec", "broken", "tester_tree", "check_blobs", "fix_tree",
+        for key in ("spec", "broken", "tester_tree", "check_blobs", "built_checks",
+                    "fix_tree",
                     "artifacts", "artifacts_n", "settings"):
             if key in old:
                 entry[key] = old[key]
@@ -1017,7 +1176,7 @@ def derive(worker, data, ad, state, n):
     if worker == "coder":
         issues += edited_check_issues(state, issued.get("broken", []))
     if worker == "acceptance-tester" and (data.get("status") != "ok" or
-                                          data.get("next") == "STANDS"):
+                                          data.get("next") in ("STANDS", "UNREACHABLE")):
         issues += tester_untouched_issues(state, ad, n)
     if data.get("status") != "ok":
         return issues
@@ -1192,6 +1351,11 @@ def result_issues(worker, data, ad, state, n):
                           "both readings of each condition there")
         issues += tester_issues(state, ad)
         issues += tester_tree_issues(state, ad, nxt, n)
+        if any(b["worker"] == worker and b["n"] == n and b.get("mode") == "fault"
+               for b in state.get("briefs", [])):
+            issues += fault_issues(state, ad, nxt, n)
+    elif worker == "acceptance-tester" and nxt == "UNREACHABLE":
+        issues += fault_issues(state, ad, nxt, n)
     elif worker == "coder":
         if (nxt == "BLOCKED") != (as_int(data, "blocked") > 0):
             issues.append(f"next is {nxt} but blocked is {data.get('blocked')}")
@@ -1812,6 +1976,7 @@ def check_file(path):
                 problems.append("no `Tree:` line")
             changed = art.behavior_changes(art.find_section(text, art.BEHAVIOR_CHANGES))
             return (problems + level_problems(path, ev["rows"]) + changed[1]
+                    + fault_problems(text, ev["rows"])
                     + held_back.spec_eval_problems(text, ev, path.parent,
                                                    run_state(path)))
         if name == "CODE_REVIEW.md":
@@ -1965,6 +2130,32 @@ def level_problems(path, rows):
             problems.append(f"{where} `{level}` is above its lowest acceptance check "
                             f"({have} in MANIFEST.md): the Level is the lowest level its "
                             "checks run at")
+    return problems
+
+
+def fault_problems(text, rows):
+    """What is wrong with SPEC_EVAL.md's `## Faults the running system showed`:
+    each bullet names a condition of the verdict table that is still open
+    (unmet or partial) and whose Level is `running system`, which
+    level_problems takes only from `autodev.py app`'s transcript. A fault the
+    script did not record an observation for is never routed as one."""
+    faults, problems = art.running_faults(art.find_section(text, art.RUNNING_FAULTS))
+    by_id = {r["#"].strip(): r for r in rows}
+    head = f"`## {art.RUNNING_FAULTS}`"
+    for cid, _ in faults:
+        row = by_id.get(cid)
+        if row is None:
+            problems.append(f"{head} names condition {cid}, which the verdict table lacks")
+            continue
+        level = art.verified_level(row.get("Level", ""))
+        if row["Verdict"].strip(" *_`").lower() not in ("unmet", "partial"):
+            problems.append(f"{head} lists condition {cid}, whose verdict is "
+                            f"`{row['Verdict'].strip()}`: a fault leaves its condition "
+                            "unmet or partial")
+        if level["level"] != art.RUNNING_LEVEL or level["not_verified"]:
+            problems.append(f"{head} lists condition {cid}, whose Level is not "
+                            f"`{art.RUNNING_LEVEL}`: only a fault `autodev.py app do` "
+                            "showed is listed there")
     return problems
 
 

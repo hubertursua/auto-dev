@@ -417,8 +417,10 @@ def manifest_gaps(ad, state, conditions, rows, gap, base_result):
     for cond in conditions:
         cid = cond["id"]
         mine = [r for r in held if r["id"] == cid]
+        # A check written after the build (for a fault the running app
+        # showed) asks for no held-back check: the coder is shown it.
         needs = any(r["#"].strip() == cid and r.get("Kind", "").strip() == "fail-to-pass"
-                    for r in rows)
+                    and not art.after_build(r) for r in rows)
         if not needs:
             if mine:
                 gap(cid, "a held-back check, but the condition has no fail-to-pass "
@@ -479,11 +481,27 @@ def note(worker, **values):
     return text
 
 
-def tester_text(state, ad, skill_dir):
-    """The acceptance tester's run_notes slot: `none`, or its instructions."""
+def tester_text(state, ad, skill_dir, mode=None):
+    """The acceptance tester's run_notes slot: `none`, or its instructions. In
+    fault mode (a check written after the build, for a fault the running app
+    showed) they say to hold nothing back: that check is committed, and the
+    coder must see it."""
     if not enabled(state):
         return NONE
-    return note("tester", artifact_dir=ad, skill_dir=skill_dir)
+    return note("tester-fault" if mode == "fault" else "tester", artifact_dir=ad,
+                skill_dir=skill_dir)
+
+
+def fault_issues(state, ad):
+    """A fault-mode tester's return, on a run that holds checks back: the
+    held-back folder is as it was at its brief. The check it writes is never
+    one of them."""
+    held = (state.get("held_back") or {}) if enabled(state) else {}
+    if "at_brief" not in held or digest(where(ad, state) or folder(ad)) == held["at_brief"]:
+        return []
+    return [(f"you changed {FOLDER}/: a check written for a fault the running "
+             "application showed is committed with the repo's tests, never held back; "
+             f"put {FOLDER}/ back as it was")]
 
 
 def extra_rules(state, worker, ad):

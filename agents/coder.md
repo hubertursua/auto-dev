@@ -191,7 +191,9 @@ test for each case of that kind a real caller can reach (the separate cases,
 not their combinations), not only the examples.
 
 The acceptance checks above still bind you: do NOT modify, move or remove a
-line their commits added; make the code satisfy them. Other tests in the same files are like any test. The rules on keeping tests honest
+line their commits added; make the code satisfy them. One of them may have been
+added since the build, for a fault the running application showed: it fails on
+the code as it is, and your change must make it pass as written. Other tests in the same files are like any test. The rules on keeping tests honest
 in the task above still apply, and so does BLOCKED: if a change cannot be
 made honestly, stop and say why.
 

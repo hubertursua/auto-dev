@@ -69,6 +69,16 @@ does. A person confirms each at the ready-for-review gate; none changes a
 verdict. "None: <k> probes ran on the old code and behaved the same." when
 none differed; "Not checked: <why>" when no probe could run on the old code.>
 
+## Faults the running system showed
+<one line for each condition the running-system pass exercised (its Level is
+`running system`) whose result contradicted the condition while none of its
+acceptance checks failed, written as `- <condition #>: <what a user or caller
+gets, and what the condition says>` (for example `- 2: after a delete, the
+list still shows the deleted todo; the condition says it is gone`). Such a
+condition is `unmet` or `partial`, and the acceptance tester writes a check
+for the case before the coder fixes it. "None." when the pass showed no such
+fault, or did not run.>
+
 ## Unresolved
 <every condition still partial or unmet, and every Unjustified finding, as this
 pass found them, then every `manual` condition, then every Edge left for a

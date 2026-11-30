@@ -766,6 +766,17 @@ class ValidateConfigTest(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("standard_max", r.stderr)
 
+    def test_publish_app_output_is_true_or_false_in_a_profile_or_the_override(self):
+        for value in ("true", "false"):
+            r = self.validate(f"publish_app_output: {value}\n")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = self.validate_profile(self.PROFILE + f"publish_app_output: {value}\n")
+            self.assertEqual(r.returncode, 0, r.stderr)  # a profile key too
+        for bad in ("0", '"no"', "[]"):
+            r = self.validate(f"publish_app_output: {bad}\n")
+            self.assertEqual(r.returncode, 1, bad)
+            self.assertIn("publish_app_output: expected true or false", r.stderr)
+
     def test_old_code_runs_is_true_or_false_in_a_profile_or_the_override(self):
         for value in ("true", "false"):
             r = self.validate(f"old_code_runs: {value}\n")

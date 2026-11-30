@@ -199,6 +199,7 @@
     "old_code_runs": true,
     "open_pr_gate": false,
     "post_plan_gate": true,
+    "publish_app_output": true,
     "run_recipe": null,
     "security_docs": [],
     "sensitive_paths": [],

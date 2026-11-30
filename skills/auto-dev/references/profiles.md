@@ -233,7 +233,21 @@ Fields:
     the profiler found on the machine or among the repo's dependencies), plus
     `address`, where the app answers. Each command takes the verifier's
     arguments where it has `<args>` (else at its end), each quoted as one
-    word; write `<args>` unquoted, as for a gate command.
+    word; write `<args>` unquoted, as for a gate command. What an exercise
+    command runs is published: each command line as run, and the last lines
+    of its output, go into the PR description for the condition it was run
+    for. So a credential never goes in an exercise command or its arguments:
+    the `sign_in` step leaves what later commands need in `$AUTO_DEV_RUN_DIR`
+    (a session file, a cookie jar), or the environment holds it. The
+    description replaces what looks like a credential with `<redacted>` (an
+    `Authorization`, `Cookie`, `Set-Cookie` or API-key header, `Bearer
+    <value>`, `user:password@` in a URL, a JWT-shaped string, a `token=` or
+    `password=` value, a signed URL's signature, a private key), which is a
+    net under this rule, not a guarantee and not a reason to rely on it: it
+    knows common forms only. (The description's other output blocks, from
+    tests and the quality gate, drop a line that looks like a secret whole.)
+    When the app's output itself should not be in a PR, set
+    `publish_app_output: false` (below).
 
   Only `autodev.py app` runs these commands (`up`, `do`, `down`), exactly as
   written, on a POSIX system; the verifier adds arguments, never a command
@@ -262,6 +276,15 @@ Fields:
   never a failure. A
   saved profile from before this key has none: add the block by hand, or
   delete the file to have the next run research it.
+- **`publish_app_output`** (optional, default `true`) — whether the PR
+  description shows what the verifier ran against the running app: each
+  `exercise` command line as run and the last lines of its output, with what
+  looks like a credential replaced by `<redacted>`. Set it to `false`, in the
+  profile or in `.auto-dev.yml`, when that output may hold what a PR should
+  not (personal data, internal hosts, anything the redaction cannot know):
+  the description then says which way the app was used, what was expected and
+  the exit code, and names any file the command left, and shows neither the
+  command line nor the output. The evidence is kept and checked either way.
 - **`old_code_runs`** (optional, default `true`) — whether the verifier may
   run a probe on the old code (`autodev.py run … --old-code`,
   `agents/verifier.md` step 7). That run copies the commit the worktree was
@@ -511,6 +534,7 @@ symbol_lookup:                # code-index commands instead of grep; <symbol> is
 property_testing: "<library>" # the repo's property-based testing library; `none` turns the profile's off
 run_recipe: none              # turn off the profile's run recipe: the only value accepted here
 old_code_runs: true         # false: the verifier never runs a probe on the old code (setup or the suite writes to a shared service)
+publish_app_output: true    # false: the PR description shows no command line and no output of the running app
 held_back_checks: false     # true: an experiment; one extra check per condition that the coder is not shown and no commit holds
 sensitive_paths: ["src/middleware.ts"]  # files the risk re-check treats as sensitive; replaces the profile's list
 security_docs:                # the security directives every worker must obey, used
