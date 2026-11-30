@@ -449,6 +449,30 @@ class InitTest(RunCase):
                       (self.dir / "profile.md").read_text())
         self.assertEqual(self.state()["settings"]["sensitive_paths"], [])
 
+    def test_held_back_checks_are_off_unless_the_profile_turns_them_on(self):
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIs(self.state()["settings"]["held_back_checks"], False)
+        self.assertIn("- **Held-back checks:** off\n", (self.dir / "profile.md").read_text())
+        self.assertNotIn("held_back", self.state())
+        self.assertFalse((self.dir / "held-back").exists())
+
+    def test_the_profile_turns_held_back_checks_on(self):
+        self.profile.write_text(PROFILE + "held_back_checks: true\n")
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIs(self.state()["settings"]["held_back_checks"], True)
+        self.assertIn("- **Held-back checks:** on — an experiment (`held_back_checks: "
+                      "true`)\n", (self.dir / "profile.md").read_text())
+
+    def test_the_override_turns_a_profile_s_held_back_checks_off(self):
+        self.profile.write_text(PROFILE + "held_back_checks: true\n")
+        (self.repo / ".auto-dev.yml").write_text("held_back_checks: false\n")
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIs(self.state()["settings"]["held_back_checks"], False)
+        self.assertIn("- **Held-back checks:** off\n", (self.dir / "profile.md").read_text())
+
     def test_the_profile_s_property_testing_library_reaches_profile_md(self):
         self.profile.write_text(PROFILE + 'property_testing: "prop-lib"\n')
         r = self.init()
@@ -4771,6 +4795,44 @@ class VerifyPrepTest(unittest.TestCase):
         self.assertFalse(left.exists())
         # What the passes keep stays.
         self.assertTrue((self.ad / "evidence" / "mutation-set.json").exists())
+
+    def test_prep_puts_the_held_back_checks_back_for_the_verifier(self):
+        r = self.verify("prep")  # off, as every run is unless it is turned on
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("held_back", r.stdout)
+        store = self.tmp / "store"
+        env = {**BASE_ENV, "AUTO_DEV_HELD_BACK_DIR": str(store)}
+        state = json.loads((self.ad / "state.json").read_text())
+        state.update(branch="feat/due", artifact_dir=str(self.ad),
+                     held_back={"written": 1, "conditions": ["1"]})
+        state["repo"]["name"] = "app"
+        state["settings"]["held_back_checks"] = True
+        (self.ad / "state.json").write_text(json.dumps(state))
+        self.write(".auto-dev/held-back/HELD_BACK.md", "# Held-back checks\n")
+        self.write(".auto-dev/held-back/checks/due.test.ts", "test: a later date\n")
+        code = ("import json, sys; sys.path.insert(0, sys.argv[1]); "
+                "from lib import held_back; "
+                "state = json.load(open(sys.argv[2])); "
+                "sys.exit(1 if held_back.hide(sys.argv[3], state) else 0)")
+        subprocess.run([sys.executable, "-c", code, str(SCRIPTS),
+                        str(self.ad / "state.json"), str(self.ad)], env=env, check=True)
+        self.assertFalse((self.ad / "held-back").exists())
+        self.assertEqual(len(list(store.glob("*/*/checks/due.test.ts"))), 1)
+        r = subprocess.run([sys.executable, str(AUTODEV), "verify", "prep", "--dir",
+                            str(self.ad)], capture_output=True, text=True, cwd=self.tmp,
+                           env=env, check=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"  held_back: {self.ad / 'held-back'}", r.stdout)
+        self.assertTrue((self.ad / "held-back" / "checks" / "due.test.ts").is_file())
+        self.assertEqual(list(store.glob("*/*")), [])
+        # The folder is no part of the change set, and git sees none of it.
+        self.assertNotIn("held-back", self.evidence("changes.diff"))
+        # Gone from both places, it is reported lost: never a pass.
+        shutil.rmtree(self.ad / "held-back")
+        r = subprocess.run([sys.executable, str(AUTODEV), "verify", "prep", "--dir",
+                            str(self.ad)], capture_output=True, text=True, cwd=self.tmp,
+                           env=env, check=False)
+        self.assertIn("  held_back: lost: report each as not run", r.stdout)
 
     def test_prep_does_the_first_pass_steps(self):
         r = self.verify("prep")

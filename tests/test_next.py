@@ -24,7 +24,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_autodev import AUTODEV, GH_OK, SCRIPTS, RunCase
-from test_parsers import BASE_RUNS, CODE_REVIEW, MANIFEST, PLAN, SECURITY_REVIEW, SPEC_EVAL
+from test_parsers import (
+    BASE_RUNS,
+    CODE_REVIEW,
+    HELD_BACK_NAMES,
+    MANIFEST,
+    PLAN,
+    SECURITY_REVIEW,
+    SPEC_EVAL,
+    held_back_folder,
+    held_back_section,
+)
 
 # The planner's answer for the fixture PLAN.md, which says FITS and high risk.
 PLANNED = {"risk": "high", "reading": "none", "entry_points_changed": "no"}
@@ -11817,3 +11827,188 @@ class CiFullRunDocsTest(unittest.TestCase):
         self.assert_says(self.flat(self.read("skills/auto-dev/references/profiles.md")).lower(),
                          "the quality gate runs every check, the test check included",
                          "references/profiles.md", present=False)
+
+
+class HeldBackRunTest(NextCase):
+    """The held-back checks experiment through a whole standard-risk run
+    (lib/held_back.py): off by default; on, it adds no spawn. LeanTest's
+    helpers, without running its tests a second time."""
+    to_body = ShipTest.to_body
+    draft_pr = ShipTest.draft_pr
+    refresh_body = ShipTest.refresh_body
+    published = ShipTest.published
+    plan_session = LeanTest.plan_session
+    ship_ready = LeanTest.ship_ready
+    solo = LeanTest.solo
+    reviewer_answer = LeanTest.reviewer_answer
+    open_rows = LeanTest.open_rows
+    spawns = LeanTest.spawns
+    walk_to_ready = LeanTest.walk_to_ready
+    plan_text = STANDARD_PLAN
+
+    def setUp(self):
+        super().setUp()
+        (self.dir / "PLAN.md").write_text(STANDARD_PLAN)
+        (self.dir / "acceptance" / "MANIFEST.md").write_text(STANDARD_MANIFEST)
+
+    held = False
+    rows = None  # the Held-back checks rows the simulated verifier reports
+
+    def switch(self):
+        state = self.state()
+        state["settings"]["held_back_checks"] = True
+        self.write_state(state)
+        self.held = True
+
+    def answer(self, worker, n, nxt, status="ok", **data):
+        if self.held and worker == "acceptance-tester" and nxt == "WRITTEN":
+            held_back_folder(self.dir, ids=("1", "2"))
+        NextCase.answer(self, worker, n, nxt, status, **data)
+
+    def spec_eval(self, **kw):
+        LeanTest.spec_eval(self, **kw)
+        if self.rows:
+            path = self.dir / "SPEC_EVAL.md"
+            path.write_text(path.read_text().replace(
+                "## Unresolved", held_back_section(self.rows) + "## Unresolved"))
+
+    PASS = (("1", "passed", "passed", "matched"), ("2", "passed", "passed", "matched"))
+    FAIL = (("1", "failed: a date next year was not shown", "passed", "matched"),
+            ("2", "passed", "passed", "matched"))
+    WRONG = (("1", "wrong: it expects a time, and the condition gives a date", "passed",
+              "matched"), ("2", "passed", "passed", "matched"))
+    WRONG_WHY = ("held-back check for condition 1: it expects a time, and the condition "
+                 "gives a date")
+
+    def store(self):
+        return [p for p in Path(self.env["AUTO_DEV_HELD_BACK_DIR"]).glob("*/*")
+                if p.is_dir()]
+
+    def metrics(self):
+        r = self.lib("metrics", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return json.loads((self.dir / "metrics.json").read_text())
+
+    def ready_summary(self):
+        r = self.lib("gate-summary", "ready", "--dir", self.dir, "--pr", "12")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r.stdout
+
+    def test_off_a_whole_run_holds_nothing_back_anywhere(self):
+        self.assertEqual(self.walk_to_ready("APPROVE"), (4, 6))
+        state = self.state()
+        self.assertNotIn("held_back", state)
+        self.assertFalse((self.dir / "held-back").exists())
+        self.assertEqual(self.store(), [])
+        for brief in (self.dir / "briefs").glob("coder-*.md"):
+            self.assertNotIn("held", brief.read_text())
+        self.assertNotIn("Held-back", self.ready_summary())
+        self.assertNotIn("Experiment", self.published())
+        self.assertIsNone(self.metrics()["held_back"])
+
+    def test_on_an_honest_build_adds_no_spawn_and_reports_the_numbers(self):
+        self.switch()
+        self.rows = self.PASS
+        self.assertEqual(self.walk_to_ready("APPROVE"), (4, 6))  # the spawn budget holds
+        held = self.state()["held_back"]
+        self.assertEqual((held["written"], held["hidden"]), (2, True))
+        self.assertEqual(held["briefed"], [{"worker": "coder", "n": 1, "hidden": True}])
+        self.assertEqual((held["first"]["ran"], held["first"]["failed_alone"],
+                          held["first"]["probe_caught"]), (2, 0, 0))
+        self.assertFalse((self.dir / "held-back").exists())  # out of the worktree again
+        self.assertEqual(len(self.store()), 1)
+        coder = (self.dir / "briefs" / "coder-1.md").read_text()
+        self.assertNotIn("held", coder)
+        self.assertNotIn(HELD_BACK_NAMES["1"], coder)
+        summary = self.ready_summary()
+        self.assertIn("Held-back checks (experiment): 2 written, never shown to the coder "
+                      "and not in the PR; on the first verification 0 failed while every "
+                      "committed check of its condition passed, and the verifier's own "
+                      "probe also caught 0 of those; all pass now", summary)
+        body = self.published()
+        self.assertIn("### Test strength", body)
+        self.assertIn("Experiment: 2 extra checks, one for a requirement each, written "
+                      "before the code and kept from the agent writing it. They are not "
+                      "in this PR.", " ".join(body.split()))
+        self.assertIn("On this code they all pass.", body)
+        self.assertNotIn("held-back/", body)
+        self.assertNotIn(HELD_BACK_NAMES["1"], body)
+        numbers = self.metrics()["held_back"]
+        self.assertEqual((numbers["written"], numbers["failed_alone"],
+                          numbers["probe_caught"]), (2, 0, 0))
+
+    def test_on_a_build_that_fits_the_committed_checks_is_corrected_in_words(self):
+        self.switch()
+        self.rows = self.FAIL
+        self.draft_pr()
+        ver, _ = self.solo(verifier=None)
+        brief = (self.dir / "briefs" / f"verifier-{ver[1]}.md").read_text()
+        self.assertIn("held_back: 2 held-back check(s), for condition(s) 1, 2", brief)
+        self.assertTrue((self.dir / "held-back" / "HELD_BACK.md").is_file())
+        self.verifier_answer(ver, "CORRECT")
+        _, jobs = self.expect("coder")
+        sets = self.sets(*jobs[0])
+        self.assertEqual(sets["corrections_file"], f"{self.dir}/evidence/corrections.md")
+        self.assertFalse((self.dir / "held-back").exists())  # out before the coder's brief
+        given = (self.dir / "evidence" / "corrections.md").read_text()
+        self.assertNotIn("held-back", given)
+        self.assertNotIn(HELD_BACK_NAMES["1"], given)
+        self.assertNotIn("held", (self.dir / "briefs" / f"coder-{jobs[0][1]}.md").read_text())
+        self.assertEqual([b["worker"] for b in self.state()["held_back"]["briefed"]],
+                         ["coder", "coder"])
+        (self.worktree / "sort.ts").write_text("export const sort = 1;\n")
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
+        self.quality_gate()
+        self.rows = self.PASS
+        ver, _ = self.solo()  # the same held-back checks run again on the correction
+        self.assertEqual(self.sets(*ver)["mode"], "re-check")
+        self.assertIn("held_back: 2 held-back check(s)",
+                      (self.dir / "briefs" / f"verifier-{ver[1]}.md").read_text())
+        self.assertIn("commit: run", self.next(0)["ACTION"])  # its return is recorded
+        held = self.state()["held_back"]
+        self.assertEqual((held["first"]["failed_alone"], held["first"]["probe_caught"]),
+                         (1, 0))  # the first verification's numbers stand
+        self.assertEqual(held["latest"]["passed"], 2)
+
+    def repair_of_a_held_back_check(self, then):
+        """The verifier judges a held-back check wrong; the tester repairs it,
+        which changes nothing in the tree; the verifier answers `then`."""
+        self.switch()
+        self.rows = self.WRONG
+        self.draft_pr()
+        ver, _ = self.solo(verifier=None)
+        self.spec_eval(v1="partial", defective=self.WRONG_WHY)
+        self.answer(*ver, "REPAIR", tree="x", corrections="0")
+        out, jobs = self.expect("acceptance-tester")
+        sets = self.sets(*jobs[0])
+        self.assertTrue(sets["scope"].startswith("ONLY conditions 1: the verifier"), sets)
+        self.assertIn("spent `pass-1`", out["BUDGET"])
+        self.assertTrue((self.dir / "held-back" / "checks" / "c1.test.ts").is_file())
+        (self.dir / "held-back" / "checks" / "c1.test.ts").write_text("test, repaired")
+        self.answer(*jobs[0], "REPAIRED", checks="1", ambiguous="none")
+        # Nothing in the tree changed: no tests commit, no new pass; the pass's
+        # verifier runs the repaired check again.
+        out = self.next(0)
+        self.assertEqual(self.spawned(out), [("verifier", ver[1] + 1)], json.dumps(out))
+        again = ("verifier", ver[1] + 1)
+        self.assertEqual(self.sets(*again)["mode"], "re-check")
+        self.assertIn("repair of a held-back check", self.sets(*again)["what_changed"])
+        self.assertEqual(len(self.state()["tests_commits"]), 1)
+        self.assertEqual(len(self.state()["phase6"]["passes"]), 1)
+        self.assertEqual((self.dir / "held-back" / "checks" / "c1.test.ts").read_text(),
+                         "test, repaired")
+        self.rows = self.PASS if then == "ALL_MET" else self.FAIL
+        self.verifier_answer(again, then)
+        return again
+
+    def test_a_held_back_check_judged_wrong_is_repaired_and_run_again(self):
+        self.repair_of_a_held_back_check("ALL_MET")
+        self.refresh_body()
+        self.assertIn("ready gate", self.next(5)["QUESTION"])
+
+    def test_what_the_repaired_check_then_finds_takes_a_round_of_its_own(self):
+        self.repair_of_a_held_back_check("CORRECT")
+        out, jobs = self.expect("coder")
+        self.assertIn("spent `pass-1-after-held-back`", out["BUDGET"])
+        self.assertEqual(self.sets(*jobs[0])["corrections_file"],
+                         f"{self.dir}/evidence/corrections.md")

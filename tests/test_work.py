@@ -1418,9 +1418,8 @@ class HeldBackTest(WorkCase):
         self.job("verifier", mode="first pass")
         named = f"{CORRECTION}   Now: \"{self.NAME_2}\" fails\n"
         pathed = f"{CORRECTION}   Now: see .auto-dev/held-back/checks/c2.test.ts\n"
-        for text, said in ((named, "quotes the held-back check's test name for "
-                                   "condition 2"),
-                           (pathed, "names a held-back check's file")):
+        quoted = "quotes the held-back check's test name for condition 2"
+        for text, said in ((named, quoted), (pathed, "names a held-back check's file")):
             self.write("evidence/corrections.md", text)
             r = self.cmd("check-artifact", self.dir / "evidence" / "corrections.md")
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
