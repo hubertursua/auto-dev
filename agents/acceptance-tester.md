@@ -377,6 +377,9 @@ Change no file of the worktree for it: it is in no commit, so nothing is
 committed, and the verifier runs it again. If it cannot be made right, delete
 it and move the condition to *Not written* with the reason. Never write
 anything about it into MANIFEST.md, a committed check or your reply.
+On such a run, when the scope is the checks that call an entry point a
+revised plan changed, bring each held-back check that calls one into line the
+same way, in place.
 
 ## Result
 

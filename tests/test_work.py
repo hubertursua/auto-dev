@@ -1468,6 +1468,17 @@ class HeldBackTest(WorkCase):
         r = self.cmd("check-artifact", manifest)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_removing_the_worktree_removes_the_folder_kept_outside_it(self):
+        self.switch()
+        self.tester_returns()
+        self.assertTrue(self.store().is_dir())
+        for rel in self.CHECKS:  # git removes no worktree that holds untracked files
+            (self.worktree / rel).unlink()
+        r = self.cmd("cleanup-worktree")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(self.worktree.exists())
+        self.assertIsNone(self.store())
+
     def test_a_tester_s_repair_gets_the_folder_and_it_leaves_again(self):
         self.switch()
         self.tester_returns()

@@ -54,6 +54,7 @@ SECTION = "Held-back checks"  # SPEC_EVAL.md's section
 CELL = "Check (path :: test name)"
 NOT_WRITTEN = "Not written"
 LABEL = "experiment"
+MIN_NAME = 12  # a test name shorter than this is not searched for in a report
 UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
 # How the verifier names a held-back check it judges wrong, under SPEC_EVAL.md's
 # `## Defective acceptance checks`: by its condition, never by path or name.
@@ -442,7 +443,8 @@ def leaks(text, ad, state):
                         "coder is never shown a held-back check. Describe the behavior "
                         "expected and what was seen, in words")
     for row in rows:
-        if row["name"] and row["name"] in text:
+        # A name of a word or two could match ordinary prose.
+        if len(row["name"]) >= MIN_NAME and row["name"] in text:
             problems.append(f"quotes the held-back check's test name for condition "
                             f"{row['id']}: describe the failure in words instead")
     return problems

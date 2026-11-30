@@ -9,7 +9,11 @@ brief lookup --out <dir> --set worktree=<repo> --set question='<question>'
     text, verbatim, when `init --ticket-text-file` stored it), the profile's
     test command and gate, the profile's property-based testing library (for
     the acceptance tester; `none`, with what to do, when the profile names
-    none), the acceptance checks' files and test names, the
+    none), whether the run holds checks back (`held_back`: for the acceptance
+    tester `on` or `off`; for the verifier `none`, or the held-back checks'
+    conditions, their manifest and the one `run test` line that runs them, or
+    `lost` when their folder can't be found), the acceptance checks' files and
+    test names, the
     last survivors, the next review pass, the result file) and takes the rest
     from --set. The review judge's `tree` is the tree the panel reviewed, so
     the caller passes it (`--set tree=<hash noted before the panel>`). `--retry N` marks the brief
@@ -29,6 +33,11 @@ brief lookup --out <dir> --set worktree=<repo> --set question='<question>'
     keeps the worktree's HEAD and the content of every file `git status` lists
     outside the artifact dir on its state entry, for `record`. A retry takes
     its own, and so does a brief `next` sends out again.
+    On a run that holds checks back (`held_back_checks: true`, an experiment;
+    lib/held_back.py), a verifier's or an acceptance tester's brief first puts
+    the held-back folder back at <artifact-dir>/held-back/, and a coder's or a
+    fixer's first moves it out of the worktree and records the brief in
+    state.json (`held_back.briefed`, with whether the folder was out).
     Prints the agent type to spawn and the one-line prompt to give it.
     With --out (the profiler always; a lookup before the run exists), the
     brief goes to <dir> with no state.json: a lookup's answer goes to
@@ -68,7 +77,12 @@ record <worker> <n>
     return is refused when it changed or removed a line of the committed
     acceptance checks (lib/protected.py) that was whole at its brief.
     A required-changes file that reaches the coder unedited (the verifier's,
-    the judge's, the triager's) must follow its template.
+    the judge's, the triager's) must follow its template, and on a run that
+    holds checks back it names no held-back check's file or test name. Such a
+    run's held-back folder leaves the worktree once a tester's or a
+    verifier's return is recorded; a verifier's ok return also keeps its
+    Held-back checks numbers in state.json (`held_back.first`, set once, and
+    `held_back.latest`).
     The planner's result must agree with PLAN.md (its size check and its
     `Risk:` tier, which is high when it has Security/Compliance criteria), and
     the plan critic's with its review file (plan-review/<n>.md: the verdict,
@@ -121,10 +135,18 @@ check-artifact <file>
     tree changing; no other row saying the
     running system was verified; and, when the run has a run recipe, no
     condition met at Strong whose cell says it was not verified against the
-    running system),
+    running system; and, on a run that holds checks back, its `## Held-back
+    checks` section: a row per held-back check, each cell starting with one
+    of its words, a failing one on a condition that is unmet or partial, one
+    judged wrong listed under Defective acceptance checks as `held-back check
+    for condition <n>`, and no held-back check's file or test name anywhere
+    in the report; a report without the section passes on every other run),
+    held-back/HELD_BACK.md (its table, a failure as each Base run, and its
+    `## Not written` section),
     CODE_REVIEW.md, SECURITY_REVIEW.md, review/pass-<n>/R<k>.md and
     VOTES-R<k>.md, lint/<CHECK>.md, a required-changes file (corrections.md,
-    triage/*.md), a spec-problems file
+    triage/*.md; on a run that holds checks back it may not name a held-back
+    check's file or test name), a spec-problems file
     (spec-problems/<worker>-<n>.md, held to the run's PLAN.md), the coder's
     deviations (deviations/coder-<n>.md), or a returns/*.json file.
     Exit: 0 it follows the template; 1 problems (each printed).

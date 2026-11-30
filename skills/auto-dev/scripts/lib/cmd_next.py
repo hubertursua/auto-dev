@@ -70,7 +70,12 @@ spec-problems/<worker>-<n>.md, and `next` stops and asks the user before it
 acts on that result. A check the verifier, the code review or a PR comment
 questions goes to the acceptance tester's repair mode; if it rules the check
 right as written (STANDS), `next` stops and asks the user. What the user keeps
-at either stop is told to every later worker that judges it.
+at either stop is told to every later worker that judges it. On a run that
+holds checks back (`held_back_checks: true`, an experiment; lib/held_back.py),
+a repair of a held-back check changes no file of the tree, so no tests commit
+and no new pass follows it: the pass's verifier is spawned once more to run
+the repaired check, and what it then finds open takes a round of its own
+(`pass-<n>-after-held-back`).
 
 One iteration budget of rounds covers the run: the planner's one revision for
 the plan critic's blockers, and each fix loop (the correction after a review

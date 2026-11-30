@@ -7,6 +7,7 @@ scripts in $FAKE_GH_RESPONSES. Each test builds a bare `origin` and a clone of
 it in a temp dir.
 """
 
+import hashlib
 import json
 import math
 import os
@@ -456,6 +457,16 @@ class InitTest(RunCase):
         self.assertIn("- **Held-back checks:** off\n", (self.dir / "profile.md").read_text())
         self.assertNotIn("held_back", self.state())
         self.assertFalse((self.dir / "held-back").exists())
+
+    def test_a_new_run_drops_held_back_checks_an_earlier_run_left_for_its_worktree(self):
+        key = hashlib.sha256(str(self.worktree).encode("utf-8")).hexdigest()[:8]
+        left = (Path(self.env["AUTO_DEV_HELD_BACK_DIR"]) / "app"
+                / f"feat-due-dates-{key}")
+        (left / "checks").mkdir(parents=True)
+        (left / "HELD_BACK.md").write_text("an earlier run's\n")
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(left.exists())
 
     def test_the_profile_turns_held_back_checks_on(self):
         self.profile.write_text(PROFILE + "held_back_checks: true\n")
