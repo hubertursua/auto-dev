@@ -70,7 +70,10 @@ down
     recipe made it. Files are put back only by the call that saw the app
     stop; an app that had stopped by itself earlier is only reported. It
     needs no usable recipe, only a session, and waits up to --wait seconds
-    (STOPPING, exit 4, past that). A holder still alive 600 seconds after
+    (STOPPING, exit 4, past that). Asked while the app is still starting, it
+    ends the start at once: the session ends NOT_STARTED, saying `app down`
+    asked. While an app is being stopped it is not up: `app do` is refused
+    and `app up` waits for the stop. A holder still alive 600 seconds after
     `app down` first asked is STOP_FAILED.
 run
     `up`, one `do`, `down`, in one call kept under 280 seconds as a whole:
@@ -113,8 +116,9 @@ Exit codes:
     0  UP, DOWN, or RAN with the command exiting 0
     1  RAN: the command exited non-zero (what came back is still recorded)
     2  could not run — NOT_STARTED, or `ERROR: …` (no state, bad arguments, no
-       app up for `do`, an unknown condition or way, a mutation run going) —
-       never a pass
+       app up for `do` or one being stopped, an unknown condition or way, a
+       mutation run going, a lock file the filesystem can't `flock`) — never
+       a pass
     3  TIMED_OUT (`do`)
     4  STARTING or STOPPING: run the same command again
     5  STOP_FAILED (also from `app up`, while what an earlier stop left is
@@ -139,6 +143,7 @@ DO_TIMEOUT = 120
 RUN_MAX, RUN_STOP = 280, 20  # `app run` as a whole, and what it keeps for the stop
 TAIL = cmd_run.TAIL
 POLL = 0.2
+START_TRIES = 25  # tries at the holder's lock while a probe or a dying holder has it
 CODES = {"stopped": OK, "not_started": CANNOT_RUN, "stop_failed": STOP_FAILED,
          "tree_changed": TREE_CHANGED}
 TOKENS = {"not_started": "NOT_STARTED", "stop_failed": "STOP_FAILED",
@@ -303,7 +308,15 @@ def up(args, ad, wt, rec, out, deadline, watch=None):
     from .cmd_work import print_tree
     no_mutant(ad)
     session = app_run.settle(ad)
-    alive = app_run.holder_alive(ad)
+    alive = going(ad)
+    if alive and session and being_stopped(ad, session):
+        # An app being stopped is not up: wait for the stop, then report it.
+        session = wait_for(ad, (app_run.ENDED,), left(deadline))
+        if session is None:
+            out.emit("STOPPING", f"the app is still stopping after {args.wait}s; run `app "
+                     "up` again")
+            return GOING
+        alive = False
     if session and not alive:
         if session.get("outcome") == "stop_failed" and not session.get("cleared"):
             why = still_there(ad, wt, rec, session)
@@ -327,13 +340,21 @@ def up(args, ad, wt, rec, out, deadline, watch=None):
                 return GOING
             if code == STOP_FAILED:
                 return failed_stop(ad, app_run.settle(ad) or {}, out)
-    if not app_run.holder_alive(ad):
-        app_run.folder(ad).mkdir(parents=True, exist_ok=True)
-        app_run.path(ad, "before").write_text(
-            json.dumps(tree_guard.snapshot(wt, ad)), encoding="utf-8")
-        opts = {"id": app_run.next_session(ad), "hold": args.hold, "grace": args.grace,
-                "watch": watch}
-        app_run.start(ad, opts)
+    if not going(ad):
+        opts = {"hold": args.hold, "grace": args.grace, "watch": watch}
+        before = tree_guard.snapshot(wt, ad)
+        for _ in range(START_TRIES):
+            # False: the lock was held. By a holder another call just started:
+            # wait for that one. For a moment by a probe, or by a holder that
+            # has written its end and is exiting: try again, and never take
+            # that ended session for this call's.
+            if app_run.start(ad, opts, before) or going(ad):
+                break
+            time.sleep(POLL)
+        else:
+            out.emit("STARTING", "the app's holder could not take its lock yet; run `app "
+                     "up` again")
+            return GOING
     session = wait_for(ad, (app_run.UP, app_run.ENDED), left(deadline))
     if session is None:
         out.emit("STARTING", f"the app is still starting after {args.wait}s; run `app up` "
@@ -342,6 +363,21 @@ def up(args, ad, wt, rec, out, deadline, watch=None):
     if session["state"] == app_run.UP:
         return report_up(ad, rec, session, out)
     return report_end(ad, wt, session, out, restore=True)
+
+
+def going(ad):
+    """Whether a live holder has a session that has not ended. A holder that
+    has written its end and is still exiting is not one: its lock is about
+    to go, and its session is over."""
+    session = app_run.read_session(ad) or {}
+    return session.get("state") != app_run.ENDED and app_run.holder_alive(ad)
+
+
+def being_stopped(ad, session):
+    """Whether the live holder's app is on its way down: it says so, or `app
+    down` has asked and it has not seen the request yet."""
+    return (session.get("state") == app_run.STOPPING
+            or (session.get("state") == app_run.UP and app_run.path(ad, "stop").exists()))
 
 
 def report_up(ad, rec, session, out):
@@ -364,7 +400,7 @@ def down(args, ad, wt, out, deadline, restore=True):
     if session is None:
         raise Fail(f"no app was started under {ad}: run `app up` first", CANNOT_RUN,
                    "ERROR")
-    live = app_run.holder_alive(ad)
+    live = going(ad)
     if live:
         stop = app_run.path(ad, "stop")
         if not stop.exists():  # the first request's time is kept
@@ -516,7 +552,11 @@ def do(args, ad, wt, rec, out, timeout=None):
     cid = condition_id(ad, args.condition)
     via, command = exercise_command(rec, args.via, getattr(args, "extra", None))
     session = app_run.settle(ad)
-    if not (session and session.get("state") == app_run.UP and app_run.holder_alive(ad)):
+    live = bool(session) and app_run.holder_alive(ad)
+    if live and being_stopped(ad, session):
+        raise Fail("the app is being stopped (`app down` asked): nothing is run against "
+                   "it. Run `app up` for a new one once it is down", CANNOT_RUN, "ERROR")
+    if not (live and session.get("state") == app_run.UP):
         why = (session or {}).get("message") or "no `app up` has run"
         raise Fail(f"the app is not up ({why}): run `app up` first", CANNOT_RUN, "ERROR")
     timeout = args.timeout if timeout is None else timeout

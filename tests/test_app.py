@@ -599,6 +599,48 @@ class AppStopTest(AppCase):
             r = self.app("down", "--wait", "1")
             self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
 
+    def test_an_app_being_stopped_is_not_up(self):
+        slow = f"{self.py} -c \"import time; time.sleep(6)\""
+        self.set_recipe(self.recipe(stop=slow))
+        self.assertEqual(self.up().returncode, 0)
+        pid = self.pid()
+        r = self.app("down", "--wait", "1")
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        # The stop is under way: nothing runs against the app, and `up` neither
+        # calls it ready nor starts a second one.
+        r = self.app("do", "--condition", "1", "--expect", "x", "--", "/greet")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("the app is being stopped", r.stderr)
+        r = self.up("--wait", "1")
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith("STOPPING: "), r.stdout)
+        r = self.up()  # waits for the stop, and reports it
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith("DOWN: "), r.stdout)
+        self.assertTrue(self.gone(pid, 1))
+        self.assertEqual(self.session()["id"], "s1")
+        self.assertNotIn("exercise", [e["step"] for e in self.transcript()])
+
+    def test_down_while_the_app_is_starting_ends_the_start_at_once(self):
+        self.set_recipe(self.recipe("--never-ready", ready_timeout=60))
+        self.assertEqual(self.up("--wait", "2").returncode, 4)
+        pid = self.pid()
+        began = time.monotonic()
+        r = self.app("down")
+        self.assertLess(time.monotonic() - began, 20)  # not the 60 s it would wait
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("NOT_STARTED: the app was stopped before it was ready: `app down` "
+                      "asked", r.stdout)
+        self.assertTrue(self.gone(pid, 1))
+
+    def test_run_that_gives_up_leaves_nothing_starting(self):
+        self.set_recipe(self.recipe("--never-ready", ready_timeout=60))
+        r = self.app("run", "--grace", "1", "--wait", "2", "--condition", "1", "--expect",
+                     "x", "--", "/greet")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertEqual(self.ended(15)["state"], "ended")  # not 60 s later
+        self.assertTrue(self.gone(self.pid(), 5))
+
     def test_the_holder_stops_the_app_when_the_hold_time_passes(self):
         self.assertEqual(self.up("--hold", "5").returncode, 0)
         pid = self.pid()
@@ -721,6 +763,49 @@ class AppTreeTest(AppCase):
         r = self.app("down")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual((self.ad / "tmp" / "app" / "session").read_text(), "token")
+
+
+class AppLockTest(unittest.TestCase):
+    """The holder's lock, read in-process: what a subprocess can't arrange."""
+
+    def setUp(self):
+        sys.path.insert(0, str(SCRIPTS))
+        self.addCleanup(sys.path.remove, str(SCRIPTS))
+        from lib import app_run, output
+        self.app_run, self.output = app_run, output
+        self.ad = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.ad, ignore_errors=True)
+        (self.ad / "evidence" / "running").mkdir(parents=True)
+
+    @unittest.skipIf(os.name == "nt", "flock is POSIX")
+    def test_two_probes_never_take_each_other_for_a_holder(self):
+        lock = self.ad / "evidence" / "running" / "holder.lock"
+        lock.write_text("")
+        with open(lock) as probe:
+            fcntl.flock(probe, fcntl.LOCK_SH)  # another probe, mid-check
+            self.assertFalse(self.app_run.holder_alive(self.ad))
+        with open(lock) as holder:
+            fcntl.flock(holder, fcntl.LOCK_EX)
+            self.assertTrue(self.app_run.holder_alive(self.ad))
+
+    @unittest.skipIf(os.name == "nt", "flock is POSIX")
+    def test_a_lock_that_cannot_be_taken_is_could_not_run_never_held(self):
+        (self.ad / "evidence" / "running" / "holder.lock").write_text("")
+        real = self.app_run.fcntl.flock
+
+        def unsupported(_fd, _how):
+            raise OSError(37, "No locks available")
+        self.app_run.fcntl.flock = unsupported
+        self.addCleanup(setattr, self.app_run.fcntl, "flock", real)
+        for call in (lambda: self.app_run.holder_alive(self.ad),
+                     lambda: self.app_run.start(self.ad, {"hold": 5, "grace": 1}, {})):
+            with self.assertRaises(self.output.Fail) as raised:
+                call()
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("can't be locked", str(raised.exception))
+        # Nothing was started, and no session was claimed.
+        self.assertFalse((self.ad / "evidence" / "running" / "session.json").exists())
+        self.assertFalse((self.ad / "evidence" / "running" / "s1").exists())
 
 
 if __name__ == "__main__":

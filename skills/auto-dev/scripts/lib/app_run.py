@@ -12,7 +12,9 @@ The holder, in order:
      the start command exits non-zero;
   5. runs each `sign_in` command;
   6. holds the app up until `app down` asks it to stop, the hold time passes,
-     the process it watches (`app run`) ends, the app exits, or a SIGTERM;
+     the process it watches (`app run`) ends, the app exits, or a SIGTERM
+     (a stop asked for during steps 2 to 5 ends them at once: the app is
+     stopped and the session ends not_started);
   7. stops the app: the recipe's `stop` command, then SIGTERM to the process
      group, then SIGKILL to what is left after the grace time; and runs
      `ready` again, which must fail within the grace time;
@@ -54,7 +56,7 @@ from pathlib import Path
 
 from . import cmd_init, cmd_run, recipe
 from . import state as st
-from .output import Fail
+from .output import CANNOT_RUN, Fail
 
 try:
     import fcntl
@@ -66,7 +68,7 @@ EV, RUNNING = "evidence", "running"
 FILES = {"transcript": "transcript.jsonl", "session": "session.json", "args": "args.json",
          "lock": "holder.lock", "stop": "stop", "before": "tree-before.json",
          "log": "holder.log"}
-ENDED, UP, STARTING = "ended", "up", "starting"
+ENDED, UP, STARTING, STOPPING = "ended", "up", "starting", "stopping"
 OUTCOMES = ("stopped", "not_started", "stop_failed", "tree_changed")
 HOLD, HOLD_MIN, HOLD_MAX = 900, 5, 3600  # seconds the app stays up with no `app down`
 GRACE = 10         # seconds a process group gets after SIGTERM before SIGKILL
@@ -153,16 +155,28 @@ def holder_alive(ad):
     try:
         fd = os.open(str(path(ad, "lock")), os.O_RDWR)
     except OSError:
-        return False
+        return False  # no lock file: no `app up` ever ran here
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+        # A shared lock: two probes never take each other for a holder, and a
+        # probe never keeps `start` from taking the exclusive one for long.
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
         return True
+    except OSError as exc:
+        raise cannot_lock(ad, exc) from None
     else:
         fcntl.flock(fd, fcntl.LOCK_UN)
         return False
     finally:
         os.close(fd)
+
+
+def cannot_lock(ad, exc):
+    """Only "would block" means a holder has the lock: anything else is a
+    lock that can't be taken at all, which is could-not-run, never "busy"."""
+    return Fail(f"{path(ad, 'lock')} can't be locked ({exc}): the filesystem under the "
+                "artifact dir may not support `flock`, which `autodev.py app` needs to "
+                "tell a live holder from a leftover file", CANNOT_RUN, "ERROR")
 
 
 def next_session(ad):
@@ -176,8 +190,11 @@ def next_session(ad):
             k += 1
 
 
-def start(ad, opts):
-    """Start the detached holder on `opts`; False while another holds the lock."""
+def start(ad, opts, before):
+    """Start the detached holder on `opts`, as a new session; False while
+    another holds the lock (or a probe did, for a moment: try again), with
+    nothing written. `before` is the tree's snapshot, saved for `app down`
+    once the lock is taken, so a start that didn't happen overwrites none."""
     folder(ad).mkdir(parents=True, exist_ok=True)
     # The lock is taken here and handed to the holder with its file
     # descriptor, so there is no moment when a starting holder holds none.
@@ -185,8 +202,12 @@ def start(ad, opts):
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+        except BlockingIOError:
             return False
+        except OSError as exc:
+            raise cannot_lock(ad, exc) from None
+        opts = {**opts, "id": next_session(ad)}
+        path(ad, "before").write_text(json.dumps(before), encoding="utf-8")
         path(ad, "stop").unlink(missing_ok=True)
         path(ad, "args").write_text(json.dumps(opts), encoding="utf-8")
         write_session(ad, {"id": opts["id"], "state": STARTING, "started": now()})
@@ -276,11 +297,12 @@ def end_group(proc, grace):
     return f"it ignored SIGTERM for {grace:g}s and was killed"
 
 
-def run_command(command, wt, out, cap, interruptible):
+def run_command(command, wt, out, cap, asked=None):
     """Run one of the recipe's commands in the worktree, in a session of its
     own, its output to `out`: (exit code or None when it ran past `cap`
     seconds, seconds). Everything it started is stopped when it ends. With
-    `interruptible`, a SIGTERM to the holder stops it (NotStarted)."""
+    `asked` (a function that says why the holder was asked to stop, or ""),
+    a stop request ends it at once (NotStarted)."""
     began = time.monotonic()
     with open(out, "w", encoding="utf-8", errors="replace") as log:
         try:
@@ -299,9 +321,10 @@ def run_command(command, wt, out, cap, interruptible):
                     if time.monotonic() - began >= cap:
                         code = None
                         break
-                    if interruptible and Stop.asked:
-                        raise NotStarted("the app was stopped by a signal before it was "
-                                         "ready") from None
+                    why = asked() if asked else ""
+                    if why:
+                        raise NotStarted(f"the app was stopped before it was ready: {why}"
+                                         ) from None
         finally:
             cmd_run.stop(proc)
     return code, round(time.monotonic() - began, 1)
@@ -352,11 +375,25 @@ class Session:
         self.k += 1
         return self.dir / f"{self.k}-{step}.txt"
 
+    def asked(self):
+        """Why the holder was asked to stop, or "": `app down`, a SIGTERM, or
+        the end of the `app run` call it watches. Never once it is stopping."""
+        if self.stopping:
+            return ""
+        if path(self.ad, "stop").exists():
+            return "`app down` asked"
+        if Stop.asked:
+            return "a signal asked the holder to stop"
+        watch = self.opts.get("watch")
+        if watch and not cmd_init.runner_alive(watch):
+            return "the command that started it ended"
+        return ""
+
     def step(self, step, command, cap, quiet=False):
         """Run one of the recipe's commands in the worktree; (exit code or None
         on a timeout, its output file)."""
         out = self.output(step)
-        code, seconds = run_command(command, self.wt, out, cap, not self.stopping)
+        code, seconds = run_command(command, self.wt, out, cap, self.asked)
         if not quiet:
             self.log(step, command=command, exit=code, seconds=seconds, output=str(out),
                      tail=tail_of(out))
@@ -370,10 +407,10 @@ class Session:
         while True:
             left = cap - (time.monotonic() - began)
             code, _ = run_command(command, self.wt, out, max(1, min(READY_TRY, left)),
-                                  not self.stopping)
+                                  self.asked)
             tries += 1
             why = until(code)
-            if why or time.monotonic() - began >= cap or (Stop.asked and not self.stopping):
+            if why or time.monotonic() - began >= cap or self.asked():
                 break
             time.sleep(READY_POLL)
         self.log(step, command=command, exit=code, tries=tries, output=str(out),
@@ -431,8 +468,8 @@ class Session:
         code, out, why = self.ready("ready", cap, settled)
         if why == "ready":
             pass
-        elif Stop.asked:
-            raise NotStarted("the app was stopped by a signal before it was ready")
+        elif self.asked():
+            raise NotStarted(f"the app was stopped before it was ready: {self.asked()}")
         elif why == "exited":
             raise NotStarted(f"the start command `{rec['start']}` exited "
                              f"{self.proc.returncode} before the app was ready",
@@ -452,16 +489,13 @@ class Session:
     def hold(self):
         """Keep the app up; why it stops."""
         deadline = time.monotonic() + self.opts["hold"]
-        watch, detached = self.opts.get("watch"), False
+        detached = False
         while True:
-            if path(self.ad, "stop").exists():
-                return "`app down` asked"
-            if Stop.asked:
-                return "a signal asked the holder to stop"
+            why = self.asked()
+            if why:
+                return why
             if time.monotonic() >= deadline:
                 return (f"the hold time ({self.opts['hold']}s) passed with no `app down`")
-            if watch and not cmd_init.runner_alive(watch):
-                return "the command that started it ended"
             if self.proc is not None and self.exited() is not None and not detached:
                 # The start command returned: the app runs on without it (a
                 # daemon) when the readiness check still passes.
@@ -525,6 +559,11 @@ class Session:
             blocker = f"{type(exc).__name__}: {exc}"
         finally:
             self.stopping = True  # nothing cuts the stop short
+            try:
+                # Said before the stop begins: an app being stopped is not up.
+                self.save(state=STOPPING)
+            except OSError:
+                pass
             try:
                 failures, notes = self.stop_app()
             except Exception as exc:
@@ -646,7 +685,10 @@ def observed(ad, cid, rec, tree=None):
 
 def left_running(ad):
     """A line for the user when the newest session could not stop its app."""
-    session = settle(ad)
+    try:
+        session = settle(ad)
+    except Fail:  # the lock can't be read: nothing to say here
+        return None
     if not session or session.get("outcome") != "stop_failed" or session.get("cleared"):
         return None
     return (f"The app the run recipe started may still be running: {session.get('message')}"
