@@ -96,6 +96,12 @@ They caught <n>. <"Every one was caught." — or, per bug they missed:>
   the two apart, because <reason> | not caught: no test checks <the behavior>,
   so <the requirement above is partly met | it affects no requirement above>>
 <or: "Not run: <reason>." when the check was off or could not run>
+<only when the run held checks back (`held_back_checks: true`, an experiment):
+Experiment: <n> extra checks, one for a requirement each, written before the
+code and kept from the agent writing it. They are not in this PR. When the
+change was first verified, <n> of them failed although every test committed
+for its requirement passed; a separate check by the verifier caught <n> of
+those too. On this code <they all pass | <n> pass and <n> fail>.>
 
 <only when SPEC_EVAL.md lists a behavior change no condition asked for:>
 ### Behavior changes to confirm

@@ -142,6 +142,14 @@ test change:
   the test names. Every test you add must fail if that behavior breaks.
 - Never modify an acceptance check. A file that holds one may hold other
   tests too: you may edit those, and add your own.
+- A run may hold some checks back from you: more scenarios for the same
+  conditions, in no test file of the repo, which a later step runs. Your
+  brief never says whether this run does. Never look for them, read them or
+  run them, under {{artifact_dir}}/ or anywhere else on the machine. Code
+  that does what the condition says passes them; code written to fit a
+  check's inputs is the special-casing the rule above forbids. A correction
+  may describe a failure no test in the tree shows: fix the behavior it
+  describes, for every input of that kind.
 If the plan conflicts with the code as you find it, or a step can only be made
 green by breaking one of these rules, STOP that step — do not force it. Report it
 under BLOCKED and carry on with the steps it does not affect.

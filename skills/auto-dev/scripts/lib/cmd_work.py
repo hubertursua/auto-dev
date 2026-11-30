@@ -147,6 +147,7 @@ from . import (
     briefs,
     cmd_gate,
     cmd_run,
+    held_back,
     overrides,
     protected,
     tree_guard,
@@ -455,6 +456,8 @@ def auto_values(worker, n, state, ad, mode):
         "test_command": test or "none", "test_notes": s.get("test_notes") or "none",
         "mutation_cap": mutation_cap_text(state),
         "old_code_runs": old_code_runs_text(state),
+        "held_back": (held_back.verifier_text(ad, state, SCRIPTS / "autodev.py")
+                      if worker == "verifier" else held_back.tester_text(state)),
         "gate_commands": gate or "none",
         "test_runs": (test_runs(found[1], ad, worker, s.get("gate", []), watched)
                       if found else "none"),
@@ -737,6 +740,9 @@ def write_brief(state, where, worker, mode, given, retry=None, note=None):
         (ad / "tmp").mkdir(parents=True, exist_ok=True)
         directory = ad / "briefs"
         n = next_number(directory, worker)
+        # The held-back checks (an experiment): back for the verifier and the
+        # tester, out of the worktree before a coder or a fixer is briefed.
+        held_back.note_brief(state, ad, worker, n)
         auto = auto_values(worker, n, state, ad, mode)
         if note is not None:
             # The replaced brief's issues still stand: the note goes after them.
@@ -1382,7 +1388,8 @@ def coder_bound(path, ad, what):
     """Problems with a required-changes file the coder gets unedited."""
     if not path.exists():
         return [f"{what}: {path} does not exist"]
-    return [f"{what}: {p}" for p in check_corrections(art.read(path))]
+    text = art.read(path)
+    return [f"{what}: {p}" for p in check_corrections(text) + held_back_leaks(path, text)]
 
 
 def derive_verifier(nxt, ad):
@@ -1702,6 +1709,14 @@ def record_ok(state, ad, worker, n, data):
         log[again] = entry
     st.add_note(state, f"{worker} #{n} returned {data.get('status')} "
                 f"{data.get('next', '')}".rstrip())
+    # The held-back checks (an experiment) leave the worktree once the worker
+    # that may read them has returned.
+    if ok and worker == "acceptance-tester" and data.get("next") in ("WRITTEN", "REPAIRED"):
+        note = held_back.note_written(state, ad)
+        if note:
+            st.add_note(state, note)
+    elif worker in ("acceptance-tester", "verifier"):
+        held_back.note_returned(state, ad, report=ok and worker == "verifier")
 
 
 # ---------------------------------------------------------------- check-artifact
@@ -1724,6 +1739,8 @@ def check_file(path):
             return check_plan(path, text)
         if parent == "plan-review":
             return art.plan_review(path)["problems"]
+        if name == held_back.MANIFEST:
+            return held_back.manifest_problems(text, str(path))
         if name == "MANIFEST.md":
             rows, _ = art.manifest(path)
             return [f"row {r['#']}: Kind `{r['Kind']}` is not fail-to-pass/pass-to-pass"
@@ -1736,7 +1753,9 @@ def check_file(path):
             if not art.header_line(text, "Tree:"):
                 problems.append("no `Tree:` line")
             changed = art.behavior_changes(art.find_section(text, art.BEHAVIOR_CHANGES))
-            return problems + level_problems(path, ev["rows"]) + changed[1]
+            return (problems + level_problems(path, ev["rows"]) + changed[1]
+                    + held_back.spec_eval_problems(text, ev, path.parent,
+                                                   run_state(path)))
         if name == "CODE_REVIEW.md":
             return need_lines(text, ("**Overall confidence", "Latest pass:", "Tree:",
                                      "Must-fix:")) + need_sections(
@@ -1752,7 +1771,7 @@ def check_file(path):
             art.first_table(text, ("Finding", "Vote", "Reason"), str(path))
             return []
         if name.endswith("corrections.md") or parent == "triage":
-            return check_corrections(text)
+            return check_corrections(text) + held_back_leaks(path, text)
         if parent == "returns" and name.endswith(".json"):
             data = json.loads(text)
             return return_problems(data.get("worker", "") if isinstance(data, dict) else "",
@@ -1762,6 +1781,27 @@ def check_file(path):
     except ValueError as exc:
         return [f"not valid JSON: {exc}"]
     return [f"no template is known for {name}"]
+
+
+def run_state(path):
+    """The state of the run that artifact `path` belongs to (its folder, or one
+    of the two above it, holds state.json), or None when no run is found."""
+    folder = Path(path).resolve().parent
+    for home in (folder, folder.parent, folder.parent.parent):
+        try:
+            return st.load(home)
+        except st.StateError:
+            continue
+    return None
+
+
+def held_back_leaks(path, text):
+    """A required-changes file reaches the coder unedited: it may not name a
+    held-back check's file or test name (lib/held_back.py)."""
+    state = run_state(path)
+    if not state or not held_back.enabled(state):
+        return []
+    return held_back.leaks(text, Path(state["artifact_dir"]), state)
 
 
 def level_problems(path, rows):

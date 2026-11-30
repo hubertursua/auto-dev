@@ -82,7 +82,8 @@ merge-pr --pr N --sha <checked commit>
 cleanup-worktree
     Removes the run's worktree from the main checkout with `git worktree
     remove` (never --force). Only after the final report: it deletes
-    .auto-dev/. Refuses a worktree the user made (the run started in it).
+    .auto-dev/ (and, on a run that held checks back, their folder outside
+    the worktree). Refuses a worktree the user made (the run started in it).
     A removal git refuses is recorded as the worktree kept (the cleanup gate's
     `keep`), so the run is finished and `next` no longer gives this command.
     When git removed part of the worktree before it failed (it unregisters
@@ -109,6 +110,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import artifacts as art
+from . import held_back
 from . import state as st
 from .output import CANNOT_RUN, FAILED, Fail, emit
 from .proc import git, run
@@ -875,5 +877,6 @@ def cleanup_worktree(args):
         st.save(args.dir, state)
         raise Fail(f"git refused to remove {wt}; leave it in place and report what is "
                    f"there:\n{(err or out).strip()}", FAILED, "REFUSED")
+    held_back.sweep(state)  # the held-back checks kept outside the worktree go too
     emit(args.json, "REMOVED", wt)
     return 0

@@ -69,6 +69,22 @@ does. A person confirms each at the ready-for-review gate; none changes a
 verdict. "None: <k> probes ran on the old code and behaved the same." when
 none differed; "Not checked: <why>" when no probe could run on the old code.>
 
+## Held-back checks
+| # | Held-back check | Committed checks | Own probe |
+|---|-----------------|------------------|-----------|
+| 1 | passed | passed | matched |
+| 2 | failed: with two todos due on the same day, expected both listed in the order added; the second came first | passed | contradicted |
+
+<only on a run whose brief's held-back line names checks (an experiment): one
+row per condition that has a held-back check, and nothing that names one (no
+path, test name, input or assertion text; say what was expected and seen in
+words). Held-back check: `passed`, `failed: <in words>`, `wrong: <what it
+asserts that the condition does not say>` or `not run: <why>`. Committed
+checks: `passed` when every committed acceptance check of the condition
+passed, else `failed`. Own probe: `matched`, `contradicted` or `not run`, for
+the probe you planned before running the held-back checks. On every other run,
+leave this section out, heading included.>
+
 ## Unresolved
 <every condition still partial or unmet, and every Unjustified finding, as this
 pass found them, then every `manual` condition, then every Edge left for a

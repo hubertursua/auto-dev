@@ -68,7 +68,12 @@ The user's instruction:
 
 1. Read what the stop names, and only as much of the code and the run's files
    as you need to carry out the instruction. Follow the binding rules
-   ({{binding_rules}}).
+   ({{binding_rules}}). A run may hold some checks back from the workers that
+   write code (more scenarios for the same conditions, in no test file of the
+   repo), and you are one of them: never look for them, read them, run them
+   or change them, under {{artifact_dir}}/ or anywhere else on the machine,
+   and write code for the behavior the instruction describes, never for one
+   check's inputs.
 2. Decide whether the instruction covers the whole fix. It does when every
    change the fix needs is one the instruction asks for, or follows directly
    from it (a test the changed code needs, an import, a renamed call site). It

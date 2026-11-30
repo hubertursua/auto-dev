@@ -13,7 +13,10 @@ prep
     In order, stopping at the first that fails:
     0. An earlier pass's runs on the old code (evidence/old-code/) are
        deleted, and so is a copy of the old code a killed `run --old-code`
-       left in the system's temporary folder.
+       left in the system's temporary folder. On a run that holds checks
+       back (`held_back_checks: true`, an experiment), their folder is put
+       back at <artifact-dir>/held-back/ from where the pipeline keeps it
+       out of the worktree (lib/held_back.py).
     1. An earlier pass's mutation run still going (`mutants run`'s runner, or
        mutate.py) is waited for, up to --wait seconds (default 170, no longer
        than `mutants wait`; a run still alive then is STILL_RUNNING); then a
@@ -49,8 +52,10 @@ prep
                  (`<id>: <the lowest Level MANIFEST.md gives its checks>`,
                  then `, below Verify by <level>: <that check's Level cell>`
                  when PLAN.md asks for a higher one: what SPEC_EVAL.md's
-                 Level column starts from) and one `unnamed:` line per check
-                 MANIFEST.md lists that no line of the run's output names
+                 Level column starts from), one `unnamed:` line per check
+                 MANIFEST.md lists that no line of the run's output names,
+                 and, only on a run that holds checks back, `held_back:`
+                 (their folder, or why they can't be run)
       MUTATION_LEFT_CHANGES: `mutate.py --restore` could not put a file back
                  — its output follows
       STILL_RUNNING: an earlier mutation run is still alive after --wait
@@ -82,7 +87,7 @@ import time
 from pathlib import Path
 
 from . import artifacts as art
-from . import cmd_run, cmd_work, mutation_run, old_code
+from . import cmd_run, cmd_work, held_back, mutation_run, old_code
 from . import state as st
 from .output import CANNOT_RUN, FAILED, OK, Fail, emit
 
@@ -280,6 +285,13 @@ def prep(args):
     if not (evidence / "old-code").is_symlink():
         shutil.rmtree(evidence / "old-code", ignore_errors=True)
     old_code.sweep(ad)
+    held = None
+    if held_back.enabled(state) and (state.get("held_back") or {}).get("written"):
+        # An experiment: the verifier runs the held-back checks first.
+        error = held_back.restore(ad, state)
+        held = (f"could not be put back ({error}): report each as not run" if error
+                else str(held_back.folder(ad)) if held_back.folder(ad).is_dir()
+                else "lost: report each as not run")
     started = time.monotonic()
     left = restore(ad, wt, args.wait)
     if left:
@@ -323,7 +335,8 @@ def prep(args):
                      + ("" if scoped else " (the whole suite: the test check has no "
                                           "scoped form)")),
          warning=warning, evidence=", ".join(written) or "none",
-         level=check_levels(conditions, rows), unnamed=unnamed)
+         level=check_levels(conditions, rows), unnamed=unnamed,
+         **({"held_back": held} if held else {}))
     return OK
 
 
