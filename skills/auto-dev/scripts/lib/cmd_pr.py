@@ -1319,9 +1319,10 @@ def running_intro(seen, show_output=True):
     for file in seen["files"]:
         what = f"a screenshot ({file['image']})" if file["image"] else "a file"
         if not file["size"]:
-            text += f" It left an empty file, {code(file['name'])}."
+            text += f" It left an empty file, {shown_words(file['name'])}."
             continue
-        text += (f" It left {what}, {code(file['name'])} ({file['size']:,} bytes, SHA-256 "
+        text += (f" It left {what}, {shown_words(file['name'])} ({file['size']:,} bytes, "
+                 "SHA-256 "
                  f"`{file['sha256'][:16]}`), {NOT_ATTACHED}.")
     return text + f" It exited {entry.get('exit')}:"
 
