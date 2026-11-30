@@ -195,7 +195,9 @@ Exit codes:
     4  RUNNING: wait only: the run is still going; run `run wait` again
     2  also: --old-code while the run recipe's app is up (`autodev.py app
        down` first), or while a mutation run is going or left files to put
-       back (`autodev.py mutants wait` first); nothing is copied
+       back (`autodev.py mutants wait` first), or, on a run that holds checks
+       back (`held_back_checks: true`, an experiment), with a --files path
+       under the held-back folder; nothing is copied
     5  OLD_CODE_NOT_RUN: --old-code only: the command could not run on the old
        code; the output file holds the reason. Never a pass, and not a failure
        of the command
@@ -1053,7 +1055,13 @@ def main(args):
         return OK
     old = bool(args.old_code)
     if old:
-        from . import app_run, mutation_run
+        from . import app_run, held_back, mutation_run
+        held = held_back.held_files(state, ad, args.files)
+        if held:
+            # The old code never sees a held-back check: it stays with the
+            # verifier and its own runs (templates/held-back/verifier.md).
+            raise Fail(f"{', '.join(held)} is a held-back file: it is never run on the old "
+                       "code. Run the probe's own files there", CANNOT_RUN, "ERROR")
         if app_run.holder_alive(ad):
             # The old code's setup and the app would reach the same services.
             raise Fail("the run recipe's app is up (`autodev.py app up`): run `autodev.py "

@@ -127,7 +127,9 @@ Exit codes:
        record without --tree, `run` while the run recipe's app is up: run
        `autodev.py app down` first; `run` while a run on the old code
        (`autodev.py run … --old-code`) is going: `autodev.py run wait`
-       first) — `ERROR: …`; carry nothing forward
+       first; on a run that holds checks back, `held_back_checks: true` (an
+       experiment), a --files path under the held-back folder) — `ERROR: …`;
+       carry nothing forward
     3  record: KEPT — nothing recorded; run/wait: RUNNING
     run/wait also: 1 INCOMPLETE, 4 LEFT_CHANGES, 5 FAILING, 6 NOT_RUN,
        7 MALFORMED, 8 ALL_INVALID, 9 KEPT, 10 BUSY; 2 NOT_STARTED
@@ -141,7 +143,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import cmd_run, cmd_work, mutation_run, proc, testfiles
+from . import cmd_run, cmd_work, held_back, mutation_run, proc, testfiles
 from . import state as st
 from .cmd_checks import worktree_of
 from .cmd_work import print_tree
@@ -218,6 +220,13 @@ def run(args):
         raise Fail("a run on the old code is going (`autodev.py run … --old-code`): wait "
                    "for it with `autodev.py run wait`; no mutation run starts until every "
                    "old-code run has ended", CANNOT_RUN, "ERROR")
+    held = held_back.held_files(state, ad, args.files)
+    if held:
+        # A held-back check stays out of the mutation run: its result there
+        # would be shown in the record (templates/held-back/verifier.md).
+        raise Fail(f"{', '.join(held)} is a held-back file: it is never given to the "
+                   "mutation run. Give --files the change's tests and the committed "
+                   "acceptance checks", CANNOT_RUN, "ERROR")
     # The scoped command, resolved now: a bad --files path is a usage error.
     wt = Path(state["worktree"])
     n, check = cmd_run.pick(state["settings"].get("gate", []), "test", None)

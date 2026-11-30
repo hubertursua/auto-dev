@@ -3963,6 +3963,31 @@ class RunOldCodeTest(unittest.TestCase):
         (evidence / "mutants.json.backup").unlink()
         self.assertEqual(self.run_("test", "--old-code").returncode, 0)
 
+    def test_a_held_back_file_never_runs_on_the_old_code(self):
+        self.write(".auto-dev/held-back/checks/due.test.ts", "test: a later date\n")
+        self.write(".auto-dev/tmp/probes/p.test.ts", "test: a probe\n")
+        held = ".auto-dev/held-back/checks/due.test.ts"
+        # Off (every run unless the experiment is on): nothing changes and
+        # nothing names it; the copy has no such file, as for any path.
+        self.save(setup=[])
+        r = self.run_("test", "--old-code", "--files", held)
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+        self.assertNotIn("held-back file", r.stdout + r.stderr)
+        # On: refused before anything is copied, by its path or a link to it.
+        self.save(setup=[], held_back_checks=True)
+        (self.wt / ".auto-dev" / "tmp" / "probes" / "link.test.ts").symlink_to(
+            self.wt / held)
+        for given in (held, str(self.wt / held), ".auto-dev/tmp/probes/link.test.ts"):
+            r = self.run_("test", "--old-code", "--files", given)
+            self.assertEqual(r.returncode, 2, given + r.stdout + r.stderr)
+            self.assertIn("is a held-back file: it is never run on the old code", r.stderr)
+            self.assertEqual(list(self.temp.iterdir()), [])
+        # The verifier's own probe still runs there, and the held-back file on
+        # the new code.
+        r = self.run_("test", "--old-code", "--files", ".auto-dev/tmp/probes/p.test.ts")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.run_("test", "--files", held).returncode, 0)
+
     def test_old_code_runs_false_runs_nothing_and_says_why(self):
         marker = self.tmp / "ran.txt"
         touch = f"{self.py} -c 'open({json.dumps(str(marker))}, \"w\").write(\"x\")'"
@@ -5673,6 +5698,26 @@ class MutationRunTest(unittest.TestCase):
         (records / "2.json").write_text(json.dumps({**going, "old_code": False}))
         r = self.mutants_cmd("run", "--files", "check.py", "--new-set")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_held_back_file_is_never_given_to_the_mutation_run(self):
+        self.write(".auto-dev/held-back/checks/check.py", MUT_CHECK)
+        held = ".auto-dev/held-back/checks/check.py"
+        py = shlex.quote(sys.executable)
+        on = {"settings": {"mutation_max": 20, "held_back_checks": True, "gate": [
+            {"kind": "test", "command": f"{py} check.py", "report": "TEST.md",
+             "files": f"{py} check.py <files>"}]}}
+        state = json.loads((self.ad / "state.json").read_text())
+        (self.ad / "state.json").write_text(json.dumps({**state, **on}))
+        r = self.mutants_cmd("run", "--files", "check.py", held, "--new-set", "--wait", "0")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn(f"{held} is a held-back file: it is never given to the mutation run",
+                      r.stderr)
+        self.assertFalse((self.ad / "evidence" / "mutation-run.lock").exists())
+        # Off, the same call is not refused, and nothing names the folder.
+        (self.ad / "state.json").write_text(json.dumps(state))
+        r = self.mutants_cmd("run", "--files", "check.py", held, "--new-set")
+        self.assertNotEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertNotIn("held-back", r.stdout + r.stderr)
 
     def test_wait_with_no_run_started(self):
         r = self.mutants_cmd("wait", "--wait", "0")

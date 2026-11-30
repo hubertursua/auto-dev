@@ -122,7 +122,8 @@ where it says otherwise; `validate-config.py` accepts them all):
   `$XDG_CONFIG_HOME/auto-dev/held-back`), and deleted there when the run
   completes or `cleanup-worktree` runs; delete it by hand after a run you
   abandon. The verifier runs these checks first and reports them in
-  `SPEC_EVAL.md`'s `## Held-back checks` section; the ready-for-review gate,
+  `SPEC_EVAL.md`'s `## Held-back checks` section (`mutants run` and `run
+  --old-code` refuse a held-back file); the ready-for-review gate,
   the PR description and `metrics.json` (`held_back`) give the run's three
   numbers. The workers' instructions for it are in
   `skills/auto-dev/templates/held-back/` (with `templates/HELD_BACK.md`), and

@@ -363,6 +363,30 @@ def prefix(ad, worktree):
     return Path(rel).as_posix().rstrip("/") + "/"
 
 
+def is_held(ad, worktree, path):
+    """Whether `path` (worktree-relative, or absolute) is a held-back file: under
+    held-back/checks/, or under any folder named held-back/. A link is judged
+    by its own name and by what it points to."""
+    worktree = Path(worktree)
+    given = Path(path) if Path(path).is_absolute() else worktree / path
+    names = [os.path.relpath(os.path.normpath(given), worktree)]
+    try:
+        names.append(os.path.relpath(given.resolve(), worktree.resolve()))
+    except (OSError, RuntimeError):
+        pass
+    under = prefix(ad, worktree)
+    return any(rel.startswith(under) or f"/{FOLDER}/" in f"/{rel}"
+               for rel in (Path(name).as_posix() for name in names))
+
+
+def held_files(state, ad, paths):
+    """The `paths` that are held-back files, on a run that holds checks back;
+    [] on any other run, whatever they are."""
+    if not enabled(state):
+        return []
+    return [p for p in paths or () if is_held(ad, state["worktree"], p)]
+
+
 CAMEL_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 WORD_RE = re.compile(r"[a-z0-9]+")
 
@@ -397,7 +421,7 @@ def manifest_gaps(ad, state, conditions, rows, gap, base_result):
     under = prefix(ad, worktree)
     for row in rows:
         path = art.check_path(row[CELL]) or ""
-        if path.startswith(under) or f"/{FOLDER}/" in f"/{path}":
+        if path and is_held(ad, worktree, path):
             gap(row["#"].strip(), f"MANIFEST.md lists {path}, a held-back check: it "
                 f"belongs in {FOLDER}/{MANIFEST} only")
     home = where(ad, state)

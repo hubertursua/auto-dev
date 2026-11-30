@@ -45,7 +45,7 @@ e. Never show a held-back check to anyone. Outside {artifact_dir}/held-back/
    the same day came back in the wrong order", not the two items).
    `check-artifact` and `record` refuse any of those files that holds a
    held-back check's path, file name or test name. Never give a held-back
-   file to `mutants run` or to `run --old-code`.
+   file to `mutants run` or to `run --old-code`: both refuse one (exit 2).
 f. When you run your probes, run each planned probe as planned, whatever (b)
    showed. A probe you add after seeing a held-back result is saved like any
    probe, but the report's Own probe column is the planned one's result only.
