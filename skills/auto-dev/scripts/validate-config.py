@@ -12,8 +12,8 @@ Usage:
 
 --profile checks a saved profile (the file scripts/profile-path.py names)
 instead: only the profile keys are allowed (stack, setup, gate, test_notes,
-worktree_files, symbol_lookup, property_testing, old_code_runs,
-sensitive_paths, ci), and
+worktree_files, symbol_lookup, property_testing, run_recipe,
+old_code_runs, sensitive_paths, ci), and
 `setup` and `gate` are required. A missing or empty saved profile is invalid
 (exit 1), not a pass.
 
@@ -39,6 +39,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from lib import recipe  # the run recipe's schema, which `app` checks too
 from lib.cmd_run import quoted_placeholder  # the rule `run` applies too
 
 # The schema doc, located from this script so the path is right from any cwd.
@@ -81,6 +82,8 @@ TOP_LEVEL = {
     "test_notes": (str, "how tests are scoped"),
     "symbol_lookup": (dict, "definition / references commands"),
     "property_testing": (str, "the property-based testing library the repo depends on"),
+    "run_recipe": (dict, ("how to start, use and stop the repo's app (a profile key; "
+                          ".auto-dev.yml may only set it to `none`)")),
     "old_code_runs": (bool, "whether the verifier may run a probe on the old code"),
     "worktree_files": (list, "gitignored files to seed each worktree with"),
     "sensitive_paths": (list, "globs of files the risk re-check treats as sensitive"),
@@ -98,7 +101,7 @@ TOP_LEVEL = {
 # The keys a saved profile may hold (--profile): how the stack installs and
 # checks itself. Repo policy (branches, budget, gates, Jira) stays in .auto-dev.yml.
 PROFILE_KEYS = ("stack", "setup", "gate", "test_notes", "worktree_files",
-                "symbol_lookup", "property_testing", "old_code_runs",
+                "symbol_lookup", "property_testing", "run_recipe", "old_code_runs",
                 "sensitive_paths", "ci")
 PROFILE_REQUIRED = ("setup", "gate")
 assert set(PROFILE_KEYS) <= set(TOP_LEVEL), "PROFILE_KEYS must be TOP_LEVEL keys"
@@ -346,6 +349,13 @@ def main() -> int:
                     errors.append(f"symbol_lookup.{field}: the command must contain "
                                   f"{SYMBOL_PLACEHOLDER}, which is replaced by the "
                                   f"name looked up")
+        elif key == "run_recipe":
+            # A profile holds the recipe. A repo's .auto-dev.yml may only turn
+            # it off: its text is nobody's confirmation of a start command.
+            if profile or recipe.is_off(value):
+                errors.extend(recipe.problems(value))
+            else:
+                errors.append(recipe.OVERRIDE_ONLY_OFF)
         elif key == "jira":
             if check_type(value, dict, "jira"):
                 for jkey, jval in value.items():

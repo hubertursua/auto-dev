@@ -84,7 +84,7 @@ orchestrator runs:
 | 3 Tests | acceptance tester | `acceptance/` — a check per condition of the approved plan, proven to fail on the old code and **committed before the build** |
 | 4 Build | coder | code + tests from the plan, making the committed checks pass, and the profile's quality gate run to green |
 | 5 Gate | orchestrator (a script, no worker) | `autodev.py quality-gate` confirms the quality gate → `lint/` (red: one coder correction, then you decide); the risk tier re-checked from the diff |
-| 6 Ship | orchestrator, verifier + reviewer (high risk: 3 code reviewers + judge, security reviewer), triager | commit + **draft PR** first (CI starts there), then the verifier and the review on it alongside CI → `SPEC_EVAL.md`, `CODE_REVIEW.md`, `SECURITY_REVIEW.md`; one correction takes what they left open and red CI (each committed on top), then the ready-for-review gate, the PR marked ready, merge to main + Jira Done, pausing at each gate |
+| 6 Ship | orchestrator, verifier + reviewer (high risk: 3 code reviewers + judge, security reviewer), triager | commit + **draft PR** first (CI starts there), then the verifier (which also starts and uses the app when the profile has a run recipe) and the review on it alongside CI → `SPEC_EVAL.md`, `CODE_REVIEW.md`, `SECURITY_REVIEW.md`; one correction takes what they left open and red CI (each committed on top), then the ready-for-review gate, the PR marked ready, merge to main + Jira Done, pausing at each gate |
 
 Workers never negotiate the contract between themselves. A coder that finds
 a plan step wrong builds it the way that works and records the deviation for
@@ -224,17 +224,20 @@ weakening them. Verification is built around that:
 
   Beside the verdict and the tier, each condition gets the **level** it was
   actually checked at (`unit`, `integration`, `end-to-end`, or `none` when
-  nothing was run): the lowest level its acceptance checks run at. The
+  nothing was run): the lowest level its acceptance checks run at, or
+  `running system` when the verifier used the started app for it (below). The
   verifier never infers success from missing proof. When the level is `none`,
   or below the condition's `Verify by`, or the condition is about behavior a
   user or caller of the running system sees and nothing ran end-to-end, the
   report says **not verified against the running system**, with the reason.
   `check-artifact` refuses a report that leaves the level out, claims one
-  above its checks, says the running system was verified, or rates a
-  condition met at Strong when its level is `none` or below its `Verify by`.
-  Nothing in the pipeline
-  starts the application yet, so no condition is reported as verified against
-  the running system.
+  above its checks, or rates a condition met at Strong when its level is
+  `none` or below its `Verify by`. It accepts `running system` only when the
+  run has a run recipe and the script's transcript shows a run for that
+  condition on the same code, with the recipe's own command and its output
+  file, in a session the script opened and closed. That is a cross-check, not
+  a seal: the verifier can write under `.auto-dev/`, so a transcript forged
+  in full would pass it.
 
   A repaired check can't be re-run on the old code, so its condition is
   Adequate at most. A condition no agent can observe is handed
@@ -247,6 +250,35 @@ weakening them. Verification is built around that:
   for a test environment, a constant where the condition asks for a
   computation. The verifier also runs a **probe** of its own for each
   condition, on every run, with inputs the committed checks don't use.
+- **One pass against the running app.** Tests written by agents, however
+  well guarded, check the parts. When the profile has a **run recipe** (see
+  [*Stack profiles*](#stack-profiles)), the verifier ends its pass by using
+  the built thing: `autodev.py app up` starts the app with the recipe's own
+  commands and waits until it answers, and for each condition about behavior
+  a user or caller sees (or whose `Verify by` is end-to-end) the verifier
+  writes down what it expects, then runs one flow through `autodev.py app do`:
+  a request to the app, its built command line, or a browser-automation tool,
+  whichever the recipe names. It never calls the app's code or reads its
+  data; sign-in and seed steps come from the recipe, not from the verifier;
+  and it tests only what the conditions name, one primary flow each. The
+  script writes what ran and what came back to
+  `.auto-dev/evidence/running/transcript.jsonl`, and always stops what it
+  started. A condition exercised this way is reported at the `running system`
+  level; a fault seen there makes it unmet and goes back to the coder like
+  any other. With a recipe, such a condition is met at Strong only with that
+  observation or an end-to-end check. With no recipe, or an app that would
+  not start, the pass is reported as **not run**, with the reason (the
+  blocker the script recorded): never a pass, and never a reason to stop the
+  run. The pass runs after the mutation run has finished, and each script
+  refuses to start while the other is going, so a planted bug is never in the
+  tree while the app runs. A run on the old code and the app never overlap
+  either: `app up` and `run --old-code` each refuse while the other is going. A tracked file that was changed or deleted while
+  the app was up is put back (the changed version is kept), a file that
+  appeared is listed and left where it is, and nothing exercised in that
+  session counts as observed; when the recipe's commands did it, that is a
+  problem in the recipe, not in the build. No worker spawn is added: it is
+  part of the verifier's pass. `autodev.py app` runs on POSIX systems only;
+  elsewhere the pass is reported as not run.
 - **Behavior changes nobody asked for.** The verifier runs a few of its
   probes (at most three: above all those of conditions that guard behavior
   that must not change, and of code the diff touches that no condition names)
@@ -315,7 +347,8 @@ weakening them. Verification is built around that:
 - **A PR description a stranger can check.** It is written for a reviewer who
   has never heard of auto-dev: for each requirement it links the test written
   before the code, with that test's result on the old code and now, and says
-  the level it was checked at. A requirement checked below the level the plan
+  the level it was checked at ("Checked against the running system" when the
+  verifier used the built app for it). A requirement checked below the level the plan
   asked for reads "Not verified against the running system", with the reason,
   even when its box is ticked; the ready-for-review gate's summary names it
   too, and `pr publish` refuses a description that dropped the line. It also
@@ -636,9 +669,12 @@ worker to spawn or the question to ask) gets one in this order:
    session, access-control, payment or secret-handling code under paths that
    don't say so, which the risk re-check then treats as sensitive, and
    `property_testing`: the property-based testing library the repo already
-   depends on, when its manifest or lockfile lists one, and
+   depends on, when its manifest or lockfile lists one,
    `old_code_runs: false` when setup or the tests write to a shared
-   service, so the verifier never sets the old code up beside it. The
+   service, so the verifier never sets the old code up beside it, and a
+   `run_recipe`: how to start the repo's app and use it, taken from the
+   repo's own run instructions, process or container files and
+   task-runner entries. The
    run shows you the draft and asks: save it for this repo, use it for this run
    only, change something (the profiler redoes the draft as you say, and you're
    asked again), or stop. `autodev.py` writes the saved file.
@@ -682,6 +718,44 @@ that run's result exactly as `run` would have (or `RUNNING`, to call it
 again), so the worker never polls. The one exception is the verifier's `verify
 prep`, whose acceptance run can take longer: when it goes to the background,
 the verifier waits for Claude Code's notice that it finished.
+
+A profile may also hold a **run recipe** (`run_recipe`), absent by default:
+a `start` command, a `ready` command that exits 0 once the app answers, an
+optional `stop` command, optional `seed` and `sign_in` commands, and under
+`exercise` how the app is used: `request`, `cli` or `browser` commands and
+the `address` it answers at. auto-dev ships no value for any of them and
+names no tool: the profile holds what the profiler found in your repo and on
+your machine, and you confirm it with the rest of the profile, since a start
+command is something a person should approve. Only `autodev.py app` runs the
+recipe, for the verifier's running-system pass
+([*How the build is verified*](#how-the-build-is-verified)):
+
+- `app up` checks that nothing answers yet (a port already in use stops it
+  there, with nothing started), runs `seed`, starts the app in a process
+  group of its own, waits for `ready` (120 s unless `ready_timeout` says
+  otherwise) and runs `sign_in`.
+- `app do --condition <id> --expect "<outcome>" -- <arguments>` runs one of
+  the `exercise` commands with the verifier's arguments, each quoted as one
+  word, for one condition of the plan, and records the expectation before
+  the command runs.
+- `app down` stops the app (the `stop` command, then SIGTERM to the group,
+  then SIGKILL) and checks that it no longer answers. The app is also
+  stopped when nobody calls `app down` within 15 minutes. A stop that fails
+  is reported loudly (`STOP_FAILED`, with the process group to stop), the
+  ready-for-review gate repeats it, and `app up` starts nothing more until
+  what was left running is gone.
+
+A recipe lives only in a profile you confirmed: your saved file, or the
+draft at the profile question. A repo's `.auto-dev.yml` can turn it off
+(`run_recipe: none`) but never supply one, and `validate-config.py` refuses a
+recipe block there: text in a repo must not be able to start a process on
+your machine that you never saw. A run uses a recipe only when it records
+such a profile as its origin. Its commands should write only to ignored
+paths or to `$AUTO_DEV_RUN_DIR`: a tracked file changed while the app was up
+is put back and reported, and a new file is reported and left in place. A
+profile saved before this key has no recipe; add the block by hand, or
+delete the file so the next run researches it. `autodev.py app` needs a
+POSIX system. The schema is in `skills/auto-dev/references/profiles.md`.
 
 ### Where saved profiles live
 
@@ -736,6 +810,15 @@ works in a worktree next to your repo, so both need rules too. Add these to
   commands through `autodev.py run`, and lets the fixer change acceptance checks'
   rows with `autodev.py amend-checks` while the fix you asked for is open. It runs only the commands in the profile
   you confirmed, never one a worker writes.
+- The same rule covers `autodev.py app`, which starts your app with the
+  profile's run recipe, when it has one, and runs its `exercise` commands
+  with the verifier's arguments. Read the recipe's commands before you
+  confirm the profile: a start command opens a port on your machine, and
+  the verifier's arguments go to the `exercise` command's tool as they are,
+  so they can name any address and pass any option that tool takes (an
+  output file, a config file), though never a second command. With no
+  `run_recipe` (or `run_recipe: none` in `.auto-dev.yml`) nothing is
+  started.
 - One rule per script, not `scripts/*`, so you can leave one out. The
   `autodev.py` rule also covers the test-integrity audit and mutation testing:
   `autodev.py verify prep` runs `check-tests.py`, and `autodev.py mutants run`
@@ -798,6 +881,7 @@ The keys most runs touch:
 | `security_docs` | the repo's security directives (default: `SECURITY.md`, `.github/SECURITY.md`, `docs/security/*.md`; `[]` = none) |
 | `symbol_lookup` | a code-index tool to use instead of `grep` |
 | `property_testing` | the property-based testing library the repo already depends on, for a check of a condition that states an invariant (default: none, example-based checks only; `none` turns the profile's off; auto-dev never installs one) |
+| `run_recipe` | how to start, use and stop the repo's app for the verifier's running-system pass: `seed`, `start`, `ready`, `ready_timeout`, `stop`, `sign_in`, `exercise`. A profile key: in `.auto-dev.yml` only `run_recipe: none` is accepted, which turns the profile's off (default: none, the pass is reported as not run) |
 | `old_code_runs` | whether the verifier may run a command on the old code as well, in a throwaway copy the profile's `setup` prepares (default `true`; set `false` when setup or the tests write to a shared service such as a database) |
 | `sensitive_paths` | globs of files the risk re-check treats as sensitive (replaces the profile's list) |
 | `pr_review.inline_comments` | post the open and advisory review findings on the PR, once the reviews settle |
@@ -822,15 +906,17 @@ silently ignored, before anything is created.
   next --repo`) stops if either is missing.
 - **Optional:** the Atlassian MCP for Jira (found by tool name, so it can be
   registered under any server name), a code-index tool named by the
-  profile's `symbol_lookup`, and a property-based testing library the repo
-  already depends on, named by the profile's `property_testing`.
+  profile's `symbol_lookup`, a property-based testing library the repo
+  already depends on, named by the profile's `property_testing`, and
+  whatever the profile's `run_recipe` names to use the app (a request tool, a
+  browser-automation tool): auto-dev installs none of them.
 
 The helper scripts in `skills/auto-dev/scripts/` use only Python's standard
 library, except where they read YAML:
 
 | Script | What it does |
 | ------ | ------------ |
-| `autodev.py` | the one entry point: keeps the run's state in `.auto-dev/state.json`, and `autodev.py next` prints the orchestrator's next action (from Phase 1's setup, with `--repo`, on; `autodev.py setup-answer` records the answer to the profile question or the gate-check question). `autodev.py quality-gate` runs the profile's quality gate before the push (a lone test check only on the change's tests when CI is watched). `autodev.py --help` lists every subcommand |
+| `autodev.py` | the one entry point: keeps the run's state in `.auto-dev/state.json`, and `autodev.py next` prints the orchestrator's next action (from Phase 1's setup, with `--repo`, on; `autodev.py setup-answer` records the answer to the profile question or the gate-check question). `autodev.py quality-gate` runs the profile's quality gate before the push (a lone test check only on the change's tests when CI is watched). `autodev.py app up|do|down|run` starts the repo's app as the profile's run recipe says, runs one of the recipe's exercise commands against it for the verifier, and always stops it, writing what ran to `.auto-dev/evidence/running/transcript.jsonl` (`lib/cmd_app.py`, `lib/app_run.py`). `autodev.py --help` lists every subcommand |
 | `validate-config.py` | checks `.auto-dev.yml`, or a saved profile with `--profile` (setup runs it) |
 | `profile-path.py` | prints the saved profile's path for a repo and whether it exists (setup runs it) |
 | `exclude-artifacts.py` | makes `.auto-dev/` ignore itself and checks it with git |
@@ -939,7 +1025,7 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `setup.log`, `setup.json` | `autodev.py init` | the setup commands' output and result |
 | `profile-origin.json`, `profile.yml`, `profile-retry.yml` | Phase 1 (`next`) | where the run's profile came from (the saved file and the checks left out of this run or kept at the gate-check question, a draft kept for this run only in `profile.yml`, or `.auto-dev.yml`), so a failed setup is retried from it; `profile-retry.yml` is the profile a retry re-read |
 | `briefs/`, `returns/` | `autodev.py`, each worker | each worker's brief, and the result it returned |
-| `tmp/` | workers; `autodev.py run` (`tmp/run/`) | long command output, and the change's diff the reviewers hand `/security-review` (`security-review-cut.diff`); `tmp/run/records/` holds each `run`'s record and result, which `run wait` reads; `tmp/run/timings.json` holds how long each check's whole run took, measured by the quality gate and `verify prep`, for `run`'s default timeout |
+| `tmp/` | workers; `autodev.py run` (`tmp/run/`); the run recipe's commands (`tmp/app/`) | long command output, what the run recipe's commands keep between them (`tmp/app/`, which they get as `$AUTO_DEV_RUN_DIR`), and the change's diff the reviewers hand `/security-review` (`security-review-cut.diff`); `tmp/run/records/` holds each `run`'s record and result, which `run wait` reads; `tmp/run/timings.json` holds how long each check's whole run took, measured by the quality gate and `verify prep`, for `run`'s default timeout |
 | `HANDOFF.md` | a checkpoint, or the user asking to stop | the brief for the next session |
 | `metrics.json` | `autodev.py next`, each time it completes or stops the run | the run's numbers for tuning auto-dev: spawns per worker, rounds spent, left and added, stops by their number, refused results, review findings kept and dropped, events and the build's diff size. Counts only, no code or task text. `next` writes the same file to `~/.config/auto-dev/metrics/<repo>/<branch>.json` (or `$AUTO_DEV_METRICS_DIR`, or `$XDG_CONFIG_HOME/auto-dev/metrics`), so it outlives the worktree |
 | `PLAN.md` | Phase 2 | the plan: the conditions (the testable contract), size check, risk tier and build steps |
@@ -948,6 +1034,7 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `blocked/` | Phases 4–6, coder | build steps the coder stopped on, for the planner |
 | `lint/` | `autodev.py quality-gate` (Phases 5–6) | one report per quality-gate check |
 | `SPEC_EVAL.md`, `evidence/` | Phase 6, the verifier | the verifier's verdicts, with the level each condition was checked at, and what it ran: `verify prep`'s audit, change set, acceptance run and starting tree (`evidence/integrity.txt`, `changes.diff`, `acceptance.txt`, `tree-start.txt`) and one evidence file per condition (`evidence/C<n>.txt`); its probes' runs on the old code (`evidence/old-code/`); its required changes (`evidence/corrections.md`); the mutants it chose (`evidence/mutation-set.json`) and runs this pass (`mutants.json`); and the files `autodev.py mutants` writes and keeps across passes (`mutation-*`, `mutate.*`) |
+| `evidence/running/` | `autodev.py app` (Phase 6, for the verifier) | the running-system pass, written by the script (`check-artifact` cross-checks it against the recipe and the session's files before it accepts a `running system` level): `transcript.jsonl` (one JSON line per command the recipe ran and per `app do`: the command, its exit code, the time, the tree hash and its last output lines; an `app do` line also names the condition, the expectation written before it ran and any file it left), each command's whole output (`s<k>/`), a folder per condition for files such as a screenshot (`C<id>/`), the session's state (`session.json`), and a tracked file that changed while the app was up, as it was left, before `app down` put it back (`tree/s<k>/`) |
 | `review/`, `CODE_REVIEW.md`, `SECURITY_REVIEW.md` | Phase 6 | the panel's raw reports and their merged list (`review/pass-<n>/findings.md`), the re-votes (`VOTES-R<k>.md`), the judge's calls, or the standard-risk reviewer's own (`JUDGMENT.md`), the code review built from them (with the report as it stood before the pass, `CODE_REVIEW.before.md`), the security review, and the review's required changes for the coder (`review/pass-<n>/corrections.md`, `review/security-corrections.md`) |
 | `pr-body.md`, `pr-write.md`, `pr-output-comment.md` | Phase 6 | the generated PR description; the sections of it the orchestrator writes (the Summary, the Assumptions, a template section), with the text they draw on, which `pr publish` puts into the description; and output moved out of it when too long |
 | `triage/` | Phase 6 | the triager's required changes for red CI and human comments, and the comments about an acceptance check, for the tester (`human-<n>-checks.md`) |
@@ -993,6 +1080,16 @@ Autonomous but bounded:
   control, or carry on when a planted bug may be left in the tree, the build
   edited a submodule, a commit holds code no result checked, or CI reported on
   a commit other than the one it waits for.
+- **It stops what it starts.** The repo's app runs only when the profile you
+  confirmed has a run recipe, only through `autodev.py app`, and only that
+  recipe's commands. The script refuses to start when something already
+  answers at the app's address, stops the app's whole process group when the
+  verifier is done, after 15 minutes, or when the app never becomes ready,
+  and says loudly when a stop failed, naming the process group, and starts
+  nothing more until it is gone. It never deletes a file to tidy the tree: a
+  tracked file changed while the app was up is put back with a copy kept,
+  and a new file is left. An app that would not start is reported
+  as not verified, never as a pass, and never stops the run.
 - **It never acts on stale results.** No gate is asked, and no PR description
   written, on results checked against other code. A result that is stale again
   right after its own re-run stops the run.

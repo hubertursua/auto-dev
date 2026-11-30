@@ -164,20 +164,22 @@ def level_of(text):
 
 
 # SPEC_EVAL.md's Level column: the level a condition was actually verified at,
-# lowest first. `none` is "nothing was run for it". A step that observes the
-# running system adds its own value after `end-to-end`; until one exists, no
-# worker can have verified at that level, so the checker refuses it.
+# lowest first. `none` is "nothing was run for it". `running system` is the
+# verifier's running-system pass: the app was started by `autodev.py app` and
+# the condition exercised through it, which the checker confirms from that
+# script's transcript (cmd_work.level_problems).
 NO_LEVEL = "none"
-VERIFIED_LEVELS = (NO_LEVEL,) + LEVELS
+RUNNING_LEVEL = "running system"
+VERIFIED_LEVELS = (NO_LEVEL,) + LEVELS + (RUNNING_LEVEL,)
 # What a Level cell says when the level is below what the condition asks; a
 # reason follows it. Never inferred: a cell without it claims the level it names.
 NOT_RUNNING = "not verified against the running system"
-VERIFIED_LEVEL_RE = re.compile(r"^[`*_\s]*(none|unit|integration|end-to-end|e2e)"
-                               r"(?![a-z0-9])", re.IGNORECASE)
+VERIFIED_LEVEL_RE = re.compile(r"^[`*_\s]*(none|unit|integration|end-to-end|e2e|"
+                               r"running[\s-]+system)(?![a-z0-9])", re.IGNORECASE)
 NOT_RUNNING_RE = re.compile(re.escape(NOT_RUNNING) + r"[*_`\s]*[:—–-]?\s*(.*)$",
                             re.IGNORECASE)
 # A cell that says the running system was observed: the same words without
-# the `not`. Reserved for the step that does observe it.
+# the `not`. Only a `running system` row may say it.
 RUNNING_CLAIM_RE = re.compile(r"(\bnot[\W_]+)?\bverified\s+against\s+the\s+running\s+system",
                               re.IGNORECASE)
 MANUAL_RE = re.compile(r"^[\W_]*manual(?![a-z0-9])", re.IGNORECASE)
@@ -193,6 +195,8 @@ def verified_level(cell):
     cell = (cell or "").strip()
     match = VERIFIED_LEVEL_RE.match(cell)
     word = match.group(1).lower() if match else None
+    if word and word.startswith("running"):
+        word = RUNNING_LEVEL
     said = NOT_RUNNING_RE.search(cell)
     return {"level": "end-to-end" if word == "e2e" else word,
             "not_verified": bool(said),

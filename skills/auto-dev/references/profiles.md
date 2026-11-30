@@ -77,6 +77,18 @@ symbol_lookup:
 # Optional: the property-based testing library the repo already depends on.
 # Omit it when the repo has none: auto-dev never installs one.
 property_testing: "<library>"
+# Optional: how to run the repo's app, for the verifier's running-system pass.
+# Each command is the repo's own; <args> is where the verifier's arguments go.
+run_recipe:
+  seed: ["npm run build"]                 # before the start
+  start: "npm run dev"
+  ready: "<http-client> --fail http://localhost:3000/health"   # exits 0 once it answers
+  sign_in: ["npm run dev:sign-in"]        # once it is ready
+  exercise:
+    address: "http://localhost:3000"
+    request: "<http-client> <args>"
+    cli: "node dist/cli.js <args>"
+    browser: "<browser-tool> <args>"
 # Optional: globs of files that hold sensitive code under paths that don't say so.
 # The risk re-check after the build treats a changed file matching one as sensitive.
 sensitive_paths: ["src/middleware.ts", "src/users/**"]
@@ -191,6 +203,65 @@ Fields:
   `Property` row as a gap. `property_testing: none` (any case) means no
   library too: it is how a repo's `.auto-dev.yml` turns off the one its saved
   profile names. The value is one line and holds no backtick.
+- **`run_recipe`** (optional) — how to run the repo's app, so the verifier
+  can use the built thing the way a user or caller does
+  (`agents/verifier.md`, step 9). Absent by default, and auto-dev ships no
+  value for any key: the profiler takes each command from the repo's own
+  files, and you confirm it with the rest of the profile. Its keys:
+  - `seed` — commands run in order before the app starts (build what `start`
+    runs, load data).
+  - `start` — the command that starts the app, in the worktree. It gets a
+    process group of its own, which is what gets stopped. Leave it out for
+    an app that is only its built command line.
+  - `ready` — a command that exits 0 once the app answers; required with
+    `start`. It is run before the start, where it must fail (when it passes,
+    something else answers there, a port in use say, and nothing is
+    started), then until it passes, for `ready_timeout` seconds (default
+    120, at most 900), and once more after the stop, where it must fail
+    again.
+  - `stop` — a command that stops the app. Needed only when `start` leaves
+    the app outside its own process group (it returns and the app runs on in
+    the background); otherwise the script stops the group with SIGTERM, then
+    SIGKILL after 10 seconds.
+  - `sign_in` — commands run in order once the app is ready, for what a
+    caller needs to be signed in. They keep what they produce in the folder
+    `$AUTO_DEV_RUN_DIR` (`.auto-dev/tmp/app/`), where the exercise commands
+    read it. Never put a secret in a profile.
+  - `exercise` — how the app is used, at least one of `request` (a command
+    that sends it a request), `cli` (its built command line) and `browser`
+    (a browser-automation tool's command; the profile names whichever tool
+    the profiler found on the machine or among the repo's dependencies), plus
+    `address`, where the app answers. Each command takes the verifier's
+    arguments where it has `<args>` (else at its end), each quoted as one
+    word; write `<args>` unquoted, as for a gate command.
+
+  Only `autodev.py app` runs these commands (`up`, `do`, `down`), exactly as
+  written, on a POSIX system; the verifier adds arguments, never a command
+  (an `exercise` command must start with the command it runs, never with
+  `<args>`). It writes what ran to
+  `.auto-dev/evidence/running/transcript.jsonl` and always stops what it
+  started. A recipe's commands should not change a file git tracks or would
+  add (ignored paths and `$AUTO_DEV_RUN_DIR` are fine): `app down` puts back
+  a file that was changed or deleted while the app was up, keeping the
+  changed version, lists a file that appeared and leaves it in place, and
+  reports both; when the recipe did it, fix the recipe.
+
+  The recipe is a profile key only. A repo's `.auto-dev.yml` may set
+  `run_recipe: none`, which turns off the one the profile holds, and nothing
+  else: `validate-config.py` refuses a recipe block there and `init` never
+  takes one from it, because a start command runs on your machine and a file
+  in the repo is nobody's confirmation of it. `profile.md` records the recipe
+  on its Run recipe line, and the run uses it only when
+  `.auto-dev/profile-origin.json` records your saved profile or a draft you
+  confirmed at the profile question as the profile's origin. That file and
+  `state.json` are plain files in the run's scratch directory, so the rule
+  is a record of what you confirmed, not a guard against a worker that
+  rewrites them: the same exposure `run gate` has for the gate's commands.
+  Without a recipe, or with it turned off, the verifier's running-system
+  pass is reported as not run, with the reason; that is never a pass and
+  never a failure. A
+  saved profile from before this key has none: add the block by hand, or
+  delete the file to have the next run research it.
 - **`old_code_runs`** (optional, default `true`) — whether the verifier may
   run a probe on the old code (`autodev.py run … --old-code`,
   `agents/verifier.md` step 7). That run copies the commit the worktree was
@@ -299,6 +370,18 @@ Guidance to show (adapt the paths):
 >   create, migrate or reset a shared service (a database, a container), that
 >   second setup reaches the same service. Set `old_code_runs: false` in
 >   the profile or `.auto-dev.yml` to turn these runs off.
+> - The same rule covers `autodev.py app`, which starts this repo's app
+>   with the profile's run recipe (`run_recipe`), when it has one, so the
+>   verifier can use it: the recipe's `seed`, `start`, `ready`, `stop` and
+>   `sign_in` commands, and its `exercise` commands with the verifier's
+>   arguments, each quoted as one argument. Read those commands before you
+>   confirm the profile: a start command opens a port on this machine, and
+>   the verifier's arguments reach the `exercise` command's tool as they are,
+>   so they can name any address and pass any option that tool takes, though
+>   never a second command. A recipe comes only from this profile, never from
+>   the repo's `.auto-dev.yml`.
+>   Leave `run_recipe` out, or set `run_recipe: none` in `.auto-dev.yml`, and
+>   nothing is started.
 > - One rule per script, so any can be left out. The `autodev.py` rule also
 >   covers the test-integrity audit and mutation testing: `autodev.py verify
 >   prep` runs `check-tests.py`, and `autodev.py mutants run` runs `mutate.py`,
@@ -392,6 +475,7 @@ symbol_lookup:                # code-index commands instead of grep; <symbol> is
   definition: "<index-tool> definition <symbol>"
   references: "<index-tool> references <symbol>"
 property_testing: "<library>" # the repo's property-based testing library; `none` turns the profile's off
+run_recipe: none              # turn off the profile's run recipe: the only value accepted here
 old_code_runs: true         # false: the verifier never runs a probe on the old code (setup or the suite writes to a shared service)
 sensitive_paths: ["src/middleware.ts"]  # files the risk re-check treats as sensitive; replaces the profile's list
 security_docs:                # the security directives every worker must obey, used

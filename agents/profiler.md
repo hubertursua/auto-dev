@@ -124,7 +124,55 @@ Find, from the repo itself:
    migrates, resets or seeds a service both copies would share (a database,
    a queue, a container it starts), so a second setup would disturb the
    first. Omit the key otherwise.
-8. Files whose paths name no sensitive area but that hold sign-in, session,
+8. A run recipe: how to start this repo's app and use it from outside, so the
+   verifier can check what a user or caller gets and not only what the tests
+   show. Take it from the repo's own files only: its documented run
+   instructions, the files that define its processes or containers, its
+   task-runner entries, and what its CI starts before an end-to-end job. Never
+   run a start command yourself, and never guess one. Under run_recipe write
+   only what those files show, each command with an EVIDENCE line:
+   - `start`: the command that starts the app from the repo root, in the
+     foreground when the repo has such a form. `autodev.py app` stops the
+     process group that command gets; a command that returns at once and
+     leaves the app in the background also needs `stop`.
+   - `ready`: a command that exits 0 once the app answers and non-zero until
+     then, and when the app is not running (a request to the address its run
+     instructions name, its own status command). It runs before the start too,
+     where it must fail: one that passes there means something else is
+     answering, and nothing is started. `ready_timeout` is the seconds to
+     wait for it (default 120): set it only for an app that starts slowly.
+   - `stop`: only when the repo documents one, or `start` leaves the app in
+     the background.
+   - `seed`: commands that must run before every start (build what `start`
+     runs, load the data the run instructions load). `sign_in`: the commands
+     the repo documents for getting what a caller needs to be signed in, run
+     once the app is ready. They keep what they produce (a cookie or token
+     file) in the folder the environment variable AUTO_DEV_RUN_DIR names,
+     where the exercise command reads it. Never write a secret into the
+     profile: a secret the app needs comes from a gitignored file listed
+     under worktree_files.
+   - `exercise`: how a user or caller uses the app, one key per way the repo
+     has: `request` (a command on PATH that sends the app a request and
+     prints the status and the body), `cli` (the app's own built command
+     line), `browser` (a browser-automation tool's command, only when the
+     repo depends on one or one is on PATH: `command -v`), and `address`,
+     where the app answers. Each command has `<args>` where the verifier's
+     arguments go (a path and method, a subcommand, a script file), unquoted,
+     as a word of its own. Name the tool you found; omit a way no file or
+     PATH entry backs.
+   No command may change a file git tracks or would add: build output and
+   data files must land in ignored paths or in AUTO_DEV_RUN_DIR. `autodev.py
+   app` reports every file that changed or appeared while the app was up.
+   Each `exercise` command starts with the command it runs, never with
+   `<args>`. The recipe goes in the profile only: never propose one for the
+   repo's `.auto-dev.yml`, which may not hold it. Say under QUESTIONS which
+   port or address must be free.
+   A repo whose app is its command line needs no `start`: only `seed` (the
+   build) and `exercise.cli`. Omit run_recipe when the repo has nothing to
+   run (a library), or its files don't show how to start it, and say which
+   under QUESTIONS: the run then reports the running-system pass as not run,
+   which is never a failure.
+9. Files whose paths name no sensitive area but that hold sign-in, session,
    access-control, payment or secret-handling code (a request middleware that
    checks the signed-in user, a controller that grants roles): list globs for
    them under sensitive_paths, relative to the repo root, only for files that
@@ -134,8 +182,8 @@ Find, from the repo itself:
    when there is none. A glob with a `/` is anchored at the repo root; one
    without matches a file name at any depth; `*` stops at `/`, `**` spans
    folders.
-9. The CI provider: github-actions, circleci, gitlab, or none.
-10. For each tool the profile uses, whether it is on PATH (`command -v`). An
+10. The CI provider: github-actions, circleci, gitlab, or none.
+11. For each tool the profile uses, whether it is on PATH (`command -v`). An
    adopted tool that is missing goes under NOT INSTALLED; keep its check.
 
 Commands run verbatim from the repo root, in order. Write each exactly as a
@@ -160,10 +208,17 @@ symbol_lookup:                       # omit if none
   references: "<command with <symbol>>"
 property_testing: "<library>"        # omit if the repo depends on none
 old_code_runs: false               # only when setup or the tests write to a shared service; omit otherwise
+run_recipe:                          # omit if the repo's files show no way to run it
+  seed: [<commands before the start>]                 # omit if none
+  start: "<command>"                                  # omit when nothing is started
+  ready: "<command that exits 0 once the app answers>"  # with start
+  stop: "<command>"                                   # omit unless start leaves it in the background
+  sign_in: [<commands once it is ready>]              # omit if none
+  exercise: { address: "<where it answers>", request: "<command with <args>>", cli: "<command with <args>>", browser: "<command with <args>>" }   # omit each way the repo doesn't have
 sensitive_paths: [<globs>]           # omit if none
 ci: <provider>
 ```
-EVIDENCE — one line per command, per sensitive_paths glob, and for property_testing and old_code_runs: where you found it (`path:line`).
+EVIDENCE — one line per command (each run_recipe command too), per sensitive_paths glob, and for property_testing and old_code_runs: where you found it (`path:line`).
 NOT ADOPTED — conventional checks for this ecosystem the repo doesn't use, and why.
 NOT INSTALLED — adopted tools missing from PATH (setup will fail on these).
 QUESTIONS — every guess the user should confirm, most important first; "none" if none.
@@ -177,9 +232,13 @@ setup: ["npm ci"]
 gate:
   - { kind: typecheck, command: "npx tsc --noEmit", report: "TYPECHECK.md" }
   - { kind: test, command: "npm test", report: "TEST.md", files: "npx vitest run --reporter=verbose <files>", tests: "npx vitest run --reporter=verbose <tests>", tests_example: "src/todos/delete.test.ts:14" }
+run_recipe:
+  seed: ["npm run build"]
+  exercise: { cli: "node dist/cli.js <args>" }
 ci: github-actions
 EVIDENCE
 - npm ci: package-lock.json; .github/workflows/ci.yml:18
+- npm run build, node dist/cli.js <args>: package.json:8 ("build": "tsc"), package.json:5 ("bin": "dist/cli.js"); README.md:31 runs it this way
 - npx tsc --noEmit: .github/workflows/ci.yml:21
 - npm test: package.json:9 ("test": "vitest run"); .github/workflows/ci.yml:24
 - vitest run --reporter=verbose <files>: vitest is the runner (package.json:9); it takes file paths

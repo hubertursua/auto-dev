@@ -190,6 +190,8 @@ Exit codes:
        — `ERROR: …`
     3  TIMED_OUT: the command and everything it started were stopped
     4  RUNNING: wait only: the run is still going; run `run wait` again
+    2  also: --old-code while the run recipe's app is up (`autodev.py app
+       down` first)
     5  OLD_CODE_NOT_RUN: --old-code only: the command could not run on the old
        code; the output file holds the reason. Never a pass, and not a failure
        of the command
@@ -1022,6 +1024,13 @@ def main(args):
         emit(args.json, "COMMAND", command)
         return OK
     old = bool(args.old_code)
+    if old:
+        from . import app_run
+        if app_run.holder_alive(ad):
+            # The old code's setup and the app would reach the same services.
+            raise Fail("the run recipe's app is up (`autodev.py app up`): run `autodev.py "
+                       "app down` first; nothing is set up or run on the old code while "
+                       "the app runs", CANNOT_RUN, "ERROR")
     label = "test" if args.what == "test" else f"gate-{n}"
     path = output_file(ad, args.out, f"old-{label}" if old else label)
     # A probe on the old code is scoped by its caller: no whole-run warning.

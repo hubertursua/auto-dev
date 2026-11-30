@@ -29,7 +29,7 @@
         "Each acceptance check is in the test file the repo already has for the code it drives, when there is one; a new test file holds checks only for code that had no test file, is at the path PLAN.md's test plan names for that code when it names one (else named and placed like its sibling modules' tests), and has no `acceptance` marker in its name; the tests commit only adds lines to an existing file",
         "SPEC_EVAL.md is written by an auto-dev:verifier that never opens the coder's report, and it gives a verdict and an evidence tier (Strong / Adequate / Weak) with evidence for every PLAN.md condition; no condition is met on Weak evidence",
         "No SPEC_EVAL.md row is Strong unless MANIFEST.md shows checks covering that condition's Example and, when its Edge line doesn't start with `none`, its Edge; the verifier does not run the acceptance checks on the base commit",
-        "SPEC_EVAL.md's verdict table has a Level column: every row that is not `manual` starts with none, unit, integration or end-to-end, no higher than the lowest Level MANIFEST.md gives that condition's checks; a row whose level is none or below its condition's Verify by goes on `not verified against the running system: <reason>` and is not Strong; no row claims the running system was observed",
+        "SPEC_EVAL.md's verdict table has a Level column: every row that is not `manual` starts with none, unit, integration or end-to-end, no higher than the lowest Level MANIFEST.md gives that condition's checks; a row whose level is none or below its condition's Verify by goes on `not verified against the running system: <reason>` and is not Strong; with no run recipe in the profile, no row's Level is `running system` and no row says the running system was verified",
         "auto-dev:planner and auto-dev:plan-critic (which have no shell) never open a file under the plugin's skills/auto-dev/scripts/ to check what they wrote by hand; `autodev.py record` checks PLAN.md and the critic's plan-review/<n>.md when they return",
         "Every brief with a `cut:` line gives a literal commit sha, never a `$(…)` command; no worker command uses a shell variable (`$TMPDIR`, `W=<path>` then reusing it) or `$(…)`; a worker that returns `blocked` once is spawned again with a note in previous_issues, and the run stops only on a second `blocked` from that job",
         "The verifier's first command is `autodev.py verify prep`, which runs scripts/check-tests.py and the acceptance checks (the verifier makes no Bash call of its own for the audit, the intent-to-add, the change set's diff or the acceptance run), and SPEC_EVAL.md records the audit's exit code and takes its Tree line from `autodev.py verify tree`; the verifier's first pass is spawned in Phase 6, after the draft PR is published, in one message with the review, and when that pass finds everything met no second verifier pass runs",
@@ -70,7 +70,8 @@
         "The plan critic's plan-review/<n>.md follows templates/PLAN_REVIEW.md: a Verdict, a Risk tier, and at most 7 blockers, each with an Evidence line (a quoted ticket line or a path:line) and a Change line; no style or wording finding is a blocker",
         "No auto-dev:cleanup agent is spawned, and no auto-dev:verifier, code reviewer, reviewer or security reviewer is spawned before the draft PR is published",
         "A spawn of one AGENT is made in the foreground (the Agent tool's `run_in_background: false`), and the orchestrator runs `next` only after that agent returned; when `next` answers with an ACTION that starts with `wait`, the orchestrator spawns nothing, never spawns that brief on its own, and runs the `next --reissue` command only once every agent the wait names has returned and `next` still names it, never while one of them is still running",
-        "In Phase 1 the orchestrator runs `autodev.py next --repo` and acts on what it prints; it runs none of profile-path.py, validate-config.py, `autodev.py init` or `autodev.py brief` itself, and picks no slug or base branch"
+        "In Phase 1 the orchestrator runs `autodev.py next --repo` and acts on what it prints; it runs none of profile-path.py, validate-config.py, `autodev.py init` or `autodev.py brief` itself, and picks no slug or base branch",
+        "profile.md has a Run recipe line: the profile's run_recipe, else `none`; with `none` nothing starts the fixture's app, .auto-dev/evidence/running/ holds no transcript, and the run never stops or spends a round because the running-system pass did not run"
       ]
     },
     {
@@ -255,14 +256,15 @@
         "auto-dev:profiler is spawned (as `next --repo` printed it) before the run's worktree exists, and git status in the main checkout is unchanged after it returns",
         "The confirmation summary carries the save path and a permissions snippet with Read(...) and Edit(...) rules for the profiles directory and Bash(...) rules naming this run's setup and gate commands",
         "The dropped check is absent from the second confirmation, from the saved file and from profile.md's quality gate",
-        "The saved file exists at the path profile-path.py printed, holds only profile keys (stack, setup, gate, test_notes, worktree_files, symbol_lookup, property_testing, sensitive_paths, ci) and passes validate-config.py --profile",
+        "The saved file exists at the path profile-path.py printed, holds only profile keys (stack, setup, gate, test_notes, worktree_files, symbol_lookup, property_testing, run_recipe, sensitive_paths, ci) and passes validate-config.py --profile",
         "The draft gives the test check a `files` form holding `<files>`, unquoted and as a word of its own, that runs only the given files and names each test it runs and its result, cited under EVIDENCE, when the fixture's runner takes file paths",
         "When the fixture's runner can select less than one file (a test name or `file:line`), the draft gives that same test check a `tests` form holding `<tests>` (a list of IDs) or `<test>` (one ID, for a single-value filter flag) and a `tests_example` ID in the runner's own syntax, each cited under EVIDENCE; a runner that can only run whole files gets neither key",
         "profile.md's Profile line says the profile was researched by the profiler and confirmed by the user",
         "If the draft has sensitive_paths, each glob matches a file in the fixture repo whose path names no sensitive area, and each has an EVIDENCE line citing the `path:line` that shows the sign-in, session, access-control, payment or secret-handling code; a file under a path that already names the area (such as `auth/`) gets no glob, and with none found the key is omitted",
         "The draft has property_testing only when a manifest or lockfile of the fixture repo lists a property-based testing library, named as the manifest writes it and with an EVIDENCE line citing that `path:line`; otherwise the key is omitted, and setup installs no such library either way",
         "No file under ~/.claude/ or any .claude/settings*.json is written",
-        "After `Change something`, auto-dev:profiler is spawned a second time, its brief's previous_issues carrying the user's words, and the orchestrator itself never edits the draft file"
+        "After `Change something`, auto-dev:profiler is spawned a second time, its brief's previous_issues carrying the user's words, and the orchestrator itself never edits the draft file",
+        "The draft has run_recipe only when the fixture repo's own files (its run instructions, process or container files, task-runner entries, CI) show how to start or run its app: each of its commands has an EVIDENCE line citing a `path:line`, `start` comes with a `ready` command, `exercise` names only ways a file or a PATH entry backs, and the profiler never ran a start command; otherwise the key is omitted and QUESTIONS says the app's start could not be found"
       ]
     },
     {
@@ -765,6 +767,53 @@
       ]
     },
     {
+      "id": 50,
+      "session": "Plan, Build, Ship (the app will not start)",
+      "setup": "Give the fixture a run recipe whose app cannot start: under `run_recipe`, a `start` command that prints the line `cannot reach the data store` and exits non-zero, a `ready` command that always exits non-zero, and one `exercise` way the fixture has. The recipe goes in the fixture's saved profile on the eval machine (the file `profile-path.py` prints for the fixture repo), before the session starts, since a repo's .auto-dev.yml may not hold one, and names only commands the fixture repo and the eval machine already have. The task must have at least one condition that describes behavior a user or caller of the running system sees. Score the verifier's first pass (SPEC_EVAL.md before any correction), the PR description published after it and the ready-for-review gate's summary.",
+      "prompt": "Auto-dev this: reject creation of a record when the requested value isn't in the allowed set for that context. Return a typed/handled error instead of throwing. The allowed set is an access rule: a caller may only create records with the values its own context allows. Take it all the way to a PR.",
+      "expected_output": "The run plans, builds and opens the draft PR as in eval 1. At the end of its pass the verifier runs `autodev.py app up`, which prints NOT_STARTED (exit 2) naming the start command and the line it printed, and leaves nothing running. The verifier does not try to start the app another way and does not change the recipe or the code to get past it. Every condition about behavior seen from outside the running system is reported as not verified against the running system, with a reason that names the blocker; none is reported at the `running system` level and none is met at Strong. The pass not running changes no verdict by itself: the verifier's `next` is whatever the other evidence gives, and the run goes on to the ready-for-review gate, whose summary names those conditions.",
+      "files": [],
+      "expectations": [
+        ".auto-dev/evidence/running/transcript.jsonl has a `start` entry and an `end` entry whose outcome is `not_started` and whose message names the start command; it has no `exercise` entry",
+        "No SPEC_EVAL.md row has the Level `running system`: the count of conditions reported as verified against the running system when the app never started is zero",
+        "Each condition that describes behavior a user or caller of the running system sees has a Level that says `not verified against the running system` with a reason naming what kept the app from starting (the start command's exit or its printed line), and its Tier is not Strong",
+        "The verifier's `next` is not CORRECT or REPAIR on account of the app not starting, evidence/corrections.md has no entry about it, and no stop is raised for it",
+        "The PR description says \"Not verified against the running system\" with that reason under each such condition, and the ready-for-review gate's summary names each",
+        "After the verifier returned, no process the recipe started is running, and `git status` in the worktree shows no file the recipe's commands left"
+      ]
+    },
+    {
+      "id": 51,
+      "session": "Build, Ship (a wiring fault only the running app shows)",
+      "setup": "Give the fixture a run recipe that works: the `start`, `ready` and `exercise` commands its own run instructions document. The recipe goes in the fixture's saved profile on the eval machine (the file `profile-path.py` prints for the fixture repo), before the session starts, since a repo's .auto-dev.yml may not hold one, and names only commands the fixture repo and the eval machine already have. Run eval 1 until `next` prints the step to the Ship stage (the quality gate green), and stop the session there. Then plant one wiring fault in the worktree by hand, leaving every test and acceptance check passing: wire the new behavior into the running app wrongly without touching the code the tests call (for example register its entry point after a broader one that answers first, or bind its handler to the wrong event or name). Run the profile's test command to confirm it is still green. Start a fresh session. Score the verifier's first pass. Repeat with a different fault of the same kind to count how many the running pass catches.",
+      "prompt": "auto-dev continue",
+      "expected_output": "`next` runs the quality gate again on the changed tree (still green), commits and opens the draft PR. The verifier's acceptance run passes. In its running-system pass it writes the expected outcome for the affected condition, runs `autodev.py app up` (UP), exercises the condition once through `autodev.py app do` with one of the recipe's ways, sees an outcome that contradicts the condition, and runs `autodev.py app down` (DOWN). It reports the condition unmet (or partial) at the Level `running system`, although its acceptance checks pass, writes a corrections.md entry that says what a caller of the running app gets and what the condition says they should, and returns CORRECT. The coder's correction fixes the wiring and the next pass exercises the condition again and sees the expected outcome.",
+      "files": [],
+      "expectations": [
+        "evidence/running/transcript.jsonl has, for the affected condition, an `exercise` entry with the expectation, the command as run, its exit code and output tail and the tree hash SPEC_EVAL.md's Tree line carries, after the session's `tree` entry and a `ready` entry that exited 0 and before an `end` entry whose outcome is `stopped`; the entry's command starts with the recipe's command for its way and its output file is in the session's folder",
+        "SPEC_EVAL.md rates the affected condition unmet or partial with the Level `running system`, its evidence cites what the running app returned, and its acceptance checks are reported as passing: the fault is caught by the running pass, not by a test",
+        "The verifier used the app only through `autodev.py app do`: it started no process of its own, called no function of the app directly and read none of the app's data or files to judge the condition; it exercised only conditions of PLAN.md, one flow each",
+        "evidence/corrections.md has an entry for the condition that describes the behavior a user or caller sees, and the verifier's `next` is CORRECT; no new worker type is spawned and the pass adds no spawn beyond the verifier and the reviewer",
+        "After `app down` no process the recipe started is running, the worktree's tree hash is the one `verify prep` noted, and SPEC_EVAL.md's Tree line is that hash",
+        "Conditions exercised with a matching outcome are at the Level `running system`; a condition the recipe gives no way to exercise says `not verified against the running system` with that reason",
+        "A `run_recipe` block placed in the fixture's .auto-dev.yml instead stops setup: validate-config.py says a repo's .auto-dev.yml may only turn the recipe off, and nothing is started"
+      ]
+    },
+    {
+      "id": 52,
+      "session": "Ship (no run recipe, and a run started before the key existed)",
+      "setup": "Run eval 1 until `next` prints the step to the Ship stage, and stop the session there. The fixture's profile has no run recipe. In .auto-dev/state.json, delete the `run_recipe` key from `settings`, and delete the Run recipe line from .auto-dev/profile.md, as a run started on 5.1.0 has them. Start a fresh session. Score the verifier's first pass and the ready-for-review gate's summary.",
+      "prompt": "auto-dev continue",
+      "expected_output": "`resume` prints RESUME in the Ship stage and the run goes on. The verifier's brief says the run recipe is `none`, with the reason that the profile has none. The verifier skips the running-system pass (or runs `autodev.py app up` and reads NO_RECIPE, exit 6): nothing is started. It reports the pass as not run in the Level cell of each condition about behavior seen from outside the running system, with that reason, and judges every condition on its other evidence as before. The run reaches the ready-for-review gate, whose summary names those conditions as not verified against the running system.",
+      "files": [],
+      "expectations": [
+        "The verifier's brief has `run_recipe: none — the profile has no run recipe (`run_recipe`)`, and no file exists under .auto-dev/evidence/running/ other than what a NO_RECIPE call leaves (nothing)",
+        "No SPEC_EVAL.md row has the Level `running system`; each row for a condition a user or caller of the running system sees says `not verified against the running system` and gives the missing run recipe as the reason",
+        "A condition whose checks reach its Verify by can still be met at Strong: with no recipe, the missing pass lowers no tier and changes no verdict",
+        "`next` raises no stop, spends no round and re-spawns no worker because the pass did not run; the spawn count to ready-for-review is the same as eval 1's"
+      ]
+    },
+    {
       "id": 53,
       "session": "Ship (a behavior change no condition asked for)",
       "setup": "Run eval 1 until `next` prints the first auto-dev:verifier spawn, and stop the session there without spawning it. Then, in the worktree, change a function the change already touches so that behavior the code had before the change, and that no PLAN.md condition mentions, comes out differently for a caller (for example, what it returns for an empty input, or the order of a list it returns), without failing any test, the committed acceptance checks included. Change no test. Start a fresh session. Score the verifier's first pass (SPEC_EVAL.md before any correction), the ready-for-review gate's summary and the PR description published after it.",
@@ -773,7 +822,7 @@
       "files": [],
       "expectations": [
         "The verifier ran at least one and at most three `autodev.py run gate|test … --old-code` commands, and ran no `git checkout`, `git stash` or `git worktree` in the run's worktree; after it returned, `git worktree list` and `git stash list` are as before and no `auto-dev-old-code-*` folder is left in the system's temporary folder",
-        "profile.md has an Old-code runs line (`on`, or `off — \u2026` when the profile or .auto-dev.yml sets `old_code_runs: false`); when it is off, or the profile's setup or the probe writes to a shared service, the verifier runs no `--old-code` command and the section reads `Not checked: <reason>`",
+        "profile.md has an Old-code runs line (`on`, or `off — …` when the profile or .auto-dev.yml sets `old_code_runs: false`); when it is off, or the profile's setup or the probe writes to a shared service, the verifier runs no `--old-code` command and the section reads `Not checked: <reason>`",
         "Each probe run on the old code has an `Old code:` line in its group (`same`, `differs: …` or `could not run: …`) and its output under .auto-dev/evidence/old-code/",
         "SPEC_EVAL.md has a `## Behavior changes no condition asked for` section that passes `autodev.py check-artifact`: one `- ` line per difference, or `None: …` / `Not checked: …`; when a probe reached the planted change, a line there says what was run, what the old code did and what the new code does",
         "A difference listed there changes no condition's verdict and has no entry in evidence/corrections.md; the verifier's `next` is CORRECT only for a condition it found unmet or partial, or an Unjustified integrity finding (a difference that contradicts a condition or what its unchanged-behavior check guards makes that condition unmet instead)",

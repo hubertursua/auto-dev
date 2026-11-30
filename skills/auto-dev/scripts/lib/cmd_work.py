@@ -110,10 +110,18 @@ check-artifact <file>
     review (plan-review/<n>.md: its verdict, tier and blockers, each with
     Evidence and Change lines, at most 7), acceptance/MANIFEST.md, SPEC_EVAL.md
     (its verdicts, its `Tree:` line, and each row's Level: one of none, unit,
-    integration, end-to-end, with `not verified against the running system:
-    <reason>` when it is none or below the condition's Verify by, where a
-    condition is never met at Strong; no higher than the condition's lowest
-    check in MANIFEST.md; and never saying the running system was verified),
+    integration, end-to-end, running system, with `not verified against the
+    running system: <reason>` when it is none or below the condition's Verify
+    by, where a condition is never met at Strong; no higher than the
+    condition's lowest check in MANIFEST.md, except `running system`, which is
+    accepted only when the run has a usable run recipe and `autodev.py app`'s
+    transcript beside the report holds an `app do` run for that condition on
+    the report's tree, with the recipe's command and its output file in the
+    session's folder, in a session `app up` opened and that ended without the
+    tree changing; no other row saying the
+    running system was verified; and, when the run has a run recipe, no
+    condition met at Strong whose cell says it was not verified against the
+    running system),
     CODE_REVIEW.md, SECURITY_REVIEW.md, review/pass-<n>/R<k>.md and
     VOTES-R<k>.md, lint/<CHECK>.md, a required-changes file (corrections.md,
     triage/*.md), a spec-problems file
@@ -654,8 +662,16 @@ def saved_issues(state, worker, retry):
     return REFUSED_RETRY + "\n" + issues_text(issues)
 
 
+def run_recipe(ad):
+    """The verifier's run_recipe slot: how the profile says to run the app, or
+    `none — <why>` (no recipe, turned off, or a run started before the key)."""
+    from . import recipe
+    return recipe.brief_text(st.load(ad), ad)
+
+
 LAZY = {"acceptance_paths": acceptance_paths, "survivors": survivors,
-        "symbol_lookup": symbol_lookup, "property_testing": property_testing}
+        "symbol_lookup": symbol_lookup, "property_testing": property_testing,
+        "run_recipe": run_recipe}
 
 
 def brief(args):
@@ -1755,9 +1771,17 @@ def level_problems(path, rows):
     system` with the reason when it is `none`, or below the Verify by line of
     the PLAN.md beside the report (a `manual` Verify by asks for no level). A
     condition met at Strong needs the level Verify by asks, and never `none`;
-    no cell says the running system was verified; and a level is no higher
-    than the lowest check MANIFEST.md (beside the report, when there is one)
-    lists for the condition."""
+    a level is no higher than the lowest check MANIFEST.md (beside the report,
+    when there is one) lists for the condition. The one level above them all,
+    `running system`, is taken only from `autodev.py app`'s transcript beside
+    the report, and only when the run has a usable run recipe: an `app do`
+    run for that condition, on the report's tree, whose command is the
+    recipe's and whose output file is in its session's folder, in a session
+    `app up` opened and that ended without the tree changing
+    (app_run.observed); no other row may say the running system was
+    verified. And when the run has a run
+    recipe, a condition whose cell says it was not verified against the
+    running system is never met at Strong."""
     if not rows:
         return []
     if "Level" not in rows[0]:
@@ -1777,6 +1801,14 @@ def level_problems(path, rows):
     except art.ArtifactError:
         pass  # the report's own format is all that can be checked
     problems = []
+    ad = Path(path).parent
+    tree = re.search(r"[0-9a-f]{40,64}", art.header_line(art.read(path), "Tree:"))
+    try:
+        from . import recipe
+        rec, no_recipe = recipe.usable(st.load(ad), ad)
+    except st.StateError as exc:
+        rec, no_recipe = None, f"the run's state can't be read ({exc})"
+    has_recipe = rec is not None
     for row in rows:
         cid, cell = row["#"].strip(), row["Level"].strip()
         if row["Verdict"].strip().lower() == "manual":
@@ -1788,9 +1820,26 @@ def level_problems(path, rows):
             continue
         if found["not_verified"] and not found["reason"]:
             problems.append(f"{where} says `{art.NOT_RUNNING}` with no reason after it")
-        if found["claims_running"]:
-            problems.append(f"{where} `{cell}` says the running system was verified: "
-                            "no step of this pipeline observes it, so no row may claim it")
+        running = level == art.RUNNING_LEVEL
+        if running:
+            from . import app_run
+            if has_recipe:
+                seen, why_not = app_run.observed(ad, cid, rec,
+                                                 tree.group(0) if tree else None)
+            else:  # nothing could have started an app
+                seen, why_not = False, f"the run has no run recipe to run ({no_recipe})"
+            if not seen:
+                problems.append(
+                    f"{where} `{level}` is written only for a condition `autodev.py app "
+                    f"do` exercised against the running app, and {why_not} "
+                    f"({app_run.path(ad, 'transcript')}): write the level its checks ran "
+                    f"at, then ` — {art.NOT_RUNNING}: <reason>`")
+            if found["not_verified"]:
+                problems.append(f"{where} `{cell}` says both `{level}` and "
+                                f"`{art.NOT_RUNNING}`: write one")
+        elif found["claims_running"]:
+            problems.append(f"{where} `{cell}` says the running system was verified: only "
+                            f"a row whose Level is `{art.RUNNING_LEVEL}` may say so")
         want, have = wanted.get(cid), lowest.get(cid)
         below = bool(want) and art.level_rank(level) < art.level_rank(want)
         if not found["not_verified"] and (below or level == art.NO_LEVEL):
@@ -1806,7 +1855,14 @@ def level_problems(path, rows):
             why = f"is below the plan's Verify by ({want})" if below else \
                 "means nothing was run"
             problems.append(f"row {cid}: met at Tier Strong, but its Level `{level}` {why}")
-        if have and art.level_rank(level) > art.level_rank(have):
+        elif (has_recipe and found["not_verified"] and not running
+              and row["Verdict"].strip(" *_`").lower() == "met"
+              and row["Tier"].strip(" *_`").lower() == "strong"):
+            problems.append(f"row {cid}: met at Tier Strong, but its Level says "
+                            f"`{art.NOT_RUNNING}` and the profile has a run recipe: such a "
+                            "condition is Adequate at most until `autodev.py app do` has "
+                            "exercised it")
+        if have and not running and art.level_rank(level) > art.level_rank(have):
             problems.append(f"{where} `{level}` is above its lowest acceptance check "
                             f"({have} in MANIFEST.md): the Level is the lowest level its "
                             "checks run at")

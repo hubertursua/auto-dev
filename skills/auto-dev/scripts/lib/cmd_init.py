@@ -100,6 +100,7 @@ import sys
 import time
 from pathlib import Path
 
+from . import recipe
 from . import state as st
 from .output import CANNOT_RUN, Fail, emit
 from .proc import CommandError, git, run
@@ -400,6 +401,8 @@ def create_run(repo, worktree, branch, config, args, base, prefix, seed_from=Non
         "old_code_runs": config.get("old_code_runs", True) is not False,
         # Globs the risk re-check treats as sensitive (5.1); [] when none.
         "sensitive_paths": list(config.get("sensitive_paths") or []),
+        # How to run the app (5.2): the recipe, `none` (turned off), or None.
+        recipe.KEY: config.get(recipe.KEY),
     }
     task = {"text": args.task, "ticket": args.ticket or "none",
             "ticket_url": args.ticket_url or "", "ask": args.ask or args.task}
@@ -502,6 +505,9 @@ def resolve_config(repo, profile_path, fallback=None):
         raise Fail("no profile: pass --profile <file> (the saved or confirmed "
                    "profile), or commit a .auto-dev.yml that sets setup and gate",
                    CANNOT_RUN, "ERROR")
+    if recipe.KEY in override and not recipe.is_off(override[recipe.KEY]):
+        # validate-config.py refuses it already; never run one from the repo.
+        raise Fail(recipe.OVERRIDE_ONLY_OFF)
     config.update(override)  # the override wins, key by key
     if not any(check.get("kind") == "test" for check in config.get("gate", [])):
         raise Fail("the resolved quality gate has no test command; an empty gate "
@@ -621,6 +627,7 @@ def render_profile(state, config, args, seeded, missing, missing_docs=()):
         f"- **Worktree files seeded:** {seeded_text}",
         f"- **Symbol lookup:** {symbol_lookup(config)}",
         f"- **Property testing:** {property_testing(config)}",
+        f"- **Run recipe:** {recipe.profile_line(config)}",
         "- **Old-code runs:** " + ("on" if s["old_code_runs"] else
                                       "off — `old_code_runs: false`"),
         f"- **Sensitive paths:** {sensitive_paths_text(s)}",

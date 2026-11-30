@@ -4962,6 +4962,19 @@ class PublishTest(NextCase):
             lead + "Checked at the integration level, below the end-to-end level the "
                    "plan asked for: the tests cannot start the app."])
 
+    def test_a_condition_exercised_in_the_running_app_says_so(self):
+        text = self.level_body(cell="running system")
+        self.assertEqual(self.entry(text), [
+            ("Checked against the running system: the built application was used "
+             "through the interface a user or caller has.")])
+        self.assertNotIn("Not verified against the running system", text)
+        # A cell that takes it back is never shown as reached.
+        text = self.level_body(cell="running system — not verified against the running "
+                                    "system: the request timed out")
+        self.assertEqual(self.entry(text), [
+            ("**Not verified against the running system.** Checked at the running system "
+             "level: the request timed out.")])
+
     def how_checked(self, text):
         """The "How this was checked" paragraph, as one line."""
         return " ".join(text.split("**How this was checked.**")[1].split(
@@ -9401,6 +9414,17 @@ class SetupFlowTest(RunCase):
         for line in PROFILER_DRAFT.splitlines():
             self.assertIn(line.strip(), summary)
         self.assertFalse(self.saved.exists())
+
+    def test_the_profile_question_says_when_the_draft_would_start_the_app(self):
+        self.assertNotIn("run recipe", self.summary(self.to_question()))
+        recipe = ('run_recipe:\n  start: "npm run dev"\n  ready: "node scripts/ready.js"\n'
+                  '  exercise:\n    request: "node scripts/request.js <args>"\n')
+        self.profiler_returns(self.setup_next(task="Another task", expect=0),
+                              draft=PROFILER_DRAFT + recipe)
+        summary = self.summary(self.setup_next(task="Another task", expect=5))
+        self.assertIn("The draft has a run recipe (`run_recipe`)", summary)
+        self.assertIn("may start this repo's app on this machine", summary)
+        self.assertIn('start: "npm run dev"', summary)  # the commands are shown
 
     def test_an_invalid_saved_profile_is_researched_and_offered_for_overwrite(self):
         self.save_profile('stack: typescript\nsetup: ["true"]\n')
