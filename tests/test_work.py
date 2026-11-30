@@ -1949,6 +1949,16 @@ class VerifierMutationBriefTest(VerifierBriefCase):
         self.assertIn("holds its mutants until that file exists", result)
         self.assertIn("read no file of the repo and run nothing after it", result)
 
+    def test_mutation_off_goes_on_to_the_running_system_pass(self):
+        text = re.sub(r"\s+", " ", (SCRIPTS.parents[2] / "agents" / "verifier.md").read_text())
+        step = text[text.index("8. Mutation check"):text.index("9. Running-system pass")]
+        # Step 9 follows step 8: cap 0 ends the mutation step, never the pass.
+        self.assertIn('At cap 0, write "off" in the Mutation section, skip the rest of this '
+                      "step and go on to step 9.", step)
+        self.assertNotIn("stop here", step)
+        running = text[text.index("9. Running-system pass"):text.index("Spec kept:")]
+        self.assertIn("with mutation off, straight after step 7", running)
+
     def test_a_high_risk_run_with_mutation_max_zero_turns_mutation_off(self):
         self.mark_risk(True, mutation_max=0)
         brief, _ = self.verifier_brief()
