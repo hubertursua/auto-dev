@@ -185,6 +185,47 @@ class CheckFreshTest(GitRepoCase):
         self.assertEqual(self.git("status", "--porcelain"), before)
         self.assertIn("?? src/new.py", before)
 
+    def test_a_file_the_running_app_left_is_not_in_the_tree_hash(self):
+        tree = self.stamp()
+        # `app down` recorded dev.db: its appearing, and its deletion, leave
+        # every result fresh; the committed change.ts still counts.
+        self.write("data/dev.db", "rows\n")
+        (self.artifacts / "app-appeared.json").write_text(json.dumps(
+            {"files": [{"path": "data/dev.db", "session": "s1"}]}))
+        self.assertEqual(self.tree(), tree)
+        self.assertEqual(self.check().returncode, 0)
+        (self.repo / "data" / "dev.db").unlink()
+        self.assertEqual(self.tree(), tree)
+        # Once it is at HEAD it is part of the code, as any file is.
+        self.write("data/dev.db", "rows\n")
+        self.git("add", "data/dev.db")
+        self.git("commit", "-q", "-m", "keep the db")
+        self.assertNotEqual(self.tree(), tree)
+        self.git("rm", "-q", "--cached", "data/dev.db")
+        self.git("commit", "-q", "-m", "drop it again")
+        # A record that can't be read leaves nothing out: never a false fresh.
+        (self.artifacts / "app-appeared.json").write_text("{not json")
+        self.assertNotEqual(self.tree(), tree)
+
+    def test_a_forged_record_never_leaves_code_out_of_the_tree_hash(self):
+        tree = self.stamp()
+        self.write("src/other.py", "x = 1\n")
+        with_other = self.tree()
+        self.assertNotEqual(with_other, tree)
+        record = self.artifacts / "app-appeared.json"
+        # A folder, the whole tree, a path outside it, an absolute path, a
+        # tracked file: none is an untracked file git lists, so none is left
+        # out, and check-fresh still runs.
+        for forged in (".", "src", "src/", "../x", str(self.repo / "src" / "other.py"),
+                       "src/app.py", "src/./other.py", ".auto-dev/PLAN.md"):
+            record.write_text(json.dumps({"files": [{"path": forged}]}))
+            r = run("check-fresh.py", "--print-tree", self.repo)
+            self.assertEqual(r.returncode, 0, forged + r.stderr)
+            self.assertEqual(r.stdout.strip(), with_other, forged)
+        # The untracked file itself, named plainly, is left out.
+        record.write_text(json.dumps({"files": [{"path": "src/other.py"}]}))
+        self.assertEqual(self.tree(), tree)
+
     def test_print_tree_works_when_the_repo_ignores_auto_dev(self):
         # git 2.50 refuses an exclude pathspec that names an ignored path.
         self.write(".gitignore", ".auto-dev/\n")
@@ -754,6 +795,40 @@ class ValidateConfigTest(unittest.TestCase):
         r = self.validate("mutation:\n  max: 500\n")
         self.assertEqual(r.returncode, 1)
 
+    def test_mutation_standard_max(self):
+        for good in ("0", "3", "50"):
+            r = self.validate(f"mutation:\n  max: 20\n  standard_max: {good}\n")
+            self.assertEqual(r.returncode, 0, good + r.stderr)
+        for bad in ("51", "-1", "few"):
+            r = self.validate(f"mutation:\n  standard_max: {bad}\n")
+            self.assertEqual(r.returncode, 1, bad)
+            self.assertIn("mutation.standard_max", r.stderr)
+        r = self.validate("mutation:\n  standard: 3\n")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("standard_max", r.stderr)
+
+    def test_publish_app_output_is_true_or_false_in_a_profile_or_the_override(self):
+        for value in ("true", "false"):
+            r = self.validate(f"publish_app_output: {value}\n")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = self.validate_profile(self.PROFILE + f"publish_app_output: {value}\n")
+            self.assertEqual(r.returncode, 0, r.stderr)  # a profile key too
+        for bad in ("0", '"no"', "[]"):
+            r = self.validate(f"publish_app_output: {bad}\n")
+            self.assertEqual(r.returncode, 1, bad)
+            self.assertIn("publish_app_output: expected true or false", r.stderr)
+
+    def test_old_code_runs_is_true_or_false_in_a_profile_or_the_override(self):
+        for value in ("true", "false"):
+            r = self.validate(f"old_code_runs: {value}\n")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = self.validate_profile(self.PROFILE + f"old_code_runs: {value}\n")
+            self.assertEqual(r.returncode, 0, r.stderr)  # a profile key too
+        for bad in ("0", '"off"', "[]"):
+            r = self.validate(f"old_code_runs: {bad}\n")
+            self.assertEqual(r.returncode, 1, bad)
+            self.assertIn("old_code_runs: expected true or false", r.stderr)
+
     def test_symbol_lookup_valid(self):
         r = self.validate('symbol_lookup:\n  definition: "dexter lookup <symbol>"\n'
                           '  references: "dexter references <symbol>"\n')
@@ -778,6 +853,87 @@ class ValidateConfigTest(unittest.TestCase):
         r = self.validate('symbol_lookup:\n  lookup: "dexter lookup <symbol>"\n')
         self.assertEqual(r.returncode, 1)
         self.assertIn("symbol_lookup", r.stderr)
+
+    def test_property_testing_names_a_library_on_one_line(self):
+        r = self.validate('property_testing: "prop-lib"\n')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("property_testing", r.stdout)
+        r = self.validate_profile(self.PROFILE + 'property_testing: "prop-lib"\n')
+        self.assertEqual(r.returncode, 0, r.stderr)  # a profile key, not repo policy
+        for off in ("none", "None"):  # how .auto-dev.yml turns a profile's off
+            self.assertEqual(self.validate(f"property_testing: {off}\n").returncode, 0, off)
+        for bad in ('""', '"  "', '"prop-lib\\nand another"', "[prop-lib]", "true",
+                    '"`prop-lib`"'):
+            r = self.validate(f"property_testing: {bad}\n")
+            self.assertEqual(r.returncode, 1, bad)
+            self.assertIn("property_testing", r.stderr)
+
+    def test_held_back_checks_is_true_or_false(self):
+        for value in ("true", "false"):
+            r = self.validate(f"held_back_checks: {value}\n")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = self.validate_profile(self.PROFILE + f"held_back_checks: {value}\n")
+            self.assertEqual(r.returncode, 0, r.stderr)  # a profile key too
+        for bad in ('"on"', "1", "[true]"):
+            r = self.validate(f"held_back_checks: {bad}\n")
+            self.assertEqual(r.returncode, 1, bad)
+            self.assertIn("held_back_checks", r.stderr)
+
+    RECIPE = ('run_recipe:\n  seed: ["npm run build"]\n  start: "npm run dev"\n'
+              '  ready: "node scripts/ready.js"\n  ready_timeout: 60\n'
+              '  stop: "npm run dev:stop"\n  sign_in: ["node scripts/sign-in.js"]\n'
+              '  exercise:\n    address: "http://localhost:3000"\n'
+              '    request: "node scripts/request.js <args>"\n'
+              '    cli: "node dist/cli.js <args>"\n    browser: "<browser-tool> <args>"\n')
+
+    def test_run_recipe_says_how_to_start_use_and_stop_the_app(self):
+        r = self.validate_profile(self.PROFILE + self.RECIPE)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("run_recipe", r.stdout)
+        # Nothing to start: the built command line is the app.
+        r = self.validate_profile(
+            self.PROFILE + 'run_recipe:\n  exercise:\n    cli: "node dist/cli.js"\n')
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_auto_dev_yml_may_only_turn_the_run_recipe_off(self):
+        for off in ("run_recipe: none\n", "run_recipe: None\n"):
+            self.assertEqual(self.validate(off).returncode, 0, off)
+        # A file in the repo never supplies a start command: nobody confirmed it.
+        for block in (self.RECIPE, 'run_recipe:\n  exercise:\n    cli: "node x.js"\n'):
+            r = self.validate(block)
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("a repo's .auto-dev.yml may only turn the recipe off", r.stderr)
+            self.assertIn("the profile the user confirms", r.stderr)
+
+    def test_a_run_recipe_that_could_not_be_run_safely_is_invalid(self):
+        for change, said in (
+                (('  ready: "node scripts/ready.js"\n', ""), "`start` needs `ready`"),
+                (('  start: "npm run dev"\n', ""), "run_recipe.ready: needs `start`"),
+                (('"<browser-tool> <args>"', "\"<browser-tool> '<args>'\""),
+                 "run_recipe.exercise.browser: write <args> unquoted"),
+                (("ready_timeout: 60", "ready_timeout: 0"), "must be 1 to 900 seconds"),
+                (("ready_timeout: 60", "ready_timeout: true"), "must be 1 to 900 seconds"),
+                (('seed: ["npm run build"]', 'seed: "npm run build"'),
+                 "run_recipe.seed: expected a list of commands"),
+                (('stop: "npm run dev:stop"', 'stop: ""'), "run_recipe.stop: expected a "),
+                (("    address:", "    adress:"), "run_recipe.exercise: unknown key `adress`"),
+                # A form that is only its arguments would run any command.
+                (('"node dist/cli.js <args>"', '"<args>"'),
+                 "run_recipe.exercise.cli: must start with the command it runs"),
+                (('"node dist/cli.js <args>"', '" <args> --json"'),
+                 "run_recipe.exercise.cli: must start with the command it runs"),
+                (("  stop:", "  halt:"), "run_recipe: unknown key `halt`")):
+            r = self.validate_profile(self.PROFILE + self.RECIPE.replace(*change))
+            self.assertEqual(r.returncode, 1, said + r.stdout)
+            self.assertIn(said, r.stderr)
+        for bad, said in (("run_recipe: true\n", "expected a mapping, or `none`"),
+                          ('run_recipe:\n  start: "a"\n  ready: "b"\n',
+                           "run_recipe.exercise: expected a mapping"),
+                          ('run_recipe:\n  exercise:\n    address: "x"\n',
+                           "names no way to use the app")):
+            r = self.validate_profile(self.PROFILE + bad)
+            self.assertEqual(r.returncode, 1, bad)
+            self.assertIn(said, r.stderr)
 
     def validate_profile(self, text):
         with tempfile.TemporaryDirectory() as tmp:

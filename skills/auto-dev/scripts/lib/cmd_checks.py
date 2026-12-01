@@ -7,15 +7,35 @@ printed decision instead of judging the files itself. Each takes `--dir
 check-manifest
     Checks the acceptance tester's MANIFEST.md against PLAN.md: every condition
     has a check or a Not automatable row; every condition with a real Edge has
-    a check covering it or an `<n> (Edge)` row; no check's Level is below its
+    a check covering it or an `<n> (Edge)` row; a property-based check (its
+    Covers cell reads `Property: <the invariant>`) covers neither the Example
+    nor the Edge, so a condition has another check beside it, has a row of
+    its own (never `Example, Property: …`), and there is none unless
+    profile.md's Property testing line names a library; no check's Level is
+    below its
     condition's Verify by (unless the Level cell says why); every condition with
     checks has base-run/C<n>.txt with a Result for each check that fits its
-    kind (pass-to-pass passed, fail-to-pass failed, and `not re-run (repair)`
-    only for a check a tests commit already holds); and every check's file is
+    kind (pass-to-pass passed, fail-to-pass failed, `not re-run (repair)`
+    only for a check a tests commit already holds, and `failed on the built
+    code` only for a check the tester's fault mode wrote after the build, in
+    MANIFEST.md's Base run and in the base-run file alike); and every check's
+    file is
     in the worktree (the tester leaves its checks there, and `next` commits
     them). A check's Result is the
     base-run line for its exact test name, else the one line whose name
     contains it.
+    On a run that holds checks back (`held_back_checks: true`, an experiment;
+    lib/held_back.py) it also reads held-back/HELD_BACK.md, where the folder
+    is now (the artifact dir, or where the pipeline keeps it out of the
+    worktree): each condition with a fail-to-pass check has exactly one
+    held-back check or a `Not written` row, and a condition with none has
+    neither; a held-back check's file is under held-back/checks/, never in
+    the repo's test files, and MANIFEST.md lists none of them; its file's
+    name is no committed check file's, and its test name has three words or
+    more and neither is, holds, nor is part of a committed check's (case and
+    spacing aside); and held-back/base-run/C<n>.txt has its Result,
+    a failure (`not re-run (repair)` only for one written before). On any
+    other run nothing of this is read.
     Prints `OK: <n> condition(s) covered`, or `GAPS: <n> condition(s) with
     gaps` with a `gap: <condition>: <why>` line for each gap and `respawn:
     <conditions>` naming what to re-spawn the tester for (Scope "ONLY
@@ -34,13 +54,19 @@ eval-status [--mutation-left-changes]
       ALL_MET                 nothing open; manual conditions go to the ready gate
     A condition with a check listed under `## Defective acceptance checks` (as
     MANIFEST.md names it, `path` :: "test name", matched exactly; or by path
-    alone when only that condition has checks in that file) goes to `repair:`.
+    alone when only that condition has checks in that file) goes to `repair:`,
+    and so does a condition the section names as `held-back check for
+    condition <n>` (a held-back check is named by its condition alone).
     A `partial` one is settled by the repair alone; an `unmet` one (a check
     failed, maybe on a real bug) is also corrected. A listed check whose
     condition is met changes nothing. CORRECT with a `repair:` line means
     repair those first, then correct. Also printed:
-    `manual:` (the manual conditions) and a `survivor:` line per Mutation row,
-    to pass to the next verifier spawn.
+    `manual:` (the manual conditions), a `survivor:` line per Mutation row,
+    to pass to the next verifier spawn, and `fault:` (the open conditions
+    listed under `## Faults the running system showed` whose Level is
+    `running system`: the running app contradicted them and no committed
+    check caught it, so the acceptance tester writes a check for each before
+    the coder's correction).
     Exit: 0 a decision; 1 SPEC_EVAL.md is malformed or misses a condition
     (re-spawn the verifier).
 
@@ -61,6 +87,7 @@ import tempfile
 from pathlib import Path
 
 from . import artifacts as art
+from . import held_back
 from . import state as st
 from .output import CANNOT_RUN, FAILED, Fail, emit
 
@@ -107,6 +134,7 @@ def check_manifest(args):
             gaps[cid].append(why)
 
     na_ids = {r.get("#", "").strip() for r in na_rows}
+    library = art.property_library(ad)
     by_id = {}
     for row in rows:
         by_id.setdefault(row["#"].strip(), []).append(row)
@@ -118,8 +146,20 @@ def check_manifest(args):
             continue
         if edge_is_real(cond["edge"]) and cid not in na_ids \
                 and f"{cid} (Edge)" not in na_ids \
-                and not any("edge" in r.get("Covers", "").lower() for r in checks):
+                and not any("edge" in r.get("Covers", "").lower() for r in checks
+                            if not art.is_property(r)):
             gap(cid, "its Edge has no check and no `(Edge)` Not automatable row")
+        shared = [r for r in checks if art.shares_property(r)]
+        if shared:
+            gap(cid, "a check's Covers names Property beside another part: a "
+                     "property-based check has a row of its own")
+        properties = [r for r in checks if art.is_property(r)]
+        if properties and len(properties) == len(checks):
+            gap(cid, "its only checks are property-based: a Property check is extra "
+                     "to the Example check, never in its place")
+        if (properties or shared) and not library:
+            gap(cid, "a Property check, but the profile names no property-based "
+                     "testing library: write example-based checks only")
         want = art.level_of(cond["verify"])
         for row in checks:
             level_cell = row.get("Level", "")
@@ -137,6 +177,7 @@ def check_manifest(args):
                 continue
             if not (worktree / path).is_file():
                 gap(cid, f"{path} is not in the worktree: write the check there")
+    held_back_gaps(ad, conditions, rows, gap)
     if gaps:
         ids = sorted(gaps, key=sort_key)
         emit(args.json, "GAPS", f"{len(ids)} condition(s) with gaps",
@@ -145,6 +186,33 @@ def check_manifest(args):
         return FAILED
     emit(args.json, "OK", f"{len(conditions)} condition(s) covered")
     return 0
+
+
+def fault_briefed(ad):
+    """Whether an acceptance tester was briefed in fault mode in this run:
+    only then can a check have been written after the build."""
+    try:
+        state = st.load(ad)
+    except st.StateError:
+        return False
+    return any(b.get("worker") == "acceptance-tester" and b.get("mode") == "fault"
+               for b in state.get("briefs") or [])
+
+
+def held_back_gaps(ad, conditions, rows, gap):
+    """The held-back checks' gaps, on a run that holds checks back (an
+    experiment: lib/held_back.py); nothing on any other run."""
+    try:
+        state = st.load(ad)
+    except st.StateError:
+        return
+    if not held_back.enabled(state):
+        return
+
+    def base_result(path, name):
+        return result_for(art.base_run_results(path), name)
+
+    held_back.manifest_gaps(ad, state, conditions, rows, gap, base_result)
 
 
 def committed_checks(ad):
@@ -163,13 +231,23 @@ def gap_base_run(ad, cid, checks, gap, committed=frozenset()):
         gap(cid, f"no base-run/C{cid}.txt")
         return
     results = art.base_run_results(path)
+    after_build = fault_briefed(ad)
     for row in checks:
         cell = row["Check (path :: test name)"]
         name = cell.split("::", 1)[-1].strip().strip('"').strip()
         result = result_for(results, name)
         kind = row.get("Kind", "").strip().lower()
+        built = result is not None and result.lower().startswith(art.BUILT_FAIL)
         if result is None:
             gap(cid, f"base-run/C{cid}.txt has no Result for `{name}`")
+        elif (built or art.after_build(row)) and not after_build:
+            gap(cid, f"`{name}` says `{art.BUILT_FAIL}`, but no acceptance tester ran in "
+                     "fault mode: a check written before the code runs on the untouched "
+                     "tree")
+        elif built != art.after_build(row):
+            gap(cid, f"`{name}`: MANIFEST.md's Base run and base-run/C{cid}.txt disagree "
+                     f"on whether it `{art.BUILT_FAIL}` (a check written after the build "
+                     "says so in both)")
         elif result.startswith("not re-run (repair)"):
             if art.check_path(cell) not in committed:
                 gap(cid, f"`{name}` says `not re-run (repair)`, but no tests commit holds "
@@ -233,6 +311,13 @@ def eval_decision(ad, mutation_left_changes=False):
             raise art.ArtifactError(f"SPEC_EVAL.md: condition {cond['id']} has verdict "
                                     f"`{row['Verdict']}`, not met/partial/unmet/manual")
     defective = defective_conditions(ad, ev["defective"]) if open_ else set()
+    # A fault the running-system pass showed that no committed check caught:
+    # only for an open condition the report says was exercised in the app.
+    exercised = {cid for cid, _, _ in open_
+                 if (lv := art.verified_level(verdicts[cid].get("Level", "")))["level"]
+                 == art.RUNNING_LEVEL and not lv["not_verified"]}
+    fault = [cid for cid in dict.fromkeys(f[0] for f in ev["running_faults"])
+             if cid in exercised and cid not in defective]
     for cid, verdict, evidence in open_:
         if cid in defective:
             repair.append(cid)
@@ -248,7 +333,7 @@ def eval_decision(ad, mutation_left_changes=False):
                                                     "Condition", "Judgment"))
                  for r in ev["survivors"]]
     fields = {"correct": correct, "repair": ", ".join(repair), "manual": ", ".join(manual),
-              "survivor": survivors}
+              "survivor": survivors, "fault": ", ".join(fault)}
     if correct:
         return "CORRECT", fields
     if repair:
@@ -268,6 +353,8 @@ def defective_conditions(ad, section):
     that condition has checks in that file."""
     if not section:
         return set()
+    # A held-back check is named by its condition alone, never by path or name.
+    held = set(held_back.DEFECTIVE_RE.findall(section))
     rows, _ = art.manifest(ad / "acceptance" / "MANIFEST.md")
     named = {(p.strip(), n.strip()) for p, n in CHECK_REF_RE.findall(section)}
     paths = {p.strip() for p in PATH_REF_RE.findall(section)}
@@ -279,8 +366,8 @@ def defective_conditions(ad, section):
             path, name = match.group(1).strip(), match.group(2).strip()
             checks.append((cid, path, name))
             owners.setdefault(path, set()).add(cid)
-    return {cid for cid, path, name in checks
-            if (path, name) in named or (path in paths and owners[path] == {cid})}
+    return held | {cid for cid, path, name in checks
+                   if (path, name) in named or (path in paths and owners[path] == {cid})}
 
 
 def security_criteria(ad):
@@ -302,11 +389,15 @@ def security_reviewer(args):
     return 0
 
 
-def git_add_intent(worktree):
-    """Mark untracked files intent-to-add so every diff sees them."""
+def git_add_intent(worktree, ad=None):
+    """Mark untracked files intent-to-add so every diff sees them, except a
+    file the running app left in the worktree (lib/appeared.py): it is not
+    part of the change."""
+    from . import appeared
+    left = set(appeared.current(ad or Path(worktree) / ".auto-dev", worktree, write=False))
     out = subprocess.run(["git", "ls-files", "-z", "--others", "--exclude-standard"],
                          cwd=worktree, capture_output=True, text=True, check=False).stdout
-    paths = [p for p in out.split("\0") if p]
+    paths = [p for p in out.split("\0") if p and p not in left]
     if paths:
         with tempfile.TemporaryFile("w+") as fh:
             fh.write("\0".join(paths))

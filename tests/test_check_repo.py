@@ -52,6 +52,39 @@ class CheckRepoTest(unittest.TestCase):
                     "evals/files/no-such-dir"):
             self.assertTrue(any(f"names {ref}," in e for e in errors), (ref, errors))
 
+    def held_back_errors(self, edits=None, drop_note=None):
+        """check_held_back on a copy of agents/ with `edits` ({file: fn(text)})
+        applied, and of templates/held-back/ less `drop_note`."""
+        tool = load_tool()
+        with tempfile.TemporaryDirectory() as tmp:
+            agents, notes = Path(tmp) / "agents", Path(tmp) / "held-back"
+            shutil.copytree(ROOT_DIR / "agents", agents)
+            shutil.copytree(ROOT_DIR / "skills/auto-dev/templates/held-back", notes)
+            for name, edit in (edits or {}).items():
+                path = agents / name
+                path.write_text(edit(path.read_text(encoding="utf-8")), encoding="utf-8")
+            if drop_note:
+                (notes / drop_note).unlink()
+            tool.check_held_back(agents, notes)
+        return tool.errors
+
+    def test_the_held_back_experiment_reaches_workers_only_through_its_slots(self):
+        self.assertEqual(self.held_back_errors(), [])
+        # The tester's and verifier's slot never goes to a worker that writes code.
+        for name in ("coder.md", "fixer.md"):
+            errors = self.held_back_errors({name: lambda t: t + "\n{{run_notes}}\n"})
+            self.assertTrue([e for e in errors if f"agents/{name}: uses {{{{run_notes}}}}"
+                             in e], errors)
+        # No agent file says anything of the experiment in its own words.
+        for words in ("A run may hold some checks back from you.",
+                      "See the held-back checks.", "the held_back folder"):
+            errors = self.held_back_errors({"coder.md": lambda t, w=words: t + w})
+            self.assertTrue([e for e in errors
+                             if "agents/coder.md: mentions held-back checks" in e], errors)
+        errors = self.held_back_errors(drop_note="reviewer.md")
+        self.assertTrue([e for e in errors if "agents/reviewer.md" in e
+                         and "templates/held-back/reviewer.md does not exist" in e], errors)
+
     def test_runbook_setup_check_flags_setup_commands(self):
         tool = load_tool()
         tool.check_runbook_setup()  # the repo's own plan.md and SKILL.md
@@ -231,17 +264,17 @@ class CheckRepoTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertIn("NO-SUCH-RULINGS.md", result.stdout)
 
-    def test_the_release_is_5_1_with_notes_on_upgrading_from_5_0_then_4_27(self):
-        # 5.1's notes (on upgrading from 5.0), then 5.0's (from 4.27), newest
+    def test_the_release_is_5_2_with_notes_on_upgrading_from_5_1_then_5_0(self):
+        # 5.2's notes (on upgrading from 5.1), then 5.1's (from 5.0), newest
         # first, each saying how a run resumes.
         root = TOOL.parent.parent
         plugin = json.loads((root / ".claude-plugin" / "plugin.json").read_text("utf-8"))
-        self.assertRegex(plugin["version"], r"^5\.1\.\d+$")  # a patch keeps the notes
+        self.assertRegex(plugin["version"], r"^5\.2\.\d+$")  # a patch keeps the notes
         upgrading = (root / "UPGRADING.md").read_text(encoding="utf-8")
         headings = re.findall(r"^## (.*)$", upgrading, re.MULTILINE)
         self.assertEqual([h.strip() for h in headings[:2]],
-                         ["Upgrading from 5.0", "Upgrading from 4.27"])
-        for since in (r"5\.0", r"4\.27"):
+                         ["Upgrading from 5.1", "Upgrading from 5.0"])
+        for since in (r"5\.1", r"5\.0"):
             section = re.search(rf"^## Upgrading from {since}\b.*?(?=^## |\Z)", upgrading,
                                 re.MULTILINE | re.DOTALL)
             self.assertRegex(section.group(0), r"(?i)resum")

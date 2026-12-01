@@ -163,6 +163,69 @@ def level_of(text):
     return "end-to-end" if word == "e2e" else word
 
 
+# SPEC_EVAL.md's Level column: the level a condition was actually verified at,
+# lowest first. `none` is "nothing was run for it". `running system` is the
+# verifier's running-system pass: the app was started by `autodev.py app` and
+# the condition exercised through it, which the checker confirms from that
+# script's transcript (cmd_work.level_problems).
+NO_LEVEL = "none"
+RUNNING_LEVEL = "running system"
+VERIFIED_LEVELS = (NO_LEVEL,) + LEVELS + (RUNNING_LEVEL,)
+# What a Level cell says when the level is below what the condition asks; a
+# reason follows it. Never inferred: a cell without it claims the level it names.
+NOT_RUNNING = "not verified against the running system"
+VERIFIED_LEVEL_RE = re.compile(r"^[`*_\s]*(none|unit|integration|end-to-end|e2e|"
+                               r"running[\s-]+system)(?![a-z0-9])", re.IGNORECASE)
+NOT_RUNNING_RE = re.compile(re.escape(NOT_RUNNING) + r"[*_`\s]*[:—–-]?\s*(.*)$",
+                            re.IGNORECASE)
+# A cell that says the running system was observed: the same words without
+# the `not`. Only a `running system` row may say it.
+RUNNING_CLAIM_RE = re.compile(r"(\bnot[\W_]+)?\bverified\s+against\s+the\s+running\s+system",
+                              re.IGNORECASE)
+MANUAL_RE = re.compile(r"^[\W_]*manual(?![a-z0-9])", re.IGNORECASE)
+
+
+def verified_level(cell):
+    """A SPEC_EVAL.md Level cell, `<level>` or `<level> — not verified against
+    the running system: <reason>`: {level: one of VERIFIED_LEVELS, or None when
+    the cell starts with none of them (`—`, empty, another word; `e2e` reads
+    as end-to-end, as level_of reads it), not_verified: whether it says so,
+    reason: the text after that, claims_running: whether it says the running
+    system was verified, without the `not`}."""
+    cell = (cell or "").strip()
+    match = VERIFIED_LEVEL_RE.match(cell)
+    word = match.group(1).lower() if match else None
+    if word and word.startswith("running"):
+        word = RUNNING_LEVEL
+    said = NOT_RUNNING_RE.search(cell)
+    return {"level": "end-to-end" if word == "e2e" else word,
+            "not_verified": bool(said),
+            "reason": said.group(1).strip(" .*_`") if said else "",
+            "claims_running": any(not m.group(1) for m in RUNNING_CLAIM_RE.finditer(cell))}
+
+
+def asked_level(verify):
+    """The level a condition's Verify by line asks for, or None when it asks
+    for none: `manual — <why>` (whatever level its reason mentions), or a line
+    that names no level."""
+    return None if MANUAL_RE.match(verify or "") else level_of(verify or "")
+
+
+def level_rank(level):
+    """Where a level stands among VERIFIED_LEVELS (`none` lowest), to compare two."""
+    return VERIFIED_LEVELS.index(level)
+
+
+def checks_level(rows, cid):
+    """The lowest Level among condition `cid`'s checks in MANIFEST.md's rows:
+    (level, that check's Level cell), or (None, "") when it has no check or no
+    cell names a level."""
+    found = [(level_of(r.get("Level", "")), r.get("Level", "").strip())
+             for r in rows if r["#"].strip() == cid]
+    found = [(level, cell) for level, cell in found if level]
+    return min(found, key=lambda f: level_rank(f[0])) if found else (None, "")
+
+
 def manifest(path):
     """MANIFEST.md: (check rows, not-automatable rows)."""
     return manifest_text(read(path), path)
@@ -186,9 +249,69 @@ def manifest_text(text, path="MANIFEST.md"):
 CHECK_PATH_RE = re.compile(r"`([^`]+)`\s*::")
 
 
+# A Covers cell that starts with Property, whatever Markdown decorates it
+# (`Property: x` in backticks, **Property**: x).
+PROPERTY_RE = re.compile(r"^[\W_]*property(?![a-z0-9])", re.IGNORECASE)
+# A Property part after another part of the same cell (`Example, Property: x`).
+PROPERTY_PART_RE = re.compile(r",[\W_]*property[\W_]*:", re.IGNORECASE)
+
+
+def is_property(row):
+    """A MANIFEST row for a property-based check: its Covers cell reads
+    `Property: <the invariant>`. It is extra to the condition's Example and
+    Edge checks, so it stands in for neither."""
+    return bool(PROPERTY_RE.match(row.get("Covers", "")))
+
+
+def shares_property(row):
+    """A row whose Covers names another part and then a Property part: a
+    property-based check has a row of its own."""
+    covers = row.get("Covers", "")
+    return not PROPERTY_RE.match(covers) and bool(PROPERTY_PART_RE.search(covers))
+
+
+def property_library(artifact_dir):
+    """The property-based testing library profile.md's Property testing line
+    names, backticks included; "" when it names none or has no such line (a
+    saved profile without the key, a run started before the line existed)."""
+    profile = Path(artifact_dir) / "profile.md"
+    if profile.is_file():
+        for line in profile.read_text(encoding="utf-8").splitlines():
+            if line.startswith("- **Property testing:**"):
+                value = line.split(":**", 1)[1].strip()
+                return "" if value.lower().startswith("none") else value
+    return ""
+
+
 def check_path(cell):
     match = CHECK_PATH_RE.search(cell)
     return match.group(1).strip() if match else None
+
+
+# How the Base run of a check written after the build starts: the acceptance
+# tester's fault mode adds it once the running application showed a fault no
+# committed check caught, and proves it on the code as built, where it fails.
+# It never ran on the untouched tree, and never reads as if it had.
+BUILT_FAIL = "failed on the built code"
+# The Not automatable row (`<n> (Running)`) for such a fault that no test the
+# repo can run reaches: its proxy is the `autodev.py app do` call that showed it.
+RUNNING_ROW = "(Running)"
+
+
+def after_build(row):
+    """Whether MANIFEST.md row `row` is a check written after the build, for a
+    fault seen in the running application (its Base run starts BUILT_FAIL)."""
+    return row.get("Base run", "").strip().strip("`*_ ").lower().startswith(BUILT_FAIL)
+
+
+# A tester's scope that names its conditions: `ONLY conditions 1, S2: <why>`.
+ONLY_RE = re.compile(r"ONLY conditions ([^:]+):")
+
+
+def only_ids(scope):
+    """The condition ids a scope names (`ONLY conditions <ids>: …`), or []."""
+    match = ONLY_RE.match(scope or "")
+    return [x.strip() for x in match.group(1).split(",") if x.strip()] if match else []
 
 
 def base_run_results(path):
@@ -213,8 +336,111 @@ def base_run_results(path):
     return results
 
 
+# SPEC_EVAL.md's section for what a probe showed the change alters without
+# a condition asking for it (agents/verifier.md, step 7): one bullet each.
+BEHAVIOR_CHANGES = "Behavior changes no condition asked for"
+
+
+def behavior_changes(body):
+    """(the changes, problems) from the BEHAVIOR_CHANGES section's body: each
+    `- ` bullet as one line, with the lines that continue it (indented or
+    not, up to a blank line; a paragraph in `<…>`, the template's note, is not
+    read). A section that says `None…` or `Not checked…`,
+    as plain text or as its one bullet, lists none, and so does one missing
+    (a report written before the section existed). A section that says both
+    (none, and a change) is a problem, and its changes are still listed:
+    never dropped."""
+    text = (body or "").strip()
+    if not text:
+        return [], []
+    said_none = ("none", "not checked")
+    bullets, lead = [], []
+    for part in re.split(r"\n[ \t]*\n", text):
+        part = part.strip()
+        if part.startswith("<") and part.endswith(">"):
+            continue  # the template's own note, left in
+        current = None
+        for line in part.splitlines():
+            if line.startswith(("- ", "* ")):
+                current = [line[2:].strip()]
+                bullets.append(current)
+            elif current is not None:
+                current.append(line.strip())
+            else:
+                lead.append(line.strip())
+    changes = [" ".join(b) for b in bullets]
+    nothing = [c for c in changes if c.lower().startswith(said_none)]
+    changes = [c for c in changes if not c.lower().startswith(said_none)]
+    lead_none = bool(lead) and lead[0].lower().startswith(said_none)
+    head = f"`## {BEHAVIOR_CHANGES}`"
+    if changes and (nothing or lead_none):
+        return changes, [(f"{head} says there is none and also lists a change: "
+                          "keep the `- ` line for each change and drop the rest")]
+    if changes and lead:
+        return changes, [(f"{head} holds text outside its `- ` lines "
+                          f"(`{lead[0][:60]}`): start each change with `- ` and "
+                          "indent or join the lines that continue it")]
+    if not changes and not nothing and not lead_none:
+        return [], [(f"{head} holds no `- ` line: write one per change, or `None.` "
+                     "(or `Not checked: <why>`)")]
+    return changes, []
+
+
+# SPEC_EVAL.md's section for a fault the running-system pass showed that no
+# committed check catches (agents/verifier.md, step 9): one bullet each,
+# `- <condition #>: <what a user or caller gets, and what the condition says>`.
+RUNNING_FAULTS = "Faults the running system showed"
+FAULT_RE = re.compile(r"^[`*_\s]*(?:condition\s+)?C?(S?\d+)[`*_\s]*:\s*(\S.*)$",
+                      re.IGNORECASE)
+
+
+def running_faults(body):
+    """([(condition id, what was seen)], problems) from the RUNNING_FAULTS
+    section's body: each `- <condition #>: <text>` bullet, with the lines that
+    continue it (`C2:` reads as `2:`). A section that says `None…`, as plain
+    text or as its one bullet, lists none, and so does one missing (a report
+    written before the section existed) or holding only the template's note (a
+    paragraph in `<…>`). Any other line is a problem, whether a bullet that
+    names no condition or text that is no bullet (`2: …`, `1. 2: …`): a fault
+    is never dropped for its format."""
+    faults, problems, current = [], [], None
+    head = f"`## {RUNNING_FAULTS}`"
+    for part in re.split(r"\n[ \t]*\n", (body or "").strip()):
+        part = part.strip("\n")
+        if part.strip().startswith("<") and part.strip().endswith(">"):
+            continue  # the template's own note, left in
+        current = None
+        for line in part.splitlines():
+            if not line.strip():
+                continue
+            if line.startswith(("- ", "* ")):
+                current = None
+                item = line[2:].strip()
+                if item.lower().startswith("none"):
+                    continue
+                match = FAULT_RE.match(item)
+                if match:
+                    current = [match.group(1).upper(), match.group(2).strip()]
+                    faults.append(current)
+                else:
+                    problems.append(f"{head}: `{item[:60]}` does not start with a "
+                                    "condition's number and a colon (`- 2: …`)")
+            elif current is not None and line[:1] in " \t":
+                current[1] += " " + line.strip()
+            elif line.strip().lower().startswith("none"):
+                current = None
+            else:
+                current = None
+                problems.append(f"{head}: `{line.strip()[:60]}` is not a `- <condition "
+                                "#>: …` line, a line that continues one (indented), or "
+                                "`None.`")
+    return [(cid, text) for cid, text in faults], problems
+
+
 def spec_eval(path):
-    """SPEC_EVAL.md: {rows, integrity, survivors, defective, unresolved}."""
+    """SPEC_EVAL.md: {rows, integrity, survivors, defective, unresolved,
+    behavior_changes, running_faults}. A row has no `Level` key (verified_level
+    reads the cell) in a report written before the column existed."""
     text = read(path)
     head = text.split("\n## ")[0]
     _, rows = first_table(head, ("#", "Verdict", "Tier", "Evidence"),
@@ -238,7 +464,9 @@ def spec_eval(path):
         mutation_line = next((ln for ln in body.splitlines() if ln.strip()), "")
     return {"rows": rows, "integrity": integrity, "survivors": survivors,
             "defective": "" if defective.lower().startswith("none") else defective,
-            "unresolved": unresolved, "mutation_line": mutation_line.strip()}
+            "unresolved": unresolved, "mutation_line": mutation_line.strip(),
+            "behavior_changes": behavior_changes(find_section(text, BEHAVIOR_CHANGES))[0],
+            "running_faults": running_faults(find_section(text, RUNNING_FAULTS))[0]}
 
 
 def header_line(text, prefix):

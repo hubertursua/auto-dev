@@ -191,11 +191,16 @@
         "report": "TEST.md"
       }
     ],
+    "held_back_checks": false,
     "inline_comments": false,
     "jira_states": {},
     "mutation_max": 20,
+    "mutation_standard_max": 3,
+    "old_code_runs": true,
     "open_pr_gate": false,
     "post_plan_gate": true,
+    "publish_app_output": true,
+    "run_recipe": null,
     "security_docs": [],
     "sensitive_paths": [],
     "setup": [

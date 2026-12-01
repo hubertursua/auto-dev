@@ -10,6 +10,7 @@ skills/auto-dev/templates/. Examples are in TypeScript, as CLAUDE.md asks.
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -41,6 +42,42 @@ SPEC_EVAL = (FIXTURES / "SPEC_EVAL.md").read_text()
 CODE_REVIEW = (FIXTURES / "CODE_REVIEW.md").read_text()
 
 SECURITY_REVIEW = (FIXTURES / "SECURITY_REVIEW.md").read_text()
+
+
+HELD_BACK_NAMES = {"1": "a todo due next year shows that date",
+                   "2": "three todos list in date order",
+                   "S1": "a stranger setting a due date is refused"}
+
+
+def held_back_folder(ad, ids=("1", "2", "S1"), not_written=()):
+    """A tester's held-back/ folder in artifact dir `ad`: one check per id."""
+    folder = Path(ad) / "held-back"
+    (folder / "checks").mkdir(parents=True, exist_ok=True)
+    (folder / "base-run").mkdir(exist_ok=True)
+    rows = []
+    for cid in ids:
+        name = HELD_BACK_NAMES[cid]
+        (folder / "checks" / f"c{cid.lower()}.test.ts").write_text("test")
+        (folder / "base-run" / f"C{cid}.txt").write_text(
+            f"Commit: abc\nCommand: npx vitest run\nResult: {name}: failed: no field\n"
+            "Output:\n x\n")
+        rows.append(f"| {cid} | `.auto-dev/held-back/checks/c{cid.lower()}.test.ts` :: "
+                    f'"{name}" | integration | failed: no field |')
+    skipped = "\n".join(["| # | Why no held-back check was written |", "|---|---|"]
+                        + [f"| {cid} | its only checks are pass-to-pass |"
+                           for cid in not_written]) if not_written else "None."
+    (folder / "HELD_BACK.md").write_text(
+        "# Held-back checks — due dates\n\n"
+        "| # | Check (path :: test name) | Level | Base run |\n|---|---|---|---|\n"
+        + "\n".join(rows) + f"\n\n## Not written\n{skipped}\n")
+    return folder
+
+
+def held_back_section(rows):
+    """SPEC_EVAL.md's Held-back checks section from (id, held, committed, probe)."""
+    return ("## Held-back checks\n| # | Held-back check | Committed checks | Own probe |\n"
+            "|---|---|---|---|\n"
+            + "".join(f"| {' | '.join(r)} |\n" for r in rows) + "\n")
 
 
 def autodev(*args, cwd=None, env=None):
@@ -81,6 +118,255 @@ class ArtifactCase(unittest.TestCase):
                                                     judgment=judgment, defective=defective))
 
 
+class HeldBackManifestTest(ArtifactCase):
+    """check-manifest and eval-status on a run that holds checks back."""
+
+    def setUp(self):
+        super().setUp()
+        self.env = {**os.environ, "AUTO_DEV_HELD_BACK_DIR": str(self.tmp / "store")}
+        self.switch(True)
+
+    def switch(self, on):
+        (self.dir / "state.json").write_text(json.dumps({
+            "schema": 5, "worktree": str(self.tmp), "artifact_dir": str(self.dir),
+            "repo": {"name": "app"}, "branch": "feat/due",
+            "settings": {"held_back_checks": on}}))
+
+    def check(self):
+        return autodev("check-manifest", "--dir", self.dir, env=self.env)
+
+    def test_off_the_folder_is_never_read(self):
+        self.switch(False)
+        r = self.check()  # no held-back/ folder, and none asked for
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        (self.dir / "held-back").mkdir()
+        (self.dir / "held-back" / "HELD_BACK.md").write_text("not a manifest")
+        self.assertEqual(self.check().returncode, 0)
+
+    def test_on_each_condition_with_a_fail_to_pass_check_needs_one(self):
+        r = self.check()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        for cid in ("1", "2", "S1"):
+            self.assertIn(f"gap: {cid}: no held-back check and no Not written row",
+                          r.stdout)
+        held_back_folder(self.dir)
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        held_back_folder(self.dir, ids=("1", "S1"))
+        r = self.check()
+        self.assertIn("gap: 2: no held-back check and no Not written row", r.stdout)
+        held_back_folder(self.dir, ids=("1", "S1"), not_written=("2",))
+        self.assertEqual(self.check().returncode, 0)
+
+    def test_a_check_written_after_the_build_is_never_held_back(self):
+        # Condition 2 guards old behavior (pass-to-pass), and a fault the
+        # running app showed got a check after the build: that check is
+        # committed and shown to the coder, so it asks for no held-back one.
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text(MANIFEST.replace(
+            "unit | fail-to-pass | failed: unsorted", "unit | pass-to-pass | passed").replace(
+            "| S1 | owner only |", CheckManifestTest.BUILT_ROW + "| S1 | owner only |"))
+        (self.dir / "acceptance" / "base-run" / "C2.txt").write_text(
+            BASE_RUNS["C2.txt"].replace("failed: unsorted", "passed")
+            + CheckManifestTest.BUILT_RUN)
+        state = json.loads((self.dir / "state.json").read_text())
+        state["briefs"] = [{"worker": "acceptance-tester", "n": 2, "mode": "fault"}]
+        (self.dir / "state.json").write_text(json.dumps(state))
+        held_back_folder(self.dir, ids=("1", "S1"))
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # And holding one back for it is a gap, as for any such condition.
+        held_back_folder(self.dir)
+        r = self.check()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("gap: 2: a held-back check, but the condition has no fail-to-pass",
+                      r.stdout)
+
+    def test_a_pass_to_pass_condition_gets_none(self):
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text(MANIFEST.replace(
+            "unit | fail-to-pass | failed: unsorted", "unit | pass-to-pass | passed"))
+        (self.dir / "acceptance" / "base-run" / "C2.txt").write_text(
+            BASE_RUNS["C2.txt"].replace("failed: unsorted", "passed"))
+        held_back_folder(self.dir, ids=("1", "S1"))
+        self.assertEqual(self.check().returncode, 0, self.check().stdout)
+        held_back_folder(self.dir)
+        r = self.check()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("gap: 2: a held-back check, but the condition has no fail-to-pass",
+                      r.stdout)
+
+    def test_a_held_back_check_is_under_its_folder_fails_first_and_has_its_own_name(self):
+        folder = held_back_folder(self.dir)
+        manifest = folder / "HELD_BACK.md"
+        good = manifest.read_text()
+        manifest.write_text(good.replace(".auto-dev/held-back/checks/c2.test.ts",
+                                         "src/sort.acceptance.test.ts"))
+        self.assertIn("a held-back check never goes in the repo's test files",
+                      self.check().stdout)
+        manifest.write_text(good.replace(HELD_BACK_NAMES["2"], "sorts earliest first"))
+        self.assertIn("is, holds or is part of a committed check's test name",
+                      self.check().stdout)
+        manifest.write_text(good)
+        (folder / "checks" / "c2.test.ts").unlink()
+        self.assertIn("gap: 2: its held-back check's file", self.check().stdout)
+        (folder / "checks" / "c2.test.ts").write_text("test")
+        base = folder / "base-run" / "C2.txt"
+        base.write_text(base.read_text().replace("failed: no field", "passed"))
+        self.assertIn("gap: 2: its held-back check did not fail on the untouched tree",
+                      self.check().stdout)
+        base.unlink()
+        self.assertIn("gap: 2: held-back/base-run/C2.txt has no Result", self.check().stdout)
+
+    def test_a_held_back_name_cannot_be_taken_for_a_committed_check_s(self):
+        folder = held_back_folder(self.dir)
+        manifest = folder / "HELD_BACK.md"
+        good = manifest.read_text()
+        part = "is, holds or is part of a committed check's test name"
+        for name, said in (("earliest first", "has fewer than 3 words"),
+                           ("SORTS  earliest first", part),
+                           ("the list sorts earliest first every time", part)):
+            manifest.write_text(good.replace(HELD_BACK_NAMES["2"], name))
+            r = self.check()
+            self.assertEqual(r.returncode, 1, name + r.stdout)
+            self.assertIn(f"gap: 2: its held-back check's test name (`{name}`) {said}",
+                          r.stdout)
+        # A committed name that is only part of a word is no clash.
+        committed = self.dir / "acceptance" / "MANIFEST.md"
+        committed.write_text(MANIFEST.replace("sorts earliest first", "list"))
+        base = self.dir / "acceptance" / "base-run" / "C2.txt"
+        base.write_text(BASE_RUNS["C2.txt"].replace("sorts earliest first", "list"))
+        manifest.write_text(good.replace(HELD_BACK_NAMES["2"],
+                                         "three todos are listed by date"))
+        (folder / "base-run" / "C2.txt").write_text(
+            "Commit: abc\nCommand: x\nResult: three todos are listed by date: failed: "
+            "x\nOutput:\n x\n")
+        self.assertEqual(self.check().returncode, 0, self.check().stdout)
+        manifest.write_text(good)  # "three todos list in date order" holds `list`
+        self.assertIn("is, holds or is part of a committed check's test name (`list`)",
+                      self.check().stdout)
+        committed.write_text(MANIFEST)
+        base.write_text(BASE_RUNS["C2.txt"])
+        # Nor may its file have a committed check file's name.
+        manifest.write_text(good.replace("checks/c2.test.ts",
+                                         "checks/sort.acceptance.test.ts"))
+        (folder / "checks" / "sort.acceptance.test.ts").write_text("test")
+        self.assertIn("gap: 2: its held-back check's file has a committed check file's "
+                      "name (`sort.acceptance.test.ts`)", self.check().stdout)
+
+    def test_a_test_name_written_as_an_identifier_has_its_words(self):
+        folder = held_back_folder(self.dir)
+        manifest = folder / "HELD_BACK.md"
+        good = manifest.read_text()
+        for name in ("TestThreeTodosListInDateOrder", "test_three_todos_list_in_date_order",
+                     "three-todos-list-in-date-order", "Todos > list > three in date order",
+                     "todos.list: threeInDateOrder", "HTTPListKeepsDateOrder"):
+            manifest.write_text(good.replace(HELD_BACK_NAMES["2"], name))
+            (folder / "base-run" / "C2.txt").write_text(
+                f"Commit: abc\nCommand: x\nResult: {name}: failed: x\nOutput:\n x\n")
+            r = self.check()
+            self.assertEqual(r.returncode, 0, name + r.stdout)
+        # An identifier is compared by its words too.
+        clash = ("is, holds or is part of a committed check's test name "
+                 "(`sorts earliest first`)")
+        for name, said in (("TestSort", "has fewer than 3 words"),
+                           ("test_it_sorts_earliest_first", clash)):
+            manifest.write_text(good.replace(HELD_BACK_NAMES["2"], name))
+            self.assertIn(said, self.check().stdout, name)
+
+    def test_the_committed_manifest_never_lists_a_held_back_check(self):
+        held_back_folder(self.dir)
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text(MANIFEST.replace(
+            "\n\n## Not automatable",
+            "\n| 2 | sorted | `.auto-dev/held-back/checks/c2.test.ts` :: \"x\" | Edge | "
+            "unit | fail-to-pass | failed: x |\n\n## Not automatable"))
+        self.assertIn("a held-back check: it belongs in held-back/HELD_BACK.md only",
+                      self.check().stdout)
+
+    def test_the_folder_is_read_where_the_pipeline_keeps_it(self):
+        folder = held_back_folder(self.dir)
+        from lib import held_back
+        state = json.loads((self.dir / "state.json").read_text())
+        os.environ["AUTO_DEV_HELD_BACK_DIR"] = self.env["AUTO_DEV_HELD_BACK_DIR"]
+        self.addCleanup(os.environ.pop, "AUTO_DEV_HELD_BACK_DIR", None)
+        self.assertIsNone(held_back.hide(self.dir, state))
+        self.assertFalse(folder.exists())
+        self.assertTrue((held_back.stash_dir(state) / "HELD_BACK.md").is_file())
+        self.assertEqual(self.check().returncode, 0, self.check().stdout)
+        self.assertIsNone(held_back.restore(self.dir, state))
+        self.assertTrue((folder / "checks" / "c2.test.ts").is_file())
+        self.assertFalse(held_back.stash_dir(state).exists())
+
+    def moves(self):
+        """lib.held_back with this test's store, and the run's state."""
+        from lib import held_back
+        os.environ["AUTO_DEV_HELD_BACK_DIR"] = self.env["AUTO_DEV_HELD_BACK_DIR"]
+        self.addCleanup(os.environ.pop, "AUTO_DEV_HELD_BACK_DIR", None)
+        return held_back, json.loads((self.dir / "state.json").read_text())
+
+    def test_a_move_cut_short_never_shadows_or_replaces_the_whole_copy(self):
+        held_back, state = self.moves()
+        folder = held_back_folder(self.dir)
+        self.assertIsNone(held_back.hide(self.dir, state))
+        store = held_back.stash_dir(state)
+        self.assertTrue(held_back.complete(store))
+        # A hide that died while deleting the source: a partial folder, with
+        # no marker, is left in the worktree beside the whole stored copy.
+        held_back_folder(self.dir, ids=("1",))
+        self.assertFalse(held_back.marked(folder))
+        self.assertEqual(held_back.where(self.dir, state), store)
+        self.assertEqual(self.check().returncode, 0, self.check().stdout)  # reads the store
+        # The next hide keeps the stored copy and deletes the leftover.
+        self.assertIsNone(held_back.hide(self.dir, state))
+        self.assertFalse(folder.exists())
+        self.assertTrue((store / "checks" / "c2.test.ts").is_file())
+        # And a restore replaces such a leftover with the whole copy.
+        held_back_folder(self.dir, ids=("1",))
+        self.assertIsNone(held_back.restore(self.dir, state))
+        self.assertTrue(held_back.complete(folder))
+        self.assertTrue((folder / "checks" / "c2.test.ts").is_file())
+        self.assertFalse(store.exists())
+        # A restore that died before it deleted the store: both are whole, and
+        # the worktree's copy, which the worker may have changed, is the one kept.
+        self.assertIsNone(held_back.hide(self.dir, state))
+        import shutil as sh
+        sh.copytree(store, folder)
+        (folder / "checks" / "c2.test.ts").write_text("test, repaired")
+        self.assertEqual(held_back.where(self.dir, state), folder)
+        self.assertIsNone(held_back.restore(self.dir, state))
+        self.assertIsNone(held_back.hide(self.dir, state))
+        self.assertEqual((store / "checks" / "c2.test.ts").read_text(), "test, repaired")
+        # A copy that died before its marker was written is never put back.
+        sh.rmtree(store)
+        half = store.with_name(store.name + ".new")
+        half.mkdir(parents=True)
+        (half / "HELD_BACK.md").write_text("half")
+        self.assertIsNone(held_back.restore(self.dir, state))
+        self.assertFalse(folder.exists())
+        self.assertIsNone(held_back.where(self.dir, state))
+
+    def test_a_folder_that_cannot_be_moved_stays_and_says_so(self):
+        held_back, state = self.moves()
+        folder = held_back_folder(self.dir)
+        blocker = self.tmp / "a-file"
+        blocker.write_text("x")
+        os.environ["AUTO_DEV_HELD_BACK_DIR"] = str(blocker / "store")
+        self.assertTrue(held_back.hide(self.dir, state))
+        self.assertTrue((folder / "checks" / "c2.test.ts").is_file())
+        with self.assertRaises(held_back.NotMoved):
+            held_back.note_brief({**state, "held_back": {}}, self.dir, "coder", 1)
+
+    def test_a_held_back_check_judged_wrong_goes_to_repair_by_its_condition(self):
+        self.spec_eval(v2="partial",
+                       defective="held-back check for condition 2: it asserts an order "
+                                 "the condition does not give")
+        r = autodev("eval-status", "--dir", self.dir, env=self.env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("REPAIR", r.stdout)
+        self.assertIn("repair: 2", r.stdout)
+
+
 class CheckManifestTest(ArtifactCase):
     def test_not_re_run_for_a_repair_needs_a_check_a_tests_commit_holds(self):
         (self.dir / "acceptance" / "base-run" / "C2.txt").write_text(
@@ -93,6 +379,47 @@ class CheckManifestTest(ArtifactCase):
             "tests_commits": [{"sha": "abc", "paths": ["src/sort.acceptance.test.ts"]}]}))
         r = self.cmd("check-manifest")  # repaired: committed before, so it ran then
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    BUILT_ROW = ('| 2 | sorted | `src/sort.acceptance.test.ts` :: "lists them sorted" | '
+                 "Other: the list is sorted | integration | fail-to-pass | failed on the "
+                 "built code: the list is unsorted |\n")
+    BUILT_RUN = ("Commit: def\nCommand: npx vitest run\nResult: lists them sorted: failed "
+                 "on the built code: the list is unsorted\nOutput:\n x\n")
+
+    def test_failed_on_the_built_code_is_only_for_a_check_fault_mode_wrote(self):
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        base = self.dir / "acceptance" / "base-run" / "C2.txt"
+        manifest.write_text(MANIFEST.replace("| S1 | owner only |",
+                                             self.BUILT_ROW + "| S1 | owner only |"))
+        base.write_text(BASE_RUNS["C2.txt"] + self.BUILT_RUN)
+        r = self.cmd("check-manifest")  # written before the code: it ran on the old tree
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("`lists them sorted` says `failed on the built code`, but no "
+                      "acceptance tester ran in fault mode", r.stdout)
+        (self.dir / "state.json").write_text(json.dumps({
+            "schema": 5, "worktree": str(self.tmp),
+            "briefs": [{"worker": "acceptance-tester", "n": 2, "mode": "fault"}]}))
+        r = self.cmd("check-manifest")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # MANIFEST.md and the base run say the same of it: never a plain
+        # `failed`, which says the untouched tree.
+        base.write_text(BASE_RUNS["C2.txt"] + self.BUILT_RUN.replace(
+            "failed on the built code", "failed"))
+        r = self.cmd("check-manifest")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("MANIFEST.md's Base run and base-run/C2.txt disagree", r.stdout)
+
+    def test_a_fault_no_test_reaches_is_a_row_of_its_own_under_not_automatable(self):
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text(MANIFEST.replace(
+            "## Not automatable\nNone.", "## Not automatable\n"
+            "| # | Condition | Why no check can drive it | Proxy a verifier can run |\n"
+            "|---|-----------|---------------------------|--------------------------|\n"
+            "| 2 (Running) | the list is sorted | only the started app wires it | "
+            "`autodev.py app do --condition 2 --via cli -- list` |"))
+        r = self.cmd("check-manifest")  # condition 2 keeps its checks, and its Edge rule
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("OK: 3 condition(s)", r.stdout)
 
     def test_complete_manifest_passes(self):
         r = self.cmd("check-manifest")
@@ -156,6 +483,67 @@ class CheckManifestTest(ArtifactCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("pass-to-pass but did not pass", r.stdout)
 
+    PROPERTY_ROW = ('| 2 | sorted | `src/sort.acceptance.test.ts` :: "any list comes back '
+                    'in date order" | Property: every list is sorted, edge dates included '
+                    '| unit | fail-to-pass | failed: unsorted |\n')
+    EXAMPLE_ROW = ('| 2 | sorted | `src/sort.acceptance.test.ts` :: "sorts earliest first" '
+                   '| Example | unit | fail-to-pass | failed: unsorted |\n')
+
+    def with_property_row(self, library="`prop-lib`", keep_example=True):
+        self.assertIn(self.EXAMPLE_ROW, MANIFEST)
+        self.write("acceptance/MANIFEST.md", MANIFEST.replace(
+            self.EXAMPLE_ROW, (self.EXAMPLE_ROW if keep_example else "") + self.PROPERTY_ROW))
+        self.write("acceptance/base-run/C2.txt", BASE_RUNS["C2.txt"].replace(
+            "Output:", "any list comes back in date order: failed: unsorted\nOutput:"))
+        line = "" if library is None else f"- **Property testing:** {library}\n"
+        self.write("profile.md", f"# Project profile\n\n{line}")
+        return self.cmd("check-manifest")
+
+    def test_a_property_check_beside_the_example_check_passes(self):
+        r = self.with_property_row()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_property_check_alone_is_a_gap(self):
+        r = self.with_property_row(keep_example=False)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("gap: 2: its only checks are property-based", r.stdout)
+
+    def test_a_decorated_property_cell_is_still_a_property_row(self):
+        for cell in ("`Property: every list is sorted`", "**Property**: every list",
+                     " _property_: every list"):
+            self.PROPERTY_ROW = CheckManifestTest.PROPERTY_ROW.replace(
+                "Property: every list is sorted, edge dates included", cell)
+            r = self.with_property_row(keep_example=False)
+            self.assertEqual(r.returncode, 1, cell + r.stdout + r.stderr)
+            self.assertIn("gap: 2: its only checks are property-based", r.stdout, cell)
+            r = self.with_property_row(library=None)
+            self.assertIn("gap: 2: a Property check, but the profile names no",
+                          r.stdout, cell)
+
+    def test_a_property_part_beside_another_part_is_a_gap(self):
+        self.PROPERTY_ROW = CheckManifestTest.PROPERTY_ROW.replace(
+            "Property: every list", "Example, `Property`: every list")
+        r = self.with_property_row(keep_example=False)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("gap: 2: a check's Covers names Property beside another part",
+                      r.stdout)
+        self.assertNotIn("its only checks are property-based", r.stdout)
+
+    def test_a_property_check_does_not_cover_the_edge(self):
+        # Its invariant names "edge dates", which is not the condition's Edge.
+        self.write("PLAN.md", PLAN.replace(
+            "   - Edge: none — every todo has a place in the order",
+            "   - Edge: two todos due the same day keep their order"))
+        r = self.with_property_row()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("gap: 2: its Edge has no check", r.stdout)
+
+    def test_a_property_check_needs_a_library_in_the_profile(self):
+        for library in ("none — none in profile", None):  # None: no profile.md line
+            r = self.with_property_row(library=library)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("gap: 2: a Property check, but the profile names no", r.stdout)
+
     def test_missing_spec_cannot_run(self):
         (self.dir / "PLAN.md").unlink()
         self.assertEqual(self.cmd("check-manifest").returncode, 2)
@@ -217,6 +605,41 @@ class EvalStatusTest(ArtifactCase):
         self.assertTrue(r.stdout.startswith("REPAIR"), r.stdout)
         self.assertIn("repair: 2", r.stdout)
 
+    FAULTS = "\n## Faults the running system showed\n{}\n\n## Unresolved"
+
+    def running_eval(self, faults, v1="unmet", level="running system", **kw):
+        """SPEC_EVAL.md with condition 1 at `level` and the faults section."""
+        self.spec_eval(v1=v1, **kw)
+        path = self.dir / "SPEC_EVAL.md"
+        row = f"| 1 | due date shown | {v1} | Strong | integration |"
+        text = path.read_text()
+        self.assertIn(row, text)
+        path.write_text(text.replace(row, row.replace("integration", level)).replace(
+            "\n## Unresolved", self.FAULTS.format(faults)))
+
+    def test_a_fault_the_running_app_showed_is_named_for_the_tester(self):
+        self.running_eval("- 1: the list shows no due date; the condition says it does.\n"
+                          "  Its checks pass.")
+        r = self.cmd("eval-status")
+        self.assertTrue(r.stdout.startswith("CORRECT"), r.stdout)
+        self.assertIn("condition 1 unmet", r.stdout)
+        self.assertIn("  fault: 1\n", r.stdout)
+        # Only an open condition the report says was exercised in the app: not
+        # one checked by tests alone, not one met, and not one whose check is
+        # defective (that is a repair).
+        for kw in ({"level": "integration"}, {"v1": "met"},
+                   {"defective": '`src/due.acceptance.test.ts` :: "shows the due date" is too '
+                                 "weak"}):
+            self.running_eval("- 1: the list shows no due date", **kw)
+            r = self.cmd("eval-status")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertNotIn("fault:", r.stdout, kw)
+        # No fault listed (or a report from before the section existed): none.
+        self.running_eval("None.")
+        self.assertNotIn("fault:", self.cmd("eval-status").stdout)
+        self.spec_eval(v1="unmet")
+        self.assertNotIn("fault:", self.cmd("eval-status").stdout)
+
     def test_evidence_saying_not_defective_is_a_correction(self):
         self.spec_eval(v2="unmet", e2="the check is not defective; the list is unsorted")
         r = self.cmd("eval-status")
@@ -243,8 +666,9 @@ class EvalStatusTest(ArtifactCase):
     def set_s1(self, verdict):
         path = self.dir / "SPEC_EVAL.md"
         path.write_text(path.read_text().replace(
-            "| S1 | owner only | met | Strong | acceptance passed |",
-            f"| S1 | owner only | {verdict} | Strong | acceptance check failed: got 200 |"))
+            "| S1 | owner only | met | Strong | integration | acceptance passed |",
+            f"| S1 | owner only | {verdict} | Strong | integration | acceptance check "
+            "failed: got 200 |"))
 
     def test_a_name_in_another_entrys_prose_is_not_a_listing(self):
         # "owner only" (S1's check) appears only in condition 1's entry's reason.
@@ -575,6 +999,97 @@ class ReviewAndGateTest(RunCase):
         self.assertEqual([q["header"] for q in out["questions"]], ["Gate", "S2"])
         self.assertEqual(out["questions"][0]["options"][0]["label"],
                          "Mark ready for review")
+
+    def test_the_ready_gate_names_a_condition_not_verified_at_its_level(self):
+        (self.worktree / "app.ts").write_text("export const one = 2;\n")
+        self.reports()
+        path = self.dir / "SPEC_EVAL.md"
+        path.write_text(path.read_text().replace(
+            "| 2 | sorted | met | Adequate | unit |",
+            "| 2 | sorted | met | Adequate | unit — not verified against the running "
+            "system: the tests cannot start the app |"))
+        r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        summary = json.loads(r.stdout)["summary"]
+        self.assertIn("  2 not verified against the running system (checked at: unit): "
+                      "the tests cannot start the app", summary)
+        self.assertNotIn("1 not verified", "\n".join(summary))
+        # A condition exercised in the running app is counted, and an app that
+        # could not be stopped is said here, where the user reads it.
+        path.write_text(path.read_text().replace(
+            "| 1 | due date shown | met | Strong | integration |",
+            "| 1 | due date shown | met | Strong | running system |"))
+        running = self.dir / "evidence" / "running"
+        running.mkdir(parents=True)
+        (running / "session.json").write_text(json.dumps({
+            "id": "s1", "state": "ended", "outcome": "stop_failed", "pgid": 4242,
+            "message": "the app could not be stopped: the readiness check still passes"}))
+        r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        summary = json.loads(r.stdout)["summary"]
+        self.assertIn("  1 condition(s) checked against the running system (the built "
+                      "app was used through its own interface)", summary)
+        self.assertIn("  The app the run recipe started may still be running: the app could "
+                      "not be stopped: the readiness check still passes (process group "
+                      "4242). Stop it by hand.", summary)
+        shutil.rmtree(running)
+        # A report written before the column existed is still summarized.
+        head, rest = path.read_text().split("## Test integrity")
+        path.write_text("\n".join(
+            "|".join(ln.split("|")[:5] + ln.split("|")[6:]) if ln.startswith("|") else ln
+            for ln in head.splitlines()) + "\n## Test integrity" + rest)
+        self.assertNotIn("Level", path.read_text())
+        r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        summary = "\n".join(json.loads(r.stdout)["summary"])
+        self.assertIn("Acceptance — 3 met (2 Strong, 1 Adequate)", summary)
+        self.assertNotIn("not verified", summary)
+        self.assertEqual(self.cmd("eval-status").stdout.split(":")[0], "ALL_MET")
+
+    def test_the_ready_gate_lists_each_behavior_change_no_condition_asked_for(self):
+        (self.worktree / "app.ts").write_text("export const one = 2;\n")
+        self.reports()
+        path = self.dir / "SPEC_EVAL.md"
+        report = path.read_text()
+        # A report with no such section (written before it existed) lists none.
+        r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("Behavior changes", r.stdout)
+        section = "\n## Behavior changes no condition asked for\n"
+        for body in ("None: 2 probes ran on the old code and behaved the same.\n",
+                     "Not checked: no probe could run on the old code.\n",
+                     "- None.\n", "- None: 2 probes ran on the old code.\n",
+                     "- Not checked: setup writes to a shared database.\n"):
+            path.write_text(report.replace("\n## Unresolved", section + body
+                                           + "\n## Unresolved"))
+            r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertNotIn("Behavior changes", r.stdout)
+        path.write_text(report.replace(
+            "\n## Unresolved", section
+            + "- Listing todos with none due: before, an empty list; now,\n"
+              "  an error. Seen by running `npx vitest run probes/empty.test.ts`.\n"
+              "- The export now ends with a newline.\n\n## Unresolved"))
+        r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        summary = json.loads(r.stdout)["summary"]
+        at = summary.index("  Behavior changes no condition asked for (2; confirm each "
+                           "is intended):")
+        self.assertEqual(summary[at + 1:at + 3], [
+            ("    - Listing todos with none due: before, an empty list; now, an error. "
+             "Seen by running `npx vitest run probes/empty.test.ts`."),
+            "    - The export now ends with a newline."])
+        # A change listed beside a "None" line, or continued on an unindented
+        # line, is still shown whole: never dropped.
+        path.write_text(report.replace(
+            "\n## Unresolved", section + "None: 2 probes ran on the old code.\n"
+            "- The export now ends\nwith a newline.\n\n## Unresolved"))
+        r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("    - The export now ends with a newline.",
+                      json.loads(r.stdout)["summary"])
+        # The conditions' verdicts stand: a change to confirm is not a failure.
+        self.assertIn("Acceptance — 3 met (2 Strong, 1 Adequate)", "\n".join(summary))
 
     def test_the_open_pr_gate_needs_no_review_and_asks_no_triage(self):
         self.reports()

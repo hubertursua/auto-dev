@@ -4,6 +4,184 @@ What changed in each release, and whether a run started on the previous version
 can resume on the new one. Newest first. The current version is in
 `.claude-plugin/plugin.json`.
 
+## Upgrading from 5.1
+
+5.2 checks the build against the running system, not only against the tests
+written for it: the verifier can start the app and use it, says at what level
+each condition was checked, compares a few probes with the old code, and
+plants a few mutants on every run. Every new key is optional, and nothing is
+removed or renamed: a profile or `.auto-dev.yml` that validated on 5.1 still
+does, and no subcommand, option, exit code, result token or artifact of 5.1
+is gone or renamed.
+
+**New optional keys** (each in a saved profile or `.auto-dev.yml`, except
+where it says otherwise; `validate-config.py` accepts them all):
+
+| Key | Default | What it does |
+| --- | ------- | ------------ |
+| `run_recipe` | none: the running-system pass is reported as not run | how to start, use and stop the repo's app: `seed`, `start`, `ready`, `ready_timeout` (120 s, at most 900), `stop`, `sign_in`, and `exercise` with `address` and at least one of `request`, `cli`, `browser`. A profile key only: `.auto-dev.yml` accepts just `run_recipe: none`, which turns the profile's off, and `validate-config.py` refuses a recipe block there |
+| `old_code_runs` | `true` | `false` stops the verifier running probes on the old code (set it when setup or the tests write to a shared service) |
+| `publish_app_output` | `true` | `false` keeps the command lines and output of the running app out of the PR description |
+| `mutation.standard_max` | `3` | mutants on a standard-risk run (`.auto-dev.yml` only, 0 to 50, never more than `mutation.max`; `0` is 5.1's behavior) |
+| `property_testing` | none | the property-based testing library the repo already depends on; `none` turns a profile's off |
+| `held_back_checks` | `false` | an experiment: one extra check per condition that the coder is not shown |
+
+- **One pass against the running app.** With a `run_recipe`, the verifier
+  ends each pass by starting the app through the new `autodev.py app
+  up|do|down|run`, exercising each condition about behavior a user or caller
+  sees once (`app do --condition <id> --expect "<outcome>" -- <args>`, the
+  expectation recorded before the command runs), and stopping it. The script
+  runs only the recipe's own commands, refuses to start when something
+  already answers at the app's address, stops the app's process group (also
+  on its own 15 minutes after it became ready), and puts back a tracked file
+  the recipe's commands changed. A new file the app leaves is never deleted:
+  `app down` (or, when the app stopped on its own, the call that reports it)
+  lists it and records it in the new `.auto-dev/app-appeared.json`, which
+  keeps it out of `verify prep`'s change set and of the tree hash
+  `check-fresh.py` computes; `autodev.py commit` refuses (exit 2, naming it)
+  while it is there, and `next` stops and asks you before a commit, until it
+  is deleted, listed in the repository's local exclude file (unstaged first
+  if it is in the index), or named for the change by the fixer's Changed
+  list (your answer at the stop). A worker's own run rewriting the file
+  takes nothing in. It writes `.auto-dev/evidence/running/`
+  (`transcript.jsonl`, each command's output, a folder per condition for files
+  such as a screenshot); the recipe's commands share `.auto-dev/tmp/app/` as
+  `$AUTO_DEV_RUN_DIR`. The profiler proposes a recipe from the repo's own run
+  instructions; a profile saved on 5.1 has none, so add the block by hand
+  (`skills/auto-dev/references/profiles.md`) or delete the file to have the
+  next run research it. `autodev.py app` needs a POSIX system: on Windows it
+  prints `NO_RECIPE`, and the pass is reported as not run.
+- **The level each condition was checked at.** `SPEC_EVAL.md`'s verdict table
+  has a `Level` column between `Tier` and `Evidence`: `unit`, `integration`,
+  `end-to-end`, `running system` (only with the script's transcript to show
+  it) or `none`. A condition checked below its `Verify by`, or about behavior
+  a user or caller sees with nothing run end to end, reads "not verified
+  against the running system", with the reason; the ready-for-review gate and
+  the PR description list each one. `check-artifact` refuses a report that
+  leaves the level out or claims one its checks don't reach, and a Strong
+  verdict below the condition's `Verify by`. The plan critic now raises a
+  blocker for a user-visible condition planned only at the unit level, and for
+  a planned test that asserts an implementation detail the condition doesn't
+  state.
+- **A fault the running app shows becomes a committed check.** The verifier
+  lists such a fault, when no committed check caught it, in `SPEC_EVAL.md`'s
+  new `## Faults the running system showed` section. Before the coder fixes
+  it, the acceptance tester's new `fault` mode (tokens `WRITTEN` /
+  `UNREACHABLE`) writes a check that fails on the built code, and `next`
+  commits it as a tests commit of its own, all in the correction's one round.
+  Its `MANIFEST.md` row's Base run reads `failed on the built code: <reason>`;
+  a fault no test can reach is a `<n> (Running)` row under Not automatable,
+  with the `app do` call as its proxy. That path costs one more spawn; the
+  happy path's spawn budget is unchanged (4 to the first push, 6 to
+  ready-for-review).
+- **Running-app evidence in the PR description.** For each requirement
+  exercised in the running app, the description shows what the script
+  recorded, never what a worker typed: the way and the command as run, the
+  outcome written down before it ran, the exit code and the last lines of
+  output. What looks like a credential is replaced by `<redacted>`, a
+  best-effort net: keep credentials out of exercise commands and their
+  arguments (the recipe's `sign_in` step or the environment holds them), and
+  set `publish_app_output: false` when the app's output is not for a PR. A
+  screenshot or other file a command left is named with its size and SHA-256
+  hash (`transcript.jsonl` entries now carry one per file), not attached. The
+  requirements not verified against the running system are listed once more,
+  with their reasons, under a heading of that name.
+- **Probes on the old code.** The verifier runs up to three of its probes on
+  the old code too, with the new `autodev.py run gate|test … --old-code`: a
+  throwaway copy of the commit the worktree was cut from, in the system's
+  temporary folder, set up by the profile's `setup` within two minutes and
+  removed afterwards (exit 5, `OLD_CODE_NOT_RUN`, when it can't run there).
+  Its runs are saved in `.auto-dev/evidence/old-code/`. A difference no
+  condition asks for is listed in `SPEC_EVAL.md`'s new `## Behavior changes no
+  condition asked for` section, at the ready-for-review gate and in the PR
+  description, for you to confirm; it changes no verdict. Only the files are
+  isolated: setup and the probe run as you, with the same env files, so set
+  `old_code_runs: false` for a repo whose setup or tests create, migrate or
+  reset a shared service. `app up` and `run --old-code` each refuse while the
+  other is going, and so do `run --old-code` and `mutants run` (exit 2,
+  nothing copied or planted).
+- **A few mutants on standard-risk runs.** A standard-risk run now plants up to
+  `mutation.standard_max` mutants (3 by default), only on lines a condition's
+  outcome turns on. The reviewer reads the same tree, so the runner plants
+  nothing until the pass's reviewer has returned: `mutants run` gains
+  `--reviewer-wait <seconds>` (default 1200; still out then, the run is
+  `NOT_RUN`). A `mutants.json` over the run's cap is refused as `MALFORMED`
+  before anything runs. A high-risk run keeps `mutation.max`. `profile.md`'s
+  Mutation cap line names both caps.
+- **A leftover mutation runner is waited for.** When a mutation runner an
+  earlier verifier left is still alive and no brief is out, `next` has the
+  orchestrator run `mutants wait` until it ends and spawns nothing meanwhile,
+  so no worker reads a tree that may hold a planted bug.
+- **Property-based checks.** With `property_testing` set, the acceptance
+  tester may add one property-based check, with a fixed seed, for a condition
+  that states an invariant; its `MANIFEST.md` row's Covers reads `Property:
+  <the invariant>`. auto-dev never installs a library.
+- **Held-back checks, an experiment.** With `held_back_checks: true`, the
+  acceptance tester also writes one more check per condition that has a
+  new-behavior check, proven to fail on the old code, and never committed. The
+  coder and the fixer are not shown it: by instruction and by placement, not
+  by a lock. Except while the tester or the verifier works, it is kept in a
+  per-user store outside the worktree, `~/.config/auto-dev/held-back/<repo>/<branch>-<digest>/` (or
+  `$AUTO_DEV_HELD_BACK_DIR`, `$AUTO_DEV_PROFILES_DIR/_held-back`,
+  `$XDG_CONFIG_HOME/auto-dev/held-back`), and deleted there when the run
+  completes or `cleanup-worktree` runs; delete it by hand after a run you
+  abandon. The verifier runs these checks first and reports them in
+  `SPEC_EVAL.md`'s `## Held-back checks` section (`mutants run` and `run
+  --old-code` refuse a held-back file); the ready-for-review gate,
+  the PR description and `metrics.json` (`held_back`) give the run's three
+  numbers. The workers' instructions for it are in
+  `skills/auto-dev/templates/held-back/` (with `templates/HELD_BACK.md`), and
+  with the switch off no brief mentions it.
+- **New artifacts.** Besides the above: `.auto-dev/evidence/prep.json` (`verify
+  prep`'s acceptance run's exit code, which the held-back check reads), the
+  `Level` column and three new `SPEC_EVAL.md` sections, and `MANIFEST.md`'s
+  `failed on the built code` Base run, `Property:` Covers and `(Running)` Not
+  automatable rows. `profile.md` gains Property testing, Run recipe, Old-code
+  runs and App output in the PR lines (and a Held-back checks line when that
+  is on).
+- **New stops and questions.** _Evidence from the running app that is not
+  there_ (no number in `references/tables.md`): when the verifier's report
+  says a requirement was checked in the running app and the script's record is
+  missing, changed or for other code, `next` stops before the description is
+  written. _I fixed it myself_ has the verifier observe again; when the
+  evidence fails again after that, the stop also offers a sign-off, which
+  publishes the description with those requirements marked not verified. Two
+  `pr publish` refusals in a row because the evidence changed after the
+  description was generated stop the run too. A file the running app left in
+  the worktree stops the run before the next commit (stop 14), naming each
+  one, and the ready-for-review gate lists them. With held-back checks on, a
+  folder that can't be moved out of the worktree stops the run before a coder
+  or fixer is briefed, saying what to allow. A stop of the app that failed is
+  not a run stop: the verifier lists it, the ready-for-review gate names the
+  process group to stop by hand, and `app up` starts nothing until it is
+  gone.
+- **Permissions.** The `autodev.py` rule now also covers `autodev.py app`,
+  which runs the recipe's commands and its `exercise` commands with the
+  verifier's arguments, and `run --old-code`, which runs the profile's setup
+  and a probe's command in the copy: read the recipe's commands before you
+  confirm a profile. With the Bash sandbox on, the `allowWrite` entry for
+  `~/.config/auto-dev` covers the held-back store; add the folder you set in
+  `AUTO_DEV_HELD_BACK_DIR`, if you set one.
+- **Resume:** a run in flight on 5.1.0 resumes on 5.2.0 (`state.json` keeps
+  its schema). A run copies its settings into `state.json` when it starts, so
+  a key you add to the profile or `.auto-dev.yml` now doesn't reach a run in
+  flight, and one started on 5.1 runs with the defaults: no run recipe (the
+  verifier's brief says `none`, each condition the pass would cover reads
+  "not verified against the running system: the profile has no run recipe",
+  and the pass is reported as not run), no property-based checks, held-back
+  checks off, app output published, and runs on the old code allowed. If its
+  repo's setup or tests write to a shared service, finish that run on 5.1.0.
+  A standard-risk run gets up to 3 mutants on its next verifier pass (that
+  pass chooses the set) unless it recorded `mutation.max: 0`. A
+  `SPEC_EVAL.md` written before the `Level` column is still read by
+  `eval-status`, the ready-for-review gate's summary and the PR description,
+  which says "The level this was checked at was not recorded." under each
+  condition; the next verifier pass writes the column. A verifier already
+  running when you upgrade returns a report without it: `record` refuses it,
+  and `next` spawns the verifier again with that as its issue. Reports,
+  manifests, corrections and descriptions written before the upgrade read as
+  before, and `profile.md` keeps its 5.1 lines.
+
 ## Upgrading from 5.0
 
 - **The test check is the one that runs the test files.** `autodev.py run

@@ -8,8 +8,17 @@
 **How this was checked.** Before any code was written, a test was written from
 the requirements alone for each requirement below that a test could check, and
 run on the old code (`<base>` at <old sha>), where the tests for new behavior
-failed. The code was first written without those tests in view; then they were
-added back, and any later fix had to make them pass without changing them.
+failed. They were committed on their own before the code. The agent writing the
+code could not change them and had to make them pass as written.
+<only when a test below reads "it was wrong and was corrected": A test later
+found wrong was corrected by a separate step and is marked as corrected below.>
+<only when a test below reads "Test written after the build": A test marked as
+written after the build was added when the running application showed a fault
+the earlier tests missed: it was run on the code as built, where it failed, and
+committed on its own before the fix.>
+<only when a fix the user asked for at a stop changed a file that holds these
+tests: A file holding these tests was changed at the user's instruction: see
+_Overrides by the user_.>
 Checked at commit <sha>: every result below was produced on this code.
 
 **Start review with** the tests written before the code. They state what this
@@ -20,6 +29,12 @@ with: "No requirement here could be checked by an automated test, so each one
 is under _Checks for a person_. Checked at commit <sha>.">
 
 - [x] **<condition, in the plan's own words>** <!-- auto-dev:quoted -->
+  <Checked at the <unit | integration | end-to-end> level, as the plan asked. |
+  Checked against the running system: the built application was used through
+  the interface a user or caller has. |
+  **Not verified against the running system.** <Checked at the <level> level,
+  below the <level> level the plan asked for | Nothing was run for it> (why is
+  in the list under that heading below).>
   Test written before the code: [`<path>` › <test name>](<link to its line>) —
   old code: <failed: <the one-line reason> | passed: it guards behavior that must not change> · now: passes
   <details><summary>Command and output</summary>
@@ -34,11 +49,33 @@ is under _Checks for a person_. Checked at commit <sha>.">
   ```
   <for each further run in evidence/C<n>.txt: Also ran `<command>`, expecting
   <the expectation>, and the same kind of block>
+  <only for a condition SPEC_EVAL.md's Level column says was exercised in the
+  running app, for each of its latest runs on this code that the script's
+  transcript shows (evidence/running/transcript.jsonl; none without a valid
+  observation, and nothing here is typed by a worker):>
+  Against the running application, through <a request | its command line | a
+  browser>, ran `<the recipe's command as run>`, expecting <the outcome
+  recorded before it ran> (written down before it ran). <for each file the last
+  run left in the condition's evidence folder: It left <a screenshot (<PNG |
+  JPEG | …>) | a file>, `<file name>` (<n> bytes, SHA-256 `<its first 16
+  digits>`), kept with the run's evidence on the machine that ran it and not
+  attached: nothing here uploads a file, and evidence is never committed to
+  the branch.> It exited <code>:
+  ```
+  <the last lines it printed, each cut to 400 characters, a credential's value
+  replaced by <redacted>; the fence is one backtick longer than the longest
+  run of backticks in them>
+  ```
   </details>
   <!-- /auto-dev:quoted -->
-<Every line under a condition's checkbox line (its plain words, test lines
-and output block) sits between the two auto-dev:quoted markers, as above; they
-are left out below.>
+<Every line under a condition's checkbox line (its plain words, the level
+line, test lines and output block) sits between the two auto-dev:quoted
+markers, as above; they are left out below. Every condition a tool checked
+has the level line, from SPEC_EVAL.md's Level column: the level it was
+checked at, and "Not verified against the running system" whenever that
+column says so or names a level below the plan's. It is never left out, and a
+ticked box does not stand in for it. The reason is said once, in the list
+under _Not verified against the running system_ below.>
 - [x] **<condition no test written before the code checks in full>**
   <when there is one: Test written before the code: [`<path>` › <test name>](<link>) —
   <it covers only part of this | it was wrong and was corrected, so it never ran on the old code |
@@ -47,6 +84,12 @@ are left out below.>
   Checked by running <what, in a few words>: expected <the expectation>, saw
   <the result>. <when no test could drive it: why>
   <details>…the same block…</details>
+- [x] **<condition a fault in the running application was fixed for>**
+  Test written after the build, for a fault seen in the running application:
+  [`<path>` › <test name>](<link>) — failed on the built code: <the one-line
+  reason> · now: passes
+  <details>…the same block, with: On the code as built, ran `<command>` before
+  the fix: and its output…</details>
 - [ ] **<condition>** — <partly met | not met>:
   <what holds, what doesn't, and why it is being shipped anyway>
   <when there is one: Test written before the code: [`<path>` › <test name>](<link>) —
@@ -62,6 +105,16 @@ edge case no automated check could observe:>
 
   Already checked automatically: <what was run instead and what it showed |
   nothing could be, because <reason>>
+  <!-- /auto-dev:quoted -->
+
+<only when a requirement above reads "Not verified against the running
+system": one item per such requirement, from SPEC_EVAL.md's Level column>
+### Not verified against the running system
+Nobody started the built application and used it for these requirements: what is
+said about them above rests on tests, or on nothing where it says so. Each says why:
+- **<condition, in the plan's own words>** <!-- auto-dev:quoted -->
+  <the verifier's reason: the profile has no run recipe, what kept the app from
+  starting, the way or step the recipe lacks, …>.
   <!-- /auto-dev:quoted -->
 
 ### Changes to tests
@@ -82,6 +135,18 @@ They caught <n>. <"Every one was caught." — or, per bug they missed:>
   the two apart, because <reason> | not caught: no test checks <the behavior>,
   so <the requirement above is partly met | it affects no requirement above>>
 <or: "Not run: <reason>." when the check was off or could not run>
+<only when the run held checks back (`held_back_checks: true`, an experiment):
+Experiment: <n> extra checks, one for a requirement each, written before the
+code and kept from the agent writing it. They are not in this PR. When the
+change was first verified, <n> of them failed although every test committed
+for its requirement passed; a separate check by the verifier caught <n> of
+those too. On this code <they all pass | <n> pass and <n> fail>.>
+
+<only when SPEC_EVAL.md lists a behavior change no condition asked for:>
+### Behavior changes to confirm
+The same command was run on the old code and on this change, and what it showed
+differs in a way no requirement above asks for. Confirm each is intended:
+- <the change, as SPEC_EVAL.md lists it> <!-- auto-dev:quoted -->
 
 ## Quality gate
 The repo's own checks, run on commit <short sha>:

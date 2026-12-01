@@ -12,8 +12,10 @@ Usage:
 
 --profile checks a saved profile (the file scripts/profile-path.py names)
 instead: only the profile keys are allowed (stack, setup, gate, test_notes,
-worktree_files, symbol_lookup, sensitive_paths, ci), and `setup` and `gate` are
-required. A missing or empty saved profile is invalid (exit 1), not a pass.
+worktree_files, symbol_lookup, property_testing, run_recipe,
+old_code_runs, publish_app_output, held_back_checks, sensitive_paths, ci), and
+`setup` and `gate` are required. A missing or empty saved profile is invalid
+(exit 1), not a pass.
 
 <skill-dir> is the auto-dev skill's own directory, not the target repo. The config
 path defaults to ./.auto-dev.yml relative to the current directory, so pass the
@@ -37,6 +39,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from lib import recipe  # the run recipe's schema, which `app` checks too
 from lib.cmd_run import quoted_placeholder  # the rule `run` applies too
 
 # The schema doc, located from this script so the path is right from any cwd.
@@ -78,6 +81,14 @@ TOP_LEVEL = {
     "gate": (list, "ordered quality-gate checks"),
     "test_notes": (str, "how tests are scoped"),
     "symbol_lookup": (dict, "definition / references commands"),
+    "property_testing": (str, "the property-based testing library the repo depends on"),
+    "run_recipe": (dict, ("how to start, use and stop the repo's app (a profile key; "
+                          ".auto-dev.yml may only set it to `none`)")),
+    "old_code_runs": (bool, "whether the verifier may run a probe on the old code"),
+    "publish_app_output": (bool, ("whether the PR description shows the running app's "
+                                  "command lines and output")),
+    "held_back_checks": (bool, ("an experiment, off by default: one extra check per "
+                                "condition that the coder is not shown")),
     "worktree_files": (list, "gitignored files to seed each worktree with"),
     "sensitive_paths": (list, "globs of files the risk re-check treats as sensitive"),
     "branches": (dict, "base / prefix"),
@@ -88,19 +99,20 @@ TOP_LEVEL = {
     "security_docs": (list, "paths to the security directives"),
     "pr_review": (dict, "inline_comments"),
     "gates": (dict, "post_plan, open_pr"),
-    "mutation": (dict, "max"),
+    "mutation": (dict, "max, standard_max"),
     "jira": (dict, "states"),
 }
 # The keys a saved profile may hold (--profile): how the stack installs and
 # checks itself. Repo policy (branches, budget, gates, Jira) stays in .auto-dev.yml.
 PROFILE_KEYS = ("stack", "setup", "gate", "test_notes", "worktree_files",
-                "symbol_lookup", "sensitive_paths", "ci")
+                "symbol_lookup", "property_testing", "run_recipe", "old_code_runs",
+                "publish_app_output", "held_back_checks", "sensitive_paths", "ci")
 PROFILE_REQUIRED = ("setup", "gate")
 assert set(PROFILE_KEYS) <= set(TOP_LEVEL), "PROFILE_KEYS must be TOP_LEVEL keys"
 BRANCHES = {"base": str, "prefix": str}
 PR_REVIEW = {"inline_comments": bool}
 GATES = {"post_plan": bool, "open_pr": bool}
-MUTATION = {"max": int}
+MUTATION = {"max": int, "standard_max": int}
 MUTATION_MAX = 50
 # Each symbol-lookup command is run with <symbol> replaced by the name sought.
 SYMBOL_LOOKUP = {"definition": str, "references": str}
@@ -327,11 +339,12 @@ def main() -> int:
             check_mapping(value, GATES, "gates")
         elif key == "mutation":
             check_mapping(value, MUTATION, "mutation")
-            cap = value.get("max") if isinstance(value, dict) else None
-            if (isinstance(cap, int) and not isinstance(cap, bool)
-                    and not 0 <= cap <= MUTATION_MAX):
-                errors.append(f"mutation.max: must be 0 (off) to {MUTATION_MAX}, "
-                              f"got {cap}")
+            for field in MUTATION:
+                cap = value.get(field) if isinstance(value, dict) else None
+                if (isinstance(cap, int) and not isinstance(cap, bool)
+                        and not 0 <= cap <= MUTATION_MAX):
+                    errors.append(f"mutation.{field}: must be 0 (off) to {MUTATION_MAX}, "
+                                  f"got {cap}")
         elif key == "symbol_lookup":
             check_mapping(value, SYMBOL_LOOKUP, "symbol_lookup")
             for field, cmd in (value.items() if isinstance(value, dict) else ()):
@@ -340,6 +353,13 @@ def main() -> int:
                     errors.append(f"symbol_lookup.{field}: the command must contain "
                                   f"{SYMBOL_PLACEHOLDER}, which is replaced by the "
                                   f"name looked up")
+        elif key == "run_recipe":
+            # A profile holds the recipe. A repo's .auto-dev.yml may only turn
+            # it off: its text is nobody's confirmation of a start command.
+            if profile or recipe.is_off(value):
+                errors.extend(recipe.problems(value))
+            else:
+                errors.append(recipe.OVERRIDE_ONLY_OFF)
         elif key == "jira":
             if check_type(value, dict, "jira"):
                 for jkey, jval in value.items():
@@ -352,6 +372,12 @@ def main() -> int:
                             else:
                                 check_type(name, str, f"jira.states.{state}")
         elif check_type(value, expected, key):
+            # profile.md records it on one line, which a brief then quotes.
+            if key == "property_testing" and (not value.strip() or "`" in value
+                                              or "\n" in value.strip()):
+                errors.append("property_testing: must name the library on one line, "
+                              "with no backtick; write `none` for no library, or "
+                              "omit the key")
             if key == "ci" and value not in CI_PROVIDERS:
                 errors.append(
                     f"ci: `{value}` is not one of {', '.join(sorted(CI_PROVIDERS))}")

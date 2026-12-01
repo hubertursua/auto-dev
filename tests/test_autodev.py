@@ -7,6 +7,7 @@ scripts in $FAKE_GH_RESPONSES. Each test builds a bare `origin` and a clone of
 it in a temp dir.
 """
 
+import hashlib
 import json
 import math
 import os
@@ -62,7 +63,9 @@ class RunCase(unittest.TestCase):
                     "FAKE_GH_RESPONSES": str(self.tmp / "gh.json"),
                     "FAKE_GH_LOG": str(self.tmp / "gh.log"),
                     # `next` copies metrics.json here, never to the user's home.
-                    "AUTO_DEV_METRICS_DIR": str(self.tmp / "metrics")}
+                    "AUTO_DEV_METRICS_DIR": str(self.tmp / "metrics"),
+                    # Held-back checks leave the worktree for here, as well.
+                    "AUTO_DEV_HELD_BACK_DIR": str(self.tmp / "held-back-store")}
         self.script_gh(GH_OK)
         origin = self.tmp / "origin.git"
         self.sh("git", "init", "-q", "--bare", "-b", "main", str(origin))
@@ -129,7 +132,8 @@ class InitTest(RunCase):
         self.assertIn("**Base:** main", profile)
         # The cap covers every pass together, not each pass.
         self.assertIn("**Mutation cap:** 20 mutants in all, kept across the verifier's "
-                      "passes", profile)
+                      "passes (3 on a standard-risk run)", profile)
+        self.assertEqual(state["settings"]["mutation_standard_max"], 3)
         self.assertNotIn("per verifier pass", profile)
         # Nothing init wrote is visible to git.
         self.assertEqual(self.sh("git", "status", "--porcelain", cwd=self.worktree), "")
@@ -445,6 +449,135 @@ class InitTest(RunCase):
         self.assertIn("- **Sensitive paths:** none declared\n",
                       (self.dir / "profile.md").read_text())
         self.assertEqual(self.state()["settings"]["sensitive_paths"], [])
+
+    def test_held_back_checks_are_off_unless_the_profile_turns_them_on(self):
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIs(self.state()["settings"]["held_back_checks"], False)
+        # With it off, profile.md, which every worker reads, says nothing of it.
+        self.assertNotRegex((self.dir / "profile.md").read_text().lower(), "held|experiment")
+        self.assertNotIn("held_back", self.state())
+        self.assertFalse((self.dir / "held-back").exists())
+
+    def test_a_new_run_drops_held_back_checks_an_earlier_run_left_for_its_worktree(self):
+        key = hashlib.sha256(str(self.worktree).encode("utf-8")).hexdigest()[:8]
+        left = (Path(self.env["AUTO_DEV_HELD_BACK_DIR"]) / "app"
+                / f"feat-due-dates-{key}")
+        (left / "checks").mkdir(parents=True)
+        (left / "HELD_BACK.md").write_text("an earlier run's\n")
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(left.exists())
+
+    def test_the_profile_turns_held_back_checks_on(self):
+        self.profile.write_text(PROFILE + "held_back_checks: true\n")
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIs(self.state()["settings"]["held_back_checks"], True)
+        self.assertIn("- **Held-back checks:** on — an experiment (`held_back_checks: "
+                      "true`)\n", (self.dir / "profile.md").read_text())
+
+    def test_the_override_turns_a_profile_s_held_back_checks_off(self):
+        self.profile.write_text(PROFILE + "held_back_checks: true\n")
+        (self.repo / ".auto-dev.yml").write_text("held_back_checks: false\n")
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIs(self.state()["settings"]["held_back_checks"], False)
+        self.assertNotIn("Held-back", (self.dir / "profile.md").read_text())
+
+    def test_the_profile_s_property_testing_library_reaches_profile_md(self):
+        self.profile.write_text(PROFILE + 'property_testing: "prop-lib"\n')
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("- **Property testing:** `prop-lib`\n",
+                      (self.dir / "profile.md").read_text())
+
+    def test_the_override_s_none_turns_the_profile_s_property_testing_off(self):
+        self.profile.write_text(PROFILE + 'property_testing: "prop-lib"\n')
+        (self.repo / ".auto-dev.yml").write_text("property_testing: None\n")
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("- **Property testing:** none — `property_testing: none`\n",
+                      (self.dir / "profile.md").read_text())
+
+    RECIPE = ('run_recipe:\n  start: "npm run dev"\n  ready: "node scripts/ready.js"\n'
+              '  exercise:\n    address: "http://localhost:3000"\n'
+              '    request: "node scripts/request.js <args>"\n')
+
+    def test_the_profile_s_run_recipe_reaches_state_and_profile_md(self):
+        self.profile.write_text(PROFILE + self.RECIPE)
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("- **Run recipe:** start `npm run dev` · ready `node scripts/ready.js` "
+                      "· address `http://localhost:3000` · request `node "
+                      "scripts/request.js <args>`\n", (self.dir / "profile.md").read_text())
+        self.assertEqual(self.state()["settings"]["run_recipe"]["start"], "npm run dev")
+
+    def test_the_override_s_none_turns_the_profile_s_run_recipe_off(self):
+        self.profile.write_text(PROFILE + self.RECIPE)
+        (self.repo / ".auto-dev.yml").write_text("run_recipe: none\n")
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("- **Run recipe:** none — `run_recipe: none`\n",
+                      (self.dir / "profile.md").read_text())
+        self.assertEqual(self.state()["settings"]["run_recipe"], "none")
+
+    def test_a_profile_without_a_run_recipe_reads_none(self):
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("- **Run recipe:** none — none in profile\n",
+                      (self.dir / "profile.md").read_text())
+        self.assertIsNone(self.state()["settings"]["run_recipe"])
+
+    def test_a_run_recipe_in_auto_dev_yml_stops_init(self):
+        # The repo's file can turn a recipe off, never supply one.
+        (self.repo / ".auto-dev.yml").write_text(self.RECIPE)
+        r = self.init()
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("may only turn the recipe off", r.stdout + r.stderr)
+        self.assertFalse(self.dir.exists())
+
+    def test_a_malformed_run_recipe_stops_init(self):
+        self.profile.write_text(PROFILE + 'run_recipe:\n  start: "npm run dev"\n')
+        r = self.init()
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("run_recipe", r.stdout + r.stderr)
+        self.assertFalse(self.dir.exists())
+
+    def test_old_code_runs_is_on_unless_the_profile_or_the_override_says_false(self):
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIs(self.state()["settings"]["old_code_runs"], True)
+        self.assertIn("- **Old-code runs:** on\n", (self.dir / "profile.md").read_text())
+
+    def test_the_app_s_output_is_published_unless_the_profile_or_override_says_no(self):
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIs(self.state()["settings"]["publish_app_output"], True)
+        self.assertIn("- **App output in the PR:** shown\n",
+                      (self.dir / "profile.md").read_text())
+
+    def test_the_override_keeps_the_app_s_output_out_of_the_pr(self):
+        (self.repo / ".auto-dev.yml").write_text("publish_app_output: false\n")
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIs(self.state()["settings"]["publish_app_output"], False)
+        self.assertIn("- **App output in the PR:** not shown — `publish_app_output: "
+                      "false`\n", (self.dir / "profile.md").read_text())
+
+    def test_the_override_turns_old_code_runs_off(self):
+        (self.repo / ".auto-dev.yml").write_text("old_code_runs: false\n")
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIs(self.state()["settings"]["old_code_runs"], False)
+        self.assertIn("- **Old-code runs:** off — `old_code_runs: false`\n",
+                      (self.dir / "profile.md").read_text())
+
+    def test_a_profile_without_property_testing_reads_none(self):
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("- **Property testing:** none — none in profile\n",
+                      (self.dir / "profile.md").read_text())
 
     def init_with_test_check(self, forms):
         """Create the run from a profile whose only check is the test check with `forms`."""
@@ -1088,6 +1221,84 @@ class ShipTest(RunCase):
         files = self.git("show", "--name-only", "--format=", "HEAD").split()
         self.assertEqual(sorted(files), ["app.ts", "due.ts"])
         self.assertIn("Co-Authored-By: Claude Code", self.git("log", "-1", "--format=%B"))
+
+    def test_commit_refuses_while_a_file_the_running_app_left_is_there(self):
+        self.change()
+        (self.worktree / "dev.db").write_text("rows\n")
+        (self.worktree / "uploads").mkdir()
+        (self.worktree / "uploads" / "a.png").write_text("png\n")
+        record = self.dir / "app-appeared.json"
+        record.write_text(json.dumps({"files": [
+            {"path": "dev.db", "session": "s1"}, {"path": "uploads/a.png", "session": "s1"}]}))
+        self.stamp()
+        r = self.cmd("commit", "--message", "feat: x")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("2 file(s) the running app left in the worktree are still there: "
+                      "dev.db, uploads/a.png", r.stderr)
+        self.assertIn("Delete each one, or list it in the repository's local exclude file",
+                      r.stderr)
+        self.assertIn("Then fix the run recipe", r.stderr)
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+        self.assertNotIn("commit_attempt", self.state()["phase6"])
+        # Deleted or ignored, each drops off the record, and the commit goes on
+        # without them; the results stay fresh, as the tree hash never held them.
+        (self.worktree / "dev.db").unlink()
+        info = Path(self.git("rev-parse", "--git-path", "info/exclude").strip())
+        self.assertIn(str(info if info.is_absolute() else self.worktree / info), r.stderr)
+        info = info if info.is_absolute() else self.worktree / info
+        info.parent.mkdir(parents=True, exist_ok=True)
+        with open(info, "a") as f:
+            f.write("uploads/\n")
+        r = self.cmd("commit", "--message", "feat: x")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        files = self.git("show", "--name-only", "--format=", "HEAD").split()
+        self.assertEqual(sorted(files), ["app.ts", "due.ts"])
+        self.assertFalse(record.exists())
+
+    def test_an_intent_to_add_file_the_app_left_is_refused_until_it_is_unstaged(self):
+        self.change()
+        (self.worktree / "dev.db").write_text("rows\n")
+        (self.dir / "app-appeared.json").write_text(json.dumps(
+            {"files": [{"path": "dev.db", "session": "s1"}]}))
+        self.stamp()
+        # Marked intent-to-add, then listed in the local exclude file: git
+        # never calls a file in the index ignored, and a commit would take it.
+        self.git("add", "-N", "dev.db")
+        info = Path(self.git("rev-parse", "--git-path", "info/exclude").strip())
+        info = info if info.is_absolute() else self.worktree / info
+        info.parent.mkdir(parents=True, exist_ok=True)
+        with open(info, "a") as f:
+            f.write("dev.db\n")
+        r = self.cmd("commit", "--message", "feat: x")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("dev.db is in the index already, where no exclude file reaches: "
+                      f"unstage it first with `git -C {self.worktree} rm --cached -- dev.db`",
+                      r.stderr)
+        self.git("rm", "-q", "--cached", "--", "dev.db")
+        r = self.cmd("commit", "--message", "feat: x")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        files = self.git("show", "--name-only", "--format=", "HEAD").split()
+        self.assertEqual(sorted(files), ["app.ts", "due.ts"])
+
+    def test_a_record_that_is_not_one_is_could_not_run(self):
+        self.change()
+        self.stamp()
+        (self.dir / "app-appeared.json").write_text("{not json")
+        r = self.cmd("commit", "--message", "feat: x")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("is not a record of files the running app left", r.stderr)
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+        # A forged path is dropped from the record, with a warning: never a
+        # failure on every later call.
+        (self.dir / "app-appeared.json").write_text(json.dumps({"files": [
+            {"path": "../outside"}, {"path": "/etc/passwd"}, {"path": "."},
+            {"path": "src/./x"}, {"path": ".auto-dev/state.json"}]}))
+        r = self.cmd("commit", "--message", "feat: x")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("dropped ../outside: holds an empty, `.` or `..` segment", r.stderr)
+        self.assertIn("dropped /etc/passwd: not a relative path", r.stderr)
+        self.assertIn("dropped .auto-dev/state.json: lies under .auto-dev/", r.stderr)
+        self.assertFalse((self.dir / "app-appeared.json").exists())
 
     def test_commit_refuses_stale_results_and_stages_nothing(self):
         self.change()
@@ -3707,6 +3918,381 @@ class RunCommandTest(unittest.TestCase):
         self.assertEqual(self.attempts(r), ["  attempt: 1 of 3 failed for check 1"])
         self.assertEqual(self.failed_attempt(), ["  attempt: 2 of 3 failed for check 2"])
 
+class RunOldCodeTest(unittest.TestCase):
+    """`autodev.py run gate|test --old-code`: the profile's command in a
+    throwaway copy of the commit the worktree was cut from."""
+
+    # Prints the old or new value, where it ran and its arguments.
+    SHOW = ("import os, sys; print(open(\"src/value.txt\").read().strip()); "
+            "print(os.getcwd()); print(sys.argv[1:])")
+
+    def setUp(self):
+        self.tmp = Path(os.path.realpath(tempfile.mkdtemp()))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.wt = self.tmp / "app"
+        self.ad = self.wt / ".auto-dev"
+        self.wt.mkdir()
+        # The copies are made here, so a test sees whether one is left.
+        self.temp = self.tmp / "temp"
+        self.temp.mkdir()
+        self.env = {**BASE_ENV, "TMPDIR": str(self.temp), "TEMP": str(self.temp),
+                    "TMP": str(self.temp)}
+        self.git("init", "-q", "-b", "main")
+        self.write(".gitignore", ".env\n")
+        self.write("src/value.txt", "old\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "init")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.cut = self.git("rev-parse", "HEAD").strip()
+        self.write(".auto-dev/.gitignore", "*\n")
+        # The change: an edited file, a committed new one and an uncommitted one.
+        self.write("src/value.txt", "new\n")
+        self.write("src/added.txt", "added\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "feat: the change")
+        self.write("src/loose.txt", "not committed\n")
+        self.py = shlex.quote(sys.executable)
+        self.save(setup=[])
+
+    def save(self, setup=(), test=None, base="main", **settings):
+        test = test or f"{self.py} -c '{self.SHOW}'"
+        gate = [{"kind": "test", "command": test, "report": "TEST.md",
+                 "files": f"{test} <files>"},
+                {"kind": "lint", "command": f"{self.py} -c 'import sys; sys.exit(4)'",
+                 "report": "LINT.md"}]
+        (self.ad / "state.json").write_text(json.dumps(
+            {"schema": 5, "worktree": str(self.wt), "repo": {"base": base},
+             "settings": {"gate": gate, "setup": list(setup), **settings}}))
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.wt), *args], env=BASE_ENV,
+                              capture_output=True, text=True, check=True).stdout
+
+    def write(self, rel, text):
+        path = self.wt / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def test_nothing_runs_on_the_old_code_while_the_run_recipe_s_app_is_up(self):
+        import fcntl
+        self.write(".auto-dev/evidence/running/holder.lock", "")
+        with open(self.ad / "evidence" / "running" / "holder.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # as the app's holder holds it
+            r = self.run_("test", "--old-code")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("nothing is set up or run on the old code while the app runs",
+                      r.stderr)
+        self.assertEqual(list(self.temp.iterdir()), [])  # no copy was made
+        # The lock released, the same run goes ahead; a run on the new code
+        # was never held back.
+        self.assertEqual(self.run_("test", "--old-code").returncode, 0)
+
+    def test_nothing_runs_on_the_old_code_while_a_mutation_run_is_going(self):
+        evidence = self.ad / "evidence"
+        evidence.mkdir(parents=True, exist_ok=True)
+        # A live runner (its lock names a live pid), a mutate.py lock, or a
+        # backup a run left: each may mean a mutant in the tree, and its tests
+        # reach what the old code's setup would.
+        for name, text in (("mutation-run.lock", f"{os.getpid()}\n"),
+                           ("mutants.json.lock", f"{os.getpid()}\n"),
+                           ("mutants.json.backup", "")):
+            (evidence / name).write_text(text)
+            r = self.run_("test", "--old-code")
+            self.assertEqual(r.returncode, 2, name + r.stdout + r.stderr)
+            self.assertIn("Nothing is set up or run on the old code while a mutation run "
+                          "goes", r.stderr)
+            self.assertEqual(list(self.temp.iterdir()), [])  # no copy was made
+            (evidence / name).unlink()
+        # Once it has ended, the same run goes ahead; a run on the new code
+        # was never held back.
+        (evidence / "mutants.json.backup").write_text("")
+        self.assertEqual(self.run_("test").returncode, 0)
+        (evidence / "mutants.json.backup").unlink()
+        self.assertEqual(self.run_("test", "--old-code").returncode, 0)
+
+    def test_a_repo_s_own_held_back_folder_runs_on_the_old_code(self):
+        # Only the run's own held-back folder is refused, never a repo folder
+        # that happens to share its name.
+        self.write("src/held-back/probe.test.ts", "test: the repo's own\n")
+        self.save(setup=[], held_back_checks=True)
+        r = self.run_("test", "--old-code", "--files", "src/held-back/probe.test.ts")
+        self.assertNotEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertNotIn("held-back file", r.stdout + r.stderr)
+
+    def test_a_held_back_file_never_runs_on_the_old_code(self):
+        self.write(".auto-dev/held-back/checks/due.test.ts", "test: a later date\n")
+        self.write(".auto-dev/tmp/probes/p.test.ts", "test: a probe\n")
+        held = ".auto-dev/held-back/checks/due.test.ts"
+        # Off (every run unless the experiment is on): nothing changes and
+        # nothing names it; the copy has no such file, as for any path.
+        self.save(setup=[])
+        r = self.run_("test", "--old-code", "--files", held)
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+        self.assertNotIn("held-back file", r.stdout + r.stderr)
+        # On: refused before anything is copied, by its path or a link to it.
+        self.save(setup=[], held_back_checks=True)
+        (self.wt / ".auto-dev" / "tmp" / "probes" / "link.test.ts").symlink_to(
+            self.wt / held)
+        for given in (held, str(self.wt / held), ".auto-dev/tmp/probes/link.test.ts"):
+            r = self.run_("test", "--old-code", "--files", given)
+            self.assertEqual(r.returncode, 2, given + r.stdout + r.stderr)
+            self.assertIn("is a held-back file: it is never run on the old code", r.stderr)
+            self.assertEqual(list(self.temp.iterdir()), [])
+        # The verifier's own probe still runs there, and the held-back file on
+        # the new code.
+        r = self.run_("test", "--old-code", "--files", ".auto-dev/tmp/probes/p.test.ts")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.run_("test", "--files", held).returncode, 0)
+
+    def test_old_code_runs_false_runs_nothing_and_says_why(self):
+        marker = self.tmp / "ran.txt"
+        touch = f"{self.py} -c 'open({json.dumps(str(marker))}, \"w\").write(\"x\")'"
+        self.save(setup=[touch], test=touch, old_code_runs=False)
+        r = self.run_("test", "--old-code")
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith("OLD_CODE_NOT_RUN: "), r.stdout)
+        self.assertIn("turned off for this repo (`old_code_runs: false`", r.stdout)
+        self.assertIn("  tree: the old code: no copy was made", r.stdout)
+        self.assertTrue(self.output_of(r).read_text().startswith(
+            "old code: could not run: runs on the old code are turned off"))
+        # Neither setup nor the command ran, and no copy was made.
+        self.assertFalse(marker.exists())
+        self.assertEqual(list(self.temp.iterdir()), [])
+        # The setting stops only runs on the old code.
+        self.assertEqual(self.run_("test").returncode, 0)
+        self.assertTrue(marker.exists())
+
+    def test_a_commit_with_a_submodule_is_not_copied(self):
+        # A gitlink entry, as a submodule leaves in the tree.
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{self.cut},vendor/lib")
+        self.git("commit", "-q", "-m", "chore: a submodule")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        r = self.run_("test", "--old-code")
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+        self.assertIn("the old code has a submodule (vendor/lib), which the copy would "
+                      "leave empty", r.stdout)
+        self.assertEqual(list(self.temp.iterdir()), [])
+
+    def test_git_in_the_copy_never_finds_a_repository_around_the_temp_folder(self):
+        # The temp folder sits inside a git checkout here (self.wt's parent is
+        # not one, so make one around the temp folder).
+        subprocess.run(["git", "init", "-q", str(self.temp)], env=BASE_ENV, check=True)
+        show = ("import subprocess; r = subprocess.run([\"git\", \"rev-parse\", "
+                "\"--show-toplevel\"], capture_output=True, text=True); "
+                "print(r.returncode, r.stdout.strip())")
+        self.save(setup=[f"{self.py} -c '{show}' > setup-saw.txt"],
+                  test=f"{self.py} -c '{show}; print(open(\"setup-saw.txt\").read())'")
+        r = self.run_("test", "--old-code")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        saw = self.output_of(r).read_text().split()
+        # Both the command and setup: git exits 128, naming no repository.
+        self.assertEqual(saw, ["128", "128"], saw)
+
+    @unittest.skipUnless(os.path.isdir(f"/proc/{os.getpid()}"), "needs /proc")
+    def test_a_killed_run_s_command_still_in_its_copy_is_ended_by_the_sweep(self):
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        left = self.temp / "auto-dev-old-code-left"
+        (left / "tree").mkdir(parents=True)
+        sleeper = [sys.executable, "-c", "import time; time.sleep(60)"]
+        inside = subprocess.Popen(sleeper, cwd=left / "tree", start_new_session=True)
+        outside = subprocess.Popen(sleeper, cwd=self.tmp, start_new_session=True)
+        for proc in (inside, outside):
+            self.addCleanup(lambda p=proc: (p.poll() is None and p.kill(), p.wait()))
+        (left / "owner.json").write_text(json.dumps(
+            {"pid": gone.pid, "dir": str(self.ad), "groups": [inside.pid, outside.pid]}))
+        r = self.run_("test", "--old-code")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(left.exists())
+        self.assertEqual(inside.wait(timeout=30), -signal.SIGKILL)
+        # A process ID that is no longer that run's command is never signalled.
+        self.assertIsNone(outside.poll())
+
+    def run_(self, *args):
+        return subprocess.run([sys.executable, str(AUTODEV), "run", *args, "--dir",
+                               str(self.ad)], capture_output=True, text=True,
+                              cwd=self.tmp, env=self.env, check=False)
+
+    def output_of(self, r):
+        line = next(x for x in r.stdout.splitlines() if x.startswith("  output: "))
+        return Path(line[len("  output: "):].rsplit(" (", 1)[0])
+
+    def snapshot(self):
+        """What a run on the old code must leave as it was."""
+        files = sorted(str(p.relative_to(self.wt)) for p in self.wt.rglob("*")
+                       if ".git" not in p.relative_to(self.wt).parts[:1]
+                       and ".auto-dev" not in p.relative_to(self.wt).parts[:1])
+        return (self.git("status", "--porcelain", "--untracked-files=all"),
+                self.git("rev-parse", "HEAD"), self.git("worktree", "list"),
+                self.git("stash", "list"), (self.wt / "src" / "value.txt").read_text(),
+                (self.wt / ".git" / "index").read_bytes(), files)
+
+    def test_it_runs_the_command_on_the_cut_commit_and_leaves_no_copy(self):
+        before = self.snapshot()
+        r = self.run_("test", "--old-code")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith("PASSED: "), r.stdout)
+        self.assertIn(f"  tree: the old code: a copy of commit {self.cut[:12]}, removed",
+                      r.stdout)
+        out = self.output_of(r)
+        self.assertEqual(out.name, "old-test-1.txt")
+        value, where, argv = out.read_text().splitlines()
+        self.assertEqual((value, argv), ("old", "[]"))
+        # It ran outside the worktree, in a folder that is gone.
+        self.assertNotEqual(Path(where), self.wt)
+        self.assertTrue(Path(where).is_relative_to(self.temp), where)
+        self.assertEqual(list(self.temp.iterdir()), [])
+        # The worktree, its index and the repository are as they were.
+        self.assertEqual(self.snapshot(), before)
+        # The same command without the flag runs the new code in the worktree.
+        new = self.output_of(self.run_("test")).read_text().splitlines()
+        self.assertEqual(new[:2], ["new", str(self.wt)])
+
+    def test_a_path_the_old_code_lacks_is_not_run_and_never_an_error(self):
+        target = self.ad / "evidence" / "old-code" / "probe-1.txt"
+        for name in ("src/added.txt", "src/loose.txt"):
+            with self.subTest(name=name):
+                r = self.run_("test", "--old-code", "--files", name, "--out", str(target))
+                self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+                self.assertTrue(r.stdout.startswith("OLD_CODE_NOT_RUN: "), r.stdout)
+                said = f"{name} does not exist in the old code"
+                self.assertIn(said, r.stdout.splitlines()[0])
+                self.assertEqual(target.read_text(),
+                                 f"old code: could not run: {said}\n")
+                self.assertEqual(list(self.temp.iterdir()), [])
+        # A path that is in neither tree is the caller's mistake, as without the flag.
+        r = self.run_("test", "--old-code", "--files", "src/nope.txt")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertEqual(list(self.temp.iterdir()), [])
+
+    def test_a_probe_file_is_copied_to_the_same_path_beside_the_old_code(self):
+        self.write(".auto-dev/tmp/probes/p.txt", "a probe\n")
+        self.write(".auto-dev/PLAN.md", "the plan\n")
+        show = ("import os, sys; print(open(sys.argv[1]).read().strip()); "
+                "print(os.path.exists(\".auto-dev/PLAN.md\")); "
+                "print(open(\"src/value.txt\").read().strip())")
+        self.save(test=f"{self.py} -c '{show}'")
+        r = self.run_("test", "--old-code", "--files", ".auto-dev/tmp/probes/p.txt")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # The probe, nothing else of the artifact dir, and the old code.
+        self.assertEqual(self.output_of(r).read_text().splitlines(),
+                         ["a probe", "False", "old"])
+
+    def test_the_profiles_setup_runs_in_the_copy_never_in_the_worktree(self):
+        made = f"{self.py} -c 'open(\"dep.txt\", \"w\").write(\"installed\")'"
+        show = "print(open(\"dep.txt\").read())"
+        self.save(setup=[made], test=f"{self.py} -c '{show}'")
+        r = self.run_("test", "--old-code")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.output_of(r).read_text().strip(), "installed")
+        self.assertFalse((self.wt / "dep.txt").exists())
+
+    def test_a_setup_that_fails_or_is_too_slow_is_not_run_with_the_reason(self):
+        fails = f"{self.py} -c 'import sys; print(\"no such package\"); sys.exit(3)'"
+        slow = f"{self.py} -c 'import time; time.sleep(30)'"
+        for setup, extra, said in (
+                ([fails], (), "exited 3 in the copy of the old code"),
+                ([slow], ("--setup-timeout", "1"), "too slow to set up for a probe")):
+            with self.subTest(said=said):
+                self.save(setup=setup)
+                r = self.run_("test", "--old-code", *extra)
+                self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+                self.assertIn(said, r.stdout.splitlines()[0])
+                text = self.output_of(r).read_text()
+                self.assertTrue(text.startswith("old code: could not run: the profile's "
+                                                "setup"), text)
+                self.assertEqual(list(self.temp.iterdir()), [])
+        self.save(setup=[fails])
+        self.assertIn("no such package",
+                      self.output_of(self.run_("test", "--old-code")).read_text())
+
+    def test_a_cut_commit_that_is_not_found_is_not_run(self):
+        self.save(base="gone")
+        r = self.run_("test", "--old-code")
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+        self.assertIn("the commit the worktree was cut from was not found", r.stdout)
+        self.assertEqual(list(self.temp.iterdir()), [])
+
+    def test_a_seeded_file_is_copied_into_the_copy(self):
+        self.write(".env", "KEY=1\n")
+        self.write(".auto-dev/profile.md", "# Project profile\n\n"
+                   "- **Worktree files seeded:** .env, .env.test (not found: .env.test)\n")
+        show = "print(open(\".env\").read().strip())"
+        self.save(test=f"{self.py} -c '{show}'")
+        r = self.run_("test", "--old-code")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.output_of(r).read_text().strip(), "KEY=1")
+
+    def test_a_failing_run_on_the_old_code_is_no_attempt_at_the_check(self):
+        r = self.run_("gate", "2", "--old-code", "--json")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        data = json.loads(r.stdout)
+        self.assertEqual((data["result"], data["exit_code"], data["attempt"]),
+                         ("FAILED", 4, None))
+        self.assertIn(self.cut[:12], data["tree"])
+        r = self.run_("gate", "2")
+        self.assertIn("  attempt: 1 of 3 failed for check 2", r.stdout)
+        self.assertNotIn("  tree: ", r.stdout)
+
+    def test_a_run_past_its_timeout_is_stopped_and_its_copy_removed(self):
+        self.save(test=f"{self.py} -c 'import time; time.sleep(30)'")
+        r = self.run_("test", "--old-code", "--timeout", "1")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith("TIMED_OUT: "), r.stdout)
+        self.assertEqual(list(self.temp.iterdir()), [])
+        # With no --timeout, a probe on the old code gets a short default.
+        self.save()
+        self.assertIn("  timeout: 120s — the default for a run on the old code",
+                      self.run_("test", "--old-code").stdout)
+
+    @unittest.skipIf(os.name == "nt", "POSIX signals")
+    def test_a_signal_stops_the_run_and_removes_the_copy(self):
+        show = "import time; print(\"started\", flush=True); time.sleep(30)"
+        self.save(test=f"{self.py} -c '{show}'")
+        out = self.ad / "tmp" / "sig.txt"
+        proc = subprocess.Popen([sys.executable, str(AUTODEV), "run", "test", "--old-code",
+                                 "--out", str(out), "--dir", str(self.ad)], cwd=self.tmp,
+                                env=self.env, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        for _ in range(400):
+            if out.exists() and "started" in out.read_text():
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("the command never started")
+        self.assertEqual(len(list(self.temp.iterdir())), 1)
+        proc.send_signal(signal.SIGTERM)
+        _, err = proc.communicate(timeout=60)
+        self.assertEqual(proc.returncode, 2, err)
+        self.assertEqual(list(self.temp.iterdir()), [])
+
+    def test_a_copy_a_killed_run_left_is_removed_by_the_next_one(self):
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        mine = self.temp / "auto-dev-old-code-left"
+        other = self.temp / "auto-dev-old-code-other"
+        alive = self.temp / "auto-dev-old-code-alive"
+        for folder, pid, owner in ((mine, gone.pid, self.ad), (other, gone.pid, self.tmp),
+                                   (alive, os.getpid(), self.ad)):
+            (folder / "tree").mkdir(parents=True)
+            (folder / "owner.json").write_text(json.dumps({"pid": pid, "dir": str(owner)}))
+        r = self.run_("test", "--old-code")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # Only this run's own leftover goes: not another run's, not a live one's.
+        self.assertEqual(sorted(p.name for p in self.temp.iterdir()),
+                         [alive.name, other.name])
+
+    def test_wait_takes_no_old_code_and_show_makes_no_copy(self):
+        r = self.run_("wait", "--old-code")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("--old-code", r.stderr)
+        r = self.run_("test", "--old-code", "--show")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith("COMMAND: "), r.stdout)
+        self.assertEqual(list(self.temp.iterdir()), [])
+
+
 class RunWaitTest(unittest.TestCase):
     """`autodev.py run wait`: waiting on a `run gate|test` that went to the background."""
 
@@ -4352,6 +4938,64 @@ class VerifyPrepTest(unittest.TestCase):
     def evidence(self, name):
         return (self.ad / "evidence" / name).read_text()
 
+    def test_prep_drops_an_earlier_pass_s_runs_on_the_old_code(self):
+        self.write(".auto-dev/evidence/old-code/C1.txt", "an earlier pass's\n")
+        self.write(".auto-dev/evidence/mutation-set.json", "[]\n")
+        temp = self.tmp / "temp"
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        left = temp / "auto-dev-old-code-left"
+        (left / "tree").mkdir(parents=True)
+        (left / "owner.json").write_text(json.dumps({"pid": gone.pid,
+                                                     "dir": str(self.ad)}))
+        r = subprocess.run([sys.executable, str(AUTODEV), "verify", "prep", "--dir",
+                            str(self.ad)], capture_output=True, text=True, cwd=self.tmp,
+                           env={**BASE_ENV, "TMPDIR": str(temp), "TEMP": str(temp),
+                                "TMP": str(temp)}, check=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse((self.ad / "evidence" / "old-code").exists())
+        self.assertFalse(left.exists())
+        # What the passes keep stays.
+        self.assertTrue((self.ad / "evidence" / "mutation-set.json").exists())
+
+    def test_prep_puts_the_held_back_checks_back_for_the_verifier(self):
+        r = self.verify("prep")  # off, as every run is unless it is turned on
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("held_back", r.stdout)
+        store = self.tmp / "store"
+        env = {**BASE_ENV, "AUTO_DEV_HELD_BACK_DIR": str(store)}
+        state = json.loads((self.ad / "state.json").read_text())
+        state.update(branch="feat/due", artifact_dir=str(self.ad),
+                     held_back={"written": 1, "conditions": ["1"]})
+        state["repo"]["name"] = "app"
+        state["settings"]["held_back_checks"] = True
+        (self.ad / "state.json").write_text(json.dumps(state))
+        self.write(".auto-dev/held-back/HELD_BACK.md", "# Held-back checks\n")
+        self.write(".auto-dev/held-back/checks/due.test.ts", "test: a later date\n")
+        code = ("import json, sys; sys.path.insert(0, sys.argv[1]); "
+                "from lib import held_back; "
+                "state = json.load(open(sys.argv[2])); "
+                "sys.exit(1 if held_back.hide(sys.argv[3], state) else 0)")
+        subprocess.run([sys.executable, "-c", code, str(SCRIPTS),
+                        str(self.ad / "state.json"), str(self.ad)], env=env, check=True)
+        self.assertFalse((self.ad / "held-back").exists())
+        self.assertEqual(len(list(store.glob("*/*/checks/due.test.ts"))), 1)
+        r = subprocess.run([sys.executable, str(AUTODEV), "verify", "prep", "--dir",
+                            str(self.ad)], capture_output=True, text=True, cwd=self.tmp,
+                           env=env, check=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"  held_back: {self.ad / 'held-back'}", r.stdout)
+        self.assertTrue((self.ad / "held-back" / "checks" / "due.test.ts").is_file())
+        self.assertEqual(list(store.glob("*/*")), [])
+        # The folder is no part of the change set, and git sees none of it.
+        self.assertNotIn("held-back", self.evidence("changes.diff"))
+        # Gone from both places, it is reported lost: never a pass.
+        shutil.rmtree(self.ad / "held-back")
+        r = subprocess.run([sys.executable, str(AUTODEV), "verify", "prep", "--dir",
+                            str(self.ad)], capture_output=True, text=True, cwd=self.tmp,
+                           env=env, check=False)
+        self.assertIn("  held_back: lost: report each as not run", r.stdout)
+
     def test_prep_does_the_first_pass_steps(self):
         r = self.verify("prep")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -4380,6 +5024,77 @@ class VerifyPrepTest(unittest.TestCase):
         self.assertIn("C1.txt, C2.txt", r.stdout)
         # One check is named, so prep doesn't warn that none is.
         self.assertNotIn("warning:", r.stdout)
+        # Each condition's checks run at the level its Verify by asks.
+        self.assertIn("  level: 1: unit\n  level: 2: unit\n", r.stdout)
+
+    def test_prep_leaves_a_file_the_running_app_left_out_of_the_change(self):
+        self.write("data/dev.db", "rows the app wrote\n")
+        self.write(".auto-dev/app-appeared.json", json.dumps(
+            {"files": [{"path": "data/dev.db", "session": "s1"}]}))
+        r = self.verify("prep")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        diff = self.evidence("changes.diff")
+        self.assertIn("src/due.ts", diff)
+        self.assertNotIn("dev.db", diff)
+        self.assertIn(" lines, 3 files)", r.stdout)
+        # Never marked intent-to-add: git still sees it untracked.
+        self.assertIn("?? data/dev.db", self.git("status", "--porcelain", "-uall"))
+        # The tree hash prep saves leaves it out too: deleting it leaves the
+        # pass fresh.
+        (self.wt / "data" / "dev.db").unlink()
+        self.assertEqual(self.verify("tree").returncode, 0)
+        self.write("data/dev.db", "rows the app wrote\n")
+        # Marked by an earlier run, it is still left out of the diff.
+        self.git("add", "-N", "data/dev.db")
+        r = self.verify("prep")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        diff = self.evidence("changes.diff")
+        self.assertNotIn("dev.db", diff)
+        self.assertIn("src/due.ts", diff)
+        self.assertIn("export const todo = 2;", diff)
+        self.assertIn(" lines, 3 files)", r.stdout)
+
+    def test_prep_says_which_condition_s_checks_run_below_its_verify_by(self):
+        self.write(".auto-dev/PLAN.md", VERIFY_SPEC.replace(
+            "then it is kept.\n   - Edge: none\n   - Verify by: unit",
+            "then it is kept.\n   - Edge: none\n   - Verify by: end-to-end"))
+        self.write(".auto-dev/acceptance/MANIFEST.md", VERIFY_MANIFEST.replace(
+            '"keeps the due date" | fail-to-pass | failed | Example | unit |',
+            '"keeps the due date" | fail-to-pass | failed | Example | integration (below '
+            'end-to-end: the tests cannot start the app) |\n'
+            '| 1 | `tests/due.test.ts` :: "keeps it when edited" | fail-to-pass | failed | '
+            'Edge | unit (below end-to-end: the tests cannot start the app) |'))
+        r = self.verify("prep")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # The lowest of the condition's checks, and that check's own reason.
+        self.assertIn("  level: 1: unit, below Verify by end-to-end: unit (below "
+                      "end-to-end: the tests cannot start the app)\n", r.stdout)
+        self.assertIn("  level: 2: unit\n", r.stdout)
+
+    def test_prep_reads_a_manual_verify_by_as_asking_no_level(self):
+        # The reason names a level; the condition asks for none.
+        self.write(".auto-dev/PLAN.md", VERIFY_SPEC.replace(
+            "then it is kept.\n   - Edge: none\n   - Verify by: unit",
+            "then it is kept.\n   - Edge: none\n   - Verify by: manual — no end-to-end "
+            "harness"))
+        r = self.verify("prep")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("  level: 1: unit\n  level: 2: unit\n", r.stdout)
+
+    def test_a_property_check_s_level_counts_like_any_check_s(self):
+        self.write(".auto-dev/PLAN.md", VERIFY_SPEC.replace(
+            "then it is kept.\n   - Edge: none\n   - Verify by: unit",
+            "then it is kept.\n   - Edge: none\n   - Verify by: integration"))
+        self.write(".auto-dev/acceptance/MANIFEST.md", VERIFY_MANIFEST.replace(
+            '"keeps the due date" | fail-to-pass | failed | Example | unit |',
+            '"keeps the due date" | fail-to-pass | failed | Example | integration |\n'
+            '| 1 | `tests/due.test.ts` :: "any date is kept" | fail-to-pass | failed | '
+            'Property: a date set is the date read | unit (below integration: the '
+            'generator runs in-process) |'))
+        r = self.verify("prep")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("  level: 1: unit, below Verify by integration: unit (below "
+                      "integration: the generator runs in-process)\n", r.stdout)
 
     def test_an_edited_check_is_audited_against_every_tests_commit(self):
         self.write("tests/due.test.ts", "test: an old test\ntest: keeps the date\n")
@@ -4711,11 +5426,145 @@ class MutationRunTest(unittest.TestCase):
                               check=True).stdout.strip()
         self.write(".auto-dev/evidence/tree-start.txt", tree + "\n")
 
-    def state(self, mutation_max, files, command):
+    def state(self, mutation_max, files, command, **top):
+        """state.json; `top` sets top-level keys (high_risk, briefs) and
+        `standard_max` the standard-risk cap."""
+        settings = {"mutation_max": mutation_max, "gate": [
+            {"kind": "test", "command": command, "report": "TEST.md", "files": files}]}
+        if "standard_max" in top:
+            settings["mutation_standard_max"] = top.pop("standard_max")
         self.write(".auto-dev/state.json", json.dumps({
             "schema": 5, "worktree": str(self.wt), "repo": {"base": "main"},
-            "settings": {"mutation_max": mutation_max, "gate": [
-                {"kind": "test", "command": command, "report": "TEST.md", "files": files}]}}))
+            "settings": settings, **top}))
+
+    def risk_state(self, high, **top):
+        py = shlex.quote(sys.executable)
+        self.state(mutation_max=20, files=f"{py} check.py <files>",
+                   command=f"{py} check.py", high_risk=high, **top)
+
+    def four_mutants(self):
+        self.write("src/calc.txt", "if (limit < 5) return;\nreturn count + 1;\nfast\n"
+                                   "// changed\nlater\nlast\n")
+        self.note_tree()
+        self.mutants(MUT_RUN_SET + [
+            {"id": "M3", "file": "src/calc.txt", "line": 5, "find": "later",
+             "replace": "LATER", "condition": "1"},
+            {"id": "M4", "file": "src/calc.txt", "line": 6, "find": "last",
+             "replace": "LAST", "condition": "1"}])
+
+    def test_a_standard_risk_run_refuses_more_mutants_than_its_small_cap(self):
+        self.risk_state(False)
+        self.four_mutants()
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set")
+        self.assertEqual(r.returncode, 7, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith("MALFORMED: "), r.stdout)
+        self.assertIn("mutants.json holds 4 mutants, over this run's cap of 3", r.stdout)
+        self.assertIn("limit < 5", (self.wt / "src" / "calc.txt").read_text())
+        # Refused before anything runs: no timed run, no mutate.py.
+        for name in ("mutation-cold-run.txt", "mutate.log"):
+            self.assertFalse((self.ad / "evidence" / name).exists(), name)
+
+    def test_a_set_over_the_cap_is_refused_before_the_wait_for_the_reviewer(self):
+        self.risk_state(False, briefs=[self.reviewer_brief()])
+        self.four_mutants()
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--reviewer-wait", "60",
+                             "--wait", "20")
+        self.assertEqual(r.returncode, 7, r.stdout + r.stderr)
+        self.assertFalse((self.ad / "evidence" / "mutation-cold-run.txt").exists())
+
+    def test_a_high_risk_run_keeps_the_full_cap(self):
+        self.risk_state(True)
+        self.four_mutants()
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set")
+        self.assertIn(r.returncode, (0, 1), r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith("DONE: "), r.stdout)
+        self.assertIn("summary: 4 mutants", r.stdout)
+
+    def test_the_standard_cap_follows_its_key_and_never_passes_mutation_max(self):
+        self.risk_state(False, standard_max=4)
+        self.four_mutants()
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set")
+        self.assertTrue(r.stdout.startswith("DONE: "), r.stdout + r.stderr)
+        py = shlex.quote(sys.executable)
+        self.state(mutation_max=1, files=f"{py} check.py <files>", command=f"{py} check.py",
+                   high_risk=False, standard_max=4)
+        self.mutants(MUT_RUN_SET)
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set")
+        self.assertEqual(r.returncode, 7, r.stdout + r.stderr)
+        self.assertIn("holds 2 mutants, over this run's cap of 1", r.stdout)
+
+    def test_standard_max_zero_turns_mutation_off_on_a_standard_risk_run_only(self):
+        self.risk_state(False, standard_max=0)
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set")
+        self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
+        self.assertIn("NOT_RUN: mutation is off (`mutation.standard_max: 0`)", r.stdout)
+        self.assertFalse((self.ad / "evidence" / "mutation-run.lock").exists())
+        self.risk_state(True, standard_max=0)
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set")
+        self.assertTrue(r.stdout.startswith("DONE: "), r.stdout + r.stderr)
+
+    def reviewer_brief(self, n=2, **extra):
+        return {"worker": "reviewer", "n": n, "seq": 9, **extra}
+
+    def test_a_standard_risk_run_plants_nothing_until_the_reviewer_has_returned(self):
+        self.risk_state(False, briefs=[self.reviewer_brief(1), self.reviewer_brief(2)])
+        self.write(".auto-dev/returns/reviewer-1.json", "{}")  # an earlier pass's
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--wait", "4")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith("RUNNING: "), r.stdout)
+        # Nothing ran: no cold run, no mutate.py, and the source is untouched.
+        for name in ("mutation-cold-run.txt", "mutate.log", "mutants.json.backup"):
+            self.assertFalse((self.ad / "evidence" / name).exists(), name)
+        self.assertIn("limit < 5", (self.wt / "src" / "calc.txt").read_text())
+        # The set's base is saved before the wait, as on any pass that chose it.
+        self.assertIn("// changed", self.evidence("mutation-base.diff"))
+        self.write(".auto-dev/returns/reviewer-2.json", "{}")
+        r = self.mutants_cmd("wait", "--wait", "60")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith("DONE: "), r.stdout)
+        self.assertRegex(r.stdout, r"waited \d+s for the reviewer to return")
+        self.assertIn("survived: M2 src/calc.txt:2", r.stdout)
+
+    def test_a_reviewer_still_out_after_the_wait_leaves_the_mutation_check_not_run(self):
+        self.risk_state(False, briefs=[self.reviewer_brief()])
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--reviewer-wait", "1")
+        self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
+        self.assertIn("NOT_RUN: the reviewer had not returned after 1s: it reads the same "
+                      "tree, so no mutant was planted", r.stdout)
+        self.assertFalse((self.ad / "evidence" / "mutate.log").exists())
+        self.assertFalse((self.ad / "evidence" / "mutation-record.json").exists())
+        self.assertIn("limit < 5", (self.wt / "src" / "calc.txt").read_text())
+
+    def test_a_reviewer_that_returned_or_was_replaced_is_not_waited_for(self):
+        self.risk_state(False, briefs=[self.reviewer_brief(2),
+                                       self.reviewer_brief(3, retried_as=4)])
+        self.write(".auto-dev/returns/reviewer-2.json", "{}")
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--reviewer-wait", "1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("for the reviewer", r.stdout)
+
+    def test_a_high_risk_run_has_no_reviewer_to_wait_for(self):
+        # Its panel is spawned only after the verifier.
+        self.risk_state(True, briefs=[{"worker": "code-reviewer", "n": 2, "seq": 9}])
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--reviewer-wait", "1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("for the reviewer", r.stdout)
+
+    def test_a_tier_raised_while_the_reviewer_is_out_still_waits_for_it(self):
+        # The pass was opened on the standard lane: its reviewer reads the
+        # tree beside the verifier, whatever the tier is now.
+        self.risk_state(True, briefs=[self.reviewer_brief()])
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--reviewer-wait", "1")
+        self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
+        self.assertIn("NOT_RUN: the reviewer had not returned", r.stdout)
+        self.assertFalse((self.ad / "evidence" / "mutate.log").exists())
+
+    def test_nothing_to_run_does_not_wait_for_the_reviewer(self):
+        self.risk_state(False, briefs=[self.reviewer_brief()])
+        self.mutants(MUT_RUN_SET, to_run=[])
+        r = self.mutants_cmd("run", "--files", "check.py", "--reviewer-wait", "1")
+        self.assertNotIn("the reviewer", r.stdout)
+        self.assertNotEqual(r.returncode, 6, r.stdout + r.stderr)
 
     def git(self, *args):
         return subprocess.run(["git", "-C", str(self.wt), *args], env=BASE_ENV,
@@ -4876,6 +5725,56 @@ class MutationRunTest(unittest.TestCase):
         r = self.mutants_cmd("run", "--files", "check.py", "--wait", "0")
         self.assertEqual(r.returncode, 10, r.stdout + r.stderr)
         self.assertTrue(r.stdout.startswith("BUSY: "), r.stdout)
+
+    def test_no_mutant_is_planted_while_the_run_recipe_s_app_is_up(self):
+        import fcntl
+        self.write(".auto-dev/evidence/running/holder.lock", "")
+        with open(self.ad / "evidence" / "running" / "holder.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # as the app's holder holds it
+            r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--wait", "0")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("no mutant is planted while the app runs", r.stderr)
+        self.assertFalse((self.ad / "evidence" / "mutation-run.lock").exists())
+        # A leftover lock file nobody holds, whatever pid it names, blocks nothing.
+        self.write(".auto-dev/evidence/running/holder.lock", f"{os.getpid()}\n")
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_no_mutation_run_starts_while_a_run_on_the_old_code_is_going(self):
+        records = self.ad / "tmp" / "run" / "records"
+        records.mkdir(parents=True)
+        going = {"pid": os.getpid(), "old_code": True, "started": time.time(),
+                 "command": "npm test"}
+        (records / "1.json").write_text(json.dumps(going))
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--wait", "0")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("a run on the old code is going", r.stderr)
+        self.assertFalse((self.ad / "evidence" / "mutation-run.lock").exists())
+        # One that has ended, or a run on the new code, holds nothing back.
+        (records / "1.json").write_text(json.dumps({**going, "token": "PASSED"}))
+        (records / "2.json").write_text(json.dumps({**going, "old_code": False}))
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_held_back_file_is_never_given_to_the_mutation_run(self):
+        self.write(".auto-dev/held-back/checks/check.py", MUT_CHECK)
+        held = ".auto-dev/held-back/checks/check.py"
+        py = shlex.quote(sys.executable)
+        on = {"settings": {"mutation_max": 20, "held_back_checks": True, "gate": [
+            {"kind": "test", "command": f"{py} check.py", "report": "TEST.md",
+             "files": f"{py} check.py <files>"}]}}
+        state = json.loads((self.ad / "state.json").read_text())
+        (self.ad / "state.json").write_text(json.dumps({**state, **on}))
+        r = self.mutants_cmd("run", "--files", "check.py", held, "--new-set", "--wait", "0")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn(f"{held} is a held-back file: it is never given to the mutation run",
+                      r.stderr)
+        self.assertFalse((self.ad / "evidence" / "mutation-run.lock").exists())
+        # Off, the same call is not refused, and nothing names the folder.
+        (self.ad / "state.json").write_text(json.dumps(state))
+        r = self.mutants_cmd("run", "--files", "check.py", held, "--new-set")
+        self.assertNotEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertNotIn("held-back", r.stdout + r.stderr)
 
     def test_wait_with_no_run_started(self):
         r = self.mutants_cmd("wait", "--wait", "0")
@@ -6407,6 +7306,27 @@ class QualityGateTest(RunCase):
     def summary(self):
         r = self.lib("gate-summary", "--dir", self.dir, "pr", "--json")
         return r, (json.loads(r.stdout)["summary"] if r.returncode == 0 else [])
+
+    def test_a_file_the_running_app_left_is_not_marked_or_counted_as_changed(self):
+        self.the_change()
+        self.write_wt("data/dev.db", "rows\n")
+        (self.dir / "app-appeared.json").write_text(json.dumps(
+            {"files": [{"path": "data/dev.db", "session": "s1"}]}))
+        # The intent-to-add `next` runs before the gate and a review pass.
+        r = self.lib("add-intent", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        status = self.git_wt("status", "--porcelain", "-uall")
+        self.assertIn(" A src/b.test.ts", status)
+        self.assertIn("?? data/dev.db", status)
+        # The gate summary's Files changed leaves it out.
+        self.set_ci("github-actions")
+        self.set_gate(self.lint_check(), self.unit_check())
+        self.assertEqual(self.gate().returncode, 0)
+        r, summary = self.summary()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        changed = next(line for line in summary if line.startswith("Files changed"))
+        self.assertIn("src/b.test.ts", changed)
+        self.assertNotIn("dev.db", changed)
 
     def test_the_gate_summary_names_checks_run_on_the_change_s_tests_and_left_to_ci(self):
         self.the_change()

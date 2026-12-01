@@ -142,6 +142,7 @@ test change:
   the test names. Every test you add must fail if that behavior breaks.
 - Never modify an acceptance check. A file that holds one may hold other
   tests too: you may edit those, and add your own.
+- Further rules for this run: {{extra_rules}}
 If the plan conflicts with the code as you find it, or a step can only be made
 green by breaking one of these rules, STOP that step — do not force it. Report it
 under BLOCKED and carry on with the steps it does not affect.
@@ -190,7 +191,9 @@ test for each case of that kind a real caller can reach (the separate cases,
 not their combinations), not only the examples.
 
 The acceptance checks above still bind you: do NOT modify, move or remove a
-line their commits added; make the code satisfy them. Other tests in the same files are like any test. The rules on keeping tests honest
+line their commits added; make the code satisfy them. One of them may have been
+added since the build, for a fault the running application showed: it fails on
+the code as it is, and your change must make it pass as written. Other tests in the same files are like any test. The rules on keeping tests honest
 in the task above still apply, and so does BLOCKED: if a change cannot be
 made honestly, stop and say why.
 

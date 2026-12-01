@@ -100,6 +100,7 @@ import sys
 import time
 from pathlib import Path
 
+from . import held_back, recipe
 from . import state as st
 from .output import CANNOT_RUN, Fail, emit
 from .proc import CommandError, git, run
@@ -107,7 +108,9 @@ from .proc import CommandError, git, run
 SCRIPTS = Path(__file__).resolve().parent.parent
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SETUP_LOG, SETUP_RESULT = "setup.log", "setup.json"
-DEFAULTS = {"ci_timeout_minutes": 30, "iteration_budget": 4, "mutation_max": 20}
+DEFAULTS = {"ci_timeout_minutes": 30, "iteration_budget": 4,
+            "mutation_max": st.MUTATION_MAX,
+            "mutation_standard_max": st.MUTATION_STANDARD_MAX}
 EXIT_SETUP_RUNNING = 3
 SETUP_HEADING = "## Setup — run in order, verbatim"
 TEST_NOTES = "## Test notes"
@@ -379,6 +382,8 @@ def create_run(repo, worktree, branch, config, args, base, prefix, seed_from=Non
         "ci": config.get("ci") or detect_ci(worktree),
         "ci_timeout": config.get("ci_timeout_minutes", DEFAULTS["ci_timeout_minutes"]),
         "mutation_max": config.get("mutation", {}).get("max", DEFAULTS["mutation_max"]),
+        "mutation_standard_max": config.get("mutation", {}).get(
+            "standard_max", DEFAULTS["mutation_standard_max"]),
         "post_plan_gate": bool(config.get("gates", {}).get("post_plan", False)),
         # Asked before the first push; off: the draft PR opens unasked (5.0).
         "open_pr_gate": bool(config.get("gates", {}).get("open_pr", False)),
@@ -391,8 +396,18 @@ def create_run(repo, worktree, branch, config, args, base, prefix, seed_from=Non
         "test_notes": config.get("test_notes", ""),
         "setup": config.get("setup", []),
         "gate": config.get("gate", []),
+        # false: `run --old-code` runs nothing (setup or the suite writes to a
+        # shared service, which a second setup from the old code would disturb).
+        "old_code_runs": config.get("old_code_runs", True) is not False,
+        # false: the PR description shows no command line and no output of the
+        # running app, only the way, the expectation and the exit code.
+        "publish_app_output": config.get("publish_app_output", True) is not False,
+        # An experiment, off unless set to true (lib/held_back.py).
+        held_back.SETTING: config.get(held_back.SETTING) is True,
         # Globs the risk re-check treats as sensitive (5.1); [] when none.
         "sensitive_paths": list(config.get("sensitive_paths") or []),
+        # How to run the app (5.2): the recipe, `none` (turned off), or None.
+        recipe.KEY: config.get(recipe.KEY),
     }
     task = {"text": args.task, "ticket": args.ticket or "none",
             "ticket_url": args.ticket_url or "", "ask": args.ask or args.task}
@@ -402,6 +417,7 @@ def create_run(repo, worktree, branch, config, args, base, prefix, seed_from=Non
                  "prefix": prefix}
     state = st.new_state(task, repo_info, worktree, branch, settings,
                          config.get("iteration_budget", DEFAULTS["iteration_budget"]))
+    held_back.sweep(state)  # an earlier run in this worktree's place left its own
     st.set_phase(state, 1, "in-progress")
     if missing:
         st.add_note(state, "worktree_files not found in the main checkout: "
@@ -495,6 +511,9 @@ def resolve_config(repo, profile_path, fallback=None):
         raise Fail("no profile: pass --profile <file> (the saved or confirmed "
                    "profile), or commit a .auto-dev.yml that sets setup and gate",
                    CANNOT_RUN, "ERROR")
+    if recipe.KEY in override and not recipe.is_off(override[recipe.KEY]):
+        # validate-config.py refuses it already; never run one from the repo.
+        raise Fail(recipe.OVERRIDE_ONLY_OFF)
     config.update(override)  # the override wins, key by key
     if not any(check.get("kind") == "test" for check in config.get("gate", [])):
         raise Fail("the resolved quality gate has no test command; an empty gate "
@@ -563,6 +582,15 @@ def symbol_lookup(config):
     return f"`{definition}` / `{lookup.get('references', '')}`"
 
 
+def property_testing(config):
+    """profile.md's Property testing line: the library the profile names, which
+    the repo already depends on (auto-dev never installs one)."""
+    library = str(config.get("property_testing") or "").strip()
+    if library.lower() == "none":  # how .auto-dev.yml turns a profile's off
+        return "none — `property_testing: none`"
+    return f"`{library}`" if library else "none — none in profile"
+
+
 def sensitive_paths_text(settings):
     globs = settings.get("sensitive_paths") or []
     return ", ".join(f"`{g}`" for g in globs) or "none declared"
@@ -580,7 +608,10 @@ def security_line(docs, missing_docs, config, args):
 
 def render_profile(state, config, args, seeded, missing, missing_docs=()):
     s, repo = state["settings"], state["repo"]
+    standard = min(s["mutation_standard_max"], s["mutation_max"])
     mutation = (f"{s['mutation_max']} mutants in all, kept across the verifier's passes"
+                + (f" ({standard} on a standard-risk run)" if standard else
+                   " (off on a standard-risk run: `mutation.standard_max: 0`)")
                 if s["mutation_max"] else "off (`mutation.max: 0`)")
     states = s["jira_states"]
     jira_map = " · ".join(f"{k} `{states.get(k, d)}`" for k, d in (
@@ -601,6 +632,15 @@ def render_profile(state, config, args, seeded, missing, missing_docs=()):
         f"- **Mutation cap:** {mutation}",
         f"- **Worktree files seeded:** {seeded_text}",
         f"- **Symbol lookup:** {symbol_lookup(config)}",
+        f"- **Property testing:** {property_testing(config)}",
+        f"- **Run recipe:** {recipe.profile_line(config)}",
+        "- **Old-code runs:** " + ("on" if s["old_code_runs"] else
+                                      "off — `old_code_runs: false`"),
+        "- **App output in the PR:** " + ("shown" if s["publish_app_output"] else
+                                              "not shown — `publish_app_output: false`"),
+        # Only on a run that holds checks back: every worker reads this file.
+        *([f"- **Held-back checks:** {held_back.profile_line(config)}"]
+          if config.get(held_back.SETTING) is True else []),
         f"- **Sensitive paths:** {sensitive_paths_text(s)}",
         f"- **`.auto-dev.yml`:** {override}",
         f"- **Post-plan gate:** {'on — gates.post_plan' if s['post_plan_gate'] else 'off'}",

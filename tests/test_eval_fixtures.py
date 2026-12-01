@@ -239,7 +239,7 @@ class NoProposalEvalsTest(unittest.TestCase):
 
 
 class ProbeEvalsTest(unittest.TestCase):
-    """Every run's verifier probes; mutation alone needs a high-risk run."""
+    """Every run's verifier probes; the full mutation cap needs a high-risk run."""
 
     def eval_(self, n):
         return next(e for e in EVALS["evals"] if e["id"] == n)
@@ -247,16 +247,28 @@ class ProbeEvalsTest(unittest.TestCase):
     def flat(self, text):
         return re.sub(r"\s+", " ", text.replace("`", ""))
 
-    def test_a_standard_risk_run_s_verifier_probes_each_checked_condition_without_mutants(self):
+    def test_a_standard_risk_run_s_verifier_probes_each_checked_condition(self):
         e = self.eval_(2)
         expected = self.flat(e["expected_output"])
-        self.assertIn("no mutants", expected)
         self.assertIn("probe of its own", expected)
         self.assertIn("per condition with acceptance checks", expected)
         self.assertTrue(any("probe" in x and "condition with acceptance checks" in x
                             and "second Expected / Command / Result / Output group" in x
-                            and "no evidence/mutants.json" in x
                             for x in map(self.flat, e["expectations"])), e["expectations"])
+
+    def test_a_standard_risk_run_s_verifier_plants_a_few_mutants_once_the_reviewer_is_back(self):
+        e = self.eval_(2)
+        expected = self.flat(e["expected_output"])
+        self.assertNotIn("no mutants", expected)
+        self.assertIn("at most 3 mutants", expected)
+        self.assertIn("only once the reviewer has returned", expected)
+        texts = list(map(self.flat, e["expectations"]))
+        self.assertFalse([x for x in texts if "no evidence/mutants.json" in x])
+        self.assertTrue(any("mutation_cap: 3 (a standard-risk run)" in x
+                            and "at most 3 mutants" in x and "tagged with the condition" in x
+                            for x in texts), texts)
+        self.assertTrue(any("plants nothing while the reviewer is out" in x for x in texts),
+                        texts)
 
     def test_the_high_risk_evals_give_mutation_alone_as_the_reason(self):
         for n in (12, 28, 30):

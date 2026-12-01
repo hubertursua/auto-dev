@@ -41,6 +41,8 @@ Subcommands:
     quality-gate       run the quality gate (a lone test check scoped to the change
                        when CI is watched) and write its lint reports
     verify    the verifier's routine steps: prep a pass, then compare the tree
+    app       start the repo's app as the profile's run recipe says, run one of
+              its exercise commands against it, and always stop it
     next      print the pipeline's one next action (the orchestrator's loop); with
               --repo, before the run exists, Phase 1's setup
     setup-answer       record the user's answer to the profile or gate-check question
@@ -63,6 +65,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lib import (
     cmd_amend,
+    cmd_app,
     cmd_checks,
     cmd_gate,
     cmd_handoff,
@@ -113,6 +116,7 @@ COMMANDS = {
     "run": (cmd_run, cmd_run.main),
     "quality-gate": (cmd_gate, cmd_gate.main),
     "verify": (cmd_verify, cmd_verify.main),
+    "app": (cmd_app, cmd_app.main),
     "next": (cmd_next, cmd_next.main),
     "setup-answer": (cmd_setup, cmd_setup.answer),
     "pr": (cmd_pr, cmd_pr.main),
@@ -161,16 +165,19 @@ def build_parser():
     # The detached mutation runner `mutants run` starts; not for direct use.
     mutants = sub.add_parser("_mutants-runner")
     mutants.add_argument("artifact_dir")
+    # The detached holder `app up` starts; not for direct use.
+    holder = sub.add_parser("_app-holder")
+    holder.add_argument("artifact_dir")
     return parser
 
 
 def main(argv=None):
     parser = build_parser()
     argv = list(sys.argv[1:] if argv is None else argv)
-    # `run … -- <arg> …`: what follows the first `--` is the command's own
-    # arguments, never autodev.py's options.
+    # `run … -- <arg> …` and `app do … -- <arg> …`: what follows the first `--`
+    # is the command's own arguments, never autodev.py's options.
     extra = []
-    if argv[:1] == ["run"] and "--" in argv:
+    if argv[:1] in (["run"], ["app"]) and "--" in argv:
         cut = argv.index("--")
         argv, extra = argv[:cut], argv[cut + 1:]
     args = parser.parse_args(argv)
@@ -183,6 +190,10 @@ def main(argv=None):
     if args.command == "_mutants-runner":
         from lib import mutation_run
         mutation_run.runner(args.artifact_dir)
+        return 0
+    if args.command == "_app-holder":
+        from lib import app_run
+        app_run.holder(args.artifact_dir)
         return 0
     _, handler = COMMANDS[args.command]
     try:
