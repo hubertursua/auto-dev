@@ -55,8 +55,9 @@ review snapshot, and generates the PR body.
 Once the build's quality gate is green, the change is committed, pushed and
 opened as a draft PR; the verifier and the review then run together, alongside
 CI. On a standard-risk run the review is one reviewer (code and security); a
-high-risk run adds the panel of three with the judge, the separate security
-reviewer and mutation. The verifier runs its own probes on every run. One
+high-risk run adds the panel of three with the judge and the separate security
+reviewer, and gets the full mutation cap where a standard-risk run plants a
+few mutants. The verifier runs its own probes on every run. One
 correction, one round, takes what a pass left open and red CI on the pushed
 commit together.
 
@@ -69,7 +70,32 @@ spec-problems/<worker>-<n>.md, and `next` stops and asks the user before it
 acts on that result. A check the verifier, the code review or a PR comment
 questions goes to the acceptance tester's repair mode; if it rules the check
 right as written (STANDS), `next` stops and asks the user. What the user keeps
-at either stop is told to every later worker that judges it.
+at either stop is told to every later worker that judges it. On a run that
+holds checks back (`held_back_checks: true`, an experiment; lib/held_back.py),
+a repair of a held-back check changes no file of the tree, so no tests commit
+and no new pass follows it: the pass's verifier is spawned once more to run
+the repaired check, and what it then finds open takes a round of its own
+(`pass-<n>-after-held-back`). When the run completes, its held-back folder
+outside the worktree is deleted.
+
+A fault the verifier saw in the running application that no committed check
+caught (SPEC_EVAL.md's `## Faults the running system showed`) goes to the
+acceptance tester's fault mode first, in the correction's one round: it writes
+a check for the case, shown to fail on the code as built, which `next` commits
+as a tests commit of its own; then the coder fixes the code against it. When
+no test the repo can run reaches the fault (UNREACHABLE: MANIFEST.md's Not
+automatable section gets a `<n> (Running)` row), the coder goes next as
+before, and a later fault on that condition goes straight to the coder.
+
+Before the PR description is generated, and again when `pr publish` lints it,
+the evidence it shows from the running application is checked against
+`autodev.py app`'s transcript and the files that names. Evidence that is
+missing, changed or for other code is a stop: retrying has the pass's
+verifier run again, which observes the running application anew; when it fails
+again after that, a sign-off publishes the description with those conditions
+marked as not verified against the running system. A description generated
+for an open PR is published before the run goes on: one `pr publish` refused,
+or never ran on, is asked for again.
 
 One iteration budget of rounds covers the run: the planner's one revision for
 the plan critic's blockers, and each fix loop (the correction after a review
@@ -217,8 +243,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import artifacts as art
 from . import (
+    appeared,
     briefs,
     cmd_checks,
     cmd_gate,
@@ -226,11 +252,14 @@ from . import (
     cmd_ship,
     cmd_tests,
     cmd_work,
+    held_back,
     judgment,
     metrics,
+    mutation_run,
     overrides,
     tree_guard,
 )
+from . import artifacts as art
 from . import state as st
 from .cmd_ship import changed_paths
 from .cmd_state import spend_round
@@ -260,7 +289,7 @@ JIRA_DEFAULTS = {"in_progress": "In Progress", "in_review": "In Review", "done":
 # Workers whose results make a change (Phases 4-6); the quality gate follows.
 LOOP = ("coder", "acceptance-tester", "planner")
 NONE = ("none", "", None)
-ONLY_RE = re.compile(r"ONLY conditions ([^:]+):")
+ONLY_RE = art.ONLY_RE
 ENTRY_POINT_SCOPE = "ALL CONDITIONS whose checks call an entry point the revised plan changed"
 GAP_NOTE = "the gaps check-manifest found:"
 HUMAN_SCOPE = "ONLY the conditions whose checks the PR comments in the report question"
@@ -825,6 +854,8 @@ def main(args):
             changed = metrics.clear_stop(c.state)
         if changed:
             c.quiet = True  # saved, but not an event of its own (as state["stop"])
+    if not c.readonly and result["code"] == NEXT_COMPLETE:
+        held_back.sweep(c.state)  # the run is over: its held-back checks go
     c.save()
     unsaved = result.pop(UNSAVED, None)
     if not c.readonly and result["code"] in (NEXT_COMPLETE, NEXT_STOP):
@@ -955,6 +986,9 @@ def decide_step(c):
                 "RULE": "every phase is done"}
     if run_state in ("stopped", "held"):
         return ended(c, run_state)
+    left = runner_left(c)
+    if left:
+        return left
     pending = pending_briefs(c)
     if pending:
         return pending
@@ -1088,6 +1122,30 @@ def in_flight(c, b):
     except (ValueError, TypeError):  # unreadable, or a naive time: stale
         return False
     return age.total_seconds() < IN_FLIGHT_HOURS * 3600
+
+
+def runner_left(c):
+    """The action while a mutation runner is alive and no brief is in flight.
+    The runner is detached, so it outlives a verifier that died or a session
+    that ended: nothing is spawned (a reviewer re-spawned now would read a
+    tree that may hold a mutant) until `mutants wait` says it ended. While a
+    brief is in flight the verifier itself may be waiting on it:
+    pending_briefs says to wait for that."""
+    if not mutation_run.runner_alive(c.ad):
+        return None
+    done = {(e["worker"], e["n"]) for e in c.state.get("log", [])}
+    if not c.reissue and any(in_flight(c, b) for b in c.state.get("briefs", [])
+                             if (b["worker"], b["n"]) not in done
+                             and not b.get("retried_as")):
+        return None
+    return action(
+        f"wait for the mutation run an earlier verifier left going: run "
+        f"`{c.cmd('mutants', 'wait')}` with the Bash tool's timeout at 300000 ms, "
+        "again while it prints RUNNING (exit 3). Spawn nothing meanwhile: a mutant may "
+        "be planted in the worktree. If it prints LEFT_CHANGES (exit 4), stop and tell "
+        "the user the paths it lists. On any other token, run AFTER",
+        "a mutation runner is still alive and its verifier is not: no worker reads the "
+        "tree until it has ended", AFTER=[c.cmd("next")])
 
 
 def wait_for(c, out):
@@ -2147,8 +2205,7 @@ def disputed_stop(c, tester, who, where):
 
 
 def only_ids(scope):
-    match = ONLY_RE.match(scope or "")
-    return [x.strip() for x in match.group(1).split(",") if x.strip()] if match else []
+    return art.only_ids(scope)
 
 
 def kept_texts(c):
@@ -2230,8 +2287,12 @@ def phase6(c):
     if not reviewed_whole(c):
         return start_pass(c, "first", None, "the draft PR is open: the verifier and the "
                           "review check the whole change while CI runs")
-    if (p6.get("body") or {}).get("reviewed") != p6["passes"][-1]["n"]:
-        # The description reports an earlier pass, or (the draft's) none yet.
+    if (p6.get("body") or {}).get("reviewed") != p6["passes"][-1]["n"] or \
+            reported_again(c, p6.get("body")) or unpublished(c):
+        # The description reports an earlier pass, or (the draft's) none yet,
+        # or a report the verifier has since written again; or the one
+        # generated for this pass is not on the PR yet (`pr publish` was not
+        # run, or refused it, which is a stop there): never a step to skip.
         body = body_step(c, p6["verified_sha"])
         if body is not None:
             return body
@@ -2246,13 +2307,11 @@ def open_correction(c):
     passes = c.p6["passes"]
     if corr.get("closed") or (passes and passes[-1]["seq"] > corr["seq"]):
         return None
-    if corr.get("checks") and corr.get("file"):
+    if corr.get("file") and (corr.get("checks") or corr.get("fault")):
         # The tester went first; the coder's part runs in the same round.
-        tester = c.last("acceptance-tester", after=corr["seq"])
-        settled = tester and (tester["next"] != "STANDS" or tester.get("signed_off"))
-        if settled and c.last("coder", after=corr["seq"]) is None:
-            return coder_correction(c, corr["file"], None, "the checks are settled; now "
-                                    "the code's part of the correction (the same round)")
+        step = after_tester(c, corr)
+        if step is not None:
+            return step
     result = settle_change(c, corr["seq"], first=lambda: first_of(c, corr))
     if result is not DONE_MARK:
         return result
@@ -2265,7 +2324,7 @@ def open_correction(c):
         # working tree against `since` holds the commits and any edit the
         # correction made on top (the coder's), new files included.
         if not c.readonly:
-            cmd_checks.git_add_intent(c.wt)
+            cmd_checks.git_add_intent(c.wt, c.ad)
         files = [f for f in git(c.wt, "diff", "--name-only", corr["since"]).splitlines()
                  if f and not f.startswith(".auto-dev/")]
         return start_pass(c, "outside", files, "the outside commits are re-checked: the "
@@ -2301,7 +2360,7 @@ def open_correction(c):
         if not reviewed_whole(c):
             return None
         if not c.readonly:
-            cmd_checks.git_add_intent(c.wt)
+            cmd_checks.git_add_intent(c.wt, c.ad)
         files = [f for f in git(c.wt, "diff", "--name-only", sha).splitlines()
                  if f and not f.startswith(".auto-dev/")]
         return start_pass(c, "outside", files, (
@@ -2310,6 +2369,10 @@ def open_correction(c):
             "(a base merged in by hand, say)") + ": the pass checks everything "
             "since it", since=sha)
     if unchanged(c):  # nothing to review or commit: the verified commit stands
+        if held_back_repaired(c, corr):
+            # The tester's repair changed a held-back check, which is in no
+            # commit: the pass's verifier runs it again (verifier_part).
+            corr["held_back_recheck"] = True
         mark_committed(c, "the correction changed nothing")
         return None
     if not reviewed_whole(c):
@@ -2321,19 +2384,87 @@ def open_correction(c):
                       "committed on top")
 
 
+def held_back_repaired(c, corr):
+    """Whether correction `corr` sent a check to the tester on a run that
+    holds checks back (lib/held_back.py) and the tester repaired one: with the
+    tree unchanged, what it repaired is a held-back check."""
+    held = c.state.get("held_back") or {}
+    if not held_back.enabled(c.state) or not held.get("written") or not corr.get("checks"):
+        return False
+    tester = c.last("acceptance-tester", after=corr["seq"])
+    # Only a repair that changed the held-back folder (its digest at the
+    # tester's brief against the one at its return: held_back.changed_by).
+    return bool(tester and tester["next"] == "REPAIRED"
+                and tester["n"] in (held.get("changed_by") or []))
+
+
+HELD_BACK_RECHECK = {"mode": "re-check",
+                     "what_changed": "the acceptance tester's repair of a held-back "
+                                     "check (the code did not change)"}
+
+
+HELD_BACK_RULE = ("a held-back check was repaired and the code did not change: the "
+                  "pass's verifier runs it again")
+
+
+def held_back_recheck(c, rec):
+    """Whether the verifier's result `rec` predates a repair of a held-back
+    check that changed nothing in the tree: no new pass follows such a repair,
+    so the pass's verifier goes once more."""
+    corr = (c.p6.get("corrections") or [None])[-1]
+    return bool(corr and corr.get("held_back_recheck") and corr.get("closed")
+                and corr["seq"] > rec["seq"])
+
+
 def first_of(c, corr):
     """The first step of correction `corr`: the tester for questioned checks,
-    else the coder; DONE_MARK when there is nothing for a worker (code changed
-    outside the pipeline, or by the fixer at a stop): the gate runs on it."""
+    or for a fault the running system showed that no check catches, else the
+    coder; DONE_MARK when there is nothing for a worker (code changed outside
+    the pipeline, or by the fixer at a stop): the gate runs on it."""
     if corr.get("checks"):  # acceptance checks first: the tester's repair mode
         checks = corr["checks"]
         rule = ("a finding questions an acceptance check: the tester decides first"
                 + (", then the coder" if corr.get("file") else ""))
         return spawn(c, "acceptance-tester", "repair", dict(checks), rule=rule,
                      budget=corr.get("budget"))
+    if corr.get("fault"):
+        return fault_spawn(c, corr, corr.get("budget"))
     if corr["entry"] == "outside" or not corr.get("file"):
         return DONE_MARK
     return coder_correction(c, corr["file"], corr.get("budget"), corr["rule"])
+
+
+FAULT_RULE = ("the running application showed a fault no committed check catches: the "
+              "acceptance tester writes a check for it, proven to fail on the code as "
+              "built, before the coder fixes it (the same round)")
+
+
+def fault_spawn(c, corr, budget=None):
+    """The tester's fault mode, for the conditions correction `corr` names."""
+    return spawn(c, "acceptance-tester", "fault", dict(corr["fault"]), rule=FAULT_RULE,
+                 budget=budget)
+
+
+def after_tester(c, corr):
+    """The step after the tester of a correction that has a code part too, or
+    None while its tester is still to start (first_of) or its ruling is
+    disputed (change_step stops). A questioned check is settled first (repair
+    mode); then the fault the running system showed gets its check (fault
+    mode: a tests commit of its own, or a Not automatable row when no test
+    reaches it); then the coder, whose fix must make that check pass. All in
+    the correction's one round."""
+    if c.last("coder", after=corr["seq"]) is not None:
+        return None
+    if corr.get("checks"):
+        repair = c.last("acceptance-tester", after=corr["seq"], mode="repair")
+        if not (repair and (repair["next"] != "STANDS" or repair.get("signed_off"))):
+            return None
+    if corr.get("fault") and \
+            c.last("acceptance-tester", after=corr["seq"], mode="fault") is None:
+        # With no questioned check, first_of starts it (and shows the round).
+        return fault_spawn(c, corr) if corr.get("checks") else None
+    return coder_correction(c, corr["file"], None, "the checks are settled; now the "
+                            "code's part of the correction (the same round)")
 
 
 def closed_correction(c, spend_id):
@@ -2383,9 +2514,11 @@ def marked_ready(c):
 
 
 def start_correction(c, entry, file, spend_id, rule, checks=None, why="", since=None,
-                     also=None):
+                     also=None, fault=None):
     """A Phase 6 correction: the coder gets `file` (when given); `checks` (scope,
-    report) sends acceptance checks to the tester's repair mode first. `why`
+    report) sends acceptance checks to the tester's repair mode first, and
+    `fault` (scope, report) a fault the running system showed to its fault
+    mode, which writes a check for it before the coder goes. `why`
     goes into the report when no round is left (the red checks, for CI).
     `since` (an outside correction only): the outside changes are the commits
     after it, so the review pass that follows reviews `git diff <since>`.
@@ -2416,6 +2549,8 @@ def start_correction(c, entry, file, spend_id, rule, checks=None, why="", since=
         corr["since"] = since
     if also:  # red CI folded in: its own correction id is settled by this one
         corr["also"] = also
+    if fault:
+        corr["fault"] = fault
     c.p6["corrections"].append(corr)
     c.dirty = True
     return open_correction(c)  # its first step: a worker, or the gate
@@ -2432,7 +2567,9 @@ def check_fresh(c, *extra):
 def start_pass(c, scope, files, rule, since=None):
     """A review pass: the verifier and the code review, on the draft PR while
     CI runs. On a standard-risk run the verifier and one reviewer (code and
-    security) are spawned together; on a high-risk one the verifier goes first
+    security) are spawned together (the verifier's mutation runner plants
+    nothing until that reviewer has returned: lib/mutation_run.py); on a
+    high-risk one the verifier goes first
     (its mutants are planted in the tree), then the panel of three and the
     security reviewer, then the judge."""
     n = c.p6.get("review_pass", 0) + 1
@@ -2441,7 +2578,7 @@ def start_pass(c, scope, files, rule, since=None):
             + ("the panel and the security reviewer" if high else "the reviewer"), rule)
     c.p6["review_pass"] = n
     (c.ad / "review" / f"pass-{n}").mkdir(parents=True, exist_ok=True)
-    cmd_checks.git_add_intent(c.wt)
+    cmd_checks.git_add_intent(c.wt, c.ad)
     tree = cmd_review.print_tree(c.wt)
     if scope == "first":
         files = first_pass_files(c)
@@ -2553,7 +2690,8 @@ def review_step(c, p):
         return solo_step(c, p, vjobs, vrec)
     if vjobs:  # the panel waits for the verifier (mutation plants code in the tree)
         return out_again(c, p, spawn_many(
-            c, vjobs, "the verifier goes first on a high-risk run: it gets one re-spawn"
+            c, vjobs, HELD_BACK_RULE if vjobs == [("verifier", None, HELD_BACK_RECHECK)]
+            else "the verifier goes first on a high-risk run: it gets one re-spawn"
             if c.recs("verifier", after=p["seq"], ok=False)
             else "the verifier goes first on a high-risk run"))
     reviews = c.recs("code-reviewer", after=p["seq"], mode="review", ok=False)
@@ -2665,6 +2803,8 @@ def verifier_part(c, p):
                                  retry={"aside": [job_of(rec)]},
                                  no_signoff="the tree may hold a planted change; check "
                                             "it, then retry", number=10)
+        if held_back_recheck(c, rec):
+            return [("verifier", None, dict(HELD_BACK_RECHECK))], None, None
         return [], rec, None
     twice = failed_twice(c, recs, "verifier")
     if twice is not None:
@@ -2700,8 +2840,10 @@ def solo_step(c, p, vjobs, vrec):
             return twice
         rjobs = [("reviewer", None, solo_sets(c, p))]
     if vjobs or rjobs:
-        return out_again(c, p, spawn_many(c, vjobs + rjobs, "a worker of the pass "
-                                          "failed: it gets one re-spawn"))
+        again = vjobs == [("verifier", None, HELD_BACK_RECHECK)] and not rjobs
+        return out_again(c, p, spawn_many(
+            c, vjobs + rjobs, HELD_BACK_RULE if again else
+            "a worker of the pass failed: it gets one re-spawn"))
     rows = open_must_fix(art.read(c.ad / "CODE_REVIEW.md"))
     security_open = bool(confirmed_security(c))
     pass_ended(c, p)  # every worker of the pass has returned: before any stop
@@ -2768,11 +2910,27 @@ def review_carry(c, p, rows, sec, vrec=None):
     corrections.md when a must-fix row other than a check's is open, and the
     security corrections), and `checks` (scope, report) for the tester's repair
     mode: the checks the verifier judged defective and the review's
-    acceptance-check findings."""
+    acceptance-check findings; and `fault` (scope, report) for the tester's
+    fault mode: the conditions the running-system pass contradicted while no
+    committed check failed, less any the tester already found no test reaches
+    (MANIFEST.md's `<n> (Running)` rows: those go straight to the coder)."""
     checks = [r for r in rows if _category(r) == "acceptance-check"]
     ids, reports, who = [], [], []
+    fault = None
     if vrec is not None:
         _token, fields = cmd_checks.eval_decision(c.ad)
+        seen = [x.strip() for x in fields.get("fault", "").split(",") if x.strip()]
+        seen = [x for x in seen if x not in unreachable_faults(c)]
+        if seen and vrec["next"] == "CORRECT":
+            fault = {
+                "scope": (f"ONLY conditions {', '.join(seen)}: the verifier used the "
+                          "running application and it contradicted them, while every "
+                          "committed check for them passed"),
+                "report": (f"{c.ad}/SPEC_EVAL.md, section {art.RUNNING_FAULTS}; "
+                           f"{c.ad}/evidence/corrections.md (what the code must do); and "
+                           f"the `exercise` entries for those conditions in "
+                           f"{c.ad}/evidence/running/transcript.jsonl (the command run "
+                           "against the app, what was expected, what came back)")}
         repair = [x.strip() for x in fields.get("repair", "").split(",") if x.strip()]
         if repair:
             ids += repair
@@ -2799,7 +2957,18 @@ def review_carry(c, p, rows, sec, vrec=None):
         files.append(f"{c.ad}/review/pass-{p['n']}/corrections.md")
     if sec:
         files.append(f"{c.ad}/review/security-corrections.md")
-    return {"files": files, "checks": spec}
+    return {"files": files, "checks": spec, "fault": fault}
+
+
+def unreachable_faults(c):
+    """The conditions MANIFEST.md lists as `<n> (Running)` under Not
+    automatable: a fault there that no test the repo can run reaches."""
+    try:
+        _, na_rows = art.manifest(c.ad / "acceptance" / "MANIFEST.md")
+    except art.ArtifactError:
+        return set()
+    return {cell.split()[0] for cell in (r.get("#", "").strip() for r in na_rows)
+            if cell.lower().endswith(art.RUNNING_ROW.lower())}
 
 
 def review_correction(c, p, rows, sec, vrec=None, triage=None):
@@ -2822,7 +2991,8 @@ def review_correction(c, p, rows, sec, vrec=None, triage=None):
         why.append("CI is red because of the code")
     return must_fix(c, " and ".join(files) or f"{c.ad}/CODE_REVIEW.md", f"pass-{p['n']}",
                     " and ".join(why), checks=spec, coder=bool(files), security=bool(sec),
-                    also=[f"ci-{triage['n']}"] if triage is not None else None)
+                    also=[f"ci-{triage['n']}"] if triage is not None else None,
+                    fault=carry["fault"])
 
 
 def panel_leads(c):
@@ -2945,11 +3115,17 @@ def confirmed_security(c):
                and r.get("Verified", "").strip().lower() != "refuted")
 
 
-def must_fix(c, file, tag, rule, checks=None, coder=True, security=False, also=None):
+def must_fix(c, file, tag, rule, checks=None, coder=True, security=False, also=None,
+             fault=None):
     spend_id = tag
     if overrides.signed_off(c.state, spend_id):
         return None  # the user signed the open findings off: the gate names them
     closed = closed_correction(c, spend_id)
+    if closed and closed.get("held_back_recheck"):
+        # That correction repaired a held-back check and the verifier ran
+        # again: what is open now is new, and takes a round of its own.
+        spend_id = f"{tag}-after-held-back"
+        closed = closed_correction(c, spend_id)
     if closed and kept_checks(c, closed):
         return None  # the user kept the questioned checks: the gate names the rest
     if closed:
@@ -2963,7 +3139,7 @@ def must_fix(c, file, tag, rule, checks=None, coder=True, security=False, also=N
                     no_signoff="a confirmed security finding is open" if security else None,
                     kind="open-findings", number=None)
     return start_correction(c, "review", file if coder else None, spend_id,
-                            rule, checks=checks, also=also)
+                            rule, checks=checks, also=also, fault=fault if coder else None)
 
 
 def kept_checks(c, corr):
@@ -3067,7 +3243,7 @@ def moved_in_pass(c, sha, head):
             "correction's review pass was out: the pass read none of the commits")
     c.p6["unverified_commit"] = head
     c.dirty = True
-    cmd_checks.git_add_intent(c.wt)
+    cmd_checks.git_add_intent(c.wt, c.ad)
     files = [f for f in git(c.wt, "diff", "--name-only", sha).splitlines()
              if f and not f.startswith(".auto-dev/")]
     return start_pass(c, "outside", files, "the correction was committed outside the "
@@ -3261,7 +3437,28 @@ def stale_again(c, detail, since=None):
                             since=since)
 
 
+def app_left_stop(c):
+    """The stop for files the running app left in the worktree, before a
+    commit would take them (`commit` refuses them too), or None."""
+    left = appeared.current(c.ad, c.wt, write=not c.readonly)
+    if not left:
+        return None
+    return stop([(f"{len(left)} file(s) the running app left in the worktree are still "
+                  f"there: {', '.join(left)}. The verifier's `app down` found them new "
+                  "after the app ran and left them in place; they are not part of the "
+                  "change, and the next commit would take them. Nothing was committed. "
+                  f"Tell the user what to do: {appeared.remedy(c.wt, left)} (in the "
+                  "profile); then `auto-dev continue`. A file that belongs in the change "
+                  "is kept only by naming it: the fix option, whose fixer names it in its "
+                  "report's Changed list.")],
+                "files the running app left in the worktree", retry={"lift": True},
+                no_signoff="the files would be committed with the change", number=14)
+
+
 def commit_step(c):
+    left = app_left_stop(c)
+    if left:
+        return left
     attempt = c.p6.get("commit_attempt")
     since = max([last_asked(c)] + [k["seq"] for k in c.p6["corrections"]])
     if attempt and attempt["seq"] > since:
@@ -3292,15 +3489,36 @@ def body_step(c, sha):
     from . import cmd_pr  # imported here: cmd_pr imports this module's helpers
     body = c.p6.get("body") or {}
     reviewed, ready = reviewed_pass(c), ready_answered(c)
+    running, missing, bad = cmd_pr.running_state(c.state, c.ad)
+    if missing:
+        return evidence_stop(c, missing, bad)
+    moved = cmd_pr.evidence_stamp(running) != (c.p6.get("evidence") or [])
+    # `pr publish` refused this description because its evidence had changed,
+    # and it has changed again: generating once more would only be refused
+    # once more, for as long as something rewrites the files.
+    refused = c.p6.get("publish_attempt") or {}
+    again = moved and body.get("sha") == sha and body.get("reviewed") == reviewed and \
+        refused.get("seq", 0) > max(body.get("seq", 0), c.resumed())
+    if again and body.get("evidence_moved"):
+        return stop([("The evidence from the running application changed between the "
+                      "PR description being generated and `pr publish`, twice running: "
+                      f"something rewrites the files under {c.ad}/evidence/running/. "
+                      "Nothing was published. Tell the user what `pr publish` printed:"),
+                     *refused.get("problems", []),
+                     ("Once nothing writes there any more, `auto-dev continue` generates "
+                      "the description again and publishes it.")],
+                    "the running-system evidence keeps changing", retry={"lift": True},
+                    no_signoff="nothing says which evidence is the run's", number=None)
     if body.get("sha") != sha or body.get("reviewed") != reviewed or \
-            bool(body.get("ready")) != ready or triage_seq(c) > body.get("seq", 0):
+            bool(body.get("ready")) != ready or triage_seq(c) > body.get("seq", 0) or \
+            reported_again(c, body) or moved:
         c.would("generate the PR description for the verified commit",
                 "the commit is pushed: the PR opens next" if reviewed is None else
                 "the reviews have settled: the PR's description gets them")
         path = cmd_pr.generate(c.state, c.ad, sha, reviewed=reviewed is not None,
                                ready=ready)
         body = {"sha": sha, "path": str(path), "seq": c.seq(), "reviewed": reviewed,
-                "ready": ready}
+                "ready": ready, **({"evidence_moved": True} if again else {})}
         c.p6["body"] = body
         c.dirty = True
     attempt = c.p6.get("publish_attempt")
@@ -3333,6 +3551,78 @@ def body_step(c, sha):
     if c.p6.get("pr"):
         return None
     return write_body(c, body, "the commit is pushed: the draft PR opens next")
+
+
+def unpublished(c):
+    """Whether the PR is open and the description generated last is not the
+    one on it: `pr publish` has not run since, or refused it. body_step
+    publishes it, or stops on the refusal; the run goes no further before."""
+    body = c.p6.get("body") or {}
+    return bool(c.p6.get("pr")) and bool(body) and \
+        (body.get("published_seq") or 0) < body.get("seq", 0)
+
+
+def reported_again(c, body):
+    """Whether the verifier returned again since description `body` was
+    generated (a retry set its result aside): the report it describes is gone."""
+    return bool(body) and c.last("verifier", after=body.get("seq", 0)) is not None
+
+
+def evidence_stop(c, problems, bad):
+    """The stop for evidence from the running application that the PR
+    description would cite and that is missing, changed or not recorded on the
+    code being shipped (`bad`: the conditions it is for). Never dropped
+    quietly, never published: retrying sets the verifier's result aside, so
+    the pass's verifier runs again and observes the running app anew, as a
+    stale result is re-run. Once a retry of this stop, for one of these
+    conditions, has brought the pass's current verifier result and the
+    evidence fails again on it, a sign-off is offered instead of the same
+    stop for ever: the description is published with those conditions marked
+    as not verified against the running system (cmd_pr.unverified), and the
+    sign-off listed in it."""
+    from . import cmd_pr
+    passes = c.p6.get("passes") or []
+    since = passes[-1]["seq"] if passes else 0
+    vrec = c.last("verifier", after=since) if passes else None
+    tree = cmd_pr.report_tree(c.ad)
+    # A retry of this stop, for one of these conditions, that the evidence
+    # failed again after: the current verifier result is the one the retry
+    # brought (it observed again). With no verifier result, a retry only looks
+    # again and nothing observed anew: no sign-off.
+    retried = vrec is not None and any(
+        o.get("choice") == "retry" and (o.get("stop") or {}).get("kind") == "evidence"
+        and o.get("seq", 0) > since
+        and set((o["stop"].get("retry") or {}).get("evidence") or []) & set(bad)
+        and vrec.get("seq", 0) > o.get("seq", 0)
+        for o in c.state.get("overrides") or [])
+    way_on = retried and bool(passes) and tree is not None
+    again = ("Retrying has the verifier run again, which observes the running "
+             "application anew" if vrec else
+             "No verifier result of this pass is recorded to run again: retrying only "
+             "checks the evidence once more")
+    signing = ("; signing off publishes the description with "
+               + ("that requirement" if len(bad) == 1 else "those requirements")
+               + " marked as not verified against the running system" if way_on else "")
+    return stop([("SPEC_EVAL.md says a requirement was checked against the running "
+                  "application, and the evidence `autodev.py app` recorded for it is "
+                  "missing, changed or for other code than the code being "
+                  "shipped. The PR description shows that evidence, so it was not "
+                  "generated and nothing was published. Tell the user each one:"),
+                 *problems,
+                 (f"{again}{signing}. Never edit the files under "
+                  f"{c.ad}/evidence/running/ by hand.")],
+                "the running-system evidence is not what the report says",
+                retry={**({"aside": [job_of(vrec)]} if vrec else {"lift": True}),
+                       "evidence": sorted(bad)},
+                signoff={"unverified": sorted(bad), "tree": tree,
+                         "verifier": cmd_pr.latest_verifier(c.state)}
+                if way_on else None,
+                no_signoff=("the report names no tree, so nothing says which code its "
+                            "evidence would be for" if tree is None else
+                            "no verifier result of this pass is recorded, so nothing has "
+                            "observed the running application again" if vrec is None else
+                            "the evidence has not been looked for again yet: retry first"),
+                kind="evidence", number=None)
 
 
 def write_body(c, body, rule, refused=None):

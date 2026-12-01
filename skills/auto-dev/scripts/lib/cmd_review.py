@@ -68,7 +68,13 @@ The gate summaries (post-plan, pr, ready, main)
     (or skipped, for a test check the quality gate left to CI),
     no submodule holds uncommitted edits (`git submodule foreach` lists them),
     no Unjustified integrity finding is open; then the draft PR and its CI, the
-    acceptance block and the two reviews, and one triage question per
+    acceptance block (which names each condition SPEC_EVAL.md's Level column
+    marks not verified against the running system, with its reason, counts
+    those checked against it, says so when the app the run recipe started
+    could not be stopped, and names each behavior change no condition asked
+    for that the verifier's probes on the old code showed, for the user to
+    confirm) and the
+    two reviews, and one triage question per
     pre-existing security finding whose Verdict is `for the user`, most severe
     first (with more than three, the two most severe and one question for the
     rest, headed `Others`). Each answer is recorded with `mark triage-<ID or
@@ -95,8 +101,8 @@ import re
 import sys
 from pathlib import Path
 
+from . import appeared, held_back, overrides
 from . import artifacts as art
-from . import overrides
 from . import state as st
 from .cmd_ship import check_fresh
 from .output import CANNOT_RUN, FAILED, Fail, emit
@@ -473,13 +479,30 @@ def post_plan_summary(state, ad, args):
     return lines, []
 
 
-def acceptance_block(ad):
+def acceptance_block(ad, state=None):
+    from .cmd_pr import unverified
     ev = art.spec_eval(ad / "SPEC_EVAL.md")
     verdicts, tiers = {}, {}
-    named = []
+    named, below, running = [], [], 0
+    # Published without its evidence at the user's decision: never counted as
+    # checked against the running system.
+    waived = unverified(state, ad) if state else set()
     for row in ev["rows"]:
         verdict, tier = row["Verdict"].strip().lower(), row["Tier"].strip()
         verdicts[verdict] = verdicts.get(verdict, 0) + 1
+        level = art.verified_level(row.get("Level", ""))
+        if verdict != "manual" and level["level"] == art.RUNNING_LEVEL \
+                and not level["not_verified"]:
+            if row["#"].strip() in waived:
+                below.append(f"{row['#']} {art.NOT_RUNNING}: the report says the running "
+                             "app was used for it, and the evidence of that run was "
+                             "missing or changed; published without it at the user's "
+                             "decision")
+                continue
+            running += 1
+        if verdict != "manual" and level["not_verified"]:
+            below.append(f"{row['#']} {art.NOT_RUNNING} (checked at: "
+                         f"{level['level'] or 'not stated'}): {level['reason']}")
         if verdict == "met":
             tiers[tier] = tiers.get(tier, 0) + 1
             if tier == "Adequate":
@@ -500,11 +523,27 @@ def acceptance_block(ad):
               f"{verdicts.get('partial', 0)} partial · {verdicts.get('unmet', 0)} unmet · "
               f"{verdicts.get('manual', 0)} manual"),
              f"  {ev['mutation_line'] or 'Mutation: not recorded'}"]
-    lines += [f"  {n}" for n in named]
+    lines += [f"  {n}" for n in named + below]
+    if running:
+        lines.append(f"  {running} condition(s) checked against the running system (the "
+                     "built app was used through its own interface)")
+    from . import app_run
+    left = app_run.left_running(ad)
+    if left:
+        lines.append(f"  {left}")
     if justified:
         lines.append(f"  Test changes: {len(justified)} justified — " + "; ".join(justified))
     if ev["unresolved"] and not ev["unresolved"].lower().startswith("none"):
         lines.append("  Unresolved: " + " ".join(ev["unresolved"].split())[:600])
+    changes = ev["behavior_changes"]
+    if changes:
+        lines.append(f"  Behavior changes no condition asked for ({len(changes)}; confirm "
+                     "each is intended):")
+        lines += [f"    - {' '.join(c.split())[:300]}" for c in changes]
+    try:  # an experiment (lib/held_back.py): nothing on a run that holds none back
+        lines += held_back.gate_lines(st.load(ad))
+    except st.StateError:
+        pass
     return lines
 
 
@@ -602,6 +641,13 @@ def ready_summary(state, ad, args):
     if recheck.get("high"):
         lines.append("Risk: high after the build (" + "; ".join(recheck.get("why") or [])
                      + ")")
+    left = appeared.current(ad, state["worktree"], write=False)
+    if left:
+        lines.append(f"Left in the worktree by the running app ({len(left)}, not part of "
+                     f"the change, not committed): {', '.join(left)}. A commit is refused "
+                     "while they are there: delete them, or list them in the repository's "
+                     "local exclude file, and fix "
+                     "the run recipe")
     return lines, questions
 
 
@@ -639,14 +685,16 @@ def pr_summary(state, ad, args, reviewed=True):
     cut = cut_commit(wt, state["repo"]["base"])
     names = git(wt, "diff", "--name-only", "--no-renames", cut).splitlines()
     names += git(wt, "ls-files", "--others", "--exclude-standard").splitlines()
-    files = sorted({f for f in names if f and not f.startswith(".auto-dev/")})
+    left = set(appeared.current(ad, wt, write=False))  # not part of the change
+    files = sorted({f for f in names if f and not f.startswith(".auto-dev/")
+                    and f not in left})
     lines = [f"Branch {state['branch']} → {state['repo']['base']}",
              f"Files changed: {len(files)}" + (f" ({', '.join(files[:8])}"
                                                f"{', …' if len(files) > 8 else ''})"
                                                if files else ""),
              "Quality gate: " + ", ".join(gate_entries)]
     if reviewed:
-        lines += acceptance_block(ad)
+        lines += acceptance_block(ad, state)
     questions = []
     if reviewed:
         review_lines, questions = review_block(ad)

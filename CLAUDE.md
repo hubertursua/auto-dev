@@ -61,6 +61,8 @@ that a script can check, add it there.
 - **Add a test** for every fix or new behavior, in the file for what you
   changed: `tests/test_scripts.py` (the single-purpose scripts),
   `tests/test_autodev.py` (`autodev.py`'s other subcommands),
+  `tests/test_app.py` (`app`, against throwaway apps written with the
+  standard library),
   `tests/test_work.py` (`brief`, `record`, `check-artifact`),
   `tests/test_next.py` (`next`, `pr publish`), `tests/test_parsers.py` (the
   artifact parsers), `tests/test_check_repo.py` (`tools/check-repo.py`),
@@ -86,7 +88,11 @@ that a script can check, add it there.
 - `SKILL.md` is the spine the orchestrator always holds; keep detail in
   `references/` and point to it. A worker's instructions are its agent file
   (`agents/<name>.md`), never a reference file: the orchestrator doesn't read
-  them, `autodev.py brief` only fills their `{{slots}}`. Artifact templates and
+  them, `autodev.py brief` only fills their `{{slots}}`. The one exception is
+  an experiment that is off by default (held-back checks): a worker's
+  instructions for it are in `skills/auto-dev/templates/held-back/` and reach
+  it through a slot that reads `none` on every other run, so no brief
+  mentions an experiment that is off. Artifact templates and
   the rubric live once, in `skills/auto-dev/templates/`. Say each rule in one place and link to it,
   rather than repeating it (a repeated rule drifts).
 - After editing a rule, grep for other places that state it

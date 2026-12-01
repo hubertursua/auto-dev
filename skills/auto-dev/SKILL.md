@@ -54,8 +54,11 @@ post-plan gate. The planner proposes the risk tier, the critic can raise it,
 and `next` re-checks it from the diff once the quality gate is green, before
 anything is pushed; it never goes down. A standard-risk run gets one verifier
 and one reviewer (code and security); a high-risk run adds the review panel
-with its judge, the separate security reviewer and mutation. The verifier
-runs its own probes on every run.
+with its judge and the separate security reviewer, and gets the full mutation
+cap where a standard-risk run plants a few mutants. The verifier runs its own
+probes on every run and, when the profile has a run recipe, one pass against
+the running app (`autodev.py app`); with no recipe that pass is reported as
+not run, which never stops the run.
 
 ## Paths
 
@@ -180,7 +183,7 @@ worker's model and tools are fixed by its agent file:
 | Profiler (Phase 1, only with no saved profile) | `auto-dev:profiler` | `sonnet` · high | — |
 | Planner (Phase 2; settles a step the coder stopped) | `auto-dev:planner` | `opus` · high | — |
 | Plan critic (Phase 2) | `auto-dev:plan-critic` | `opus` · high | — |
-| Acceptance tester (Phase 3; repairs a check in Phases 4–6) | `auto-dev:acceptance-tester` | `sonnet` · high | 120 |
+| Acceptance tester (Phase 3; repairs a check in Phases 4–6; in Phase 6, writes a check for a fault seen in the running app) | `auto-dev:acceptance-tester` | `sonnet` · high | 120 |
 | Coder: the build and every correction | `auto-dev:coder` | `opus` · medium | 150 |
 | Verifier (Phase 6, with the review on every pass; first, on a high-risk run) | `auto-dev:verifier` | `opus` · high | — |
 | Reviewer (Phase 6, standard risk: code and security) | `auto-dev:reviewer` | `opus` · high | — |

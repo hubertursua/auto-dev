@@ -22,7 +22,9 @@ default 4. `next` spends a round before the action that needs it and prints a
 
 Each of these spends one round: the planner's one revision for the plan
 critic's blockers, and each correction after a review pass (one round for everything the pass left open: the verifier's
-items, the review's findings, a repair of the checks either calls wrong, and
+items, the review's findings, a repair of the checks either calls wrong, a
+check the acceptance tester writes for a fault the verifier saw in the running
+application before the coder fixes it, and
 red CI on the pushed commit, which joins it), for people's comments on the PR,
 or for red CI alone.
 
@@ -68,11 +70,11 @@ it (_Overriding a stop_, below).
 | 7 | a worker was spawned three times and never left a result `next` accepts; or a worker with a turn cap (`maxTurns`: the coder 150 turns, the acceptance tester 120) ended without writing its result file twice: after the first miss `next` sends it out once more, as a new brief that tells it to keep its edits and finish (lifted by `auto-dev continue`, which gives it that one more go again) | `next` |
 | 8 | the planner judged the conditions impossible to meet | planner returns `SPEC_IMPOSSIBLE` |
 | 9 | the quality gate is still red after the coder's correction for it, or the quality gate, run whole after CI can't be watched, is red, or a check rewrites the code on every run, or `next` asked for the gate 3 times on the same code and no run was recorded (it never finished: run it in the background). _I fixed it myself_ runs the gate again; a sign-off (not for a gate that never finished) counts the failing checks green for the rest of the run | `autodev.py quality-gate` exit 1, then `next` |
-| 10 | the mutation step (high risk only) may have left a planted change in the source | verifier returns `MUTATION_LEFT_CHANGES` |
+| 10 | the mutation step may have left a planted change in the source | verifier returns `MUTATION_LEFT_CHANGES` |
 | 11 | the budget ran out (a review pass's correction before the PR is marked ready goes to the ready-for-review gate instead, which offers "Add a round and fix it"). Lifted when the user adds rounds (`budget raise`, above) | `next` |
 | 12 | a report is stale again right after its own re-run (lifted by `auto-dev continue`) | `check-fresh`, inside `next` |
 | 13 | no code reviewer of the panel wrote a usable report, twice; or the pass's verifier or reviewer did not return ok twice running (lifted by `auto-dev continue`) | `next` |
-| 14 | the commit failed, or does not carry the checked code | `commit` exit 1 or 3, then `next` |
+| 14 | the commit failed, or does not carry the checked code; or a file the running app left in the worktree (`app down`'s `appeared:`, recorded in `.auto-dev/app-appeared.json`) is still there when a commit is due: the report names each one, and the user deletes it or lists it in the repository's local exclude file, never `.gitignore`, which is part of the change (an index entry is unstaged first; the report gives the command), and fixes the recipe; or keeps it in the change only by naming it: the fix option, whose fixer names it in its Changed list. A worker's own run rewriting the file takes nothing in: the stop still asks. Lifted by `auto-dev continue` | `commit` exit 1 or 3, then `next`; for a file the app left, `next` before the commit (`commit` refuses it too, exit 2) |
 | 15 | CI is red for a reason the code can't fix: a secret or credential (`SECRET`), infrastructure (`INFRA`), a flaky test (`FLAKY`) or no clear cause (`UNKNOWN`). Reported before Jira moves to In Review. Lifted by `auto-dev continue` once the cause is fixed and CI re-run: CI is watched again | triager's CI mode |
 | 16 | someone pushed commits to the PR branch the pipeline didn't check, seen before a CI watch, a push or a gate (and at the main gate). Lifted once the user brings `origin/<branch>` into the worktree with the command the report names (`git merge --ff-only`; a `git merge` and a push when the run's own unpushed commit diverged from it; with an uncommitted correction set aside in a stash first and popped after) and says `auto-dev continue`: the commits are re-checked, an uncommitted correction with them, then the run goes on. A head pushed from the worktree is re-checked with no stop. When no one pushed but the user rebased or amended the branch in the worktree and didn't push it (the PR branch still at the commit the run verified and pushed), the report instead asks the user to push the rewritten branch themselves (`git push --force-with-lease`; the run never force-pushes) and say `auto-dev continue`: the run goes on from the push | `next` (the PR branch fetched; `check-fresh --ref` at the main gate) |
 | 17 | CI is red at the main gate | `next` |
@@ -105,6 +107,22 @@ They are different states.
 Every other stop (exit 4) leaves the phase open, and `next` decides again in
 the next session:
 
+- **Evidence from the running application that is not there** (no number):
+  the PR description shows what `autodev.py app` recorded for each condition
+  the verifier's report says was exercised in the running app, and `next`
+  checks it before generating the description (and `pr publish` again). When
+  a condition has no valid observation on the report's tree, or a file its
+  run names is gone or changed, `next` stops and names each one; nothing is
+  published. _I fixed it myself_ sets the pass's verifier result aside: the
+  verifier runs again and observes the app anew (with no verifier result in
+  the pass, it only checks the evidence again). When the evidence fails again
+  after that, the stop offers a sign-off: the description is published with
+  those conditions marked "Not verified against the running system", and the
+  sign-off listed in it; a later verifier result is held to its evidence
+  again. When `pr publish` refuses twice running because the evidence changed
+  after the description was generated, `next` stops instead of generating a
+  third time; `auto-dev continue` goes on once nothing writes there. Never
+  edit a file under `.auto-dev/evidence/running/`.
 - A stop on a **worker** (#6, #7), a refused `pr publish`, a red CI run the
   code can't fix (#15) and a CI watch on another commit (#23) are lifted when
   the user fixes the cause and says `auto-dev continue`: the worker is spawned
@@ -131,7 +149,7 @@ correction its new result calls for is paid as usual.
 | a typed instruction | `override fix --text "<the user's words>"` | the **fixer** is spawned with the words, its consent. It does what they say and nothing more: in the code, the tests, or the run's PLAN.md or acceptance checks when they name them. `FIXED`: the step that stopped runs again, and so does what depends on what changed (the quality gate on changed code; in Phase 6, a pass, the verifier and the review, on the changed files, the verifier's first pass when PLAN.md changed). `record` refuses a report that leaves out a path the fixer changed. A check the fixer edits in the worktree is committed as a new tests commit once its fix is recorded, and `check-tests.py` guards it from then on; for a change to MANIFEST.md's rows it runs `autodev.py amend-checks`, which works only while its fix is open. `record` refuses a dropped test still in its file, a condition left with no check and no Not automatable row, and `FIXED` with a status other than ok. A change to the run's settings in `state.json` (a gate check's command) counts as a changed path: kept with `FIXED`, put back otherwise. Auto mode can refuse an agent's own edit of those files as test removal. `NEEDS_CONSENT` (the fix needs more than the words allow) or `CANNOT_FIX`: whatever it changed is put back, and the question comes again, with its proposal or its reason |
 | Approve the fixer's proposal | `override approve` | the fixer runs again, told to do what it proposed |
 | I fixed it myself | `override retry` | the result that stopped is set aside and its step runs again; a worker that failed twice, a refused `pr publish`, red CI or a CI watch on another commit (#6, #7, #12, #15, #17, #23) get what `auto-dev continue` gives them |
-| Sign off and go on | `override signoff --text "<why>"` | the result is accepted as if it had passed: a red gate as green (for the rest of the run, while only the checks signed off fail), a disputed check as standing and a wrong criterion as written (each later worker that judges it is told the user kept it, `checks_kept` or `spec_kept` in its brief), open findings as known (the ready-for-review gate names them), an `OVERSIZED` task as fitting. Named in `WORK_LOG.md`, the ready-for-review gate's summary and the PR body. Never offered on red CI, a confirmed security finding, a mutation that may have left changes, a stale report, impossible conditions or commits the pipeline didn't check |
+| Sign off and go on | `override signoff --text "<why>"` | the result is accepted as if it had passed: a red gate as green (for the rest of the run, while only the checks signed off fail), a disputed check as standing and a wrong criterion as written (each later worker that judges it is told the user kept it, `checks_kept` or `spec_kept` in its brief), open findings as known (the ready-for-review gate names them), an `OVERSIZED` task as fitting, evidence from the running application that failed its check again after a retry as absent (the description marks those conditions "Not verified against the running system"). Named in `WORK_LOG.md`, the ready-for-review gate's summary and the PR body. Never offered on red CI, a confirmed security finding, a mutation that may have left changes, a stale report, impossible conditions or commits the pipeline didn't check |
 | Let's talk it through | `override talk` (records nothing) | talk it over with the user, sending a `lookup` for any fact about the code; then `next` asks again |
 | Leave it stopped | `override leave` | the stop is reported without the question for the rest of the session; `auto-dev continue` asks again |
 
@@ -199,8 +217,10 @@ answer is refused.
 ## Freshness: when a report no longer matches the code
 
 Every report stamps the code it checked (`Tree:` lines, from `check-fresh.py
---print-tree`). `next` and the Phase 6 commands run `check-fresh.py` at these
-points; you never run it yourself.
+--print-tree`). A file the running app left in the worktree (recorded in
+`.auto-dev/app-appeared.json`) is not part of that code: its appearing or its
+deletion makes nothing stale. `next` and the Phase 6 commands run
+`check-fresh.py` at these points; you never run it yourself.
 
 | When | A stale report means | What happens |
 |---|---|---|

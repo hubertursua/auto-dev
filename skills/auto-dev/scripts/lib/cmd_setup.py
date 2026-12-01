@@ -863,6 +863,16 @@ class Setup:
                 summary += sections.get(name, [])
         summary.append(f"The draft profile ({draft}):")
         summary += [f"    {ln}" for ln in (read_text(draft) or "").splitlines()]
+        try:
+            has_recipe = isinstance(cmd_init.load_yaml(draft).get("run_recipe"), dict)
+        except Exception:  # an unreadable draft: validate-config says why elsewhere
+            has_recipe = False
+        if has_recipe:
+            summary.append("The draft has a run recipe (`run_recipe`): with your answer, the "
+                           "verifier may start this repo's app on this machine with those "
+                           "commands, through `autodev.py app`, use it, and stop it. Read "
+                           "them before you confirm; choose `Change something` to drop or "
+                           "correct the recipe.")
         if profile.get("override_keys"):
             summary.append("Keys the repo's .auto-dev.yml sets, which override this profile: "
                            + ", ".join(profile["override_keys"]))

@@ -5,20 +5,34 @@ Read from the working tree, against the commit the worktree was cut from (`<CUT 
 Tree: <hash from check-fresh.py --print-tree after your last run>
 Pass: <first | re-check after <what changed>> · acceptance run: <n passed / n total> (`evidence/acceptance.txt`)
 
-| # | Condition | Verdict | Tier | Evidence | In plain words |
-|---|-----------|---------|------|----------|----------------|
-| 1 | <condition, in the plan's own words> | met | Strong | acceptance `todos.test.ts` :: "owner deleting…" passed (`evidence/C1.txt`) | the test written before the code passes |
-| 2 | <condition> | met | Adequate | expected `GET /todos` without the deleted id; saw it (`evidence/C2.txt`) | checked by listing the todos after a delete |
-| 3 | <condition> | partial | Weak | <what holds, what was not run, and why> | <the same, for a reader who doesn't know this pipeline> |
-| 4 | <condition> | unmet | Strong | acceptance check failed: <the failing assertion, one line> | <what still fails, in a sentence> |
-| 5 | <condition> | manual | — | a human must check: <exactly what, and how> | <what a person should check> |
-| S1 | <security/compliance criterion> | met | Strong | <check passed> | <one sentence> |
+| # | Condition | Verdict | Tier | Level | Evidence | In plain words |
+|---|-----------|---------|------|-------|----------|----------------|
+| 1 | <condition, in the plan's own words> | met | Strong | integration | acceptance `todos.test.ts` :: "owner deleting…" passed (`evidence/C1.txt`) | the test written before the code passes |
+| 2 | <condition> | met | Adequate | integration — not verified against the running system: the profile has no run recipe | expected `GET /todos` without the deleted id; saw it (`evidence/C2.txt`) | checked by listing the todos after a delete |
+| 3 | <condition> | partial | Weak | none — not verified against the running system: <why nothing was run> | <what holds, what was not run, and why> | <the same, for a reader who doesn't know this pipeline> |
+| 4 | <condition> | unmet | Strong | unit | acceptance check failed: <the failing assertion, one line> | <what still fails, in a sentence> |
+| 5 | <condition> | manual | — | — | a human must check: <exactly what, and how> | <what a person should check> |
+| S1 | <security/compliance criterion> | met | Strong | integration | <check passed> | <one sentence> |
 
 Verdicts: `met` needs every acceptance check for the condition passing AND Strong
 or Adequate evidence AND no surviving mutant judged a test gap on its lines; Weak evidence caps a condition at `partial`; a failing
 acceptance check is `unmet`; `manual` only for a condition MANIFEST.md lists as not
 automatable that could not be observed here either. Security/compliance criteria
 are rows in this table — never a separate pass.
+
+Level is the level the condition was actually checked at, whatever its verdict
+or tier: `unit`, `integration` or `end-to-end`, the lowest Level MANIFEST.md
+gives its acceptance checks (with no check, the level of the run the tier rests
+on), or `none` when nothing was run for it; or `running system`, only for a
+condition exercised in the started app through `autodev.py app do` (the
+script's transcript must show it). It is never left to be inferred:
+when it is `none`, or below the condition's Verify by, or the condition
+describes behavior a user or caller of the running system sees and the level
+is below end-to-end, the cell goes on
+` — not verified against the running system: <the reason>`: that the profile
+has no run recipe, what kept the app from starting, the way or step the recipe
+lacks.
+`—` only on a `manual` row.
 
 ## Test integrity
 `check-tests.py` exit <0 | 1 | 3> (`evidence/integrity.txt`)
@@ -44,6 +58,26 @@ are rows in this table — never a separate pass.
 <each check that asserts something PLAN.md does not say, or is too weak for
 what MANIFEST.md says it covers, named as MANIFEST.md names it (`path` ::
 "test name"), and why — or "None.">
+
+## Behavior changes no condition asked for
+- Ran `npx vitest run src/todos/list.test.ts -t "no todos"`: with no todos, the old code returned an empty list; the new code throws.
+
+<one `- ` line, as above, for each difference a probe showed between the old
+code and the new that no condition asks for and none forbids, in plain words
+with no condition ID: what was run, what the old code did, what the new code
+does. A person confirms each at the ready-for-review gate; none changes a
+verdict. "None: <k> probes ran on the old code and behaved the same." when
+none differed; "Not checked: <why>" when no probe could run on the old code.>
+
+## Faults the running system showed
+<one line for each condition the running-system pass exercised (its Level is
+`running system`) whose result contradicted the condition while none of its
+acceptance checks failed, written as `- <condition #>: <what a user or caller
+gets, and what the condition says>` (for example `- 2: after a delete, the
+list still shows the deleted todo; the condition says it is gone`). Such a
+condition is `unmet` or `partial`, and the acceptance tester writes a check
+for the case before the coder fixes it. "None." when the pass showed no such
+fault, or did not run.>
 
 ## Unresolved
 <every condition still partial or unmet, and every Unjustified finding, as this

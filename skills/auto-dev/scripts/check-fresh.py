@@ -22,7 +22,13 @@ through a copy of the worktree's index, so the real index is left alone (git
 does store the files' contents in .git/objects, as `git add` would). A submodule
 counts by the commit it has checked out; edits inside it don't count, and nor do
 edits inside a nested repository that is not a submodule, or to a file marked
-assume-unchanged.
+assume-unchanged. Nor does a file the running app left in the worktree, which
+`autodev.py app down` recorded in .auto-dev/app-appeared.json, while git lists
+it exactly as an untracked file it would add (never a folder, an index entry
+or a path outside the worktree): it is not part of the change (`commit`
+refuses while it is there), so neither its appearing during a pass nor its
+deletion makes a result stale. A record that can't be read leaves nothing
+out.
 With --ref, the hash is `<rev>^{tree}` instead: the code a commit carries
 (`--ref HEAD` after a commit, `--ref origin/<branch>` for what a PR holds).
 
@@ -56,6 +62,9 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from lib import appeared as appeared_files
 
 EXIT_FRESH, EXIT_STALE, EXIT_CANNOT_RUN = 0, 1, 2
 
@@ -119,9 +128,26 @@ def working_tree_hash(top):
         # Drop anything under .auto-dev/ the real index somehow held.
         git(top, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--",
             f"{ARTIFACTS_DIR}/", env=env)
+        left = appeared(top)
+        if left:  # untracked files only: each is one new entry `add -A` made
+            git(top, "rm", "-q", "--cached", "--ignore-unmatch", "--", *left,
+                env={**env, "GIT_LITERAL_PATHSPECS": "1"})
         return git(top, "write-tree", env=env).strip()
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def appeared(top):
+    """The files the running app left, as .auto-dev/app-appeared.json records
+    them, that git lists exactly as untracked files it would add
+    (lib/appeared.py's `untracked`: never a folder, an index entry or a path
+    outside the worktree). Nothing when the record is missing or can't be
+    read."""
+    try:
+        entries, _dropped = appeared_files.read(top / ARTIFACTS_DIR)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+    return sorted(appeared_files.untracked(top, [e["path"] for e in entries]))
 
 
 def ref_tree_hash(top, ref):

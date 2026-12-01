@@ -9,18 +9,25 @@ Each condition's run on that tree is in `base-run/C<n>.txt`.
 |---|-----------|---------------------------|--------|-------|------|----------|
 | 1 | <condition, in the plan's own words> | `src/todos/todos.test.ts` :: "owner deleting a todo removes it from the list" | Example | integration | fail-to-pass | failed: `TypeError: todos.delete is not a function` |
 | 1 | <same condition> | `src/todos/todos.test.ts` :: "deleting a todo that does not exist returns not found" | Edge | integration | fail-to-pass | failed: `TypeError: todos.delete is not a function` |
-| 2 | <condition> | <path :: name> | <Example, Edge, or Other: <which part>> | <unit, integration or end-to-end> | pass-to-pass | passed |
+| 2 | <condition> | <path :: name> | <Example, Edge, Other: <which part>, or Property: <the invariant>> | <unit, integration or end-to-end> | pass-to-pass | passed |
 | S1 | <security/compliance criterion> | <path :: name> | Example | integration | fail-to-pass | failed: expected 404, got 200 |
 
 A fail-to-pass check whose Base run is not a right-reason failure does not belong
-here. A repaired check reads `not re-run (repair)`. Covers may name more than
-one part (`Example, Edge`) when one check covers both.
+here. A repaired check reads `not re-run (repair)`. A check written after the
+build, for a fault the verifier saw in the running application (fault mode),
+reads `failed on the built code: <reason>`: it failed on the code as built,
+and never ran on the untouched tree. Covers may name more than
+one part (`Example, Edge`) when one check covers both. A property-based check
+has a row of its own whose Covers is Property: <the invariant>, never beside
+another part (`Example, Property: …`): it is extra to the condition's Example
+and Edge rows, and covers neither.
 
 ## Not automatable
 | # | Condition | Why no check can drive it | Proxy a verifier can run |
 |---|-----------|---------------------------|--------------------------|
 | <n> | <condition> | <reason> | <command, request or log line — or "none"> |
 | <n> (Edge) | <the condition's Edge line> | <reason> | <proxy — or "none"> |
+| <n> (Running) | <a fault seen in the running application that no test at any level reaches (fault mode only)> | <reason> | <the `autodev.py app do` call that showed it> |
 
 <"None." when every condition, and every Edge, has a check>
 

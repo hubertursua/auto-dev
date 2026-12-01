@@ -79,7 +79,8 @@ the one `{{scope}}` names (Scopes, below).
    hunks, its tests, {{artifact_dir}}/PLAN.md, the acceptance checks
    {{artifact_dir}}/acceptance/MANIFEST.md names, the security directives
    named in {{artifact_dir}}/profile.md, and the binding rules
-   ({{binding_rules}}). Try to break the change:
+   ({{binding_rules}}). Further rules for this run: {{extra_rules}}
+   Try to break the change:
    - Correctness: edge cases, error paths, off-by-one, nil/empty/boundary
      inputs, concurrency, data loss, wrong assumptions about callers.
    - Tests: does each changed behavior have a test that would FAIL if the
@@ -207,6 +208,11 @@ End your reply with this block, and write the same keys as one JSON object to
 when you couldn't run. Your reply is the block. Above it, write only why, in one
 to three sentences, when `status` is `blocked` or `failed`, and anything this
 file says goes above the result block; nothing reads a summary. Write every key in the block: one that doesn't apply to your mode or result is `none` (a count is `0`). `next` is one of: `MUST_FIX` when CODE_REVIEW.md has an open must-fix row or SECURITY_REVIEW.md an open must-fix finding, else `CLEAN`.
+
+Write `{{result_file}}` last, after every report is written and every check
+above has run. The verifier runs beside you on the same tree and holds its
+mutants until that file exists: once it does, a planted bug may be in the
+worktree, so read no file of the repo and run nothing after it.
 
 ```auto-dev-result
 worker: reviewer

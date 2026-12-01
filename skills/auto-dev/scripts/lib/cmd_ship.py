@@ -19,9 +19,16 @@ commit --message "<type>(<scope>): <summary>" [--body TEXT]
     again on the clean tree and it checks that commit instead of committing.
     `next` uses the same path for commits pushed to the PR branch outside the
     pipeline, once they are brought into the worktree and re-checked.
+    Refuses first, before anything is staged, while a file the running app
+    left in the worktree is still there (`app down` lists it under
+    appeared: and records it in <artifact-dir>/app-appeared.json): it names
+    each one; delete it, or list it in the repository's local exclude file
+    (unstaging it first when it is in the index), and fix the run recipe.
     Exit: 0 committed and verified (push it); 1 refused: stale results (run
     `next`: it re-runs them), nothing to commit, an acceptance check changed,
-    staged-set check or the commit failed; 3 committed but NOT verified: do
+    staged-set check or the commit failed; 2 could not run, as below, or a
+    file the running app left is there (`next` stops and asks the user
+    before it would ask for a commit); 3 committed but NOT verified: do
     not push, stop and report.
     A refusal is recorded for `next` as `commit_attempt`, except "nothing to
     commit" (`next` never asks for a commit with nothing changed: when a
@@ -82,7 +89,8 @@ merge-pr --pr N --sha <checked commit>
 cleanup-worktree
     Removes the run's worktree from the main checkout with `git worktree
     remove` (never --force). Only after the final report: it deletes
-    .auto-dev/. Refuses a worktree the user made (the run started in it).
+    .auto-dev/ (and, on a run that held checks back, their folder outside
+    the worktree). Refuses a worktree the user made (the run started in it).
     A removal git refuses is recorded as the worktree kept (the cleanup gate's
     `keep`), so the run is finished and `next` no longer gives this command.
     When git removed part of the worktree before it failed (it unregisters
@@ -104,9 +112,12 @@ import os
 import re
 import sys
 import time
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
+from . import appeared, held_back
+from . import artifacts as art
 from . import state as st
 from .output import CANNOT_RUN, FAILED, Fail, emit
 from .proc import git, run
@@ -138,6 +149,9 @@ ID_USE_RE = re.compile(rf"(?<![\w/.-])({ID_FORM})(?![\w-])")
 # outside one (phase6.verbatim). The other checks still run.
 QUOTED_RE = re.compile(r"<!-- auto-dev:quoted -->\n.*?^ *<!-- /auto-dev:quoted -->$",
                        re.MULTILINE | re.DOTALL)
+# How the acceptance section of a draft opened before the verifier ran starts
+# (cmd_pr.not_verified writes it).
+NOT_VERIFIED_YET = "Not verified yet. The tests for these requirements"
 # Terms only the pipeline uses; words like "verifier" are ordinary English.
 TERMS_RE = re.compile(r"\b(held-out|fail-to-pass|pass-to-pass)\b", re.IGNORECASE)
 # An evidence tier only where it reads as one: a table cell, bold, or next to
@@ -157,6 +171,136 @@ SECRET_RE = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN
                        r"PRIVATE KEY|xox[baprs]-[A-Za-z0-9-]{10,}|"
                        r"(?:password|passwd|secret|token|api[_-]?key)\s*[=:]\s*"
                        + SECRET_VALUE + ")", re.IGNORECASE)
+# What stands where a credential was, in the command and output a description
+# quotes from the running application (redact). A line that holds only this
+# for a value is no secret: clean() and the lint read it as a short word.
+REDACTED = "<redacted>"
+# Where a whole line, or a run of lines (a private key), was held back.
+WITHHELD = "<redacted: withheld because it looked like a credential>"
+REDACT_MAX = 4000  # characters of one line redact() reads: every pattern is bounded
+# A name that holds a credential, as a flag, a field, a header, a variable or
+# a query parameter. A strong word counts inside a longer name
+# (AWS_SECRET_ACCESS_KEY, access_token, X-Amz-Signature) when no letter or
+# digit follows it (`--tokenizer` and `total_tokens` are no secrets); a short
+# one (key, sid, code) only as the whole name (`primary_key` is none).
+_STRONG = (r"(?:pass(?:word|wd)|pwd|secret|token|api[_-]?key|signature|csrf|xsrf|"
+           r"credentials?|private[_-]?key|access[_-]?key|session[_-]?id|jsessionid|"
+           r"phpsessid)")
+_SHORT = r"(?:key|code|sig|sid|auth|session)"
+_NAME = (r"(?:[\w-]{0,60}?" + _STRONG + r"(?![A-Za-z0-9])[\w-]{0,60}|(?<![\w-])" + _SHORT
+         + r"(?![\w-]))")
+# A header whose whole value is the credential, spaces and all.
+_HEADER = r"(?<![\w-])(?:(?:proxy-)?authorization|(?:set-)?cookie)(?![\w-])"
+# An optional quote around a name or a value: single, double, or either with
+# a backslash before it (JSON inside a quoted string).
+_Q = r"""(?:\\?["'])?"""
+_QUOTED = (r"""\\?"(?:[^"\\\n]|\\[^"\n]){0,2000}?\\?"|\\?'(?:[^'\\\n]|\\[^'\n]){0,2000}?\\?'"""
+           r"""|\[[^\]\n]{0,2000}\]""")
+_NOT_DONE = r"(?!" + re.escape(REDACTED) + r")"
+_BARE = _NOT_DONE + r"(?!" + TYPE_NAMES + r"(?![\w.]))" + r"""[^\s'",;&}\])]{1,2000}"""
+_TO_QUOTE = _NOT_DONE + r"""[^'"\r\n]{1,2000}"""
+# Token shapes that are a credential wherever they stand.
+_SHAPES = (
+    r"\beyJ[A-Za-z0-9_-]{5,2000}\.[A-Za-z0-9_-]{5,2000}\.[A-Za-z0-9_-]{0,2000}",  # a JWT
+    r"\bgh[pousr]_[A-Za-z0-9]{20,255}", r"\bgithub_pat_[A-Za-z0-9_]{20,255}",
+    r"\bglpat-[A-Za-z0-9_-]{20,255}", r"\b(?:AKIA|ASIA)[0-9A-Z]{16}",
+    r"\bxox[baprs]-[A-Za-z0-9-]{10,255}", r"\bsk-[A-Za-z0-9_-]{20,255}",
+    r"\b(?:sk|pk|rk)_(?:live|test)_[0-9A-Za-z]{16,255}", r"\bAIza[0-9A-Za-z_-]{35}",
+    r"\bya29\.[0-9A-Za-z_-]{20,2000}", r"\bnpm_[A-Za-z0-9]{36}",
+    r"\bSG\.[A-Za-z0-9_-]{16,255}\.[A-Za-z0-9_-]{16,255}", r"\bhf_[A-Za-z0-9]{30,255}",
+    r"\bdop_v1_[a-f0-9]{64}", r"\bshp(?:at|ss|ca|pa)_[a-fA-F0-9]{32}",
+    r"\bpypi-[A-Za-z0-9_-]{40,2000}")
+_FLAGS = re.IGNORECASE
+SHAPE_RE = re.compile("|".join(_SHAPES))
+SCHEME_RE = re.compile(r"\b(bearer|basic)\s+" + _NOT_DONE + r"[A-Za-z0-9._~+/=-]{6,2000}",
+                       _FLAGS)
+USERINFO_RE = re.compile(r"""(\b[a-z][a-z0-9+.-]{0,20}://)[^/\s:@'"]{1,200}"""
+                         r"""(?::[^/\s@'"]{0,200})?@""", _FLAGS)
+HEADER_RE = re.compile(r"(?P<pre>" + _HEADER + _Q + r"\s{0,10}[:=]\s{0,10})(?P<v>" + _QUOTED
+                       + "|" + _TO_QUOTE + ")", _FLAGS)
+FIELD_RE = re.compile(r"(?P<pre>" + _NAME + _Q + r"\s{0,10}[:=]\s{0,10})(?P<v>" + _QUOTED
+                      + "|" + _BARE + ")", _FLAGS)
+# `--password pw`, `--password 'pw'`: a flag and its value as the next word.
+FLAG_RE = re.compile(r"(?P<pre>(?<![\w-])--?(?:" + _NAME + r"|(?:cookie)(?![\w-]))[ \t]{1,10})"
+                     r"(?P<v>" + _QUOTED + "|(?!-)" + _BARE + ")", _FLAGS)
+# In a command only: the user flag's `name:password`, quoted or attached, and
+# a cookie flag's `name=value` (a cookie file's name has no `=`).
+USER_RE = re.compile(r"""(?P<pre>(?:^|(?<=\s))(?:--user[ =]{1,10}|-u ?))(?P<v>"""
+                     + _QUOTED + r"""|[^\s'":-][^\s'":]{0,200}:[^\s'"]{1,2000})""")
+COOKIE_FLAG_RE = re.compile(r"""(?P<pre>(?:^|(?<=\s))(?:--cookie[ =]{1,10}|-b ?))(?P<v>"""
+                            + _QUOTED + r"""|[^\s'"=-][^\s'"=]{0,200}=[^\s'"]{1,2000})""")
+KEY_BEGIN_RE = re.compile(r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY", re.IGNORECASE)
+KEY_END_RE = re.compile(r"-----END [A-Z0-9 ]{0,40}PRIVATE KEY", re.IGNORECASE)
+
+
+def _value(match, needs=""):
+    """`match` with its value replaced by REDACTED, inside the quotes or
+    brackets it had. `needs`: a character a quoted value must hold to count."""
+    value = match.group("v")
+    if value.startswith("["):
+        return match.group("pre") + "[" + REDACTED + "]"
+    opened = re.match(r"""\\?["']""", value)
+    if not opened:
+        return match.group("pre") + REDACTED
+    quote = opened.group(0)
+    inner = value[len(quote):len(value) - len(quote)]
+    if inner == REDACTED or (needs and needs not in inner):
+        return match.group(0)
+    return match.group("pre") + quote + REDACTED + quote
+
+
+def redact(text, command=False):
+    """One line of `text` with each credential's value replaced by REDACTED:
+    an Authorization, Proxy-Authorization, Cookie or Set-Cookie header (also
+    as a JSON key), `Bearer <value>`, the userinfo of a URL, a JWT and other
+    token shapes, and the value of a name that holds a credential (password,
+    secret, token, API key, signature, session id, csrf, credentials, private
+    key; key, code, sig, sid, auth and session as a whole name), written as
+    `name=value`, `name: value`, a JSON field or a flag, with or without
+    quotes. With `command`, also a user flag's `name:password` and a cookie
+    flag's `name=value`. The line stays, so a reader sees what was run and
+    that a value was removed. A deny-list: it catches the forms it knows and
+    is no guarantee. Only the first REDACT_MAX characters are read; a longer
+    line is cut there, at the last space, with `…`."""
+    if len(text) > REDACT_MAX:
+        text = text[:REDACT_MAX].rsplit(None, 1)[0][:REDACT_MAX] + "…" \
+            if " " in text[:REDACT_MAX] else "…"
+    text = SHAPE_RE.sub(REDACTED, text)
+    text = HEADER_RE.sub(_value, text)
+    text = SCHEME_RE.sub(lambda m: f"{m.group(1)} {REDACTED}", text)
+    text = USERINFO_RE.sub(lambda m: f"{m.group(1)}{REDACTED}@", text)
+    text = FIELD_RE.sub(_value, text)
+    text = FLAG_RE.sub(_value, text)
+    if command:
+        text = USER_RE.sub(_value, text)
+        text = COOKIE_FLAG_RE.sub(lambda m: _value(m, "="), text)
+    return text
+
+
+def redact_lines(lines):
+    """`lines` of output, each redacted; every line from a `BEGIN … PRIVATE
+    KEY` line through its `END` line (or the last line, with no END) held
+    back as one WITHHELD line; and a line SECRET_RE still matches after that
+    replaced by WITHHELD, never dropped without a word."""
+    out, inside = [], False
+    for line in lines:
+        if inside:
+            inside = not KEY_END_RE.search(line)
+            continue
+        if KEY_BEGIN_RE.search(line):
+            out.append(WITHHELD)
+            inside = not KEY_END_RE.search(line)
+            continue
+        line = redact(line)
+        out.append(WITHHELD if looks_secret(line) else line)
+    return out
+
+
+def looks_secret(text):
+    """SECRET_RE's matches in `text`, a REDACTED value not counted as one."""
+    return SECRET_RE.findall(text.replace(REDACTED, "x"))
+
+
 CHECKED_RE = re.compile(r"Checked at commit\s+([0-9a-f]{7,64})")
 # gh failing before GitHub answered: misused, signed out, or offline. Checked
 # before HEAD_MOVED_RE, since gh's usage text names --match-head-commit.
@@ -246,8 +390,22 @@ def commit(args):
         raise
 
 
+def app_left_files(ad, wt):
+    """Refuse while a file the running app left in the worktree is there:
+    `commit` stages every untracked path, so it would ship with the change."""
+    left = appeared.current(ad, wt)
+    if left:
+        raise Fail(f"{len(left)} file(s) the running app left in the worktree are still "
+                   f"there: {', '.join(left)}. `app down` listed them under appeared: and "
+                   f"recorded them in {appeared.path(ad)}; they are not part of the change, "
+                   f"and a commit would take them. {appeared.remedy(wt, left)}; then run "
+                   "`commit` again. Nothing was staged",
+                   CANNOT_RUN, "ERROR")
+
+
 def make_commit(args, state):
     wt, ad = state["worktree"], state["artifact_dir"]
+    app_left_files(ad, wt)
     add, remove = changed_paths(wt)
     phase6 = state.setdefault("phase6", {})
     unverified = phase6.get("unverified_commit")
@@ -659,7 +817,15 @@ def lint_body(text, state, checklist=True):
     shorten), or holding a
     `.auto-dev/` path, one of the run's own condition, finding or mutant IDs,
     "held-out" / "fail-to-pass" / "pass-to-pass", an evidence tier used as one,
-    an absolute worktree or home path, or something that looks like a secret.
+    an absolute worktree or home path, a held-back check's file or test name
+    (on a run that holds checks back), or something that looks like a secret;
+    or lacking the "Not verified against the running system" line generate
+    wrote for a condition SPEC_EVAL.md's Level column marks so, or that
+    condition's item in the list of the same name; or citing evidence from
+    the running application that is no longer there (cmd_pr.evidence_problems:
+    a condition the report says was exercised with no valid `autodev.py app`
+    observation on the report's tree, an output or listed file gone or
+    changed since the description was generated).
     The ID, term and tier checks skip what generate quoted word for word
     between `<!-- auto-dev:quoted -->` markers, and the condition titles and
     gate commands it copies; a quoted region edited since is checked like the
@@ -702,13 +868,57 @@ def lint_body(text, state, checklist=True):
                               (os.path.expanduser("~"), "a home directory", False)):
         if path_shown(text, path, whole):
             problems.append(f"shows {what}; replace it with `.` or `~`")
-    secrets = SECRET_RE.findall(text)
+    # On a run that holds checks back: none is named to the PR's readers.
+    problems += held_back.leaks(text, Path(state.get("artifact_dir") or "."), state)
+    secrets = looks_secret(text)
     if secrets:
         problems.append(f"{len(secrets)} line(s) look like a secret; drop them")
+    # The draft's description lists no verdict (the verifier runs on the draft).
+    # Each line as generate writes it: the words elsewhere (a Summary
+    # sentence, a reason) don't stand in for a condition's own line.
+    expected = Counter() if NOT_VERIFIED_YET in text else Counter(
+        not_running_lines(state.get("artifact_dir"), state))
+    dropped = sum(max(0, n - text.count(line)) for line, n in expected.items())
+    if dropped > 0:
+        problems.append(f"{dropped} requirement(s) the verifier marked `{art.NOT_RUNNING}` "
+                        "no longer say so: put the line back under each")
+    from .cmd_pr import NOT_RUNNING_HEADING, evidence_problems
+    listed = text.split(NOT_RUNNING_HEADING + "\n", 1)[1].split("\n#", 1)[0] \
+        if NOT_RUNNING_HEADING + "\n" in text else ""
+    unlisted = sum(expected.values()) - len(re.findall(r"^- \*\*", listed, re.MULTILINE))
+    if unlisted > 0:
+        problems.append(f"{unlisted} requirement(s) the verifier marked `{art.NOT_RUNNING}` "
+                        f"are missing from the list under `{NOT_RUNNING_HEADING}`: put "
+                        "each item back, with its reason")
+    if NOT_VERIFIED_YET not in text and state.get("artifact_dir"):
+        # The evidence the description cites must still be there, and be the
+        # evidence it was generated from: never published on trust.
+        problems += evidence_problems(state, state["artifact_dir"])
     if checklist:
         from .cmd_pr import checklist_problems
         problems += checklist_problems(text, state["worktree"])
     return problems
+
+
+def not_running_lines(artifact_dir, state=None):
+    """The line the PR description carries under each condition it marks as not
+    verified against the running system, as cmd_pr.level_line writes it from
+    SPEC_EVAL.md's Level column (none with no report yet, or one that can't be
+    read). The reason is in the list under cmd_pr.NOT_RUNNING_HEADING."""
+    if not artifact_dir:
+        return []
+    from .cmd_pr import NOT_RUNNING_LEAD, level_line, unverified
+    root = Path(artifact_dir)
+    try:
+        rows = {r["#"].strip(): r for r in art.spec_eval(root / "SPEC_EVAL.md")["rows"]}
+        conditions = art.spec_conditions(root / "PLAN.md")
+    except art.ArtifactError:
+        return []
+    waived = unverified(state, root) if state else set()
+    lines = [level_line(c, rows[c["id"]], c["id"] in waived)
+             for c in conditions if c["id"] in rows
+             and rows[c["id"]]["Verdict"].strip().lower() != "manual"]
+    return [line for line in lines if line.startswith(NOT_RUNNING_LEAD)]
 
 
 def quoted_digests(text):
@@ -791,6 +1001,7 @@ def record_kept(artifact_dir, state, reason):
     is rewritten in place instead. The error when neither write worked, else None."""
     state["gates"].append({"gate": "cleanup", "choice": "keep", "reason": reason,
                            "at": st.now(), "seq": st.seq(state)})
+    held_back.sweep(state)  # the run is finished: its held-back checks go
     try:
         st.save(artifact_dir, state)
     except OSError:
@@ -834,8 +1045,10 @@ def cleanup_worktree(args):
         # (st.cleanup_pending) and `next` no longer gives this command.
         state["gates"].append({"gate": "cleanup", "choice": "keep", "reason": REFUSED_REMOVAL,
                                "at": st.now(), "seq": st.seq(state)})
+        held_back.sweep(state)  # the run is finished
         st.save(args.dir, state)
         raise Fail(f"git refused to remove {wt}; leave it in place and report what is "
                    f"there:\n{(err or out).strip()}", FAILED, "REFUSED")
+    held_back.sweep(state)  # the held-back checks kept outside the worktree go too
     emit(args.json, "REMOVED", wt)
     return 0
