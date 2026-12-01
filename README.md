@@ -393,8 +393,9 @@ weakening them. Verification is built around that:
   flagged test change with its reason, says how many planted bugs the tests
   caught, lists the behavior changes no condition asked for, and turns each
   manual check into steps. The *Acceptance conditions* section opens with a
-  few lines of counts (requirements met, checks for a person, changes to
-  tests, bugs caught) and folds all of that detail under one *Details*
+  few lines of counts (requirements met, checks for a person, requirements
+  not verified against the running system, changes to tests, bugs caught,
+  behavior changes to confirm) and folds all of that detail under one *Details*
   accordion, so the section stays short until a reviewer opens it.
 - **What the running app showed, in the PR.** For a requirement exercised in
   the running app, the description shows what was observed, generated from

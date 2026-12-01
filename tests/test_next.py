@@ -6021,6 +6021,31 @@ class PublishTest(NextCase):
             "- **Checks for a person:** 1, listed in the details below"])
         self.assertNotIn("Not verified against", "\n".join(shown))
 
+    def test_the_summary_counts_unmet_requirements_and_flags(self):
+        self.level_body()
+        path = self.dir / "SPEC_EVAL.md"
+        text = path.read_text()
+        for old, now in (("| 2 | sorted | met |", "| 2 | sorted | partial |"),
+                         (("| S1 | owner only | met | Strong | integration | acceptance "
+                           "passed |\n"), ""),  # no row: not met
+                         ("| Justified | condition 1", "| Not justified | condition 1"),
+                         ("4 mutants (cap 20)", "mutation off"),
+                         ("\n## Unresolved", ("\n## Behavior changes no condition asked "
+                                              "for\n- Listing todos: before, a list; now, "
+                                              "an error.\n\n## Unresolved"))):
+            self.assertIn(old, text)
+            text = text.replace(old, now)
+        path.write_text(text)
+        r = self.lib("pr-body", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        shown, _ = self.summary((self.dir / "pr-body.md").read_text())
+        self.assertEqual(shown, [
+            "- **Requirements:** 1 of 3 met, 1 partly met, 1 not met",
+            "- **Checks for a person:** none",
+            "- **Changes to tests:** 1 change to look at, 1 not justified",
+            "- **Test strength:** not run",
+            "- **Behavior changes to confirm:** 1"])
+
     def test_the_body_lists_behavior_changes_for_a_person_to_confirm(self):
         heading = "### Behavior changes to confirm"
         # None found, or a report from before the section existed: no heading.
