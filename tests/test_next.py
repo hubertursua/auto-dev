@@ -2086,6 +2086,18 @@ class ShipTest(NextCase):
         self.assertEqual(self.state()["phase6"]["pr"], 12)
         return sha, url
 
+    def test_the_draft_s_acceptance_section_is_folded_too(self):
+        _, _, _, body = self.to_body()
+        acceptance = body.read_text().split("## Acceptance conditions\n")[1]
+        shown, _, rest = acceptance.partition("<details><summary>Details: ")
+        self.assertEqual([ln for ln in shown.splitlines() if ln.strip()],
+                         [("- **Requirements:** 3 requirements, not verified yet; the "
+                           "details list the tests written for each")])
+        folded, _, after = rest.partition("\n</details>\n\n## Quality gate")
+        self.assertTrue(after, "the fold does not close before the Quality gate")
+        self.assertIn("Not verified yet", folded)
+        self.assertIn("### Checks for a person", folded)
+
     def refresh_body(self):
         """`next` asks to publish the refreshed description: publish it."""
         out = self.next(0)
@@ -5976,6 +5988,39 @@ class PublishTest(NextCase):
         self.assertEqual(self.not_running(text), [
             (self.TITLE, "No reason was given.")])
 
+    def summary(self, text):
+        """The acceptance section's lines shown above the folded details."""
+        acceptance = text.split("## Acceptance conditions\n")[1]
+        shown, fold, rest = acceptance.partition("<details><summary>Details: ")
+        self.assertTrue(fold, "the acceptance section has no folded details")
+        return [ln for ln in shown.splitlines() if ln.strip()], rest
+
+    def test_the_acceptance_section_shows_a_summary_and_folds_the_rest(self):
+        nv = "not verified against the running system"
+        text = self.level_body(cell=f"integration — {nv}: the profile has no run recipe")
+        shown, rest = self.summary(text)
+        self.assertEqual(shown, [
+            "- **Requirements:** 3 of 3 met",
+            "- **Checks for a person:** none",
+            ("- **Not verified against the running system:** 1 requirement, each with "
+             "the reason in the details"),
+            "- **Changes to tests:** 1 change to look at",
+            "- **Test strength:** the tests caught 3 of 4 deliberate bugs"])
+        # Everything else in the section sits inside the fold, which closes
+        # right before the next section.
+        folded, _, after = rest.partition("\n</details>\n\n## Quality gate")
+        self.assertTrue(after, "the fold does not close before the Quality gate")
+        for part in ("**How this was checked.**", "- [x] **A todo can carry a due date",
+                     "### Checks for a person", self.NOT_RUNNING, "### Changes to tests",
+                     "### Test strength"):
+            self.assertIn(part, folded)
+        # A condition a person checks is counted for them, with its box below.
+        shown, _ = self.summary(self.level_body(manual="2"))
+        self.assertEqual(shown[:2], [
+            "- **Requirements:** 2 of 3 met, 1 left for a person to check",
+            "- **Checks for a person:** 1, listed in the details below"])
+        self.assertNotIn("Not verified against", "\n".join(shown))
+
     def test_the_body_lists_behavior_changes_for_a_person_to_confirm(self):
         heading = "### Behavior changes to confirm"
         # None found, or a report from before the section existed: no heading.
@@ -6010,7 +6055,9 @@ class PublishTest(NextCase):
         body.write_text(written)
         r = self.lib("pr-body", "--check", body, "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        line = next(ln for ln in written.splitlines() if "Not verified against" in ln)
+        # The line under the condition (the summary above the fold counts them too).
+        line = next(ln for ln in written.splitlines()
+                    if "**Not verified against the running system.**" in ln)
         body.write_text(written.replace(line + "\n", ""))
         r = self.lib("pr-body", "--check", body, "--dir", self.dir)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)

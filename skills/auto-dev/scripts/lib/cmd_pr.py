@@ -881,6 +881,16 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
     application (`running`, from running_evidence), and the tests' changes."""
     checked = [r for r in rows if r["#"].strip() in verdicts]
     waived = unverified(state, ad)
+    manual = [(c, verdicts[c["id"]]) for c in conditions if (verdicts.get(c["id"]) or {}).get(
+        "Verdict", "").strip().lower() == "manual"]
+    person = person_checks(manual, na_rows, ev, conditions)
+    unseen = not_running_list(conditions, verdicts, waived)
+    for line in acceptance_summary(state, conditions, verdicts, ev, person, unseen):
+        body.text(line)
+    body.text("")
+    body.text(DETAILS_OUTER.format(what="how each requirement was checked, with the "
+                                   "tests and their output"))
+    body.text("")
     files = sorted({p for r in checked if (p := art.check_path(
         r["Check (path :: test name)"]))})
     if files:
@@ -913,26 +923,22 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
                   "one")
         body.text(f"is under _Checks for a person_. Checked at commit {sha}.")
     body.text("")
-    manual = []
     for cond in conditions:
         row = verdicts.get(cond["id"])
         verdict = row["Verdict"].strip().lower() if row else "unmet"
         if verdict == "manual":
-            manual.append((cond, row))
             continue
         condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha,
                         (running or {}).get(cond["id"]), cond["id"] in waived,
                         (state.get("settings") or {}).get(APP_OUTPUT) is not False)
     body.text("")
     body.text("### Checks for a person")
-    person = person_checks(manual, na_rows, ev, conditions)
     if person:
         for line in person:
             body.text(line)
     else:
         body.text("None: every requirement was checked automatically.")
     body.text("")
-    unseen = not_running_list(conditions, verdicts, waived)
     if unseen:
         body.text(NOT_RUNNING_HEADING)
         for line in NOT_RUNNING_INTRO:
@@ -952,11 +958,69 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
             body.text(line)
         quoted_lines(body, [f"- {change}" for change in ev["behavior_changes"]])
         body.text("")
+    body.text(DETAILS_OUTER_CLOSE)
+    body.text("")
+
+
+# The acceptance section is long: a few lines of summary stay in view, and the
+# rest (each requirement's tests and output, the subsections) folds under one
+# <details>. It is not indented, so the output-block readers (DETAILS_OPEN)
+# never take it for one of theirs.
+DETAILS_OUTER = "<details><summary>Details: {what}</summary>"
+DETAILS_OUTER_CLOSE = "</details>"
+
+
+def plural(n, word):
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def acceptance_summary(state, conditions, verdicts, ev, person, unseen):
+    """The lines shown above the folded details: counts only, so nothing a
+    worker wrote is in them."""
+    tally = Counter((verdicts.get(c["id"]) or {}).get("Verdict", "unmet").strip().lower()
+                    for c in conditions)
+    parts = [f"{tally['met']} of {len(conditions)} met"]
+    if tally["partial"]:
+        parts.append(f"{tally['partial']} partly met")
+    unmet = len(conditions) - tally["met"] - tally["partial"] - tally["manual"]
+    if unmet:
+        parts.append(f"{unmet} not met")
+    if tally["manual"]:
+        parts.append(f"{tally['manual']} left for a person to check")
+    lines = [f"- **Requirements:** {', '.join(parts)}"]
+    boxes = sum(1 for ln in person if ln.startswith("- [ ] "))
+    lines.append("- **Checks for a person:** " + (
+        f"{boxes}, listed in the details below" if boxes else "none"))
+    shown = sum(1 for ln in unseen if ln.startswith("- **"))
+    if shown:
+        lines.append("- **Not verified against the running system:** "
+                     + plural(shown, "requirement") + ", each with the reason in the details")
+    flagged = len(ev["integrity"])
+    unjustified = sum(1 for r in ev["integrity"]
+                      if r.get("Judgment", "").strip().lower() != "justified")
+    lines.append("- **Changes to tests:** " + (
+        "none" if not flagged else plural(flagged, "change") + " to look at"
+        + (f", {unjustified} not justified" if unjustified else "")))
+    strength = test_strength(ev, state)[0]
+    if strength.startswith("Not run"):
+        lines.append("- **Test strength:** not run")
+    else:
+        ran, caught = mutation_counts(ev)
+        lines.append(f"- **Test strength:** the tests caught {caught} of "
+                     f"{plural(ran, 'deliberate bug')}")
+    if ev["behavior_changes"]:
+        lines.append("- **Behavior changes to confirm:** " + str(len(ev["behavior_changes"])))
+    return lines
 
 
 def not_verified(body, conditions, rows, url, sha, wt):
     """The draft's acceptance section: the verifier runs on the draft, so each
     condition is listed unchecked, with the tests committed for it."""
+    body.text(f"- **Requirements:** {plural(len(conditions), 'requirement')}, not verified "
+              "yet; the details list the tests written for each")
+    body.text("")
+    body.text(DETAILS_OUTER.format(what="the tests written for each requirement"))
+    body.text("")
     body.text(f"{NOT_VERIFIED_YET} were written and committed before")
     body.text("the code; the verifier runs them on this draft while CI runs, and this "
               "section is")
@@ -978,6 +1042,8 @@ def not_verified(body, conditions, rows, url, sha, wt):
         body.text(heading)
         body.text("Not checked yet: the verifier's results fill this in.")
         body.text("")
+    body.text(DETAILS_OUTER_CLOSE)
+    body.text("")
 
 
 def test_lead(check):
@@ -1462,10 +1528,7 @@ def test_strength(ev, state):
         if reason and not re.search(r"\.auto-dev/|`|\b[CMS]\d+\b", reason):
             return [f"Not run: {reason}."]
         return ["Not run: the check could not run on this pass."]
-    counts = {k: int(v) for v, k in re.findall(
-        r"(\d+)\s+(killed|timeout|survived|invalid)", line)}
-    ran = counts.get("killed", 0) + counts.get("timeout", 0) + counts.get("survived", 0)
-    caught = counts.get("killed", 0) + counts.get("timeout", 0)
+    ran, caught = mutation_counts(ev)
     if not ran:
         return ["Not run: no change could be checked this way."]
     out = [f"We put {ran} small deliberate bugs into the changed code (for example, a",
@@ -1482,6 +1545,15 @@ def test_strength(ev, state):
         out.append(f"- `{row.get('Location', '').strip('` ')}`, "
                    f"{row.get('Change', '')}: {kind}")
     return out
+
+
+def mutation_counts(ev):
+    """(bugs the tests ran against, bugs they caught) from SPEC_EVAL.md's
+    mutation line."""
+    counts = {k: int(v) for v, k in re.findall(
+        r"(\d+)\s+(killed|timeout|survived|invalid)", ev.get("mutation_line", ""))}
+    caught = counts.get("killed", 0) + counts.get("timeout", 0)
+    return caught + counts.get("survived", 0), caught
 
 
 def scoped_commands(ad, state):
