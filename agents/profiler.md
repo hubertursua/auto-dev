@@ -215,10 +215,6 @@ Find, from the repo itself:
    - `pr_title_format`: how a PR title is written, in one line with an
      example, only when titles take a form the commit subject doesn't (the PR
      title is the commit's subject otherwise).
-   - `pr_title_check`: a command in the repo that checks a PR title and can
-     run on this machine (a script CI runs on the title, not a CI-only
-     action), with `<title>` where the title goes and `<branch>` where the
-     branch name goes, each unquoted, as a word of its own.
    - `pr_body`: `template`, the repo path of the PR template to follow, only
      when it is not the default one (with several in the template folder and
      no default, the one most recent merged PRs follow); `evidence_heading`,
@@ -267,7 +263,6 @@ sensitive_paths: [<globs>]           # omit if none
 ci: <provider>
 commit_format: "<how a commit subject is written, with an example>"   # omit for Conventional Commits or none
 pr_title_format: "<how a PR title is written, with an example>"       # omit when it is the commit subject's form
-pr_title_check: "<the repo's title check, with <title>>"              # omit if none runs locally
 pr_body: { template: "<repo path>", evidence_heading: "<heading>", sections: [<headings>] }   # omit each that doesn't apply
 pr_guidance: [<paths of written rules for commits and PRs>]           # omit if none
 ```

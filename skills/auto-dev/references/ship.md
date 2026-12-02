@@ -140,11 +140,9 @@ heading; keep this line -->`, which stands for a heading: keep it too.
   counts only when the PR has no description yet: after that the live
   checklist stands, as a person may have ticked or edited it on GitHub.
 - **The title**, when `next`'s AFTER line holds `--title '<title>'` (the
-  repo writes PR titles in a form of their own, profile.md's PR title line,
-  or checks them): replace `<title>` as you do a commit subject. Otherwise
-  the PR is titled with the commit's subject. When profile.md names a PR
-  title check, `pr publish` runs it on the title before opening the PR, and
-  refuses a title it fails; write it again, as its output asks.
+  repo writes PR titles in a form of their own, profile.md's PR title
+  line): replace `<title>` as you do a commit subject. Otherwise the PR is
+  titled with the commit's subject.
 
 Inside the evidence block (your Assumptions to check included): no condition
 IDs (`P1`), no finding IDs, no words like "held-out" or "fail-to-pass", and no
@@ -177,7 +175,7 @@ Then run the `AFTER` line, `autodev.py pr publish`:
 | Exit | Do |
 |---|---|
 | 0 | published: run `next`. A failure to post the review findings (its `inline_comments` line) is saved; `next`'s final-report step names it |
-| 1 | IF it names a WRITE line or a problem in a section you wrote, fix them in `pr-write.md` and run it again. IF the repo's title check refused the title, run `next`: it asks for the title once more. IF it names evidence from the running application (gone, changed or for other code), run `next`, which stops and asks the user how to go on. ELSE tell the user what it printed and stop |
+| 1 | IF it names a WRITE line or a problem in a section you wrote, fix them in `pr-write.md` and run it again. IF the title is still `<title>`, run `next`: it asks for it once more. IF it names evidence from the running application (gone, changed or for other code), run `next`, which stops and asks the user how to go on. ELSE tell the user what it printed and stop |
 | 2 | tell the user the error and stop |
 
 ## 6. Jira

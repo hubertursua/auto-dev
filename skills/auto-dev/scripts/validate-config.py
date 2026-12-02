@@ -14,7 +14,7 @@ Usage:
 instead: only the profile keys are allowed (stack, setup, gate, test_notes,
 worktree_files, symbol_lookup, property_testing, run_recipe,
 old_code_runs, publish_app_output, held_back_checks, sensitive_paths, ci,
-commit_format, pr_title_format, pr_title_check, pr_body, pr_guidance), and
+commit_format, pr_title_format, pr_body, pr_guidance), and
 `setup` and `gate` are required. A missing or empty saved profile is invalid
 (exit 1), not a pass.
 
@@ -95,7 +95,6 @@ TOP_LEVEL = {
     "worktree_files": (list, "gitignored files to seed each worktree with"),
     "commit_format": (str, "how the repo writes a commit subject, with an example"),
     "pr_title_format": (str, "how the repo writes a PR title, with an example"),
-    "pr_title_check": (str, "the repo's own check of a PR title, with <title>"),
     "pr_body": (dict, "template, evidence_heading, sections"),
     "pr_guidance": (list, "files with the written rules for commits and PRs"),
     "sensitive_paths": (list, "globs of files the risk re-check treats as sensitive"),
@@ -115,8 +114,7 @@ TOP_LEVEL = {
 PROFILE_KEYS = ("stack", "setup", "gate", "test_notes", "worktree_files",
                 "symbol_lookup", "property_testing", "run_recipe", "old_code_runs",
                 "publish_app_output", "held_back_checks", "sensitive_paths", "ci",
-                "commit_format", "pr_title_format", "pr_title_check", "pr_body",
-                "pr_guidance")
+                "commit_format", "pr_title_format", "pr_body", "pr_guidance")
 PROFILE_REQUIRED = ("setup", "gate")
 assert set(PROFILE_KEYS) <= set(TOP_LEVEL), "PROFILE_KEYS must be TOP_LEVEL keys"
 BRANCHES = {"base": str, "prefix": str}
@@ -133,10 +131,11 @@ ARGS_PLACEHOLDER = "<args>"  # where `autodev.py run` puts the words after `--`
 # How the repo writes a PR (`pr publish` reads it): its template, the heading
 # the evidence block goes under, and the headings its recent PRs use.
 PR_BODY = {"template": str, "evidence_heading": str, "sections": list}
-TITLE_PLACEHOLDER = "<title>"  # where `pr publish` puts the PR's title, quoted
-BRANCH_PLACEHOLDER = "<branch>"
+# Keys a release took out again: a file that still holds one is not refused
+# (a saved profile stays usable), only told the key does nothing.
+NO_LONGER_USED = {"pr_title_check": "auto-dev runs no PR title check; delete the key"}
 # Read into one line of an ACTION or profile.md.
-ONE_LINE = ("commit_format", "pr_title_format", "pr_title_check")
+ONE_LINE = ("commit_format", "pr_title_format")
 
 errors: list[str] = []
 warnings: list[str] = []
@@ -344,6 +343,9 @@ def main() -> int:
             errors.append(f"top level: `{key}` is repo policy, not a profile key — "
                           f"set it in the repo's .auto-dev.yml instead")
             continue
+        if key in NO_LONGER_USED:
+            warnings.append(f"{key}: no longer used — {NO_LONGER_USED[key]}")
+            continue
         if key not in TOP_LEVEL:
             unknown_key(key, PROFILE_KEYS if profile else TOP_LEVEL, "top level")
             continue
@@ -430,14 +432,6 @@ def main() -> int:
             if key in ONE_LINE and (not value.strip() or "\n" in value.strip()):
                 errors.append(f"{key}: must be one non-empty line; omit the key for "
                               "auto-dev's default")
-            if key == "pr_title_check" and isinstance(value, str) and value.strip():
-                if TITLE_PLACEHOLDER not in value:
-                    errors.append(f"pr_title_check: the command must contain "
-                                  f"{TITLE_PLACEHOLDER}, which is replaced by the title")
-                quoted = quoted_placeholder(value, (TITLE_PLACEHOLDER, BRANCH_PLACEHOLDER))
-                if quoted:
-                    errors.append(f"pr_title_check: write {quoted} unquoted, as a word of "
-                                  f"its own: `pr publish` quotes the value itself")
             if key == "ci" and value not in CI_PROVIDERS:
                 errors.append(
                     f"ci: `{value}` is not one of {', '.join(sorted(CI_PROVIDERS))}")

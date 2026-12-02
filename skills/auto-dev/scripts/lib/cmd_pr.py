@@ -37,10 +37,7 @@ template's testing heading, the profile's `pr_body.evidence_heading`, or
    is the live one: its boxes and items stand, and are not checked again.
  - No PR yet: it looks for an open PR from this branch first and uses that one;
    otherwise it opens a draft PR to the base branch, titled with the commit's
-   subject (or --title). There is never a second PR. When the profile names
-   a PR title check (`pr_title_check`), it runs it on that title first, in
-   the worktree, with <title> (and <branch>) filled in, quoted: a title it
-   refuses is exit 1 (TITLE), recorded so `next` asks for the title again.
+   subject (or --title). There is never a second PR.
  - A PR already open: it reads the live description and replaces only its
    evidence block, so everything around it, the Assumptions to check once
    written, any edit made on GitHub and a box someone ticked under "Checks
@@ -78,18 +75,16 @@ Exit codes:
     1  refused: a WRITE line is left; pr-write.md lost its mark line, or a
        heading in it is not one it was written with, or leaves a section
        unwritten; the lint failed (evidence from the running application
-       that is missing, changed or for other code included); the repo's
-       title check refused the title (TITLE); or GitHub did not take it
+       that is missing, changed or for other code included); the title is
+       still its `<title>` placeholder; or GitHub did not take it
     2  could not run (no state, no description generated yet, gh missing, signed
-       out or offline, the PR could not be read back, or the title check
-       could not run: its command missing, or over 120 s)
+       out or offline, or the PR could not be read back)
 """
 
 import hashlib
 import json
 import os
 import re
-import subprocess
 import tempfile
 from collections import Counter
 from pathlib import Path
@@ -1967,7 +1962,6 @@ def publish_body(args, state):
         if re.fullmatch(r"<[^<>]*>", title):
             raise Fail(f"the PR title is still the placeholder {title}: write the title "
                        "in its place", FAILED, "UNWRITTEN")
-        check_title(state, title)
     with tempfile.NamedTemporaryFile("w", suffix=".md", dir=str(ad), delete=False,
                                      encoding="utf-8") as fh:
         fh.write(text)
@@ -2019,48 +2013,6 @@ def publish_body(args, state):
     emit(args.json, "PUBLISHED", f"PR #{pr}", url=live.get("url", ""), commit=sha,
          inline_comments=inline, output_cut=cut)
     return 0
-
-
-TITLE = "<title>"     # where the title check's command takes the title
-BRANCH = "<branch>"   # and the PR's branch
-TITLE_CHECK_TIMEOUT = 120
-
-
-def check_title(state, title):
-    """Run the profile's `pr_title_check` on the title of the PR about to be
-    opened: refused (TITLE) when it fails, so the title is written again;
-    could not run when the command is missing or hangs. No check, no run."""
-    command = str((state.get("settings") or {}).get("pr_title_check") or "").strip()
-    if not command:
-        return
-    if not title:
-        raise Fail("the PR has no title to check: pass --title", FAILED, "TITLE")
-    try:
-        values = {TITLE: cmd_run.quote([title]), BRANCH: cmd_run.quote([state["branch"]])}
-    except Fail as exc:  # Windows: cmd.exe would read `%`, `!` or `"` in it
-        raise Fail(f"the PR title {title!r} can't be passed safely to the repo's title "
-                   f"check on this system, so it was not checked and the PR was not "
-                   f"opened ({exc}). Check the title by hand, or write it without `%`, "
-                   "`!` and `\"`", CANNOT_RUN, "ERROR") from None
-    filled = cmd_run.fill(command, {k: v for k, v in values.items() if k in command})
-    try:
-        done = subprocess.run(filled, shell=True, cwd=state["worktree"], text=True,
-                              capture_output=True, timeout=TITLE_CHECK_TIMEOUT,
-                              stdin=subprocess.DEVNULL, check=False)
-    except subprocess.TimeoutExpired:
-        raise Fail(f"the PR title check `{command}` did not finish in "
-                   f"{TITLE_CHECK_TIMEOUT} s", CANNOT_RUN, "ERROR") from None
-    except OSError as exc:
-        raise Fail(f"the PR title check `{command}` could not run: {exc}", CANNOT_RUN,
-                   "ERROR") from None
-    said = (done.stdout + done.stderr).strip()
-    if done.returncode in (126, 127):
-        raise Fail(f"the PR title check `{command}` could not run (exit "
-                   f"{done.returncode}): {said[-500:]}", CANNOT_RUN, "ERROR")
-    if done.returncode != 0:
-        raise Fail(f"the repo's PR title check refused the title {title!r} (`{command}` "
-                   f"exited {done.returncode}): {said[-800:]}. Write the title again as "
-                   "it asks, and pass it with --title", FAILED, "TITLE")
 
 
 # ---------------------------------------------------------------- inline findings

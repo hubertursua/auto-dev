@@ -18,7 +18,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import types
 import unittest
 from datetime import datetime, timedelta, timezone
 from importlib import import_module
@@ -6722,39 +6721,6 @@ class TemplateTest(unittest.TestCase):
         self.assertEqual("\n".join((f"{h}\n" if h else "") + b for h, b in parts), text)
 
 
-class TitleCheckTest(unittest.TestCase):
-    """The repo's PR title check, run in-process."""
-
-    def setUp(self):
-        sys.path.insert(0, str(SCRIPTS))
-        self.cmd_pr = import_module("lib.cmd_pr")
-        self.tmp = Path(os.path.realpath(tempfile.mkdtemp()))
-        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        script = self.tmp / "check.py"
-        script.write_text("import sys\nopen(sys.argv[3], 'w').write(sys.argv[1] + '|' "
-                          "+ sys.argv[2])\n")
-        self.state = {"branch": "feat/due dates", "worktree": str(self.tmp), "settings": {
-            "pr_title_check": f"{shlex.quote(sys.executable)} {shlex.quote(str(script))} "
-                              f"<title> <branch> {shlex.quote(str(self.tmp / 'seen'))}"}}
-
-    def test_the_title_and_the_branch_reach_the_check_quoted(self):
-        self.cmd_pr.check_title(self.state, "todos: it's $(done) `now`")
-        self.assertEqual((self.tmp / "seen").read_text(),
-                         "todos: it's $(done) `now`|feat/due dates")
-
-    def test_a_title_windows_cannot_pass_safely_says_so(self):
-        cmd_run = import_module("lib.cmd_run")
-        real = cmd_run.os
-        cmd_run.os = types.SimpleNamespace(name="nt")
-        self.addCleanup(setattr, cmd_run, "os", real)
-        with self.assertRaises(self.cmd_pr.Fail) as caught:
-            self.cmd_pr.check_title(self.state, "fix: 100% coverage")
-        self.assertEqual(caught.exception.code, 2)
-        self.assertIn("can't be passed safely to the repo's title check on this system",
-                      str(caught.exception))
-        self.assertFalse((self.tmp / "seen").exists())
-
-
 class ReviewFindingsTest(unittest.TestCase):
     """Which review rows `pr publish` posts, without GitHub."""
 
@@ -6978,8 +6944,7 @@ class PrConventionsTest(NextCase):
         self.ship_ready()
         self.lint()
         state = self.state()
-        for key in ("commit_format", "pr_title_format", "pr_title_check", "pr_body",
-                    "pr_guidance"):
+        for key in ("commit_format", "pr_title_format", "pr_body", "pr_guidance"):
             state["settings"].pop(key, None)  # a state.json written by 5.2
         self.write_state(state)
         action = self.next(0)["ACTION"]
@@ -7017,15 +6982,9 @@ class PrConventionsTest(NextCase):
         log = [json.loads(ln) for ln in (self.tmp / "gh.log").read_text().splitlines()]
         self.assertTrue(any(e["args"][:3] == ["pr", "create", "--draft"] for e in log))
 
-    def test_the_repo_s_title_check_runs_before_the_pr_opens(self):
-        script = self.tmp / "check-title.py"
-        script.write_text("import sys\nok = sys.argv[1].startswith('todos: ')\n"
-                          "print('' if ok else 'a title starts with its area')\n"
-                          "sys.exit(0 if ok else 1)\n")
+    def test_the_pr_title_follows_the_profile_s_format(self):
         self.ship_ready()
-        self.conventions(pr_title_format="<area>: <summary>",
-                         pr_title_check=f"{shlex.quote(sys.executable)} "
-                                        f"{shlex.quote(str(script))} <title>")
+        self.conventions(pr_title_format="<area>: <summary>")
         _, _, out, _ = self.to_body(started=True)
         self.assertIn("'<title>'", out["AFTER"][0])
         self.assertIn("as profile.md's PR title line says (<area>: <summary>)", out["ACTION"])
@@ -7033,53 +6992,28 @@ class PrConventionsTest(NextCase):
 
         def publish(title):
             return self.autodev("pr", "publish", "--title", title, "--dir", self.dir)
-
-        def created():
-            log = [json.loads(ln) for ln in (self.tmp / "gh.log").read_text().splitlines()]
-            return [e["args"] for e in log if e["args"][:2] == ["pr", "create"]]
         r = publish("<title>")  # AFTER run as printed
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("still the placeholder <title>", r.stderr)
         self.assertIn("'<title>'", self.next(0)["AFTER"][0])  # written again, once
-        r = publish("Add due dates")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("a title starts with its area", r.stderr)
-        self.assertEqual(created(), [])
-        out = self.next(0)  # written again, once
-        self.assertIn("refused the last one: the repo's PR title check refused",
-                      out["ACTION"])
-        self.assertIn("'<title>'", out["AFTER"][0])
         r = publish("todos: add due dates")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        args = created()[0]
+        log = [json.loads(ln) for ln in (self.tmp / "gh.log").read_text().splitlines()]
+        args = next(e["args"] for e in log if e["args"][:2] == ["pr", "create"])
         self.assertEqual(args[args.index("--title") + 1], "todos: add due dates")
 
-    def test_a_title_refused_twice_stops_the_run(self):
+    def test_a_title_check_left_in_the_settings_does_nothing(self):
+        # A state.json written while 5.3 was in development may hold the key.
         script = self.tmp / "check-title.py"
         script.write_text("import sys\nsys.exit(1)\n")
         self.ship_ready()
         self.conventions(pr_title_check=f"{shlex.quote(sys.executable)} "
                                         f"{shlex.quote(str(script))} <title>")
         _, _, out, _ = self.to_body(started=True)
-        self.assertIn("as the commit's subject", out["ACTION"])
+        self.assertNotIn("--title", out["AFTER"][0])
         self.write_slots(*self.slots())
-        r = self.autodev("pr", "publish", "--title", "x", "--dir", self.dir)
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("title check refused", self.next(0)["ACTION"])
-        r = self.autodev("pr", "publish", "--title", "x", "--dir", self.dir)
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        out = self.next(4)
-        self.assertIn("`pr publish` refused the PR description (title)", out["REPORT"][0])
-
-    def test_a_title_check_that_cannot_run_is_no_pass(self):
-        self.ship_ready()
-        self.conventions(pr_title_check="no-such-title-checker-xyz <title>")
-        self.to_body(started=True)
-        self.write_slots(*self.slots())
-        r = self.autodev("pr", "publish", "--title", "x", "--dir", self.dir)
-        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertIn("could not run", r.stderr)
-        self.assertNotIn("publish_attempt", self.state()["phase6"])
+        self.after(out)
+        self.assertEqual(self.state()["phase6"]["pr"], 12)
 
 
 class InlineCommentsTest(NextCase):

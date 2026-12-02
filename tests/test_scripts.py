@@ -871,8 +871,6 @@ class ValidateConfigTest(unittest.TestCase):
     PR_KEYS = ('commit_format: "<type>(<scope>): <summary>, e.g. feat(todos): add due '
                'dates"\n'
                'pr_title_format: "Same as the commit subject"\n'
-               'pr_title_check: "node scripts/check-title.js --title <title> --branch '
-               '<branch>"\n'
                'pr_body:\n  template: ".github/PULL_REQUEST_TEMPLATE/feature.md"\n'
                '  evidence_heading: "How was this tested?"\n'
                '  sections: ["What", "Why"]\n'
@@ -883,9 +881,14 @@ class ValidateConfigTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         r = self.validate_profile(self.PROFILE + self.PR_KEYS)
         self.assertEqual(r.returncode, 0, r.stderr)
-        for key in ("commit_format", "pr_title_format", "pr_title_check", "pr_body",
-                    "pr_guidance"):
+        for key in ("commit_format", "pr_title_format", "pr_body", "pr_guidance"):
             self.assertIn(key, r.stdout)
+
+    def test_a_title_check_left_in_a_file_is_no_longer_used_but_no_error(self):
+        line = 'pr_title_check: "node scripts/check-title.js <title>"\n'
+        for r in (self.validate(line), self.validate_profile(self.PROFILE + line)):
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("pr_title_check: no longer used", r.stdout)
 
     def test_the_repo_s_file_may_name_only_its_own_guidance(self):
         # A committed .auto-dev.yml must not point the run at your own files.
@@ -903,8 +906,6 @@ class ValidateConfigTest(unittest.TestCase):
         for bad, said in (('commit_format: ""\n', "commit_format: must be one non-empty"),
                           ('pr_title_format: "a\\nb"\n', "pr_title_format: must be one"),
                           ("commit_format: [a]\n", "commit_format: expected a string"),
-                          ('pr_title_check: "npm run check-title"\n', "must contain <title>"),
-                          ("pr_title_check: \"check '<title>'\"\n", "write <title> unquoted"),
                           ('pr_body:\n  heading: "Tests"\n', "did you mean `evidence_heading`"),
                           ('pr_body:\n  sections: "What"\n', "pr_body.sections: expected a list"),
                           ('pr_body:\n  sections: [1]\n', "pr_body.sections[0]"),

@@ -579,7 +579,6 @@ class InitTest(RunCase):
         text = (self.dir / "profile.md").read_text()
         for line in ("- **Commit format:** Conventional Commits — none in profile\n",
                      "- **PR title:** the commit's subject — none in profile\n",
-                     "- **PR title check:** none\n",
                      ("- **PR body:** template none; the evidence under the template's "
                       "testing section, else `Verification`\n"),
                      "- **PR guidance:** none\n"):
@@ -594,7 +593,7 @@ class InitTest(RunCase):
         self.profile.write_text(PROFILE + (
             'commit_format: "<area>: <summary>, e.g. todos: add due dates"\n'
             'pr_title_format: "[<area>] <summary>"\n'
-            'pr_title_check: "node scripts/check-title.js <title>"\n'
+            'pr_title_check: "node scripts/check-title.js <title>"\n'  # no longer used
             'pr_body:\n  evidence_heading: "Proof"\n  sections: ["What", "Why"]\n'
             f'pr_guidance: ["{rules}", "docs/gone.md"]\n'))
         (self.repo / ".auto-dev.yml").write_text('commit_format: "<summary> (#<ticket>)"\n')
@@ -603,12 +602,13 @@ class InitTest(RunCase):
         text = (self.dir / "profile.md").read_text()
         for line in ("- **Commit format:** <summary> (#<ticket>)\n",
                      "- **PR title:** [<area>] <summary>\n",
-                     "- **PR title check:** `node scripts/check-title.js <title>`\n",
                      ("- **PR body:** template none; sections of the repo's recent PRs: "
                       "What, Why; the evidence under `Proof`\n"),
                      f"- **PR guidance:** `{rules}` (not found: docs/gone.md)\n"):
             self.assertIn(line, text)
         self.assertEqual(self.state()["settings"]["pr_title_format"], "[<area>] <summary>")
+        self.assertNotIn("pr_title_check", self.state()["settings"])
+        self.assertNotIn("title check", text)
 
     def test_a_profile_without_property_testing_reads_none(self):
         r = self.init()

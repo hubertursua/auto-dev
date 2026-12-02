@@ -3592,12 +3592,10 @@ def body_step(c, sha):
         c.dirty = True
     attempt = c.p6.get("publish_attempt")
     if attempt and attempt["seq"] > max(body["seq"], c.resumed()):
-        # A WRITE line left (or a title left as its placeholder) and a title the
-        # repo's check refused each go back to the write step once; anything
-        # else stops.
-        once = "retitle" if attempt["result"] == "title" else "rewrite"
-        if attempt["result"] not in ("unwritten", "title") or \
-                body.get(once, attempt["seq"]) != attempt["seq"]:
+        # A WRITE line left (or a title left as its placeholder) goes back to
+        # the write step once; anything else stops.
+        if attempt["result"] != "unwritten" or \
+                body.get("rewrite", attempt["seq"]) != attempt["seq"]:
             return stop([(f"`pr publish` refused the PR description "
                           f"({attempt['result']}). Tell the user what it found:"),
                          *attempt.get("problems", []),
@@ -3611,12 +3609,10 @@ def body_step(c, sha):
                           "again.")],
                         "pr publish was refused", retry={"lift": True},
                         no_signoff="the PR description must pass its checks", number=None)
-        if once not in body:
-            body[once] = attempt["seq"]
+        if "rewrite" not in body:
+            body["rewrite"] = attempt["seq"]
             c.dirty = True
-        return write_body(c, body, "the PR title check refused the title"
-                          if attempt["result"] == "title" else
-                          "the description still holds a WRITE line",
+        return write_body(c, body, "the description still holds a WRITE line",
                           refused=attempt.get("problems"))
     if c.p6.get("pr") and (body.get("published_seq") or 0) < body["seq"]:
         return action(f"publish the refreshed PR body: run `{c.cmd('pr', 'publish')}`",
@@ -3707,16 +3703,11 @@ def write_body(c, body, rule, refused=None):
     settings = c.state.get("settings") or {}
     form = str(settings.get("pr_title_format") or "").strip()
     # The PR is opened with a title of its own when the repo's convention for
-    # one differs from the commit's, or a check of the repo's reads it.
-    titled = not c.p6.get("pr") and (form or settings.get("pr_title_check"))
+    # one differs from the commit's.
+    titled = not c.p6.get("pr") and form
     after = c.cmd("pr", "publish", "--title", "<title>") if titled else c.cmd("pr", "publish")
-    title = ""
-    if titled:
-        title = (" Write the PR title in AFTER's '<title>' "
-                 + (f"as profile.md's PR title line says ({form})" if form else
-                    "as the commit's subject (git log -1 --format=%s), unless the repo's "
-                    "title check needs otherwise")
-                 + f" ({FILL}).")
+    title = (f" Write the PR title in AFTER's '<title>' as profile.md's PR title line "
+             f"says ({form}) ({FILL})." if titled else "")
     return action(f"fill in {target}: "
                   "replace every `<!-- WRITE: ... -->` line (references/ship.md, "
                   "_The PR body_), in plain words for a "

@@ -97,7 +97,6 @@ ci: github-actions
 # Optional: how this repo writes a commit and a PR (each omitted: auto-dev's default).
 commit_format: "<area>: <summary>, lowercase and imperative, e.g. todos: sort by due date"
 pr_title_format: "<summary> (<ticket>), e.g. Sort todos by due date (TODO-7)"
-pr_title_check: "node scripts/check-title.js <title>"   # the repo's own title check
 pr_body:
   template: ".github/PULL_REQUEST_TEMPLATE/feature.md"  # when not the default template
   evidence_heading: "How was this tested?"   # the heading the evidence block goes under
@@ -383,14 +382,6 @@ Fields:
     example, when titles take a form the commit subject doesn't. With it,
     `next` asks for a title of its own when the PR opens (`pr publish
     --title`); without it the PR is titled with the commit's subject.
-  - `pr_title_check` — a command of the repo's that checks a PR title, with
-    `<title>` where the title goes and optionally `<branch>`, each unquoted
-    as a word of its own (`pr publish` quotes each value itself, and
-    `validate-config.py` refuses a quoted one). `pr publish` runs it in the
-    worktree before it opens the PR; a title it refuses goes back to be
-    written again once, and a command that can't run is exit 2, never a
-    pass. Like a gate command it runs on your machine as written, so read it
-    before you confirm the profile.
   - `pr_body` — `template`, the repo path of the PR template to follow
     when it is not GitHub's default one (a template in a
     `PULL_REQUEST_TEMPLATE/` folder, say); `evidence_heading`, the heading
@@ -618,7 +609,6 @@ security_docs:                # the security directives every worker must obey, 
   - "docs/security/authz.md"  # a listed path that doesn't exist is dropped with a warning
 commit_format: "<area>: <summary>"  # how a commit subject is written here; replaces the profile's
 pr_title_format: "<summary> (<ticket>)"  # how a PR title is written, when not as the commit subject
-pr_title_check: "node scripts/check-title.js <title>"  # the repo's own check, run before the PR opens
 pr_body: { evidence_heading: "Testing" }  # the template, the evidence's heading, or recent PRs' sections
 pr_guidance: ["CONTRIBUTING.md"]  # the repo's written rules for commits and PRs (repo paths only here)
 pr_review:

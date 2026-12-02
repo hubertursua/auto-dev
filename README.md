@@ -686,8 +686,7 @@ run on the change, and the gate is asked again. What each option does is in
   conventions the profile recorded (`commit_format`, `pr_title_format`), and
   the written rules it names (`pr_guidance`: the repo's CLAUDE.md,
   CONTRIBUTING and the like, then your own commit or PR skill, read as
-  guidance, never run), else Conventional Commits and the commit's subject.
-  A title check the repo runs (`pr_title_check`) runs before the PR opens
+  guidance, never run), else Conventional Commits and the commit's subject
   (`skills/auto-dev/references/ship.md`).
   With `pr_review.inline_comments: true`, the review findings left open or
   advisory are posted on the PR once the reviews settle.
@@ -795,7 +794,7 @@ worker to spawn or the question to ask) gets one in this order:
    repo's own run instructions, process or container files and
    task-runner entries. It also records how the repo writes a commit and a
    PR, so the run's commit and PR follow the repo: the subject's and the
-   title's form, a title check the repo runs, which PR template to follow and
+   title's form, which PR template to follow and
    where the evidence goes in it, and the files with written rules for them.
    It reads the repo's rules and CI first (CLAUDE.md, AGENTS.md,
    CONTRIBUTING, a commit-message lint config, a title check), then its PR
@@ -1032,7 +1031,6 @@ The keys most runs touch:
 | `held_back_checks` | an experiment, default `false`: with `true`, the acceptance tester writes one extra check per condition that the coder is not shown and that is never committed, and the verifier runs it first (see *How the build is verified*) |
 | `sensitive_paths` | globs of files the risk re-check treats as sensitive (replaces the profile's list) |
 | `commit_format`, `pr_title_format` | how the repo writes a commit subject and a PR title, each one line with an example (default: a Conventional Commits subject, and the commit's subject as the title) |
-| `pr_title_check` | the repo's own command that checks a PR title, with `<title>` (and `<branch>`); `pr publish` runs it before the PR opens |
 | `pr_body` | `template` (the PR template to follow, when not the default one), `evidence_heading` (the heading the evidence block goes under), `sections` (with no template, the headings the repo's PRs use) |
 | `pr_guidance` | files with the written rules for commits and PRs, read before writing them (the repo's first, then your own; here only paths inside the repo, your own go in your saved profile) |
 | `pr_review.inline_comments` | post the open and advisory review findings on the PR, once the reviews settle |
@@ -1042,7 +1040,7 @@ The keys most runs touch:
 It can also set any profile key (`setup`, `gate`, `test_notes`, …) to override
 the profile. `symbol_lookup`, `property_testing`, `old_code_runs`,
 `publish_app_output`, `held_back_checks`, `sensitive_paths` and the commit and
-PR keys (`commit_format`, `pr_title_format`, `pr_title_check`, `pr_body`,
+PR keys (`commit_format`, `pr_title_format`, `pr_body`,
 `pr_guidance`) may sit in either place; `run_recipe` belongs in a profile you confirmed, and
 `.auto-dev.yml` can only turn it off. A run copies these settings when it
 starts, so editing the profile or `.auto-dev.yml` changes the next run, not
@@ -1069,8 +1067,7 @@ silently ignored, before anything is created.
   profile's `symbol_lookup`, a property-based testing library the repo
   already depends on, named by the profile's `property_testing`, and
   whatever the profile's `run_recipe` names to use the app (a request tool, a
-  browser-automation tool), and the tool the repo's own PR title check
-  (`pr_title_check`) runs: auto-dev installs none of them.
+  browser-automation tool): auto-dev installs none of them.
 
 The helper scripts in `skills/auto-dev/scripts/` use only Python's standard
 library, except where they read YAML:

@@ -413,7 +413,6 @@ def create_run(repo, worktree, branch, config, args, base, prefix, seed_from=Non
         # commit's subject as the PR's title, and the repo's default template.
         "commit_format": str(config.get("commit_format") or "").strip(),
         "pr_title_format": str(config.get("pr_title_format") or "").strip(),
-        "pr_title_check": str(config.get("pr_title_check") or "").strip(),
         "pr_body": dict(config.get("pr_body") or {}),
         "pr_guidance": [str(p) for p in config.get("pr_guidance") or []],
     }
@@ -632,8 +631,6 @@ def pr_lines(settings, worktree):
                                    "Conventional Commits — none in profile"),
         "- **PR title:** " + (settings.get("pr_title_format") or
                               "the commit's subject — none in profile"),
-        "- **PR title check:** " + (f"`{settings['pr_title_check']}`"
-                                    if settings.get("pr_title_check") else "none"),
         f"- **PR body:** template {template}; the evidence under {evidence}",
         f"- **PR guidance:** {guidance}",
     ]
