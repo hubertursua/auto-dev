@@ -1086,6 +1086,61 @@ class VotesTest(ArtifactCase):
         self.assertIn("must-fix decided 2–1: C1", (self.dir / "CODE_REVIEW.md").read_text())
 
 
+# The codes a run knows, and what each is, for CodeTagTest.
+KNOWN_CODES = {"C1": "null due date crashes sort", "P2": "the list sorts by due date",
+               "D1": "a deviation", "C4": "the export drops a newline"}
+
+
+class CodeTagTest(unittest.TestCase):
+    """What the user is shown writes a code with its # (gate_view.tag); what
+    they answer gets a key line only for a code they plainly meant
+    (gate_view.answer_key)."""
+
+    KNOWN = KNOWN_CODES
+
+    def setUp(self):
+        from lib import gate_view
+        self.gv = gate_view
+
+    def test_tag_writes_each_known_code_once_with_its_hash(self):
+        tag = self.gv.tag
+        self.assertEqual(tag("D1: fix C1 and #P2, then C1 again", self.KNOWN),
+                         "#D1: fix #C1 and #P2, then #C1 again")
+        self.assertEqual(tag("(C1), C1, P2.", self.KNOWN), "(#C1), #C1, #P2.")
+        # Already tagged: never a second #, and tagging twice changes nothing.
+        once = tag("#C1 and C1", self.KNOWN)
+        self.assertEqual(once, "#C1 and #C1")
+        self.assertEqual(tag(once, self.KNOWN), once)
+
+    def test_tag_leaves_unknown_look_alikes_backticks_and_paths_alone(self):
+        tag = self.gv.tag
+        # S3 is no code this run knows: an S3 bucket stays one.
+        self.assertEqual(tag("keep it in an S3 bucket, see C1", self.KNOWN),
+                         "keep it in an S3 bucket, see #C1")
+        self.assertEqual(tag("an S3 bucket", {**self.KNOWN, "S3": "x"}), "an #S3 bucket")
+        self.assertEqual(tag("run `grep -n C1 src/P2.ts` for C1", self.KNOWN),
+                         "run `grep -n C1 src/P2.ts` for #C1")
+        for text in ("see .auto-dev/evidence/base-run/P2.txt", "C1.ts and C1-ish, P2P",
+                     "mark triage-C1", "PR #7, Draft PR #None"):
+            self.assertEqual(tag(text, self.KNOWN), text)
+
+    def test_answer_key_keys_a_hashed_code_always_and_a_bare_one_only_if_shown(self):
+        key = self.gv.answer_key
+        # #C4 was not shown, but the # says it is a code.
+        self.assertEqual(key("please fix #C4", (self.KNOWN, set())),
+                         {"C4": "the export drops a newline"})
+        # Bare C4, not shown: it may be any word that looks like one.
+        self.assertEqual(key("please fix C4", (self.KNOWN, set())), {})
+        # Bare P2, shown: the user named it.
+        self.assertEqual(key("keep P2 as is", (self.KNOWN, {"P2"})),
+                         {"P2": "the list sorts by due date"})
+        # P1 the run knows but did not show: a priority, not a condition.
+        self.assertEqual(key("this is a P1 priority",
+                             ({**self.KNOWN, "P1": "a condition"}, {"P2"})), {})
+        # A code nothing names gets no line, with or without its #.
+        self.assertEqual(key("#C9 and C9", (self.KNOWN, {"C9"})), {})
+
+
 class ReviewAndGateTest(RunCase):
     def setUp(self):
         super().setUp()
@@ -1122,16 +1177,16 @@ class ReviewAndGateTest(RunCase):
         summary = "\n".join(out["summary"])
         self.assertIn("Acceptance — 3 met (2 Strong, 1 Adequate)", summary)
         self.assertIn("Test changes: 1 justified", summary)
-        self.assertIn("Pre-existing security finding S2 (Medium) at `src/auth.ts:88`", summary)
-        self.assertIn("Codes in this summary:\n  C1  null due date crashes sort\n"
-                      "  S2  session token not rotated", summary)
+        self.assertIn("Pre-existing security finding #S2 (Medium) at `src/auth.ts:88`", summary)
+        self.assertIn("Codes in this summary:\n  #C1  null due date crashes sort\n"
+                      "  #S2  session token not rotated", summary)
         self.assertEqual([q["header"] for q in out["questions"]], ["Gate", "S2"])
         self.assertEqual(out["questions"][0]["options"][0]["label"],
                          "Mark ready for review")
 
     def assertDecision(self, summary, text):
         """`text` is one of the summary's D items, under its code."""
-        self.assertTrue(any(re.fullmatch(r"  D\d+  " + re.escape(text), ln) for ln in summary),
+        self.assertTrue(any(re.fullmatch(r"  #D\d+  " + re.escape(text), ln) for ln in summary),
                         (text, summary))
 
     def summary(self, gate):
@@ -1148,13 +1203,13 @@ class ReviewAndGateTest(RunCase):
         summary, codes = self.summary("post-plan")
         text = "\n".join(summary)
         self.assertIn("What will be true when it's done (3):", summary)
-        self.assertIn("  P1  A todo can carry a due date that the list shows next to its "
+        self.assertIn("  #P1  A todo can carry a due date that the list shows next to its "
                       "title", summary)
-        self.assertIn("  PS1  Only the owner can set a todo's due date  [security]", summary)
+        self.assertIn("  #PS1  Only the owner can set a todo's due date  [security]", summary)
         self.assertIn("Needs your decision (2):", summary)
-        self.assertIn("  D1  Assumption the plan made for you: Due dates are stored in UTC, "
+        self.assertIn("  #D1  Assumption the plan made for you: Due dates are stored in UTC, "
                       "since the ticket names no time zone", summary)
-        self.assertIn("  D2  Assumption the plan made for you: An empty list shows no "
+        self.assertIn("  #D2  Assumption the plan made for you: An empty list shows no "
                       "header", summary)
         self.assertIn("  Risk: standard — only the owner may set a due date", summary)
         self.assertIn("  Size: FITS — one field and one sort", summary)
@@ -1188,28 +1243,29 @@ class ReviewAndGateTest(RunCase):
         self.assertLess(decide, unchecked)
         self.assertLess(unchecked, checks)
         text = "\n".join(summary)
-        self.assertIn("Open must-fix finding C1 at src/sort.ts:4 (code review)", text)
-        self.assertIn("Pre-existing security finding S2 (Medium)", text)
-        self.assertIn("  N1  P2: not verified against the running system (checked at: "
+        self.assertIn("Open must-fix finding #C1 at src/sort.ts:4 (code review)", text)
+        self.assertIn("Pre-existing security finding #S2 (Medium)", text)
+        self.assertIn("  #N1  #P2: not verified against the running system (checked at: "
                       "unit): the tests cannot start the app", summary)
         # The codes stay short in the lines; the key at the end says what each is.
         key = summary.index("Codes in this summary:")
         self.assertGreater(key, checks)
         self.assertEqual(summary[key + 1:key + 4], [
-            "  C1  null due date crashes sort", "  S2  session token not rotated",
-            "  P2  The list sorts todos by due date with the earliest first"])
-        self.assertIn("When you answer, you can name an item by its code (D2, P3).", summary)
+            "  #C1  null due date crashes sort", "  #S2  session token not rotated",
+            "  #P2  The list sorts todos by due date with the earliest first"])
+        self.assertIn("When you answer, you can name an item by its code (#D2, #P3).", summary)
         # After the run's first gate, the hint goes; the key stays.
         state = json.loads((self.dir / "state.json").read_text())
         state["gates"].append({"gate": "post-plan", "choice": "proceed", "seq": 1})
         (self.dir / "state.json").write_text(json.dumps(state))
         later, _ = self.summary("ready")
-        self.assertNotIn("When you answer, you can name an item by its code (D2, P3).", later)
-        self.assertIn("  C1  null due date crashes sort", later)
+        self.assertNotIn("When you answer, you can name an item by its code (#D2, #P3).", later)
+        self.assertIn("  #C1  null due date crashes sort", later)
         self.assertNotIn("Task:", "\n".join(later))  # the task was shown at the earlier gates
         self.assertEqual(sorted(k for k in codes if k.startswith("N")), ["N1"])
         for code, item in codes.items():  # each code is listed with what it stands for
-            self.assertIn(f"  {code}  {item}", summary)
+            self.assertNotIn("#", item)  # saved bare; only what the user sees has the #
+            self.assertIn(f"  #{code}  " + re.sub(r"\b([CPS]\d+)\b", r"#\1", item), summary)
 
     def test_the_user_s_words_are_kept_with_a_key_to_the_codes_they_name(self):
         self.reports()
@@ -1228,9 +1284,9 @@ class ReviewAndGateTest(RunCase):
             "C1": "null due date crashes sort"})
         from lib import gate_view
         self.assertEqual(gate_view.key_text(entry["reason"], entry["key"]), (
-            said + "\nCodes in the user's words: D1 = Assumption the plan made for you: "
-            "Due dates are stored in UTC; P2 = The list sorts todos by due date with the "
-            "earliest first; C1 = null due date crashes sort"))
+            said + "\nCodes in the user's words: #D1 = Assumption the plan made for you: "
+            "Due dates are stored in UTC; #P2 = The list sorts todos by due date with the "
+            "earliest first; #C1 = null due date crashes sort"))
         # Only codes that summary showed, standing alone, and never for another gate.
         for said in ("keep it in an S3 bucket, see C1.ts and C1-ish code, P2P",
                      "waiting on design"):
@@ -1266,7 +1322,7 @@ class ReviewAndGateTest(RunCase):
         r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         summary = json.loads(r.stdout)["summary"]
-        self.assertIn("  N1  P2: not verified against the running system (checked at: "
+        self.assertIn("  #N1  #P2: not verified against the running system (checked at: "
                       "unit): the tests cannot start the app", summary)
         self.assertNotIn("1 not verified", "\n".join(summary))
         # A condition exercised in the running app is counted, and an app that
@@ -1328,7 +1384,7 @@ class ReviewAndGateTest(RunCase):
         r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         summary = json.loads(r.stdout)["summary"]
-        changes = [re.sub(r"^  D\d+  ", "", ln) for ln in summary
+        changes = [re.sub(r"^  #D\d+  ", "", ln) for ln in summary
                    if "Behavior change no condition asked for" in ln]
         self.assertEqual(changes, [
             ("Behavior change no condition asked for (the old code behaved "
@@ -1433,9 +1489,9 @@ class ReviewAndGateTest(RunCase):
         out = json.loads(r.stdout)
         self.assertEqual([q["header"] for q in out["questions"]],
                          ["Gate", "S4", "S2", "Others"])
-        self.assertIn('(S6 "finding S6", S7 "finding S7")', out["questions"][3]["question"])
+        self.assertIn('(#S6 "finding S6", #S7 "finding S7")', out["questions"][3]["question"])
         found = [ln for ln in out["summary"] if "Pre-existing security finding" in ln]
-        self.assertEqual([re.search(r"finding (S\d)", ln).group(1) for ln in found],
+        self.assertEqual([re.search(r"finding #(S\d)", ln).group(1) for ln in found],
                          ["S4", "S2", "S6", "S7"])  # the most severe first, each a decision
 
     def test_the_main_gate_asks_only_what_is_new_and_lists_the_triage_answers(self):
@@ -1457,9 +1513,9 @@ class ReviewAndGateTest(RunCase):
         self.assertDecision(summary, "GitHub's review decision is REVIEW_REQUIRED, and "
                             "nobody has reviewed or commented yet: the merge may be "
                             "refused until someone does")
-        self.assertIn("    Pre-existing security finding S2 at `src/auth.ts:88`: a separate "
+        self.assertIn("    Pre-existing security finding #S2 at `src/auth.ts:88`: a separate "
                       "PR (your answer at the ready-for-review gate)", summary)
-        self.assertIn("  S2  session token not rotated", summary)
+        self.assertIn("  #S2  session token not rotated", summary)
         self.assertNotIn("(asked below)", "\n".join(summary))  # answered at the ready gate
         self.assertEqual([q["header"] for q in out["questions"]], ["Gate"])
         self.assertNotIn("Not checked in the running app", "\n".join(summary))

@@ -253,7 +253,8 @@ def gate(args):
     reason = args.reason
     entry = {"gate": args.gate, "choice": choice, "reason": reason, "at": st.now(),
              "seq": st.seq(state)}
-    key = gate_view.used(reason, gate_view.gate_names(Path(args.dir), state, args.gate))
+    key = gate_view.answer_key(reason,
+                               gate_view.gate_names(Path(args.dir), state, args.gate))
     if key:
         entry["key"] = key
     if choice == "fix" and not reason.strip():

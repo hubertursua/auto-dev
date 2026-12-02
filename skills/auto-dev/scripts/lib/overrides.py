@@ -100,7 +100,7 @@ def main(args):
     choice, text = args.choice, args.text.strip()
     # What each code the user named (P3, C1) is, for the fixer's brief.
     from . import gate_view
-    key = gate_view.used(text, gate_view.stop_names(Path(args.dir), state))
+    key = gate_view.answer_key(text, gate_view.stop_names(Path(args.dir), state))
     if choice == "talk":
         emit(args.json, "TALK", "nothing recorded: talk the stop through with the user "
              "(send a lookup for any fact about the code), then run `next`, which asks "

@@ -902,16 +902,18 @@ def add_key(c, result):
     """End what the user is shown (REPORT, and a SUMMARY a gate did not key
     already) with the key to the codes it uses: what each condition, finding
     or blocker is (lib/gate_view.py), so the user never looks a code up."""
+    gv = cmd_review.gate_view
     known = None
     for field in ("REPORT", "SUMMARY"):
         lines = result.get(field)
-        if not isinstance(lines, list) or any(
-                str(ln).startswith("Codes in this ") for ln in lines):
+        if not isinstance(lines, list) or not lines:
             continue
-        if known is None:
-            known = cmd_review.gate_view.names(c.ad, c.state)
-        result[field] = lines + cmd_review.gate_view.key_lines(
-            [str(ln) for ln in lines], known, head="Codes in this report:")
+        if known is None:  # a gate's D and N items are its summary's alone
+            known = gv.names(c.ad, c.state)
+        if not any(str(ln).startswith("Codes in this ") for ln in lines):
+            lines = lines + gv.key_lines([str(ln) for ln in lines], known,
+                                         head="Codes in this report:")
+        result[field] = [gv.tag(ln, known) for ln in lines]  # #C1, as the user sees it
 
 
 def show(result, args):

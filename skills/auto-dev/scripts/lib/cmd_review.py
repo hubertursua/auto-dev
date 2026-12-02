@@ -640,9 +640,9 @@ def review_block(ad, view=None, names=None, triage=True, state=None):
     shown = pre if len(pre) <= 3 else pre[:2]
     for row in shown:
         questions.append(question(row["ID"], f"Pre-existing security finding "
-                                  f"{row['ID']}: {row.get('Finding', '')}", TRIAGE))
+                                  f"#{row['ID']}: {row.get('Finding', '')}", TRIAGE))
     if len(pre) > 3:
-        rest = ", ".join(f"{r['ID']} \"{gate_view.short(r.get('Finding', ''), 60)}\""
+        rest = ", ".join(f"#{r['ID']} \"{gate_view.short(r.get('Finding', ''), 60)}\""
                          for r in pre[2:])
         questions.append(question("Others", f"The other pre-existing findings "
                                   f"({rest})", TRIAGE))
