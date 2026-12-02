@@ -1297,7 +1297,7 @@ class HeldBackTest(WorkCase):
         check.write_text(check.read_text() + "\ntest: lists the due date\n")
         (self.dir / "acceptance" / "MANIFEST.md").write_text(MANIFEST.replace(
             "| 2 | sorted |", FAULT_ROW + "| 2 | sorted |"))
-        self.write("acceptance/base-run/C1.txt", "Commit: def\nCommand: npx vitest run\n"
+        self.write("acceptance/base-run/P1.txt", "Commit: def\nCommand: npx vitest run\n"
                    "Result: lists the due date: failed on the built code: no due date in "
                    "the list\nOutput:\n x\n")
         self.returned("acceptance-tester", n, next="WRITTEN", checks="1", ambiguous="none")
@@ -2613,7 +2613,7 @@ class RecordTest(WorkCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("`lists the due date`: base-run/P1.txt has no Result for it that "
                       "starts `failed on the built code`", r.stdout)
-        self.write("acceptance/base-run/C1.txt", "Commit: def\nCommand: npx vitest run\n"
+        self.write("acceptance/base-run/P1.txt", "Commit: def\nCommand: npx vitest run\n"
                    "Result: lists the due date: failed on the built code: no due date in "
                    "the list\nOutput:\n x\n")
         r = record("UNREACHABLE")  # a check was written: that is WRITTEN
@@ -2637,7 +2637,7 @@ class RecordTest(WorkCase):
         was = check.read_text()
         manifest.write_text(MANIFEST.replace("| 2 | sorted |", self.FAULT_ROW +
                                              "| 2 | sorted |"))
-        self.write("acceptance/base-run/C1.txt", "Commit: def\nCommand: npx vitest run\n"
+        self.write("acceptance/base-run/P1.txt", "Commit: def\nCommand: npx vitest run\n"
                    "Result: lists the due date: failed on the built code: no due date in "
                    "the list\nOutput:\n x\n")
 
@@ -2681,7 +2681,7 @@ class RecordTest(WorkCase):
                      scope="ONLY conditions 1: the running application contradicted them")
         (self.dir / "acceptance" / "MANIFEST.md").write_text(
             MANIFEST.replace("| 2 | sorted |", row + "| 2 | sorted |"))
-        self.write("acceptance/base-run/C1.txt", "Commit: def\nCommand: npx vitest run\n"
+        self.write("acceptance/base-run/P1.txt", "Commit: def\nCommand: npx vitest run\n"
                    "Result: lists the due date: failed on the built code: no due date in "
                    "the list\nOutput:\n x\n")
         self.returned("acceptance-tester", n, next="WRITTEN", checks="1", ambiguous="none")
@@ -2755,7 +2755,7 @@ class RecordTest(WorkCase):
         manifest = self.dir / "acceptance" / "MANIFEST.md"
         manifest.write_text(MANIFEST.replace("| 2 | sorted |", self.FAULT_ROW +
                                              "| 2 | sorted |"))
-        self.write("acceptance/base-run/C1.txt", "Commit: def\nCommand: npx vitest run\n"
+        self.write("acceptance/base-run/P1.txt", "Commit: def\nCommand: npx vitest run\n"
                    "Result: lists the due date: failed on the built code: no due date in "
                    "the list\nOutput:\n x\n")
         n = self.job("acceptance-tester", "fault", report="the verifier's report",
@@ -3577,7 +3577,7 @@ class CheckArtifactTest(WorkCase):
     def session(self, **change):
         """One session's entries: `app up`, an `app do` for condition 1 on the
         report's tree, and its end."""
-        output = self.dir / "evidence" / "running" / "s1" / "do-1-C1.txt"
+        output = self.dir / "evidence" / "running" / "s1" / "do-1-P1.txt"
         ran = {"session": "s1", "step": "exercise", "condition": "1", "exit": 0,
                "tree": "0" * 40, "expected": "the due date", "via": "cli",
                "command": "node dist/cli.js list --due", "output": str(output)}

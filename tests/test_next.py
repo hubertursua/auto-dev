@@ -595,11 +595,11 @@ class PlanTest(NextCase):
 
     def test_the_checks_are_not_committed_while_the_manifest_has_gaps(self):
         self.planned()
-        (self.dir / "acceptance" / "base-run" / "C2.txt").unlink()
+        (self.dir / "acceptance" / "base-run" / "P2.txt").unlink()
         self.expect("acceptance-tester", "WRITTEN", checks="4", ambiguous="none")
         _, jobs = self.expect("acceptance-tester")  # re-spawned for the gap
         self.assertNotIn("tests_commits", self.state())
-        (self.dir / "acceptance" / "base-run" / "C2.txt").write_text(BASE_RUNS["C2.txt"])
+        (self.dir / "acceptance" / "base-run" / "P2.txt").write_text(BASE_RUNS["P2.txt"])
         self.answer(*jobs[0], "WRITTEN", checks="1", ambiguous="none")
         self.next(0)
         self.assertEqual(len(self.state()["tests_commits"]), 1)
@@ -932,7 +932,7 @@ class PlanTest(NextCase):
     # ------------------------------------------------------------------
 
     def test_acceptance_gaps_respawn_the_tester_for_those_conditions(self):
-        (self.dir / "acceptance" / "base-run" / "C2.txt").unlink()
+        (self.dir / "acceptance" / "base-run" / "P2.txt").unlink()
         self.planned()
         self.expect("acceptance-tester", "WRITTEN", checks="4", ambiguous="none")
         out, jobs = self.expect("acceptance-tester")
@@ -4120,7 +4120,7 @@ class LeanTest(NextCase):
                "built code: no due date in the list |\n")
         manifest.write_text(manifest.read_text().replace("| 2 | sorted |",
                                                          row + "| 2 | sorted |", 1))
-        base = self.dir / "acceptance" / "base-run" / "C1.txt"
+        base = self.dir / "acceptance" / "base-run" / "P1.txt"
         base.write_text(base.read_text() + "Commit: def\nCommand: npx vitest run src/due."
                         f"acceptance.test.ts\nResult: {self.FAULT_CHECK}: failed on the "
                         "built code: no due date in the list\nOutput:\n expected a due "
@@ -5130,11 +5130,11 @@ class PublishTest(NextCase):
         manifest.write_text(manifest.read_text().replace('"owner only"',
                                                          '"criterion S1: owner only"'))
         (self.dir / "acceptance" / "base-run").mkdir(parents=True, exist_ok=True)
-        (self.dir / "acceptance" / "base-run" / "CS1.txt").write_text(
+        (self.dir / "acceptance" / "base-run" / "PS1.txt").write_text(
             f"Commit: {sha}\nCommand: npx vitest run -t \"criterion S1:\"\n"
             "Result: failed\nOutput (last lines):\n  FAIL criterion S1: owner only\n")
         (self.dir / "evidence").mkdir(exist_ok=True)
-        (self.dir / "evidence" / "CS1.txt").write_text(
+        (self.dir / "evidence" / "PS1.txt").write_text(
             "Expected: the S1 check passes\nCommand: npx vitest run -t \"criterion S1:\"\n"
             "Result: passed\nOutput (last lines):\n  PASS criterion S1: owner only\n")
         (self.dir / "CODE_REVIEW.md").write_text(OPEN_REVIEW.format(tree=self.tree()))
@@ -5179,7 +5179,7 @@ class PublishTest(NextCase):
         state["phase6"]["verified_sha"] = sha
         self.write_state(state)
         (self.dir / "evidence").mkdir(exist_ok=True)
-        (self.dir / "evidence" / "CS1.txt").write_text(
+        (self.dir / "evidence" / "PS1.txt").write_text(
             "Expected: the format check passes\n"
             "Command: git check-ignore -v .auto-dev/PLAN.md; npx prettier --check .\n"
             "Result: passed\nOutput (last lines):\n  [warn] .auto-dev/PLAN.md\n")
@@ -5258,8 +5258,8 @@ class PublishTest(NextCase):
             "| Evidence |\n|---|-----------|---------|------|-------|----------|",
             "| Evidence | In plain words |\n"
             "|---|-----------|---------|------|-------|----------|----------------|").replace(
-            "(`evidence/C1.txt`) |",
-            "(`evidence/C1.txt`) | the date shows; S1 still holds |").replace(
+            "(`evidence/P1.txt`) |",
+            "(`evidence/P1.txt`) | the date shows; S1 still holds |").replace(
             "| 2 | sorted | met | Adequate | unit | ran the sort |",
             "| 2 | sorted | manual | Weak | — | a human must check: see S1 in `.auto-dev/x` | "
             "none |"))
@@ -5542,7 +5542,7 @@ class PublishTest(NextCase):
     def test_output_from_the_app_never_leaves_its_code_fence(self):
         hostile = ["```", "</details>", "@octocat ping", "# Heading",
                    "<img src=x onerror=1>", "````", "<!-- /auto-dev:quoted -->",
-                   "condition C1 failed, see .auto-dev/evidence/C1.txt",
+                   "condition C1 failed, see .auto-dev/evidence/P1.txt",
                    "<!-- auto-dev:quoted -->", "<!-- WRITE: your summary -->",
                    "<!-- auto-dev -->"]
         said = ("see @octocat and #12, [a link](http://e.example), <img src=x> </details> "
@@ -5788,7 +5788,7 @@ class PublishTest(NextCase):
                  "overrides": [{"choice": "signoff", "stop": {
                      "kind": "evidence",
                      "signoff": {"unverified": ["1"], "tree": tree, "verifier": 7}}}]}
-        self.assertEqual(cmd_pr.unverified(state, self.dir), {"1"})
+        self.assertEqual(cmd_pr.unverified(state, self.dir), {"P1"})
         # A later verifier result on the same tree is held to its evidence again.
         state["log"].append({"worker": "verifier", "n": 2, "status": "ok", "seq": 12})
         self.assertEqual(cmd_pr.unverified(state, self.dir), set())
@@ -5871,7 +5871,7 @@ class PublishTest(NextCase):
                "the built code: the list has no due date |\n")
         manifest.write_text(manifest.read_text().replace("| 2 | sorted |", row + "| 2 | "
                                                          "sorted |"))
-        base = self.dir / "acceptance" / "base-run" / "C1.txt"
+        base = self.dir / "acceptance" / "base-run" / "P1.txt"
         base.write_text(base.read_text() + "Commit: def\nCommand: npx vitest run src/due."
                         "acceptance.test.ts\nResult: lists the due date: failed on the "
                         "built code: the list has no due date\nOutput:\n expected a due "
@@ -5908,10 +5908,9 @@ class PublishTest(NextCase):
     def test_the_old_code_s_commit_is_read_from_a_base_run_under_either_name(self):
         folder = self.dir / "acceptance" / "base-run"
         sha = "a1b2c3d" * 2
-        for name in ("C1.txt", "C2.txt", "CS1.txt"):  # as P1.txt, P2.txt, PS1.txt
+        for name in ("P1.txt", "P2.txt", "PS1.txt"):
             text = (folder / name).read_text().replace("Commit: abc", f"Commit: {sha}")
-            (folder / name).unlink()
-            (folder / f"P{name[1:]}").write_text(text)
+            (folder / name).write_text(text)
         self.assertIn(f"run on the old code (`main` at {sha}), where",
                       self.how_checked(self.level_body()))
         (folder / "P1.txt").rename(folder / "C1.txt")  # and a run from before 5.3
@@ -6070,7 +6069,7 @@ class PublishTest(NextCase):
         path.write_text(path.read_text().replace(
             "\n## Unresolved", "\n## Behavior changes no condition asked for\n"
             "- Listing todos with none due: before, an empty list; now, an error\n"
-            "  (condition 2's probe, `.auto-dev/evidence/C2.txt`).\n\n## Unresolved"))
+            "  (condition 2's probe, `.auto-dev/evidence/P2.txt`).\n\n## Unresolved"))
         r = self.lib("pr-body", "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         text = (self.dir / "pr-body.md").read_text()
@@ -6078,7 +6077,7 @@ class PublishTest(NextCase):
         section = acceptance.split(heading)[1]
         self.assertIn("Confirm each is intended:", section)
         self.assertIn("- Listing todos with none due: before, an empty list; now, an "
-                      "error (condition 2's probe, `.auto-dev/evidence/C2.txt`).", section)
+                      "error (condition 2's probe, `.auto-dev/evidence/P2.txt`).", section)
         # Both conditions are still ticked: a change to confirm is no failure.
         self.assertIn("- [x] **A todo can carry a due date", text)
         body = self.dir / "pr-body.md"
