@@ -7324,7 +7324,7 @@ class QualityGateTest(RunCase):
         self.assertEqual(self.gate().returncode, 0)
         r, summary = self.summary()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        changed = next(line for line in summary if line.startswith("Files changed"))
+        changed = next(line for line in summary if line.strip().startswith("Files changed"))
         self.assertIn("src/b.test.ts", changed)
         self.assertNotIn("dev.db", changed)
 
@@ -7335,12 +7335,12 @@ class QualityGateTest(RunCase):
         checks = {"kind": "test", "command": "true", "report": "CHECKS.md"}
         for gate, line in (
                 ((self.lint_check(), self.unit_check()),
-                 ("Quality gate: LINT.md pass, TEST.md pass (the change's tests; CI runs "
-                  "the whole check)")),
+                 ("  Quality gate: green — LINT.md pass, TEST.md pass (the change's tests; "
+                  "CI runs the whole check)")),
                 ((self.lint_check(), unscoped),
-                 "Quality gate: LINT.md pass, TEST.md skipped (CI runs it)"),
+                 "  Quality gate: green — LINT.md pass, TEST.md skipped (CI runs it)"),
                 ((self.lint_check(), self.unit_check(), checks),
-                 "Quality gate: LINT.md pass, TEST.md pass, CHECKS.md pass")):
+                 "  Quality gate: green — LINT.md pass, TEST.md pass, CHECKS.md pass")):
             self.set_gate(*gate)
             r = self.gate()
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -7355,7 +7355,7 @@ class QualityGateTest(RunCase):
         self.assertEqual(self.gate().returncode, 0)
         r, summary = self.summary()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("Quality gate: LINT.md pass, TEST.md pass", summary)
+        self.assertIn("  Quality gate: green — LINT.md pass, TEST.md pass", summary)
         self.set_gate({"kind": "lint", "command": "false", "report": "LINT.md"},
                       self.unit_check())
         self.assertEqual(self.gate().returncode, 1)

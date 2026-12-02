@@ -98,6 +98,9 @@ def main(args):
         raise Fail("`next` did not just stop on a step that can be overridden: run "
                    "`next` and answer the question its stop prints", FAILED, "REFUSED")
     choice, text = args.choice, args.text.strip()
+    # What each code the user named (P3, C1) is, for the fixer's brief.
+    from . import gate_view
+    key = gate_view.answer_key(text, gate_view.stop_names(Path(args.dir), state))
     if choice == "talk":
         emit(args.json, "TALK", "nothing recorded: talk the stop through with the user "
              "(send a lookup for any fact about the code), then run `next`, which asks "
@@ -118,9 +121,12 @@ def main(args):
                 "nothing more.")
         if args.text.strip():
             text += f"\nThe user added: {args.text.strip()}"
+        key = {**(fix.get("key") or {}), **key}
     seq = st.seq(state)
     entry = {"k": len(state.get("overrides") or []) + 1, "choice": choice, "text": text,
              "stop": stop, "seq": seq, "at": st.now()}
+    if key:
+        entry["key"] = key
     for earlier in fixes(state):  # a new answer replaces a fix not yet settled
         if earlier.get("status") == "open":
             earlier["status"] = "dropped"
