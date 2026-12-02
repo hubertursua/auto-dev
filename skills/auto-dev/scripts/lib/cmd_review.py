@@ -115,7 +115,8 @@ COVERAGE_RE = re.compile(r"coverage:\s*(full|partial)")
 GATE_OPTIONS = {
     "post-plan": ["Approve & build", "Revise plan (tell me what to change)", "Stop"],
     "pr": ["Open PR", "Hold (don't push yet)", "Stop"],
-    "ready": ["Mark ready for review", "Hold (keep it a draft)", "Stop"],
+    "ready": ["Mark ready for review", "Fix these first (say what)",
+              "Hold (keep it a draft)", "Stop"],
     "main": ["Merge PR to main", "Hold", "Stop"],
 }
 # The ready gate's fourth answer, offered only when a review pass left findings
@@ -732,6 +733,20 @@ def ready_summary(state, ad, args):
     pr = p6.get("pr")
     view.header.insert(0, f"Draft PR {p6.get('pr_url') or ('#' + str(pr))}, CI on the "
                           f"draft: {ci_text(state)}")
+    asked = (state.get("gates") or [])
+    last = next((g for g in reversed(asked) if g.get("gate") == "ready"), None)
+    fix = overrides.gate_fix_result(state) if last and last["choice"] == "fix" else None
+    if fix is not None:
+        outcome = {"proposed": "needs more than your words allow, and proposes what it "
+                               "would do",
+                   "cannot": "could not do it as you said it",
+                   "failed": "did not finish"}[fix["status"]]
+        view.decide(f"The fix you asked for here (\"{gate_view.short(fix['text'])}\") was "
+                    f"not made: the fixer {outcome}; nothing it changed stays"
+                    + (f" (its report: {fix['report']})" if fix.get("report") else "")
+                    + ". Answer again: fix it another way, go on without it, or, to "
+                    "accept what it proposes, answer Fix these first with \"do what the "
+                    "fixer's report proposes\"")
     if p6.get("exhausted"):
         open_ = "; ".join(str(x) for x in p6["exhausted"].get("open") or [] if x)
         view.decide("No round was left to correct what is still open"

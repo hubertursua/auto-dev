@@ -159,6 +159,47 @@ def main(args):
     return 0
 
 
+# The stop a fix asked for at the ready-for-review gate stands in for: the run
+# did not stop, the user named what to fix before the PR leaves draft.
+GATE_FIX_RULE = "the user asked for fixes at the ready-for-review gate"
+
+
+def gate_fix(state, text, seq, key=None):
+    """Record the fix the user asked for at the ready-for-review gate (`gate
+    ready fix`), as a fix at a stop records one: `next` spawns the fixer with
+    their words, and once it fixed something, runs the quality gate, a commit
+    and a review pass, then asks the gate again."""
+    for earlier in fixes(state):  # a new answer replaces a fix not yet settled
+        if earlier.get("status") == "open":
+            earlier["status"] = "dropped"
+    stop = {"kind": "ready-gate", "rule": GATE_FIX_RULE, "retry": {},
+            "report": [("The run did not stop: at the ready-for-review gate, before the "
+                        "draft PR is marked ready, the user named what to fix.")]}
+    state.setdefault("overrides", []).append({
+        "k": len(state.get("overrides") or []) + 1, "choice": "fix", "status": "open",
+        "text": text, "stop": stop, "seq": seq, "at": st.now(), "gate": "ready",
+        **({"key": key} if key else {})})
+    st.add_note(state, "at the ready-for-review gate the user asked for a fix: "
+                + text.strip().splitlines()[0])
+
+
+def drop_gate_fix(state):
+    """Drop a fix asked for at the ready-for-review gate that the fixer has not
+    started settling: the user's later answer there replaces it."""
+    for o in fixes(state):
+        if o.get("gate") == "ready" and o.get("status") == "open":
+            o["status"] = "dropped"
+
+
+def gate_fix_result(state, after=0):
+    """The last fix asked for at the ready-for-review gate since seq `after`
+    that the fixer did not carry out (proposed, cannot, failed), or None."""
+    found = [o for o in fixes(state) if o.get("gate") == "ready" and o["seq"] > after]
+    if found and found[-1].get("status") in ("proposed", "cannot", "failed"):
+        return found[-1]
+    return None
+
+
 # ---------------------------------------------------------------- applying
 
 def log_entry(state, job):
@@ -313,7 +354,9 @@ def summary_lines(state):
             out.append(f"Signed off by the user at a stop ({what}): {first}")
         elif o["choice"] == "fix" and o.get("status") == "fixed":
             files = o.get("changed") or []
-            out.append(f"Fixed at the user's instruction at a stop ({what}): {first}"
+            where = ("at the ready-for-review gate" if o.get("gate") == "ready"
+                     else f"at a stop ({what})")
+            out.append(f"Fixed at the user's instruction {where}: {first}"
                        + (f" ({len(files)} file(s): {', '.join(files[:6])}"
                           f"{', …' if len(files) > 6 else ''})" if files else
                           " (no file changed)"))

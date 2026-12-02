@@ -759,10 +759,11 @@ def fixer_spawn(c, fix):
     stop_ = fix["stop"]
     c.would("spawn the fixer with the user's instruction",
             "the user said how to fix the stop")
+    why = (list(stop_.get("report") or []) if fix.get("gate") == "ready" else
+           [f"Why the run stopped: {stop_.get('rule')}"] + list(stop_.get("report") or []))
     result = spawn(c, "fixer", sets={
         "instruction": cmd_review.gate_view.key_text(fix["text"], fix.get("key")),
-        "stopped": "\n".join([f"Why the run stopped: {stop_.get('rule')}"]
-                             + list(stop_.get("report") or []))},
+        "stopped": "\n".join(why)},
         rule="the user said how to fix the stop: the fixer does that, and nothing more "
              "(no round)")
     fix["job"] = ["fixer", c.state["briefs"][-1]["n"]]
@@ -3432,6 +3433,9 @@ def open_pr_gate(c):
 def ready_gate(c):
     return gate_question(c, "ready", {
         "Mark ready for review": c.cmd("gate", "ready", "proceed"),
+        # The user's words, codes and all (D2, C1): `gate` writes each code out.
+        "Fix these first (say what)":
+            c.cmd("gate", "ready", "fix", "--reason", "<what the user wants fixed>"),
         "Hold (keep it a draft)": c.cmd("gate", "ready", "hold", "--reason", "<why>"),
         "Stop": c.cmd("gate", "ready", "stop", "--reason", "<why>"),
         # Offered only when a pass left findings open for want of a round

@@ -40,7 +40,10 @@ grouped rest: --value separate or ignore; it is also noted in WORK_LOG.md).
 
 `gate` records a gate decision. Gates: post-plan, pr (open the PR, only with
 `gates.open_pr`), ready (ready for review), main, profile, jira, cleanup.
-Choices: proceed, hold, stop, revise (post-plan only), leave (jira
+Choices: proceed, hold, stop, revise (post-plan only), fix (ready only: the
+user named what to fix before the PR leaves draft, in --reason, which it
+needs; the fixer does that, then the quality gate, a commit and a review pass
+run, and the gate is asked again; no round is spent), leave (jira
 only: start work but leave Jira alone), already (jira only: the ticket is in
 progress already, so start work without moving it now; later milestones move
 it as after proceed), keep (cleanup only: keep the worktree). `hold` marks the
@@ -61,7 +64,7 @@ Exit codes:
 import re
 from pathlib import Path
 
-from . import gate_view
+from . import gate_view, overrides
 from . import state as st
 from .output import FAILED, Fail, emit
 
@@ -72,7 +75,7 @@ GATE_PHASE = {"post-plan": 3, "pr": 6, "ready": 6, "main": 6, "profile": 1, "jir
               "cleanup": 6}
 GATE_CHOICES = {"post-plan": {"proceed", "revise", "stop"},
                 "pr": {"proceed", "hold", "stop"},
-                "ready": {"proceed", "hold", "stop"},
+                "ready": {"proceed", "hold", "stop", "fix"},
                 "main": {"proceed", "hold", "stop"},
                 "profile": {"proceed", "stop"},
                 "jira": {"proceed", "already", "leave", "stop"},
@@ -254,6 +257,14 @@ def gate(args):
                                gate_view.gate_names(Path(args.dir), state, args.gate))
     if key:
         entry["key"] = key
+    if choice == "fix" and not reason.strip():
+        raise Fail("gate ready fix needs --reason: what the user wants fixed",
+                   FAILED, "ERROR")
+    if choice == "fix" and st.phase(state, GATE_PHASE[args.gate])["status"] == "stopped":
+        raise Fail("the run was stopped at this gate: a fix needs a run that goes on",
+                   FAILED, "ERROR")
+    if args.gate == "ready" and choice != "fix":
+        overrides.drop_gate_fix(state)  # a later answer replaces a fix not yet made
     number = GATE_PHASE[args.gate]
     state["gates"].append(entry)
     after = "continue"
@@ -268,6 +279,13 @@ def gate(args):
     elif choice == "revise":
         after = ("spawn the planner in revise mode with the user's direction, "
                  "then ask this gate again (no round is spent)")
+    elif choice == "fix":
+        overrides.gate_fix(state, reason, entry["seq"], key)
+        if st.phase(state, number)["status"] == "held":  # the fix goes on from a hold
+            st.set_phase(state, number, "in-progress")
+        after = ("run `next`: it spawns the fixer with the user's words; the quality "
+                 "gate, a commit and a review pass follow, then this gate is asked "
+                 "again (no round is spent)")
     elif choice == "leave":
         after = "start work without moving Jira"
     elif choice == "already":
