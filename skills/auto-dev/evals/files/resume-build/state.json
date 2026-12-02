@@ -175,6 +175,7 @@
   },
   "repo": {
     "base": "main",
+    "default_branch": "main",
     "main_checkout": "<abs-path-to-main-checkout>",
     "name": "<repo-name>",
     "prefix": "feat"
