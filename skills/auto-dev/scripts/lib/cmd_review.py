@@ -570,10 +570,11 @@ def acceptance_block(ad, state=None, view=None, names=None):
         view.checks.append(f"  Test changes: {len(justified)} justified — "
                            + "; ".join(justified))
     if ev["unresolved"] and not ev["unresolved"].lower().startswith("none"):
-        view.decide("What the verifier left unresolved: " + " ".join(ev["unresolved"].split()))
+        view.decide("What the verifier left unresolved: "
+                    + gate_view.short(ev["unresolved"], 600))
     for change in ev["behavior_changes"]:
         view.decide("Behavior change no condition asked for (the old code behaved "
-                    f"otherwise): {' '.join(change.split())} — is it intended?")
+                    f"otherwise): {gate_view.short(change, 300)} — is it intended?")
     try:  # an experiment (lib/held_back.py): nothing on a run that holds none back
         view.checks += held_back.gate_lines(st.load(ad))
     except st.StateError:
@@ -581,12 +582,14 @@ def acceptance_block(ad, state=None, view=None, names=None):
     return view.lines() if own else None
 
 
-def review_block(ad, view=None, names=None, triage=True):
+def review_block(ad, view=None, names=None, triage=True, state=None):
     """The code and security reviews for a gate: their confidence and counts
     under Checks; each must-fix finding still open, a Low confidence and each
     pre-existing security finding for the user as a D item, named with its
     title; and one triage question per pre-existing finding (not with
-    `triage` off: the main gate, where they were answered). Returns (the
+    `triage` off: the main gate, where they were answered, and where each is
+    listed under Checks with that answer). A must-fix finding the user signed
+    off at a stop is listed under Checks, not asked again. Returns (the
     view's lines, questions) when no view is given, else ([], questions)."""
     own = view is None
     view = view or gate_view.View()
@@ -603,11 +606,27 @@ def review_block(ad, view=None, names=None, triage=True):
         if head and "Low" in head.split("—")[0]:
             view.decide(f"{label} review has Low confidence, which is not a clean pass: "
                         "say what failed before you accept it")
+        signed = signed_off(state)
         for row in open_must_fix(text):
-            view.decide(f"Open must-fix finding {row['ID']} \"{row['Finding']}\" at "
-                        f"{row.get('Location', '').strip('`')} ({label.lower()} review): "
-                        "it ships listed in the PR description unless it is fixed")
-    pre = for_the_user(art.read(ad / "SECURITY_REVIEW.md")) if triage else []
+            item = (f"Open must-fix finding {row['ID']} \"{row['Finding']}\" at "
+                    f"{row.get('Location', '').strip('`')} ({label.lower()} review)")
+            if row["ID"] in signed:
+                view.checks.append(f"  {item}: you signed it off at a stop; it ships "
+                                   "listed in the PR description")
+            else:
+                view.decide(f"{item}: it ships listed in the PR description unless it "
+                            "is fixed")
+    pre = for_the_user(art.read(ad / "SECURITY_REVIEW.md"))
+    if not triage:
+        marks = (state or {}).get("marks") or {}
+        for row in pre:
+            answer = (marks.get(f"triage-{row['ID']}") or marks.get("triage-Others")
+                      or {}).get("value") or "not answered"
+            said = {"separate": "a separate PR", "ignore": "ignored"}.get(answer, answer)
+            view.checks.append(f"  Pre-existing security finding {row['ID']} "
+                               f"\"{row.get('Finding', '')}\" at {row.get('Location', '')}: "
+                               f"{said} (your answer at the ready-for-review gate)")
+        pre = []
     for row in pre:
         view.decide(f"Pre-existing security finding {row['ID']} \"{row.get('Finding', '')}\" "
                     f"({row.get('Confidence', '')}) at {row.get('Location', '')}: "
@@ -622,6 +641,17 @@ def review_block(ad, view=None, names=None, triage=True):
         questions.append(question("Others", f"The other pre-existing findings "
                                   f"({rest})", TRIAGE))
     return (view.lines(), questions) if own else ([], questions)
+
+
+def signed_off(state):
+    """The finding codes the user signed off at a stop: those its report named
+    or their words did."""
+    out = set()
+    for o in (state or {}).get("overrides") or []:
+        if o.get("choice") == "signoff":
+            stop = o.get("stop") or {}
+            out |= gate_view.shown(list(stop.get("report") or []) + [o.get("text") or ""])
+    return {c for c in out if re.fullmatch(r"[CS]\d+", c)}
 
 
 def open_must_fix(text):
@@ -758,7 +788,6 @@ def pr_summary(state, ad, args, reviewed=True):
     files = sorted({f for f in names if f and not f.startswith(".auto-dev/")
                     and f not in left})
     view = gate_view.View()
-    view.questions = []
     known = gate_view.names(ad, state)
     view.header += [f"Task: {state['task'].get('text', '')}",
                     f"Branch {state['branch']} → {state['repo']['base']}"]
@@ -770,7 +799,7 @@ def pr_summary(state, ad, args, reviewed=True):
         view.decide(f"The coder built it differently from the plan you approved: {item}")
     if reviewed:
         acceptance_block(ad, state, view, known)
-        _, view.questions = review_block(ad, view, known)
+        _, view.questions = review_block(ad, view, known, state=state)
     if state["budget"]["remaining"] <= 0:
         view.notes.append("Budget exhausted: no round is left for a fix; an open must-fix "
                           "finding ships listed in the PR body")
@@ -856,10 +885,13 @@ def main_summary(state, ad, args):
     decision = info.get("reviewDecision") or "none"
     view.header += [f"Task: {state['task'].get('text', '')}",
                     f"PR {info.get('url', '#' + pr)}, CI: {ci_text(state)}"]
-    if people or decision not in ("none", "APPROVED"):
+    if people:
         view.decide(f"People on the PR: review decision {decision}; {len(people)} human "
                     "review(s)/comment(s) — read them before you merge")
-    review_block(ad, view, known, triage=False)
+    elif decision not in ("none", "APPROVED"):
+        view.decide(f"GitHub's review decision is {decision}, and nobody has reviewed or "
+                    "commented yet: the merge may be refused until someone does")
+    review_block(ad, view, known, triage=False, state=state)
     view.checks.append(f"Review decision: {decision}; {len(people)} human "
                        "review(s)/comment(s)")
     view.checks.append(f"Mergeable: {info.get('mergeable')} / "

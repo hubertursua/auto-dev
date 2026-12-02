@@ -28,8 +28,17 @@ NAME_MAX = 120
 DECIDE, UNCHECKED = "D", "N"
 # The codes a user's answer may name (lib/codes.py): the conditions, the plan
 # critic's blockers, the findings, and the gate's own D and N items.
+# A code stands alone: not inside a word, a path or a file name (`P2P`,
+# `C1.ts`, `C1-ish`), though a range (`D1-D3`) names both ends.
 CODE_RE = re.compile(r"(?<![\w/.-])(" + codes.pattern(("P", "PS", "B", "C", "S", DECIDE,
-                                                      UNCHECKED)) + r")(?![\w-])")
+                                                      UNCHECKED))
+                     + r")(?!\w|\.\w|-[a-z])")
+
+
+def has_name(text, end):
+    """Whether the code ending at `end` in `text` already has its name beside
+    it: ` (…)`, `(…)` or ` "…"`."""
+    return text[end:].startswith((" (", "(", ' "'))
 
 
 def short(text, limit=NAME_MAX):
@@ -54,6 +63,7 @@ class View:
     def __init__(self):
         self.header, self.decisions, self.unchecked = [], [], []
         self.checks, self.notes, self.details = [], [], []
+        self.questions = []  # extra AskUserQuestion questions (the triage ones)
 
     def decide(self, text):
         """An item the user decides on: D<n>. Returns its code."""
@@ -101,8 +111,7 @@ def label(text, known):
     (`must-fix decided 2-1: C1` → `… C1 "null due date crashes sort"`)."""
     def one(match):
         code = match.group(1)
-        follows = text[match.end():match.end() + 2].lstrip()
-        return code if follows.startswith(('"', "(")) else named(code, known)
+        return code if has_name(text, match.end()) else named(code, known)
     return CODE_RE.sub(one, text or "")
 
 
@@ -148,12 +157,36 @@ def blocker_names(ad, state):
 
 
 def names(ad, state):
-    """{code: name} for every code the user may name in an answer: the
-    conditions, the findings, the plan critic's blockers and the D and N items
-    of the gate asked last."""
-    out = {**plan_names(ad), **finding_names(ad), **blocker_names(ad, state)}
-    out.update(((state or {}).get("gate_codes") or {}).get("codes") or {})
+    """{code: name} for every condition, finding and plan-critic blocker the
+    run has."""
+    return {**plan_names(ad), **finding_names(ad), **blocker_names(ad, state)}
+
+
+def shown(lines):
+    """The codes `lines` hold."""
+    return {m.group(1) for line in lines for m in CODE_RE.finditer(line)}
+
+
+def gate_names(ad, state, gate):
+    """{code: name} for the codes the user may name answering `gate`: only the
+    ones its last summary showed (gate_codes, which `next` saves), so a word
+    that looks like a code ("an S3 bucket") is left alone, and none at all for
+    a gate that summary was not for."""
+    saved = (state or {}).get("gate_codes") or {}
+    if saved.get("gate") != gate:
+        return {}
+    allowed = set(saved.get("shown") or [])
+    out = {c: n for c, n in names(ad, state).items() if c in allowed}
+    out.update(saved.get("codes") or {})
     return out
+
+
+def stop_names(ad, state):
+    """{code: name} for the codes the stop the user answers showed (its report
+    lines): a stop has no D or N items."""
+    stop = (state or {}).get("stop") or {}
+    allowed = shown(list(stop.get("report") or []) + [str(stop.get("rule") or "")])
+    return {c: n for c, n in names(ad, state).items() if c in allowed}
 
 
 def expand(text, known):
@@ -163,8 +196,7 @@ def expand(text, known):
 
     def one(match):
         code = match.group(1)
-        rest = text[match.end():match.end() + 2]
-        if code in seen or code not in known or rest.lstrip().startswith(("(", '"')):
+        if code in seen or code not in known or has_name(text, match.end()):
             return code
         seen.add(code)
         return f"{code} ({short(known[code], 300)})"
@@ -176,7 +208,7 @@ def expand(text, known):
 
 def plan_facts(ad):
     """What the post-plan gate shows from PLAN.md: {assumptions: [..], size,
-    files: [..], migrations, risk_why, task}. Missing parts are empty."""
+    files: [..], migrations, risk_why}. Missing parts are empty."""
     try:
         text = art.read(ad / "PLAN.md")
     except (art.ArtifactError, OSError):
