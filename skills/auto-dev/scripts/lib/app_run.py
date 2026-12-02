@@ -650,7 +650,7 @@ def observations(ad, cid, rec, tree=None):
     it cannot tell a transcript forged with all of that in place."""
     entries = transcript(ad)
     mine = [e for e in entries if e.get("step") == "exercise"
-            and str(e.get("condition")) == str(cid)]
+            and art.condition_id(str(e.get("condition"))) == art.condition_id(str(cid))]
     if not mine:
         return [], "`autodev.py app do` recorded no run for it"
     found, why = [], ""
