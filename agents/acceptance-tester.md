@@ -207,8 +207,8 @@ For every PLAN.md condition, Security/Compliance criteria included:
    the runner set to name every test it runs and its result (the profile's
    scoped form does; else its verbose reporter, if the default one only counts
    passing tests), and save that run
-   to {{artifact_dir}}/acceptance/base-run/<id>.txt, where <id> is the row's # as
-   written (P2.txt, PS1.txt). It is the proof that the change was needed, and
+   to {{artifact_dir}}/acceptance/base-run/<id>.txt, where <id> is the condition's code
+   (P2.txt, PS1.txt), even where an older row reads `2` or `S1`. It is the proof that the change was needed, and
    the PR description quotes it, so write it in this shape:
      Commit: <git -C {{worktree}} rev-parse HEAD, the untouched tree it ran on>
      Command: <each command as run from the worktree root, with repo-relative

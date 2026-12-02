@@ -3009,7 +3009,7 @@ class RunCommandTest(unittest.TestCase):
             self.assertIn("is not under", r.stderr)
         self.assertEqual((self.ad / "state.json").read_text(), state)
         self.assertEqual(manifest.read_text(), "sealed\n")
-        base_run = self.ad / "acceptance" / "base-run" / "C1.txt"
+        base_run = self.ad / "acceptance" / "base-run" / "P1.txt"
         self.assertEqual(self.run_("test", "--out", str(base_run)).returncode, 0)
         self.assertTrue(base_run.exists())
 
@@ -4722,7 +4722,7 @@ class RunWaitTest(unittest.TestCase):
 
     def test_wait_reads_a_run_given_out_under_evidence(self):
         self.checks(self.quick(0))
-        out = self.ad / "evidence" / "C1.txt"
+        out = self.ad / "evidence" / "P1.txt"
         done = self.cli("gate", "1", "--out", str(out))
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         r = self.cli("wait")
@@ -4939,7 +4939,7 @@ class VerifyPrepTest(unittest.TestCase):
         return (self.ad / "evidence" / name).read_text()
 
     def test_prep_drops_an_earlier_pass_s_runs_on_the_old_code(self):
-        self.write(".auto-dev/evidence/old-code/C1.txt", "an earlier pass's\n")
+        self.write(".auto-dev/evidence/old-code/P1.txt", "an earlier pass's\n")
         self.write(".auto-dev/evidence/mutation-set.json", "[]\n")
         temp = self.tmp / "temp"
         gone = subprocess.Popen([sys.executable, "-c", "pass"])

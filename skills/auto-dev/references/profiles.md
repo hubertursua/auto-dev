@@ -323,7 +323,7 @@ Fields:
   worker that runs as you from opening that folder, so `state.json`
   (`held_back.briefed`) records each coder and fixer briefed after the
   checks existed. The verifier runs them first on every pass, reports each
-  in `SPEC_EVAL.md` by its condition's number, and writes a failing one up
+  in `SPEC_EVAL.md` by its condition's code (P1), and writes a failing one up
   for the coder in words only; `record` holds its rows to the run it made.
   With the switch off no worker hears of any of this: each worker's
   instructions are in `templates/held-back/` and reach it through a brief

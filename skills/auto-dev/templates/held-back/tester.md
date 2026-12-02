@@ -21,7 +21,7 @@ fail-to-pass check:
    repo's own test folders. One file may hold several conditions' held-back
    checks, and no file there has the name of a committed check's file. Give
    each a test name of its own, after the behavior it checks, with no
-   condition number: at least three words (the words of a name written as
+   condition code (such as P1): at least three words (the words of a name written as
    an identifier count, however they are joined), and neither part of a
    committed check's name nor containing one. It imports the code under test the way a
    test at that path must (a longer relative path, or the package's name).

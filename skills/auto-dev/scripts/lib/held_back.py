@@ -450,7 +450,8 @@ def manifest_gaps(ad, state, conditions, rows, gap, base_result):
                        for r in rows} - {""}
     committed_files = {Path(art.check_path(r[CELL]) or "").name.lower()
                        for r in rows} - {""}
-    known = set((state.get("held_back") or {}).get("conditions") or [])
+    known = {art.condition_id(c) for c in (state.get("held_back") or {}).get("conditions")
+             or []}
     for cond in conditions:
         cid = cond["id"]
         mine = [r for r in held if r["id"] == cid]
@@ -751,7 +752,7 @@ def spec_eval_problems(text, ev, ad, state):
     problems = []
     by_id = {r["id"]: r for r in rows}
     verdicts = {r["#"].strip(): r["Verdict"].strip().lower() for r in ev["rows"]}
-    for cid in held.get("conditions") or []:
+    for cid in [art.condition_id(c) for c in held.get("conditions") or []]:
         row = by_id.get(cid)
         if row is None:
             problems.append(f"{head} has no row for condition {cid}, which has a "
@@ -874,7 +875,9 @@ def note_returned(state, ad, report):
             rows = None
     if rows:
         held["latest"] = counts(rows)
-        decided = held.setdefault("decided", {})
+        # A run started before 5.3 keyed them `2`, `S1`: read as P2, PS1.
+        decided = held["decided"] = {art.condition_id(k): v
+                                     for k, v in (held.get("decided") or {}).items()}
         prep = prep_passed(ad)
         for row in rows:
             if row["held"] in DECISIVE and row["id"] not in decided:

@@ -2216,7 +2216,12 @@ def check_plan(path, text):
 
 def check_conditions(path):
     problems = []
-    for c in art.spec_conditions(path):
+    conditions = art.spec_conditions(path)
+    ids = [c["id"] for c in conditions]
+    for cid in sorted({i for i in ids if ids.count(i) > 1}):
+        problems.append(f"condition {cid} is numbered twice: give each condition its own "
+                        "code (P1, P2, …; a criterion PS1, …)")
+    for c in conditions:
         needed = ("example", "verify") if art.is_security(c["id"]) \
             else ("example", "edge", "verify")
         for key in needed:

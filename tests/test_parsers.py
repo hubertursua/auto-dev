@@ -29,11 +29,11 @@ PLAN = (FIXTURES / "PLAN.md").read_text()
 MANIFEST = (FIXTURES / "MANIFEST.md").read_text()
 
 BASE_RUNS = {
-    "C1.txt": "Commit: abc\nCommand: npx vitest run\nResult: shows the due date: failed: no field\n"
+    "P1.txt": "Commit: abc\nCommand: npx vitest run\nResult: shows the due date: failed: no field\n"
               "rejects an invalid date: failed: got 200\nOutput:\n x\n",
-    "C2.txt": "Commit: abc\nCommand: npx vitest run\nResult: sorts earliest first: failed: "
+    "P2.txt": "Commit: abc\nCommand: npx vitest run\nResult: sorts earliest first: failed: "
               "unsorted\nOutput:\n x\n",
-    "CS1.txt": "Commit: abc\nCommand: npx vitest run\nResult: owner only: failed: 200\n"
+    "PS1.txt": "Commit: abc\nCommand: npx vitest run\nResult: owner only: failed: 200\n"
                "Output:\n x\n",
 }
 
@@ -58,7 +58,7 @@ def held_back_folder(ad, ids=("1", "2", "S1"), not_written=()):
     for cid in ids:
         name = HELD_BACK_NAMES[cid]
         (folder / "checks" / f"c{cid.lower()}.test.ts").write_text("test")
-        (folder / "base-run" / f"C{cid}.txt").write_text(
+        (folder / "base-run" / f"P{cid}.txt").write_text(
             f"Commit: abc\nCommand: npx vitest run\nResult: {name}: failed: no field\n"
             "Output:\n x\n")
         rows.append(f"| {cid} | `.auto-dev/held-back/checks/c{cid.lower()}.test.ts` :: "
@@ -181,6 +181,62 @@ class ConditionIdTest(unittest.TestCase):
             self.assertEqual([p.name for p in self.art.condition_files(folder)],
                              ["C2.txt", "CS2.txt", "P1.txt", "PS1.txt"])
 
+    def test_a_run_s_pre_5_3_files_are_renamed_once_to_their_codes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ad = Path(tmp)
+            for rel in ("acceptance/base-run/C2.txt", "acceptance/base-run/CS1.txt",
+                        "held-back/base-run/C1.txt", "evidence/C2.txt",
+                        "evidence/old-code/C3.txt", "evidence/integrity.txt",
+                        "evidence/running/C2/shot.png"):
+                (ad / rel).parent.mkdir(parents=True, exist_ok=True)
+                (ad / rel).write_text(rel, encoding="utf-8")
+            (ad / "evidence" / "P3.txt").write_text("taken", encoding="utf-8")
+            (ad / "evidence" / "C3.txt").write_text("old", encoding="utf-8")
+            renamed = self.art.rename_legacy_files(ad)
+            self.assertEqual(len(renamed), 5, renamed)
+            for rel in ("acceptance/base-run/P2.txt", "acceptance/base-run/PS1.txt",
+                        "held-back/base-run/P1.txt", "evidence/P2.txt",
+                        "evidence/old-code/P3.txt"):
+                self.assertTrue((ad / rel).is_file(), rel)
+            self.assertEqual((ad / "acceptance/base-run/P2.txt").read_text(),
+                             "acceptance/base-run/C2.txt")  # the run itself, kept
+            # A taken name, other files and the running-app folders stay.
+            self.assertEqual((ad / "evidence" / "P3.txt").read_text(), "taken")
+            self.assertTrue((ad / "evidence" / "C3.txt").is_file())
+            self.assertTrue((ad / "evidence" / "integrity.txt").is_file())
+            self.assertTrue((ad / "evidence/running/C2/shot.png").is_file())
+            self.assertEqual(self.art.condition_path(ad / "evidence/running", "P2").name, "C2")
+            self.assertEqual(self.art.rename_legacy_files(ad), [])  # once
+
+    def test_what_state_json_holds_from_an_earlier_run_reads_as_codes(self):
+        from lib import app_run, cmd_pr, held_back
+        tree = "a" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            ad = Path(tmp)
+            (ad / "SPEC_EVAL.md").write_text(f"# Acceptance evaluation\nTree: {tree}\n",
+                                             encoding="utf-8")
+            # A sign-off at the evidence stop, saved by 5.2 with the old numbers.
+            state = {"overrides": [{"choice": "signoff", "stop": {
+                "kind": "evidence", "signoff": {"tree": tree, "unverified": ["2", "S1"]}}}]}
+            self.assertEqual(cmd_pr.unverified(state, ad), {"P2", "PS1"})
+            # An `app do` the transcript recorded as condition 3 counts for P3.
+            transcript = app_run.path(ad, "transcript")
+            transcript.parent.mkdir(parents=True, exist_ok=True)
+            transcript.write_text(json.dumps({"step": "exercise", "condition": "3"}) + "\n",
+                                  encoding="utf-8")
+            _, why = app_run.observations(ad, "P3", {})
+            self.assertNotEqual(why, "`autodev.py app do` recorded no run for it")
+            _, why = app_run.observations(ad, "P4", {})
+            self.assertEqual(why, "`autodev.py app do` recorded no run for it")
+        # The held-back conditions an earlier run saved are matched to the rows.
+        state = {"settings": {held_back.SETTING: True},
+                 "held_back": {"written": 1, "conditions": ["2"]}}
+        text = (f"## {held_back.SECTION}\n| # | Held-back check | Committed checks | Own probe |"
+                "\n|---|---|---|---|\n| 2 | passed | passed | passed |\n")
+        ev = {"rows": [{"#": "P2", "Verdict": "met"}], "defective": ""}
+        problems = held_back.spec_eval_problems(text, ev, Path(tmp), state)
+        self.assertFalse([p for p in problems if "has no row" in p], problems)
+
     def test_a_fault_or_a_scope_names_a_condition_in_either_form(self):
         faults, problems = self.art.running_faults("- 2: still listed\n- PS1: open\n- C3: x\n")
         self.assertEqual(problems, [])
@@ -237,8 +293,8 @@ class HeldBackManifestTest(ArtifactCase):
         manifest.write_text(MANIFEST.replace(
             "unit | fail-to-pass | failed: unsorted", "unit | pass-to-pass | passed").replace(
             "| S1 | owner only |", CheckManifestTest.BUILT_ROW + "| S1 | owner only |"))
-        (self.dir / "acceptance" / "base-run" / "C2.txt").write_text(
-            BASE_RUNS["C2.txt"].replace("failed: unsorted", "passed")
+        (self.dir / "acceptance" / "base-run" / "P2.txt").write_text(
+            BASE_RUNS["P2.txt"].replace("failed: unsorted", "passed")
             + CheckManifestTest.BUILT_RUN)
         state = json.loads((self.dir / "state.json").read_text())
         state["briefs"] = [{"worker": "acceptance-tester", "n": 2, "mode": "fault"}]
@@ -257,8 +313,8 @@ class HeldBackManifestTest(ArtifactCase):
         manifest = self.dir / "acceptance" / "MANIFEST.md"
         manifest.write_text(MANIFEST.replace(
             "unit | fail-to-pass | failed: unsorted", "unit | pass-to-pass | passed"))
-        (self.dir / "acceptance" / "base-run" / "C2.txt").write_text(
-            BASE_RUNS["C2.txt"].replace("failed: unsorted", "passed"))
+        (self.dir / "acceptance" / "base-run" / "P2.txt").write_text(
+            BASE_RUNS["P2.txt"].replace("failed: unsorted", "passed"))
         held_back_folder(self.dir, ids=("1", "S1"))
         self.assertEqual(self.check().returncode, 0, self.check().stdout)
         held_back_folder(self.dir)
@@ -282,7 +338,7 @@ class HeldBackManifestTest(ArtifactCase):
         (folder / "checks" / "c2.test.ts").unlink()
         self.assertIn("gap: P2: its held-back check's file", self.check().stdout)
         (folder / "checks" / "c2.test.ts").write_text("test")
-        base = folder / "base-run" / "C2.txt"
+        base = folder / "base-run" / "P2.txt"
         base.write_text(base.read_text().replace("failed: no field", "passed"))
         self.assertIn("gap: P2: its held-back check did not fail on the untouched tree",
                       self.check().stdout)
@@ -305,11 +361,11 @@ class HeldBackManifestTest(ArtifactCase):
         # A committed name that is only part of a word is no clash.
         committed = self.dir / "acceptance" / "MANIFEST.md"
         committed.write_text(MANIFEST.replace("sorts earliest first", "list"))
-        base = self.dir / "acceptance" / "base-run" / "C2.txt"
-        base.write_text(BASE_RUNS["C2.txt"].replace("sorts earliest first", "list"))
+        base = self.dir / "acceptance" / "base-run" / "P2.txt"
+        base.write_text(BASE_RUNS["P2.txt"].replace("sorts earliest first", "list"))
         manifest.write_text(good.replace(HELD_BACK_NAMES["2"],
                                          "three todos are listed by date"))
-        (folder / "base-run" / "C2.txt").write_text(
+        (folder / "base-run" / "P2.txt").write_text(
             "Commit: abc\nCommand: x\nResult: three todos are listed by date: failed: "
             "x\nOutput:\n x\n")
         self.assertEqual(self.check().returncode, 0, self.check().stdout)
@@ -317,7 +373,7 @@ class HeldBackManifestTest(ArtifactCase):
         self.assertIn("is, holds or is part of a committed check's test name (`list`)",
                       self.check().stdout)
         committed.write_text(MANIFEST)
-        base.write_text(BASE_RUNS["C2.txt"])
+        base.write_text(BASE_RUNS["P2.txt"])
         # Nor may its file have a committed check file's name.
         manifest.write_text(good.replace("checks/c2.test.ts",
                                          "checks/sort.acceptance.test.ts"))
@@ -333,7 +389,7 @@ class HeldBackManifestTest(ArtifactCase):
                      "three-todos-list-in-date-order", "Todos > list > three in date order",
                      "todos.list: threeInDateOrder", "HTTPListKeepsDateOrder"):
             manifest.write_text(good.replace(HELD_BACK_NAMES["2"], name))
-            (folder / "base-run" / "C2.txt").write_text(
+            (folder / "base-run" / "P2.txt").write_text(
                 f"Commit: abc\nCommand: x\nResult: {name}: failed: x\nOutput:\n x\n")
             r = self.check()
             self.assertEqual(r.returncode, 0, name + r.stdout)
@@ -440,8 +496,8 @@ class HeldBackManifestTest(ArtifactCase):
 
 class CheckManifestTest(ArtifactCase):
     def test_not_re_run_for_a_repair_needs_a_check_a_tests_commit_holds(self):
-        (self.dir / "acceptance" / "base-run" / "C2.txt").write_text(
-            BASE_RUNS["C2.txt"].replace("failed: unsorted", "not re-run (repair)"))
+        (self.dir / "acceptance" / "base-run" / "P2.txt").write_text(
+            BASE_RUNS["P2.txt"].replace("failed: unsorted", "not re-run (repair)"))
         r = self.cmd("check-manifest")  # a new check: it never ran on the old code
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("no tests commit holds it", r.stdout)
@@ -459,10 +515,10 @@ class CheckManifestTest(ArtifactCase):
 
     def test_failed_on_the_built_code_is_only_for_a_check_fault_mode_wrote(self):
         manifest = self.dir / "acceptance" / "MANIFEST.md"
-        base = self.dir / "acceptance" / "base-run" / "C2.txt"
+        base = self.dir / "acceptance" / "base-run" / "P2.txt"
         manifest.write_text(MANIFEST.replace("| S1 | owner only |",
                                              self.BUILT_ROW + "| S1 | owner only |"))
-        base.write_text(BASE_RUNS["C2.txt"] + self.BUILT_RUN)
+        base.write_text(BASE_RUNS["P2.txt"] + self.BUILT_RUN)
         r = self.cmd("check-manifest")  # written before the code: it ran on the old tree
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("`lists them sorted` says `failed on the built code`, but no "
@@ -474,11 +530,11 @@ class CheckManifestTest(ArtifactCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         # MANIFEST.md and the base run say the same of it: never a plain
         # `failed`, which says the untouched tree.
-        base.write_text(BASE_RUNS["C2.txt"] + self.BUILT_RUN.replace(
+        base.write_text(BASE_RUNS["P2.txt"] + self.BUILT_RUN.replace(
             "failed on the built code", "failed"))
         r = self.cmd("check-manifest")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("MANIFEST.md's Base run and base-run/C2.txt disagree", r.stdout)
+        self.assertIn("MANIFEST.md's Base run and base-run/P2.txt disagree", r.stdout)
 
     def test_a_fault_no_test_reaches_is_a_row_of_its_own_under_not_automatable(self):
         manifest = self.dir / "acceptance" / "MANIFEST.md"
@@ -517,7 +573,7 @@ class CheckManifestTest(ArtifactCase):
                                   text=True, cwd=self.tmp, check=False)
         r = run()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        (self.dir / "acceptance" / "base-run" / "C2.txt").unlink()
+        (self.dir / "acceptance" / "base-run" / "P2.txt").unlink()
         r = run()
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("gap: P2:", r.stdout)
@@ -538,7 +594,7 @@ class CheckManifestTest(ArtifactCase):
                                     "| owner only | `src/due.acceptance.test.ts` :: \"owner "
                                     "only\" | Example | unit |")
         self.write("acceptance/MANIFEST.md", manifest)
-        (self.dir / "acceptance" / "base-run" / "C2.txt").unlink()
+        (self.dir / "acceptance" / "base-run" / "P2.txt").unlink()
         r = self.cmd("check-manifest")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("1: its Edge has no check", r.stdout)
@@ -564,7 +620,7 @@ class CheckManifestTest(ArtifactCase):
         self.assertIn(self.EXAMPLE_ROW, MANIFEST)
         self.write("acceptance/MANIFEST.md", MANIFEST.replace(
             self.EXAMPLE_ROW, (self.EXAMPLE_ROW if keep_example else "") + self.PROPERTY_ROW))
-        self.write("acceptance/base-run/C2.txt", BASE_RUNS["C2.txt"].replace(
+        self.write("acceptance/base-run/P2.txt", BASE_RUNS["P2.txt"].replace(
             "Output:", "any list comes back in date order: failed: unsorted\nOutput:"))
         line = "" if library is None else f"- **Property testing:** {library}\n"
         self.write("profile.md", f"# Project profile\n\n{line}")
@@ -621,14 +677,14 @@ class CheckManifestTest(ArtifactCase):
 
 
     def test_a_fail_to_pass_check_that_passed_is_a_gap(self):
-        self.write("acceptance/base-run/C2.txt", "Commit: abc\nCommand: npx vitest run\n"
+        self.write("acceptance/base-run/P2.txt", "Commit: abc\nCommand: npx vitest run\n"
                    "Result: sorts earliest first: passed\nOutput:\n x\n")
         r = self.cmd("check-manifest")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("2: `sorts earliest first` is fail-to-pass but did not fail", r.stdout)
 
     def test_an_exact_result_name_wins_over_a_longer_one(self):
-        self.write("acceptance/base-run/C1.txt", "Commit: abc\nCommand: npx vitest run\n"
+        self.write("acceptance/base-run/P1.txt", "Commit: abc\nCommand: npx vitest run\n"
                    "Result: rejects an invalid date twice: passed\n"
                    "shows the due date: failed: no field\n"
                    "rejects an invalid date: failed: got 200\nOutput:\n x\n")
@@ -636,7 +692,7 @@ class CheckManifestTest(ArtifactCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_two_longer_result_names_are_no_result(self):
-        self.write("acceptance/base-run/C1.txt", "Commit: abc\nCommand: npx vitest run\n"
+        self.write("acceptance/base-run/P1.txt", "Commit: abc\nCommand: npx vitest run\n"
                    "Result: shows the due date: failed: no field\n"
                    "rejects an invalid date twice: failed: got 200\n"
                    "rejects an invalid date again: failed: got 200\nOutput:\n x\n")
