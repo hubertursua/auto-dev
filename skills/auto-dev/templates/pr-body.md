@@ -5,6 +5,19 @@
 <only when the run has a ticket: Ticket: [<KEY>](<link>)>
 
 ## Acceptance conditions
+- **Requirements:** <n> of <n> met<, <n> partly met><, <n> not met><, <n> left for a person to check>
+- **Checks for a person:** <none | <n>, listed in the details below>
+<only when some are: - **Not verified against the running system:** <n requirements>, each with the reason in the details>
+- **Changes to tests:** <none | <n changes> to look at<, <n> not justified>>
+- **Test strength:** <the tests caught <n> of <n deliberate bugs> | not run>
+<only when SPEC_EVAL.md lists one: - **Behavior changes to confirm:** <n>>
+
+<On the draft, before the verifier runs, the list is one line:
+"- **Requirements:** <n requirements>, not verified yet; the details list the
+tests written for each". Everything from here to the closing </details> before
+_Quality gate_ is folded; only the list above shows until a reader opens it.>
+<details><summary>Details: how each requirement was checked, with the tests and their output</summary>
+
 **How this was checked.** Before any code was written, a test was written from
 the requirements alone for each requirement below that a test could check, and
 run on the old code (`<base>` at <old sha>), where the tests for new behavior
@@ -147,6 +160,8 @@ those too. On this code <they all pass | <n> pass and <n> fail>.>
 The same command was run on the old code and on this change, and what it showed
 differs in a way no requirement above asks for. Confirm each is intended:
 - <the change, as SPEC_EVAL.md lists it> <!-- auto-dev:quoted -->
+
+</details>
 
 ## Quality gate
 The repo's own checks, run on commit <short sha>:

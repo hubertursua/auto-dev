@@ -181,6 +181,12 @@ where it says otherwise; `validate-config.py` accepts them all):
   and `next` spawns the verifier again with that as its issue. Reports,
   manifests, corrections and descriptions written before the upgrade read as
   before, and `profile.md` keeps its 5.1 lines.
+- 5.2.1: the PR description's *Acceptance conditions* section opens with a
+  short list of counts (requirements met, checks for a person, requirements
+  not verified against the running system, changes to tests, bugs the tests
+  caught) and folds the rest under one *Details* accordion. A run in flight
+  resumes on it; its next `pr publish` rewrites the section in the new shape,
+  and boxes ticked under *Checks for a person* stay ticked.
 
 ## Upgrading from 5.0
 
