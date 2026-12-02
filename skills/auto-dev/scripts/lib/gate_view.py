@@ -31,10 +31,30 @@ DECIDE, UNCHECKED = "D", "N"
 # The codes a user's answer may name (lib/codes.py): the conditions, the plan
 # critic's blockers, the findings, and the gate's own D and N items.
 # A code stands alone: not inside a word, a path or a file name (`P2P`,
-# `C1.ts`, `C1-ish`), though a range (`D1-D3`) names both ends.
-CODE_RE = re.compile(r"(?<![\w/.-])(" + codes.pattern(("P", "PS", "B", "C", "S", DECIDE,
-                                                      UNCHECKED))
+# `C1.ts`, `C1-ish`), though a range (`D1-D3`) names both ends. What the user
+# sees writes it with a `#` (`#C1`, TAG); the run's files and the scripts keep
+# it bare, and the user may type it either way.
+TAG = "#"
+CODE_RE = re.compile(r"(?<![\w/.#-])(#?" + codes.pattern(("P", "PS", "B", "C", "S",
+                                                         DECIDE, UNCHECKED))
                      + r")(?!\w|\.\w|-[a-z])")
+
+
+def bare(code):
+    """A code as the run keeps it: `#c1` → `C1`."""
+    return code.lstrip(TAG).upper()
+
+
+def tag(text, known):
+    """`text` as the user sees it: each code `known` holds (the run's conditions,
+    findings and blockers, a gate's D and N items) written with its `#`
+    (`C1` → `#C1`). Text in backticks (a command, a path, a test name) is left
+    as it is: a `#` there would change what it says."""
+    parts = str(text).split("`")
+    for i in range(0, len(parts), 2):  # outside backticks only
+        parts[i] = CODE_RE.sub(lambda m: TAG + bare(m.group(1))
+                               if bare(m.group(1)) in known else m.group(1), parts[i])
+    return "`".join(parts)
 
 
 def short(text, limit=NAME_MAX):
@@ -77,13 +97,14 @@ class View:
         out = list(self.header)
         if self.decisions:
             out.append(f"Needs your decision ({len(self.decisions)}):")
-            out += [f"  {DECIDE}{i}  {t}" for i, t in enumerate(self.decisions, 1)]
+            out += [f"  {TAG}{DECIDE}{i}  {t}" for i, t in enumerate(self.decisions, 1)]
         else:
             out.append("Needs your decision: nothing")
         if after_build:
             if self.unchecked:
                 out.append(f"Not checked in the running app ({len(self.unchecked)}):")
-                out += [f"  {UNCHECKED}{i}  {t}" for i, t in enumerate(self.unchecked, 1)]
+                out += [f"  {TAG}{UNCHECKED}{i}  {t}"
+                        for i, t in enumerate(self.unchecked, 1)]
             else:
                 out.append("Not checked in the running app: nothing")
         if self.checks:
@@ -94,8 +115,8 @@ class View:
             out.append("Details: " + " · ".join(self.details))
         out += key_lines(out, self.known, skip=self.defined)
         if self.hint and (self.decisions or self.unchecked):
-            out.append("When you answer, you can name an item by its code (D2, P3).")
-        return out
+            out.append("When you answer, you can name an item by its code (#D2, #P3).")
+        return [tag(line, self.known) for line in out]
 
 
 def first_gate(state):
@@ -153,30 +174,44 @@ def names(ad, state):
 
 
 def shown(lines):
-    """The codes `lines` hold."""
-    return {m.group(1) for line in lines for m in CODE_RE.finditer(line)}
+    """The codes `lines` hold, bare."""
+    return {bare(m.group(1)) for line in lines for m in CODE_RE.finditer(str(line))}
 
 
 def gate_names(ad, state, gate):
-    """{code: name} for the codes the user may name answering `gate`: only the
-    ones its last summary showed (gate_codes, which `next` saves), so a word
-    that looks like a code ("an S3 bucket") is left alone, and none at all for
-    a gate that summary was not for."""
+    """({code: name} the user may name answering `gate`, {the codes its last
+    summary showed}): the run's conditions, findings and blockers, and that
+    summary's D and N items (gate_codes, which `next` saves; none for a gate
+    that summary was not for)."""
     saved = (state or {}).get("gate_codes") or {}
     if saved.get("gate") != gate:
-        return {}
-    allowed = set(saved.get("shown") or [])
-    out = {c: n for c, n in names(ad, state).items() if c in allowed}
-    out.update(saved.get("codes") or {})
-    return out
+        return names(ad, state), set()
+    return ({**names(ad, state), **(saved.get("codes") or {})},
+            set(saved.get("shown") or []) | set(saved.get("codes") or {}))
 
 
 def stop_names(ad, state):
-    """{code: name} for the codes the stop the user answers showed (its report
-    lines): a stop has no D or N items."""
+    """({code: name} the user may name answering a stop, {the codes its report
+    showed}): a stop has no D or N items."""
     stop = (state or {}).get("stop") or {}
-    allowed = shown(list(stop.get("report") or []) + [str(stop.get("rule") or "")])
-    return {c: n for c, n in names(ad, state).items() if c in allowed}
+    return names(ad, state), shown(list(stop.get("report") or [])
+                                   + [str(stop.get("rule") or "")])
+
+
+def answer_key(text, known_shown):
+    """{code: what it is} for the codes the user's `text` names: one written
+    with its `#` (`#C4`) whatever the run can name; one written without it
+    (`C4`, as people often type) only when the summary or report they answer
+    showed it, so a word that merely looks like one (a priority `P1`, an `S3`
+    bucket) gets no key line."""
+    known, shown_codes = known_shown
+    out = {}
+    for match in CODE_RE.finditer(text or ""):
+        code = bare(match.group(1))
+        tagged = match.group(1).startswith(TAG)
+        if code in known and code not in out and (tagged or code in shown_codes):
+            out[code] = known[code]
+    return out
 
 
 def used(text, known):
@@ -184,7 +219,7 @@ def used(text, known):
     order the text first uses them."""
     out = {}
     for match in CODE_RE.finditer(text or ""):
-        code = match.group(1)
+        code = bare(match.group(1))
         if code in known and code not in out:
             out[code] = known[code]
     return out
@@ -197,7 +232,7 @@ def key_lines(lines, known, head="Codes in this summary:", skip=()):
     found = {c: n for c, n in used("\n".join(lines), known).items() if c not in skip}
     if not found:
         return []
-    return [head] + [f"  {code}  {short(name)}" for code, name in found.items()]
+    return [head] + [f"  {TAG}{code}  {short(name)}" for code, name in found.items()]
 
 
 def key_text(words, key):
@@ -207,7 +242,8 @@ def key_text(words, key):
         return words
     ordered = {**used(words, key), **key}  # in the order the words name them
     return (words + "\nCodes in the user's words: "
-            + "; ".join(f"{code} = {short(name, 300)}" for code, name in ordered.items()))
+            + "; ".join(f"{TAG}{code} = {short(name, 300)}"
+                        for code, name in ordered.items()))
 
 
 # ---------------------------------------------------------------- the plan
