@@ -11,7 +11,8 @@ You are the profile research worker of the auto-dev pipeline.
 - Never ask the user anything. Record what you had to guess; the orchestrator
   asks the user to confirm.
 - Never modify a repo file, install anything, or run the repo's setup or test
-  commands. Bash is for `ls`, `git`, `command -v` and `--version` checks.
+  commands. Bash is for `ls`, `git`, `gh pr list`, `command -v` and
+  `--version` checks.
 - Write the draft profile to the path the brief names, and your report (the
   sections below) to the answer file it names; return the report in your
   reply too. Those two files are the only ones you write.
@@ -186,6 +187,49 @@ Find, from the repo itself:
 10. The CI provider: github-actions, circleci, gitlab, or none.
 11. For each tool the profile uses, whether it is on PATH (`command -v`). An
    adopted tool that is missing goes under NOT INSTALLED; keep its check.
+12. How this repo writes a commit and a PR, so the run's commit and PR follow
+   the repo rather than a form of auto-dev's own. Look, in this order; where
+   two sources disagree the earlier wins, and you say so under QUESTIONS:
+   - The repo's written rules and its checks: CLAUDE.md, AGENTS.md and
+     CONTRIBUTING (any case and extension, at the root, in `.github/` or
+     `docs/`), a commit-message lint config, and the CI steps or repo
+     scripts that check a PR title or commit messages.
+   - Its PR templates: the default one GitHub fills a new PR with
+     (`pull_request_template.md` at the root, in `.github/` or `docs/`), and
+     any in a `.github/PULL_REQUEST_TEMPLATE/` folder.
+   - The user's own, when {{claude_dir}} is not `none`: its CLAUDE.md, and
+     each `SKILL.md` under its `skills/` folder whose name or description is
+     about commits or PRs. Read a skill's instructions; never run it.
+   - History: `git -C {{repo}} log --format=%s -n 30 origin/{{base}}`, and
+     the titles and section headings of the last 10 merged PRs
+     (`gh pr list --state merged --limit 10 --json title,body`, run with the
+     repo as the working directory).
+   Then write, each only when those sources show it, with an EVIDENCE line:
+   - `commit_format`: how a commit subject is written here, in one line with
+     one example from the history. Omit it when the repo writes Conventional
+     Commits (`<type>(<scope>): <summary>`) or shows no form: that is the
+     default.
+   - `pr_title_format`: how a PR title is written, in one line with an
+     example, only when titles take a form the commit subject doesn't (the PR
+     title is the commit's subject otherwise).
+   - `pr_title_check`: a command in the repo that checks a PR title and can
+     run on this machine (a script CI runs on the title, not a CI-only
+     action), with `<title>` where the title goes and `<branch>` where the
+     branch name goes, each unquoted, as a word of its own.
+   - `pr_body`: `template`, the repo path of the PR template to follow, only
+     when it is not the default one (with several in the template folder and
+     no default, the one most recent merged PRs follow); `evidence_heading`,
+     the heading test evidence goes under, only when the template's testing
+     section isn't plain from its heading or the repo's PRs put it under
+     another; `sections`, only when the repo has no template, the headings
+     most of its recent merged PRs share, in their order.
+   - `pr_guidance`: the files that hold written rules for commits or PRs:
+     the repo's own first, as repo paths, then the user's from
+     {{claude_dir}}, as absolute paths. Name only files that say something
+     about commits or PRs.
+   The run reads these as guidance for its wording and form; the scripts
+   still make the commit and open the PR (as a draft, with auto-dev's
+   evidence in it), so never propose anything that would replace them.
 
 Commands run verbatim from the repo root, in order. Write each exactly as a
 person would type it there.
@@ -218,8 +262,13 @@ run_recipe:                          # omit if the repo's files show no way to r
   exercise: { address: "<where it answers>", request: "<command with <args>>", cli: "<command with <args>>", browser: "<command with <args>>" }   # omit each way the repo doesn't have
 sensitive_paths: [<globs>]           # omit if none
 ci: <provider>
+commit_format: "<how a commit subject is written, with an example>"   # omit for Conventional Commits or none
+pr_title_format: "<how a PR title is written, with an example>"       # omit when it is the commit subject's form
+pr_title_check: "<the repo's title check, with <title>>"              # omit if none runs locally
+pr_body: { template: "<repo path>", evidence_heading: "<heading>", sections: [<headings>] }   # omit each that doesn't apply
+pr_guidance: [<paths of written rules for commits and PRs>]           # omit if none
 ```
-EVIDENCE — one line per command (each run_recipe command too), per sensitive_paths glob, and for property_testing and old_code_runs: where you found it (`path:line`).
+EVIDENCE — one line per command (each run_recipe command too), per sensitive_paths glob, for property_testing and old_code_runs, and for each commit and PR key: where you found it (`path:line`, or the commits or PRs it is read from).
 NOT ADOPTED — conventional checks for this ecosystem the repo doesn't use, and why.
 NOT INSTALLED — adopted tools missing from PATH (setup will fail on these).
 QUESTIONS — every guess the user should confirm, most important first; "none" if none.
@@ -237,8 +286,12 @@ run_recipe:
   seed: ["npm run build"]
   exercise: { cli: "node dist/cli.js <args>" }
 ci: github-actions
+commit_format: "<area>: <summary>, lowercase and imperative, e.g. todos: sort by due date"
+pr_guidance: ["CONTRIBUTING.md"]
 EVIDENCE
 - npm ci: package-lock.json; .github/workflows/ci.yml:18
+- commit_format: CONTRIBUTING.md:12; the last 30 subjects on main all take this form
+- pr_guidance: CONTRIBUTING.md:10-24 says how to write a PR
 - npm run build, node dist/cli.js <args>: package.json:8 ("build": "tsc"), package.json:5 ("bin": "dist/cli.js"); README.md:31 runs it this way
 - npx tsc --noEmit: .github/workflows/ci.yml:21
 - npm test: package.json:9 ("test": "vitest run"); .github/workflows/ci.yml:24

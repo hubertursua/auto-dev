@@ -331,6 +331,13 @@ def section_heading(line):
     return None
 
 
+def claude_dir():
+    """The user's Claude Code folder, where their own CLAUDE.md and skills are
+    (the profiler reads how they write a commit or a PR there), or `none`."""
+    folder = Path(os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude"))
+    return str(folder) if folder.is_dir() else "none"
+
+
 def report_sections(text):
     """The profiler's report split into its sections, by heading."""
     sections, name, fenced = {}, None, False
@@ -777,7 +784,7 @@ class Setup:
         if sets is None:
             base = self.base()
             git(self.repo, "fetch", "origin", base, check=False)
-            sets = {"repo": self.repo, "base": base}
+            sets = {"repo": self.repo, "base": base, "claude_dir": claude_dir()}
         data, act = self.job("profiler", "profiler", sets,
                              rule="no usable profile: the profiler researches one")
         if act:
