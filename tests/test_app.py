@@ -246,12 +246,12 @@ class AppUpDoDownTest(AppCase):
                             for e in entries))
         ran = entries[4]
         self.assertEqual((ran["condition"], ran["expected"], ran["via"], ran["exit"]),
-                         ("1", "a hello in the body", "request", 0))
+                         ("P1", "a hello in the body", "request", 0))
         self.assertLessEqual(ran["expected_at"], ran["at"])
         self.assertIn("200 hello from the running app", ran["tail"])
         self.assertEqual(Path(ran["output"]).read_text().strip(),
                          "200 hello from the running app")
-        self.assertEqual(entries[5]["exit"], 1)
+        self.assertEqual((entries[5]["condition"], entries[5]["exit"]), ("P1", 1))  # `C1` too
         self.assertEqual(entries[1]["exit"], 1)  # nothing answered before the start
         self.assertNotEqual(entries[7]["exit"], 0)  # and nothing answers after the stop
         self.assertEqual(entries[-1]["outcome"], "stopped")
@@ -305,7 +305,7 @@ class AppUpDoDownTest(AppCase):
         self.assertTrue(r.stdout.startswith("TIMED_OUT: "), r.stdout)
         r = self.app("do", "--condition", "1", "--expect", "x", "--", "/greet", "--shot")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        shot = self.ad / "evidence" / "running" / "C1" / "shot.txt"
+        shot = self.ad / "evidence" / "running" / "P1" / "shot.txt"
         self.assertIn(f"  files: {shot}", r.stdout)
         self.assertEqual(self.app("down").returncode, 0)
         ran = [e for e in self.transcript() if e["step"] == "exercise"]

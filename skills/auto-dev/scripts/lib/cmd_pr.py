@@ -1718,7 +1718,7 @@ def cut_sha(ad, wt):
 
 
 def old_sha(ad, cut):
-    for path in sorted((ad / "acceptance" / "base-run").glob("C*.txt")):
+    for path in art.condition_files(ad / "acceptance" / "base-run"):
         runs = parse_runs(path)
         if runs and re.fullmatch(r"[0-9a-f]{7,64}", runs[0].get("Commit", "")):
             return runs[0]["Commit"]

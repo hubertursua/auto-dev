@@ -53,6 +53,13 @@ def condition_path(folder, cid, suffix=""):
     path = Path(folder) / f"{cid}{suffix}"
     legacy = Path(folder) / f"C{cid[1:]}{suffix}"
     return legacy if not path.exists() and legacy.exists() else path
+
+
+def condition_files(folder, suffix=".txt"):
+    """The files in `folder` named for a condition, sorted: `P3.txt` and
+    `PS1.txt`, and a run's from before 5.3, `C3.txt` and `CS1.txt`."""
+    return sorted(p for p in Path(folder).glob(f"*{suffix}")
+                  if re.fullmatch(r"(?:PS|P|CS|C)\d+", p.name[:-len(suffix)]))
 SUB_LINE_RE = re.compile(r"^\s+-\s+(Example|Edge|Verify by):\s*(.*)$", re.IGNORECASE)
 LEVELS = ("unit", "integration", "end-to-end")
 

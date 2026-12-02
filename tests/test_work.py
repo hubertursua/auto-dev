@@ -1378,7 +1378,7 @@ class HeldBackTest(WorkCase):
         self.assertNotIn(str(self.worktree), str(store))
         held = self.state()["held_back"]
         self.assertEqual((held["written"], held["conditions"], held["hidden"]),
-                         (3, ["1", "2", "S1"], True))
+                         (3, ["P1", "P2", "PS1"], True))
         self.assertEqual(held["changed_by"], [1])
         # Nothing of it is in a commit or visible to git.
         self.assertNotIn("held-back", self.sh("git", "status", "--porcelain",
@@ -1469,7 +1469,7 @@ class HeldBackTest(WorkCase):
         self.assertIsNone(self.store())
         text = (self.dir / "briefs" / f"verifier-{n}.md").read_text()
         self.assertIn("run_notes: this run holds checks back (an experiment): 3 "
-                      "held-back check(s), for condition(s) 1, 2, S1", text)
+                      "held-back check(s), for condition(s) P1, P2, PS1", text)
         self.assertIn(str(self.dir / "spec-problems" / "verifier-1.md"), text)
         line = re.search(r"`(python3 [^`]* run test [^`]*)`", text).group(1)
         self.assertIn("--files .auto-dev/held-back/checks/c1.test.ts "
@@ -1523,7 +1523,7 @@ class HeldBackTest(WorkCase):
         r = self.record_verifier(n, "REPAIR")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         held = self.state()["held_back"]
-        self.assertEqual(sorted(held["decided"]), ["S1"])
+        self.assertEqual(sorted(held["decided"]), ["PS1"])
         self.assertEqual((held["first"]["decided"], held["first"]["failed_alone"]), (1, 0))
         # Pass 2, after the repair: the repaired check fails alone, and counts.
         n = self.verifier("re-check", run="false", what_changed="a repair")
@@ -1542,7 +1542,7 @@ class HeldBackTest(WorkCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         held = self.state()["held_back"]
         self.assertEqual(held["first"], first)
-        self.assertEqual(held["decided"]["1"]["held"], "failed")
+        self.assertEqual(held["decided"]["P1"]["held"], "failed")
         self.assertEqual((held["latest"]["passed"], held["latest"]["failed"]), (3, 0))
         r = self.lib("metrics", "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -1619,7 +1619,7 @@ class HeldBackTest(WorkCase):
         self.write("SPEC_EVAL.md", self.report(rows, v1="unmet"))
         r = self.record_verifier(n, "CORRECT")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("Committed checks reads `failed` for condition(s) 1, but `verify "
+        self.assertIn("Committed checks reads `failed` for condition(s) P1, but `verify "
                       "prep`'s acceptance run passed", r.stdout)
         # With the acceptance run red, the verifier's cell stands.
         self.write("evidence/prep.json", json.dumps({"acceptance_exit": 1}))
@@ -1639,7 +1639,7 @@ class HeldBackTest(WorkCase):
                       r.stdout)
         self.write("SPEC_EVAL.md", self.report(self.ALL_PASS[:2]))
         r = self.cmd("check-artifact", self.dir / "SPEC_EVAL.md")
-        self.assertIn("has no row for condition S1", r.stdout)
+        self.assertIn("has no row for condition PS1", r.stdout)
         self.write("SPEC_EVAL.md", self.report(self.ALL_PASS))
         r = self.cmd("check-artifact", self.dir / "SPEC_EVAL.md")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -1649,7 +1649,7 @@ class HeldBackTest(WorkCase):
         self.write("SPEC_EVAL.md", self.report(failing))
         r = self.cmd("check-artifact", self.dir / "SPEC_EVAL.md")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("condition 1: its held-back check failed, so it is unmet or partial",
+        self.assertIn("condition P1: its held-back check failed, so it is unmet or partial",
                       r.stdout)
         self.write("SPEC_EVAL.md", self.report(failing, v1="unmet"))
         self.assertEqual(self.cmd("check-artifact", self.dir / "SPEC_EVAL.md").returncode, 0)
@@ -1659,7 +1659,7 @@ class HeldBackTest(WorkCase):
         self.write("SPEC_EVAL.md", self.report(wrong, v1="partial"))
         r = self.cmd("check-artifact", self.dir / "SPEC_EVAL.md")
         self.assertIn("list it under `## Defective acceptance checks` as `held-back "
-                      "check for condition 1", r.stdout)
+                      "check for condition P1", r.stdout)
         self.write("SPEC_EVAL.md", self.report(wrong, v1="partial", defective=self.WHY))
         self.assertEqual(self.cmd("check-artifact", self.dir / "SPEC_EVAL.md").returncode, 0)
         r = self.cmd("eval-status")
@@ -1674,7 +1674,7 @@ class HeldBackTest(WorkCase):
         self.switch()
         self.tester_returns()
         n = self.verifier(run="false")
-        quoted = "quotes the held-back check's test name for condition 2"
+        quoted = "quotes the held-back check's test name for condition P2"
         a_file = "names a held-back check's file"
         spaced = self.NAME_2.upper().replace(" ", "  ")
         for now, said in ((f'"{self.NAME_2}" fails', quoted),
@@ -1721,7 +1721,7 @@ class HeldBackTest(WorkCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("SPEC_EVAL.md quotes the held-back check's test name", r.stdout)
         self.write("SPEC_EVAL.md", report)
-        for rel in ("evidence/C2.txt", "evidence/probe-plan.txt",
+        for rel in ("evidence/P2.txt", "evidence/C2.txt", "evidence/probe-plan.txt",
                     f"spec-problems/verifier-{n}.md"):
             path = self.write(rel, f"- condition 2: ran {self.NAME_2}\n")
             r = self.cmd("record", "verifier", str(n))
@@ -1752,7 +1752,7 @@ class HeldBackTest(WorkCase):
             self.write("evidence/corrections.md", f"{CORRECTION}   Now: {quoted} fails\n")
             r = self.cmd("check-artifact", path)
             self.assertEqual(r.returncode, 1, quoted)
-            self.assertIn("quotes the held-back check's test name for condition 2", r.stdout)
+            self.assertIn("quotes the held-back check's test name for condition P2", r.stdout)
 
     def test_the_folder_is_found_where_it_was_first_kept_whatever_the_environment(self):
         self.switch()
@@ -1781,14 +1781,14 @@ class HeldBackTest(WorkCase):
         manifest.write_text(good.replace("| failed: no field |", "| passed |", 1))
         r = self.cmd("check-artifact", manifest)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("row 1: Base run `passed` is not a failure", r.stdout)
+        self.assertIn("row P1: Base run `passed` is not a failure", r.stdout)
         manifest.write_text(good.split("## Not written")[0])
         self.assertIn("no `## Not written` section", self.cmd("check-artifact",
                                                               manifest).stdout)
         template = (SCRIPTS.parent / "templates" / "HELD_BACK.md").read_text()
         manifest.write_text("".join(  # the template's example row, as written
             ln for ln in template.split("-->", 1)[1].splitlines(True)
-            if not ln.startswith(("| S1 |", "| <n> |"))))
+            if not ln.startswith(("| PS1 |", "| <id> |"))))
         r = self.cmd("check-artifact", manifest)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
@@ -2082,7 +2082,7 @@ class RecordTest(WorkCase):
         self.returned("planner", 1, next="FITS", **PLANNED)
         r = self.cmd("record", "planner", "1")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("PLAN.md: condition 1 has no `Edge:` line", r.stdout)
+        self.assertIn("PLAN.md: condition P1 has no `Edge:` line", r.stdout)
         (self.dir / "PLAN.md").write_text(PLAN)
         r = self.cmd("record", "planner", "1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -2092,7 +2092,7 @@ class RecordTest(WorkCase):
             self.returned("planner", 2, next=nxt, **PLANNED)
             r = self.cmd("record", "planner", "2")
             self.assertEqual(r.returncode, 1, nxt + r.stdout + r.stderr)
-            self.assertIn("condition 2 has no `Verify by:` line", r.stdout)
+            self.assertIn("condition P2 has no `Verify by:` line", r.stdout)
 
     def test_oversized_stops_the_run(self):
         self.write("PLAN.md", PLAN.split("## Size check")[0] + "## Size check\n"
@@ -2602,8 +2602,8 @@ class RecordTest(WorkCase):
 
         r = record()  # it says WRITTEN, and MANIFEST.md lists no such check
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("condition 1: MANIFEST.md has no new check whose Base run starts "
-                      "`failed on the built code` and no Not automatable row `1 (Running)`",
+        self.assertIn("condition P1: MANIFEST.md has no new check whose Base run starts "
+                      "`failed on the built code` and no Not automatable row `P1 (Running)`",
                       r.stdout)
         self.assertIn("next is WRITTEN, but MANIFEST.md has no new check", r.stdout)
         check.write_text(check.read_text() + "\ntest: lists the due date\n")
@@ -2611,7 +2611,7 @@ class RecordTest(WorkCase):
                                              "| 2 | sorted |"))
         r = record()  # the row is there; its run on the built code is not
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("`lists the due date`: base-run/C1.txt has no Result for it that "
+        self.assertIn("`lists the due date`: base-run/P1.txt has no Result for it that "
                       "starts `failed on the built code`", r.stdout)
         self.write("acceptance/base-run/C1.txt", "Commit: def\nCommand: npx vitest run\n"
                    "Result: lists the due date: failed on the built code: no due date in "
@@ -2784,7 +2784,7 @@ class RecordTest(WorkCase):
 
         r = record()
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("no Not automatable row `1 (Running)`", r.stdout)
+        self.assertIn("no Not automatable row `P1 (Running)`", r.stdout)
         manifest.write_text(MANIFEST.replace("## Not automatable\nNone.", self.RUNNING_ROW))
         (self.worktree / "src" / "due.acceptance.test.ts").write_text("test, and a try\n")
         r = record()  # it wrote no check: the worktree is as it found it
@@ -3365,7 +3365,7 @@ class SpecProblemAndDeviationRecordTest(WorkCase):
     def test_a_spec_problem_on_a_condition_the_spec_lacks_is_refused(self):
         r = self.triage("- condition 9: it asks for something else\n", spec_problems="1")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("condition 9 is not in PLAN.md", r.stdout)
+        self.assertIn("condition P9 is not in PLAN.md", r.stdout)
         r = self.triage("- condition 2:\n", spec_problems="1")
         self.assertEqual(r.returncode, 1)
         self.assertIn("2: say what is wrong", r.stdout)
@@ -3439,7 +3439,7 @@ class CheckArtifactTest(WorkCase):
         no_edge = PLAN.replace("   - Edge: an invalid date is rejected → 400\n", "")
         r = self.check("PLAN.md", no_edge)
         self.assertEqual(r.returncode, 1)
-        self.assertIn("condition 1 has no `Edge:` line", r.stdout)
+        self.assertIn("condition P1 has no `Edge:` line", r.stdout)
 
     # SPEC_EVAL.md's rows as the fixture writes them: condition 1 is `Verify
     # by: integration` with integration checks, condition 2 unit with a unit one.
@@ -3509,12 +3509,12 @@ class CheckArtifactTest(WorkCase):
             self.assertEqual(r.returncode, 0, cell + "\n" + r.stdout)
         for cell, why in (
                 # Below Verify by with nothing said: never read as a pass.
-                ("unit", "row 1: Level `unit` is below the plan's Verify by (integration)"),
-                ("none", "row 1: Level `none` is below the plan's Verify by (integration)"),
-                (f"unit — {nv}", "row 1: Level says `" + nv + "` with no reason after it"),
-                ("—", "row 1: Level `—` does not start with one of none, unit, integr"),
-                ("", "row 1: Level `` does not start with one of"),
-                ("verified", "row 1: Level `verified` does not start with one of"),
+                ("unit", "row P1: Level `unit` is below the plan's Verify by (integration)"),
+                ("none", "row P1: Level `none` is below the plan's Verify by (integration)"),
+                (f"unit — {nv}", "row P1: Level says `" + nv + "` with no reason after it"),
+                ("—", "row P1: Level `—` does not start with one of none, unit, integr"),
+                ("", "row P1: Level `` does not start with one of"),
+                ("verified", "row P1: Level `verified` does not start with one of"),
                 # Only a `running system` row may say so, and that level is taken
                 # only from `autodev.py app`'s transcript: there is none here.
                 ("unit — verified against the running system",
@@ -3528,14 +3528,14 @@ class CheckArtifactTest(WorkCase):
             self.assertIn(why, r.stdout)
         r = self.spec_eval_with(self.ROW_2, "| 2 | sorted | partial | Weak | none |")
         self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("row 2: Level `none` is below the plan's Verify by (unit)", r.stdout)
+        self.assertIn("row P2: Level `none` is below the plan's Verify by (unit)", r.stdout)
 
     def test_a_condition_met_at_strong_needs_the_level_the_plan_asks(self):
         nv = "not verified against the running system"
         r = self.spec_eval_with(self.ROW_1, f"| 1 | due date shown | met | Strong | unit — "
                                             f"{nv}: no harness |")
         self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("row 1: met at Tier Strong, but its Level `unit` is below the plan's "
+        self.assertIn("row P1: met at Tier Strong, but its Level `unit` is below the plan's "
                       "Verify by (integration)", r.stdout)
         # An unmet condition keeps the tier of the failing check that shows it.
         for verdict in ("unmet", "partial"):
@@ -3553,7 +3553,7 @@ class CheckArtifactTest(WorkCase):
         r = self.spec_eval_with(self.ROW_1, f"| 1 | due date shown | met | Strong | none — "
                                             f"{nv}: nothing ran |")
         self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("row 1: met at Tier Strong, but its Level `none` means nothing was "
+        self.assertIn("row P1: met at Tier Strong, but its Level `none` means nothing was "
                       "run", r.stdout)
         # Unit is not below a manual Verify by: nothing to say, nothing refused.
         r = self.spec_eval_with(self.ROW_1, "| 1 | due date shown | met | Strong | unit |")
@@ -3652,18 +3652,18 @@ class CheckArtifactTest(WorkCase):
             self.assertEqual(r.returncode, 0, faults + "\n" + r.stdout)
         for faults, row, why in (
                 ("- 1: no due date", "| 1 | due date shown | met | Strong | running system |",
-                 f"{head} lists condition 1, whose verdict is `met`"),
+                 f"{head} lists condition P1, whose verdict is `met`"),
                 ("- 1: no due date", "| 1 | due date shown | unmet | Strong | integration |",
-                 f"{head} lists condition 1, whose Level is not `running system`"),
+                 f"{head} lists condition P1, whose Level is not `running system`"),
                 ("- 9: no due date", None,
-                 f"{head} names condition 9, which the verdict table lacks"),
+                 f"{head} names condition P9, which the verdict table lacks"),
                 ("- the list shows no due date", None,
-                 "does not start with a condition's number and a colon"),
+                 "does not start with a condition's ID and a colon"),
                 # Never dropped for its format: a line that is no bullet.
-                ("1: the list shows no due date", None, "is not a `- <condition #>: …` line"),
-                ("1. 1: the list shows no due date", None, "is not a `- <condition #>"),
+                ("1: the list shows no due date", None, "is not a `- <condition ID>: …` line"),
+                ("1. 1: the list shows no due date", None, "is not a `- <condition ID>"),
                 ("Condition 1: the list shows no due date", None,
-                 "is not a `- <condition #>")):
+                 "is not a `- <condition ID>")):
             r = check(faults, *([row] if row else []))
             self.assertEqual(r.returncode, 1, faults + "\n" + r.stdout)
             self.assertIn(why, r.stdout)
@@ -3707,7 +3707,7 @@ class CheckArtifactTest(WorkCase):
         self.with_recipe({"exercise": {"cli": "node dist/cli.js <args>"}})
         r = self.spec_eval_with(self.ROW_1, strong)
         self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("row 1: met at Tier Strong, but its Level says `" + nv + "` and the "
+        self.assertIn("row P1: met at Tier Strong, but its Level says `" + nv + "` and the "
                       "profile has a run recipe", r.stdout)
         # Adequate, it stands: not run is never a failure of the build.
         r = self.spec_eval_with(self.ROW_1, strong.replace("Strong", "Adequate"))
@@ -3768,7 +3768,7 @@ class CheckArtifactTest(WorkCase):
         # `none` says nothing was run, whatever a plan asks: it needs the reason.
         r = self.spec_eval_with(self.ROW_1, "| 1 | due date shown | partial | Weak | none |")
         self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("row 1: Level `none` means nothing was run: write `none — not "
+        self.assertIn("row P1: Level `none` means nothing was run: write `none — not "
                       "verified against the running system: <reason>`", r.stdout)
 
     def test_plan_headings(self):
@@ -3938,7 +3938,7 @@ class AmendedNamesTest(WorkCase):
 
     def test_an_edge_row_counts_for_its_condition(self):
         self.assertEqual([self.work.row_id(c) for c in ("3 (Edge)", " S1 ", "2")],
-                         ["3", "S1", "2"])
+                         ["P3", "PS1", "P2"])
 
 
 class WorkerWaitRuleTest(unittest.TestCase):

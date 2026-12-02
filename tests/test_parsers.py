@@ -171,6 +171,16 @@ class ConditionIdTest(unittest.TestCase):
             self.assertEqual(self.art.condition_path(folder, "3", ".txt").name, "P3.txt")
             self.assertEqual(self.art.condition_path(folder, "P4").name, "P4")
 
+    def test_a_folder_s_condition_files_are_found_under_either_name(self):
+        # evidence/ holds other files beside the conditions' own.
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for name in ("P1.txt", "PS1.txt", "C2.txt", "CS2.txt", "integrity.txt",
+                         "probe-plan.txt", "changes.diff", "P3.md", "Pnotes.txt"):
+                (folder / name).write_text("x", encoding="utf-8")
+            self.assertEqual([p.name for p in self.art.condition_files(folder)],
+                             ["C2.txt", "CS2.txt", "P1.txt", "PS1.txt"])
+
     def test_a_fault_or_a_scope_names_a_condition_in_either_form(self):
         faults, problems = self.art.running_faults("- 2: still listed\n- PS1: open\n- C3: x\n")
         self.assertEqual(problems, [])
@@ -207,7 +217,7 @@ class HeldBackManifestTest(ArtifactCase):
     def test_on_each_condition_with_a_fail_to_pass_check_needs_one(self):
         r = self.check()
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        for cid in ("1", "2", "S1"):
+        for cid in ("P1", "P2", "PS1"):
             self.assertIn(f"gap: {cid}: no held-back check and no Not written row",
                           r.stdout)
         held_back_folder(self.dir)
@@ -215,7 +225,7 @@ class HeldBackManifestTest(ArtifactCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         held_back_folder(self.dir, ids=("1", "S1"))
         r = self.check()
-        self.assertIn("gap: 2: no held-back check and no Not written row", r.stdout)
+        self.assertIn("gap: P2: no held-back check and no Not written row", r.stdout)
         held_back_folder(self.dir, ids=("1", "S1"), not_written=("2",))
         self.assertEqual(self.check().returncode, 0)
 
@@ -240,7 +250,7 @@ class HeldBackManifestTest(ArtifactCase):
         held_back_folder(self.dir)
         r = self.check()
         self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("gap: 2: a held-back check, but the condition has no fail-to-pass",
+        self.assertIn("gap: P2: a held-back check, but the condition has no fail-to-pass",
                       r.stdout)
 
     def test_a_pass_to_pass_condition_gets_none(self):
@@ -254,7 +264,7 @@ class HeldBackManifestTest(ArtifactCase):
         held_back_folder(self.dir)
         r = self.check()
         self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("gap: 2: a held-back check, but the condition has no fail-to-pass",
+        self.assertIn("gap: P2: a held-back check, but the condition has no fail-to-pass",
                       r.stdout)
 
     def test_a_held_back_check_is_under_its_folder_fails_first_and_has_its_own_name(self):
@@ -270,14 +280,14 @@ class HeldBackManifestTest(ArtifactCase):
                       self.check().stdout)
         manifest.write_text(good)
         (folder / "checks" / "c2.test.ts").unlink()
-        self.assertIn("gap: 2: its held-back check's file", self.check().stdout)
+        self.assertIn("gap: P2: its held-back check's file", self.check().stdout)
         (folder / "checks" / "c2.test.ts").write_text("test")
         base = folder / "base-run" / "C2.txt"
         base.write_text(base.read_text().replace("failed: no field", "passed"))
-        self.assertIn("gap: 2: its held-back check did not fail on the untouched tree",
+        self.assertIn("gap: P2: its held-back check did not fail on the untouched tree",
                       self.check().stdout)
         base.unlink()
-        self.assertIn("gap: 2: held-back/base-run/C2.txt has no Result", self.check().stdout)
+        self.assertIn("gap: P2: held-back/base-run/P2.txt has no Result", self.check().stdout)
 
     def test_a_held_back_name_cannot_be_taken_for_a_committed_check_s(self):
         folder = held_back_folder(self.dir)
@@ -290,7 +300,7 @@ class HeldBackManifestTest(ArtifactCase):
             manifest.write_text(good.replace(HELD_BACK_NAMES["2"], name))
             r = self.check()
             self.assertEqual(r.returncode, 1, name + r.stdout)
-            self.assertIn(f"gap: 2: its held-back check's test name (`{name}`) {said}",
+            self.assertIn(f"gap: P2: its held-back check's test name (`{name}`) {said}",
                           r.stdout)
         # A committed name that is only part of a word is no clash.
         committed = self.dir / "acceptance" / "MANIFEST.md"
@@ -312,7 +322,7 @@ class HeldBackManifestTest(ArtifactCase):
         manifest.write_text(good.replace("checks/c2.test.ts",
                                          "checks/sort.acceptance.test.ts"))
         (folder / "checks" / "sort.acceptance.test.ts").write_text("test")
-        self.assertIn("gap: 2: its held-back check's file has a committed check file's "
+        self.assertIn("gap: P2: its held-back check's file has a committed check file's "
                       "name (`sort.acceptance.test.ts`)", self.check().stdout)
 
     def test_a_test_name_written_as_an_identifier_has_its_words(self):
@@ -425,7 +435,7 @@ class HeldBackManifestTest(ArtifactCase):
         r = autodev("eval-status", "--dir", self.dir, env=self.env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("REPAIR", r.stdout)
-        self.assertIn("repair: 2", r.stdout)
+        self.assertIn("repair: P2", r.stdout)
 
 
 class CheckManifestTest(ArtifactCase):
@@ -510,13 +520,13 @@ class CheckManifestTest(ArtifactCase):
         (self.dir / "acceptance" / "base-run" / "C2.txt").unlink()
         r = run()
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("gap: 2:", r.stdout)
+        self.assertIn("gap: P2:", r.stdout)
 
     def test_a_check_file_not_in_the_worktree_is_a_gap(self):
         (self.tmp / "src" / "sort.acceptance.test.ts").unlink()
         r = self.cmd("check-manifest")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("gap: 2: src/sort.acceptance.test.ts is not in the worktree", r.stdout)
+        self.assertIn("gap: P2: src/sort.acceptance.test.ts is not in the worktree", r.stdout)
         self.assertFalse((self.dir / "acceptance" / "files").exists())
 
     def test_each_gap_is_named(self):
@@ -532,9 +542,9 @@ class CheckManifestTest(ArtifactCase):
         r = self.cmd("check-manifest")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("1: its Edge has no check", r.stdout)
-        self.assertIn("S1: a check is unit, below Verify by integration", r.stdout)
-        self.assertIn("2: no base-run/C2.txt", r.stdout)
-        self.assertIn("respawn: 1, 2, S1", r.stdout)
+        self.assertIn("PS1: a check is unit, below Verify by integration", r.stdout)
+        self.assertIn("P2: no base-run/P2.txt", r.stdout)
+        self.assertIn("respawn: P1, P2, PS1", r.stdout)
 
     def test_a_pass_to_pass_check_must_have_passed(self):
         self.write("acceptance/MANIFEST.md", MANIFEST.replace(
@@ -567,7 +577,7 @@ class CheckManifestTest(ArtifactCase):
     def test_a_property_check_alone_is_a_gap(self):
         r = self.with_property_row(keep_example=False)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("gap: 2: its only checks are property-based", r.stdout)
+        self.assertIn("gap: P2: its only checks are property-based", r.stdout)
 
     def test_a_decorated_property_cell_is_still_a_property_row(self):
         for cell in ("`Property: every list is sorted`", "**Property**: every list",
@@ -576,9 +586,9 @@ class CheckManifestTest(ArtifactCase):
                 "Property: every list is sorted, edge dates included", cell)
             r = self.with_property_row(keep_example=False)
             self.assertEqual(r.returncode, 1, cell + r.stdout + r.stderr)
-            self.assertIn("gap: 2: its only checks are property-based", r.stdout, cell)
+            self.assertIn("gap: P2: its only checks are property-based", r.stdout, cell)
             r = self.with_property_row(library=None)
-            self.assertIn("gap: 2: a Property check, but the profile names no",
+            self.assertIn("gap: P2: a Property check, but the profile names no",
                           r.stdout, cell)
 
     def test_a_property_part_beside_another_part_is_a_gap(self):
@@ -586,7 +596,7 @@ class CheckManifestTest(ArtifactCase):
             "Property: every list", "Example, `Property`: every list")
         r = self.with_property_row(keep_example=False)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("gap: 2: a check's Covers names Property beside another part",
+        self.assertIn("gap: P2: a check's Covers names Property beside another part",
                       r.stdout)
         self.assertNotIn("its only checks are property-based", r.stdout)
 
@@ -597,13 +607,13 @@ class CheckManifestTest(ArtifactCase):
             "   - Edge: two todos due the same day keep their order"))
         r = self.with_property_row()
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("gap: 2: its Edge has no check", r.stdout)
+        self.assertIn("gap: P2: its Edge has no check", r.stdout)
 
     def test_a_property_check_needs_a_library_in_the_profile(self):
         for library in ("none — none in profile", None):  # None: no profile.md line
             r = self.with_property_row(library=library)
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-            self.assertIn("gap: 2: a Property check, but the profile names no", r.stdout)
+            self.assertIn("gap: P2: a Property check, but the profile names no", r.stdout)
 
     def test_missing_spec_cannot_run(self):
         (self.dir / "PLAN.md").unlink()
@@ -656,7 +666,7 @@ class EvalStatusTest(ArtifactCase):
         self.spec_eval(v1="unmet", judgment="Unjustified")
         r = self.cmd("eval-status")
         self.assertTrue(r.stdout.startswith("CORRECT"), r.stdout)
-        self.assertIn("condition 1 unmet", r.stdout)
+        self.assertIn("condition P1 unmet", r.stdout)
         self.assertIn("integrity REMOVED_ASSERTION", r.stdout)
 
     def test_partial_only_from_a_defective_check_is_a_repair(self):
@@ -664,7 +674,7 @@ class EvalStatusTest(ArtifactCase):
                        defective="`src/sort.acceptance.test.ts` too weak for its Edge")
         r = self.cmd("eval-status")
         self.assertTrue(r.stdout.startswith("REPAIR"), r.stdout)
-        self.assertIn("repair: 2", r.stdout)
+        self.assertIn("repair: P2", r.stdout)
 
     FAULTS = "\n## Faults the running system showed\n{}\n\n## Unresolved"
 
@@ -683,8 +693,8 @@ class EvalStatusTest(ArtifactCase):
                           "  Its checks pass.")
         r = self.cmd("eval-status")
         self.assertTrue(r.stdout.startswith("CORRECT"), r.stdout)
-        self.assertIn("condition 1 unmet", r.stdout)
-        self.assertIn("  fault: 1\n", r.stdout)
+        self.assertIn("condition P1 unmet", r.stdout)
+        self.assertIn("  fault: P1\n", r.stdout)
         # Only an open condition the report says was exercised in the app: not
         # one checked by tests alone, not one met, and not one whose check is
         # defective (that is a repair).
@@ -706,7 +716,7 @@ class EvalStatusTest(ArtifactCase):
         r = self.cmd("eval-status")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(r.stdout.startswith("CORRECT"), r.stdout)
-        self.assertIn("condition 2 unmet", r.stdout)
+        self.assertIn("condition P2 unmet", r.stdout)
         self.assertNotIn("repair:", r.stdout)
 
     def test_a_partial_condition_whose_check_is_listed_defective_is_a_repair(self):
@@ -715,14 +725,14 @@ class EvalStatusTest(ArtifactCase):
                                  'first" asserts nothing about the order')
         r = self.cmd("eval-status")
         self.assertTrue(r.stdout.startswith("REPAIR"), r.stdout)
-        self.assertIn("repair: 2", r.stdout)
+        self.assertIn("repair: P2", r.stdout)
 
     def test_a_check_named_in_a_shared_file_is_matched_by_its_name(self):
         self.spec_eval(v1="partial", defective='- `src/due.acceptance.test.ts` :: '
                                                '"rejects an invalid date" sends no date')
         r = self.cmd("eval-status")
         self.assertTrue(r.stdout.startswith("REPAIR"), r.stdout)
-        self.assertIn("repair: 1", r.stdout)
+        self.assertIn("repair: P1", r.stdout)
 
     def set_s1(self, verdict):
         path = self.dir / "SPEC_EVAL.md"
@@ -739,9 +749,9 @@ class EvalStatusTest(ArtifactCase):
         self.set_s1("unmet")
         r = self.cmd("eval-status")
         self.assertTrue(r.stdout.startswith("CORRECT"), r.stdout)
-        self.assertIn("repair: 1\n", r.stdout)
-        self.assertIn("condition S1 unmet", r.stdout)
-        self.assertNotIn("condition 1 partial", r.stdout)
+        self.assertIn("repair: P1\n", r.stdout)
+        self.assertIn("condition PS1 unmet", r.stdout)
+        self.assertNotIn("condition P1 partial", r.stdout)
 
     def test_a_check_name_that_prefixes_another_does_not_collide(self):
         self.write("acceptance/MANIFEST.md", MANIFEST.replace(
@@ -753,8 +763,8 @@ class EvalStatusTest(ArtifactCase):
         self.set_s1("partial")
         r = self.cmd("eval-status")
         self.assertTrue(r.stdout.startswith("CORRECT"), r.stdout)
-        self.assertIn("repair: S1\n", r.stdout)
-        self.assertIn("condition 1 partial", r.stdout)
+        self.assertIn("repair: PS1\n", r.stdout)
+        self.assertIn("condition P1 partial", r.stdout)
 
     def test_an_unmet_condition_with_a_defective_check_is_also_corrected(self):
         self.spec_eval(v2="unmet", e2="acceptance check failed: unsorted",
@@ -762,8 +772,8 @@ class EvalStatusTest(ArtifactCase):
                                  'first" asserts an order PLAN.md does not give')
         r = self.cmd("eval-status")
         self.assertTrue(r.stdout.startswith("CORRECT"), r.stdout)
-        self.assertIn("repair: 2", r.stdout)
-        self.assertIn("condition 2 unmet", r.stdout)
+        self.assertIn("repair: P2", r.stdout)
+        self.assertIn("condition P2 unmet", r.stdout)
 
     def test_a_defective_check_of_a_met_condition_is_all_met(self):
         self.spec_eval(defective='- `src/sort.acceptance.test.ts` :: "sorts earliest '
@@ -791,7 +801,7 @@ class EvalStatusTest(ArtifactCase):
                                   if not ln.startswith("| S1 |")))
         r = self.cmd("eval-status")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("no row for condition(s) S1", r.stderr)
+        self.assertIn("no row for condition(s) PS1", r.stderr)
 
 
 class SecurityReviewerTest(ArtifactCase):
@@ -1072,7 +1082,7 @@ class ReviewAndGateTest(RunCase):
         r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         summary = json.loads(r.stdout)["summary"]
-        self.assertIn("  2 not verified against the running system (checked at: unit): "
+        self.assertIn("  P2 not verified against the running system (checked at: unit): "
                       "the tests cannot start the app", summary)
         self.assertNotIn("1 not verified", "\n".join(summary))
         # A condition exercised in the running app is counted, and an app that

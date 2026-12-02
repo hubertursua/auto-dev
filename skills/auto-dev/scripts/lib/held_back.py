@@ -845,7 +845,7 @@ def report_issues(ad, state, since, extra=()):
             issues.append(f"`## {SECTION}`: Committed checks reads `failed` for "
                           f"condition(s) {', '.join(wrong)}, but `verify prep`'s "
                           "acceptance run passed: write `passed`")
-    files = sorted((ad / "evidence").glob("C*.txt")) + [ad / "evidence" / "probe-plan.txt"]
+    files = art.condition_files(ad / "evidence") + [ad / "evidence" / "probe-plan.txt"]
     for path in [*files, *map(Path, extra)]:
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
