@@ -2209,6 +2209,7 @@ class ShipTest(NextCase):
         r = self.autodev("pr", "publish", "--dir", self.dir)
         self.assertEqual(r.returncode, 1)
         self.assertIn("pr-write.md still holds", r.stderr)
+        self.assertIn("(the summary, the Assumptions to check,", r.stderr)
         self.write_slots(*self.slots())
         self.after(out)
         self.assertEqual(self.state()["phase6"]["pr"], 12)

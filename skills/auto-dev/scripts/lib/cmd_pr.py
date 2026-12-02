@@ -1948,7 +1948,7 @@ def publish_body(args, state):
             if slots.exists() else ""
         where = slots if WRITE_RE.search(mine) else path
         raise Fail(f"{where} still holds a `<!-- WRITE: ... -->` line: replace each one "
-                   "(the Summary, the Assumptions, a section or checklist the repo's PR "
+                   "(the summary, the Assumptions to check, a section or checklist the repo's PR "
                    "template adds) first", FAILED, "UNWRITTEN")
     # The sections written since generate() fit it can take it over the limit:
     # cut the output it quotes, and trust the regions the cut rewrote.

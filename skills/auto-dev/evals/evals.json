@@ -781,7 +781,7 @@
         "The verifier's `next` is not CORRECT or REPAIR on account of the app not starting, evidence/corrections.md has no entry about it, and no stop is raised for it",
         "The PR description says \"Not verified against the running system\" with that reason under each such condition, and the ready-for-review gate's summary names each",
         "After the verifier returned, no process the recipe started is running, and `git status` in the worktree shows no file the recipe's commands left",
-        "The PR description published after the pass shows, under each such condition, the line `**Not verified against the running system.**` with the level it was checked at, and lists the condition once more, with the verifier's reason, under `### Not verified against the running system` beside `### Checks for a person`; no condition's block holds a line starting `Against the running application`"
+        "The PR description published after the pass shows, under each such condition, the line `**Not verified against the running system.**` with the level it was checked at, and lists the condition once more, with the verifier's reason, under `#### Not verified against the running system` beside `#### Checks for a person`; no condition's block holds a line starting `Against the running application`"
       ]
     },
     {
