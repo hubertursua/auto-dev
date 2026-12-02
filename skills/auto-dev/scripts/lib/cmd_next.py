@@ -3592,10 +3592,9 @@ def body_step(c, sha):
         c.dirty = True
     attempt = c.p6.get("publish_attempt")
     if attempt and attempt["seq"] > max(body["seq"], c.resumed()):
-        # A WRITE line left goes back to the write step once, and so does a title
-        # the repo's check refused; anything else stops.
         # A WRITE line left (or a title left as its placeholder) and a title the
-        # repo's check refused each go back to the write step once.
+        # repo's check refused each go back to the write step once; anything
+        # else stops.
         once = "retitle" if attempt["result"] == "title" else "rewrite"
         if attempt["result"] not in ("unwritten", "title") or \
                 body.get(once, attempt["seq"]) != attempt["seq"]:
