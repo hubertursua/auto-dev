@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from datetime import datetime, timedelta, timezone
 from importlib import import_module
@@ -6718,6 +6719,39 @@ class TemplateTest(unittest.TestCase):
         self.assertEqual([h for h, _ in parts], ["## Summary", "### Review",
                                                  "<!-- /auto-dev:evidence -->"])
         self.assertEqual("\n".join((f"{h}\n" if h else "") + b for h, b in parts), text)
+
+
+class TitleCheckTest(unittest.TestCase):
+    """The repo's PR title check, run in-process."""
+
+    def setUp(self):
+        sys.path.insert(0, str(SCRIPTS))
+        self.cmd_pr = import_module("lib.cmd_pr")
+        self.tmp = Path(os.path.realpath(tempfile.mkdtemp()))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        script = self.tmp / "check.py"
+        script.write_text("import sys\nopen(sys.argv[3], 'w').write(sys.argv[1] + '|' "
+                          "+ sys.argv[2])\n")
+        self.state = {"branch": "feat/due dates", "worktree": str(self.tmp), "settings": {
+            "pr_title_check": f"{shlex.quote(sys.executable)} {shlex.quote(str(script))} "
+                              f"<title> <branch> {shlex.quote(str(self.tmp / 'seen'))}"}}
+
+    def test_the_title_and_the_branch_reach_the_check_quoted(self):
+        self.cmd_pr.check_title(self.state, "todos: it's $(done) `now`")
+        self.assertEqual((self.tmp / "seen").read_text(),
+                         "todos: it's $(done) `now`|feat/due dates")
+
+    def test_a_title_windows_cannot_pass_safely_says_so(self):
+        cmd_run = import_module("lib.cmd_run")
+        real = cmd_run.os
+        cmd_run.os = types.SimpleNamespace(name="nt")
+        self.addCleanup(setattr, cmd_run, "os", real)
+        with self.assertRaises(self.cmd_pr.Fail) as caught:
+            self.cmd_pr.check_title(self.state, "fix: 100% coverage")
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIn("can't be passed safely to the repo's title check on this system",
+                      str(caught.exception))
+        self.assertFalse((self.tmp / "seen").exists())
 
 
 class ReviewFindingsTest(unittest.TestCase):

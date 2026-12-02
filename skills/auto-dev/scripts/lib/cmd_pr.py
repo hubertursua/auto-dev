@@ -2035,7 +2035,13 @@ def check_title(state, title):
         return
     if not title:
         raise Fail("the PR has no title to check: pass --title", FAILED, "TITLE")
-    values = {TITLE: cmd_run.quote([title]), BRANCH: cmd_run.quote([state["branch"]])}
+    try:
+        values = {TITLE: cmd_run.quote([title]), BRANCH: cmd_run.quote([state["branch"]])}
+    except Fail as exc:  # Windows: cmd.exe would read `%`, `!` or `"` in it
+        raise Fail(f"the PR title {title!r} can't be passed safely to the repo's title "
+                   f"check on this system, so it was not checked and the PR was not "
+                   f"opened ({exc}). Check the title by hand, or write it without `%`, "
+                   "`!` and `\"`", CANNOT_RUN, "ERROR") from None
     filled = cmd_run.fill(command, {k: v for k, v in values.items() if k in command})
     try:
         done = subprocess.run(filled, shell=True, cwd=state["worktree"], text=True,
