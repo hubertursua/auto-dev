@@ -395,7 +395,8 @@ Fields:
     when it is not GitHub's default one (a template in a
     `PULL_REQUEST_TEMPLATE/` folder, say); `evidence_heading`, the heading
     the evidence block goes under (it takes the template's section of that
-    name, or is added); `sections`, for a repo with no template, the
+    name, or is added; never one that holds the summary, such as Summary or
+    Description, which `validate-config.py` refuses); `sections`, for a repo with no template, the
     headings its recent merged PRs use, in order. Without them the default
     template is the skeleton, the evidence goes under its first testing
     section, else `## Verification`, and a repo with no template gets a

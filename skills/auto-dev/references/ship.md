@@ -88,7 +88,8 @@ printing the push: only the user force-pushes.
 ## 5. The PR body
 
 The description has two parts. Its form is the repo's: the repo's PR template
-is the skeleton, each section under the template's own heading (profile.md's
+is the skeleton, each section under the template's own heading at its own
+level, and the template's text before its first heading kept first (profile.md's
 PR body line names the template, when the profile picked one, and where the
 evidence goes). With no template it takes the sections the profile recorded
 from the repo's recent merged PRs, else a Summary. The evidence block is
@@ -96,8 +97,9 @@ auto-dev's, the same in every repo: the acceptance results (their details
 folded), the quality gate, the reviews, the overrides, the Assumptions to
 check and the `Checked at commit <sha>` line, between the lines
 `<!-- auto-dev:evidence -->` and `<!-- /auto-dev:evidence -->`. It goes under
-the template's testing section, keeping its heading (or the heading the
-profile names), else under `## Verification`. The PR always opens as a draft,
+the template's testing section, keeping its heading text (as a `## ` heading)
+and, above the block, any checklist the template has there; else under the
+heading the profile names, else under `## Verification`. The PR always opens as a draft,
 and the description always ends with the line
 `Generated with [Claude Code](https://claude.com/claude-code)`.
 
@@ -116,7 +118,9 @@ Each section holds a line like `<!-- WRITE: ... -->`: always one for the
 summary and one for the Assumptions to check, and one for each section of the
 repo's PR template the script couldn't fill, or whose checklist is yours to
 tick. Replace each with plain sentences for a developer who has never heard of
-auto-dev, and keep every heading as it is:
+auto-dev, and keep every heading as it is. The template's text before its
+first heading is under the line `<!-- auto-dev: the text before the first
+heading; keep this line -->`, which stands for a heading: keep it too.
 
 - **The summary** (under `## Summary`, or the template's own section that asks
   what changed and why, such as `## Description`): what changed and why,

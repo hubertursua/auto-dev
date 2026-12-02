@@ -909,6 +909,8 @@ class ValidateConfigTest(unittest.TestCase):
                           ('pr_body:\n  sections: "What"\n', "pr_body.sections: expected a list"),
                           ('pr_body:\n  sections: [1]\n', "pr_body.sections[0]"),
                           ('pr_body:\n  evidence_heading: ""\n', "pr_body.evidence_heading"),
+                          ('pr_body:\n  evidence_heading: "## Summary"\n',
+                           "is where the summary goes"),
                           ('pr_guidance: "CLAUDE.md"\n', "pr_guidance: expected a list")):
             r = self.validate(bad)
             self.assertEqual(r.returncode, 1, bad)

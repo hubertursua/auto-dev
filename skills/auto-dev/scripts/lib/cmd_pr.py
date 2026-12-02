@@ -128,6 +128,9 @@ WRITE_HEAD = ("<!-- The parts of the PR description you write. The quoted source
               "nothing else. Keep each heading as it is, and start no line of an "
               "answer with `#`: `pr publish` puts each section into the description "
               "by its heading. -->")
+# In pr-write.md, the heading of the text the template holds before its first
+# heading, which has none of its own in the description.
+PREAMBLE = "<!-- auto-dev: the text before the first heading; keep this line -->"
 # pr-write.md's line naming the written rules for PRs the profile lists.
 GUIDANCE_HEAD = ("<!-- Before you write: read {paths}. They are how this repository (or "
                  "you) write a PR: follow their wording and form for your sections, as "
@@ -314,9 +317,14 @@ def generate(state, ad, sha, reviewed=True, ready=True):
                    "that is not there: " + "; ".join(missing), FAILED, "EVIDENCE")
     plan = skeleton(state.get("settings") or {}, wt)
     body = Body()
-    for kind, heading, extra in plan:
-        body.text(f"## {heading}")
+    for kind, heading, extra, level in plan:
+        if level:
+            body.text(f"{'#' * level} {heading}")
         if kind == "evidence":
+            for line in extra:  # the template's checklist there stays above
+                body.text(line)
+            if extra:
+                body.text("")
             evidence(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows, ev,
                      old, cut, running, reviewed, ready)
             continue
@@ -347,10 +355,11 @@ def generate(state, ad, sha, reviewed=True, ready=True):
     state["phase6"]["verbatim"] = sorted(
         {s for s in (clean(x, wt) for x in copied) if s.strip("*`") and s in text})
     # The headings pr-write.md is written with: splice takes no others.
-    state["phase6"]["slots"] = [h for h, b in split_sections(text) if h and WRITE_RE.search(b)]
+    state["phase6"]["slots"] = [h or PREAMBLE for h, b in split_sections(text)
+                                if WRITE_RE.search(b)]
     # The section the squash merge takes its commit body from (merge-pr).
     state["phase6"]["summary_heading"] = next(
-        (h for k, h, _ in plan if k == "summary"), "Summary")
+        (h for k, h, _, _ in plan if k == "summary"), "Summary")
     path = ad / "pr-body.md"
     path.write_text(text, encoding="utf-8")
     (ad / WRITE_FILE).write_text(write_slots(
@@ -441,9 +450,11 @@ def write_slots(text, ad, task, guidance=()):
         source(f"this description's {heading.lstrip('# ')}", evidence_part(text, heading))
     out += [SLOTS_MARK, ""]
     for heading, body in split_sections(text):
-        if heading and WRITE_RE.search(body):
-            lines = [ln for ln in body.split("\n") if ln.strip() not in (ATTRIBUTION, MARKER)]
-            out += [heading, "\n".join(lines).rstrip("\n"), ""]
+        if WRITE_RE.search(body):
+            # Up to the evidence block, which a section may hold below its own.
+            lines = [ln for ln in body.split(EVIDENCE_OPEN)[0].split("\n")
+                     if ln.strip() not in (ATTRIBUTION, MARKER)]
+            out += [heading or PREAMBLE, "\n".join(lines).rstrip("\n"), ""]
     return "\n".join(out).rstrip() + "\n"
 
 
@@ -470,10 +481,10 @@ def splice_written(text, ad, slots=None):
         raise Fail(f"{path} has text between its line `{SLOTS_MARK}` and its first "
                    "`## ` heading: move it into a section", FAILED, "UNWRITTEN")
     mine = [(h, b) for h, b in split if h]
-    sections = split_sections(text)
+    sections = [(h or PREAMBLE, b) for h, b in split_sections(text)]
     have = Counter(h for h, _ in mine)
     allowed = Counter(slots or ())
-    need = Counter(h for h, b in sections if h and WRITE_RE.search(b))
+    need = Counter(h for h, b in sections if WRITE_RE.search(b))
     problems = []
     for heading in have:
         if have[heading] > allowed[heading]:
@@ -494,10 +505,12 @@ def splice_written(text, ad, slots=None):
     for heading, body in sections:
         if queue.get(heading):
             written = queue[heading].pop(0)
-            if WRITE_RE.search(body):
-                body = written
+            if WRITE_RE.search(body.split(EVIDENCE_OPEN)[0]):
+                # The evidence block below the section's own text stays.
+                body = written + ("\n" + EVIDENCE_OPEN + body.split(EVIDENCE_OPEN, 1)[1]
+                                  if EVIDENCE_OPEN in body else "")
         out.append((heading, body))
-    text = "\n".join((f"{h}\n" if h else "") + b for h, b in out)
+    text = "\n".join((f"{h}\n" if h != PREAMBLE else "") + b for h, b in out)
     # The attribution and the marker close the description, as generate wrote it.
     kept = [ln for ln in text.split("\n") if ln.strip() not in (ATTRIBUTION, MARKER)]
     return "\n".join(kept).rstrip() + f"\n\n{ATTRIBUTION}\n{MARKER}\n"
@@ -575,70 +588,91 @@ def norm(heading):
 
 
 def skeleton(settings, wt, template=None):
-    """The description's sections, in order: [(kind, heading, lines)].
+    """The description's sections, in order: [(kind, heading, lines, level)].
 
     The repo's form leads. Its PR template (find_template) is the skeleton:
-    each section it asks for is answered under its own heading. With none,
-    the headings the profile recorded from the repo's recent merged PRs
-    (`pr_body.sections`); with neither, Summary then Verification.
+    each section it asks for is answered under its own heading, at its own
+    level (1 to 6), and what it holds before its first heading stays first,
+    with level 0 and no heading. With no template, the headings the profile
+    recorded from the repo's recent merged PRs (`pr_body.sections`); with
+    neither, Summary then Verification.
     kind is `summary` (the first section asking what changed and why, which
-    gets the summary and the ticket link; a Summary is put first when no
-    section asks), `evidence` (the evidence block: under the profile's
-    `pr_body.evidence_heading`, else the template's first testing section,
-    else a Verification section at the end), `pointer` (another testing
-    section, which points at the evidence), `checklist` (copied with every
-    box unticked and a WRITE line asking for the boxes the run shows are true
-    to be ticked) or `write` (a WRITE line carrying what the template asks
-    there, its comments and plain text, answered from PLAN.md or N/A).
-    `template`: this template file instead of the one find_template finds."""
+    gets the summary and the ticket link; a Summary is put first, after any
+    text before the first heading, when no section asks), `evidence` (the
+    evidence block: under the profile's `pr_body.evidence_heading`, else the
+    template's first testing section, else a Verification section at the
+    end; always at level 2, the block's own parts being `###` and `####`),
+    `pointer` (another testing section, which points at the evidence),
+    `checklist` (copied with every box unticked and a WRITE line asking for
+    the boxes the run shows are true to be ticked), `parent` (a heading that
+    holds nothing but the sections under it: the heading alone) or `write`
+    (a WRITE line carrying what the template asks there, its comments and
+    plain text, answered from PLAN.md or N/A). A checklist in a testing
+    section is kept there, above the evidence or the pointer, with its WRITE
+    line. `template`: this template file instead of the one find_template
+    finds."""
     shape = (settings or {}).get("pr_body") or {}
     path = find_template(wt, settings) if template is None else template
     if path:
         sections = _sections(path)
     else:
-        sections = [(str(h).strip().lstrip("#").strip(), [])
+        sections = [(2, str(h).strip().lstrip("#").strip(), [])
                     for h in shape.get("sections") or [] if str(h).strip()]
         if not sections:
-            sections = [("Summary", []), (VERIFICATION, [])]
+            sections = [(2, "Summary", []), (2, VERIFICATION, [])]
     want = str(shape.get("evidence_heading") or "").strip().lstrip("#").strip()
-    keys = [norm(h) for h, _ in sections]
+    if norm(want) in SUMMARY_LIKE:  # it would take the summary's place
+        want = ""
+    keys = [norm(h) if level else "" for level, h, _ in sections]
     if want and norm(want) in keys:
         home = keys.index(norm(want))
     elif want:
-        sections, home = sections + [(want, [])], len(sections)
+        sections, home = sections + [(2, want, [])], len(sections)
     else:
         home = next((i for i, k in enumerate(keys) if k in TESTING), None)
         if home is None:
-            sections, home = sections + [(VERIFICATION, [])], len(sections)
+            sections, home = sections + [(2, VERIFICATION, [])], len(sections)
     plan, summary = [], False
-    for i, (heading, lines) in enumerate(sections):
+    for i, (level, heading, lines) in enumerate(sections):
         key = norm(heading)
-        if not key:
-            continue
-        if i == home:
-            plan.append(("evidence", heading, []))
-            continue
         raw = "\n".join(lines)
         plain = COMMENT_RE.sub("", raw)
         boxes = ["- [ ] " + item for item in _items(plain)]
+        ticks = boxes + [CHECKLIST_WRITE] if boxes else []
         hint = template_hint(raw, plain)
-        if key in SUMMARY_LIKE and not summary:
+        if level and not key:
+            continue
+        if i == home:
+            plan.append(("evidence", heading, ticks, 2))
+        elif not level:  # the template's text before its first heading
+            if boxes:
+                plan.append(("checklist", "", ticks, 0))
+            elif plain.strip():
+                plan.append(("write", "", [write_line(hint, "starts with this text")], 0))
+        elif key in SUMMARY_LIKE and not summary:
             summary = True
             plan.append(("summary", heading, [SUMMARY_WRITE if not hint else (
                 "<!-- WRITE: what changed and why, 2–4 sentences, drawn from PLAN.md's "
-                f"Context, as the repo's PR template asks here ({hint}) -->")]))
+                f"Context, as the repo's PR template asks here ({hint}) -->")], level))
         elif key in TESTING:
-            plan.append(("pointer", heading, [f"See _{sections[home][0]}_."]))
+            plan.append(("pointer", heading,
+                         ticks + [f"See _{sections[home][1]}_."], level))
         elif boxes:
-            plan.append(("checklist", heading, boxes + [CHECKLIST_WRITE]))
+            plan.append(("checklist", heading, ticks, level))
+        elif not hint and i + 1 < len(sections) and sections[i + 1][0] > level:
+            plan.append(("parent", heading, [], level))
         else:
-            plan.append(("write", heading, [
-                "<!-- WRITE: the repo's PR template asks for this section"
-                + (f" ({hint})" if hint else "") + ". Answer it in plain words "
-                "from PLAN.md, or write N/A -->"]))
+            plan.append(("write", heading, [write_line(hint, "asks for this section")],
+                         level))
     if not summary:
-        plan.insert(0, ("summary", "Summary", [SUMMARY_WRITE]))
+        at = 1 if plan and plan[0][3] == 0 else 0
+        plan.insert(at, ("summary", "Summary", [SUMMARY_WRITE], 2))
     return plan
+
+
+def write_line(hint, what):
+    return ("<!-- WRITE: the repo's PR template " + what + (f" ({hint})" if hint else "")
+            + ". Answer it in plain words from PLAN.md, or write N/A -->")
 
 
 def template_hint(raw, plain):
@@ -658,17 +692,19 @@ def checklist_problems(text, wt, settings=None):
     dropped or reordered. Two sections under one heading pair up in order."""
     problems, body = [], split_sections(text)
     seen = {}
-    for kind, heading, lines in skeleton(settings or {}, wt):
-        if kind != "checklist":
+    for _, heading, lines, level in skeleton(settings or {}, wt):
+        items = _items("\n".join(ln for ln in lines if ln != CHECKLIST_WRITE))
+        if not items:
             continue
-        items = _items("\n".join(lines[:-1]))
+        where = f"`{'#' * level} {heading}`" if level else "before the first heading"
         nth = seen[heading] = seen.get(heading, -1) + 1
         found = [b for h, b in body if h.lstrip("#").strip() == heading]
         if len(found) <= nth:
-            problems.append(f"missing the PR template's checklist `## {heading}`")
-        elif _items(COMMENT_RE.sub("", found[nth])) != items:
-            problems.append(f"the checklist under `## {heading}` must keep the PR "
-                            "template's items, word for word and in order: only tick them")
+            problems.append(f"missing the PR template's checklist {where}")
+        elif _items(COMMENT_RE.sub("", found[nth].split(EVIDENCE_OPEN)[0])) != items:
+            problems.append(f"the checklist {where.replace('`', 'under `', 1) if level else where}"
+                            " must keep the PR template's items, word for word and in "
+                            "order: only tick them")
     return problems
 
 
@@ -680,8 +716,9 @@ def _items(text):
 
 
 def _sections(path):
-    """[(heading, lines)] of a PR template. A heading inside an HTML comment or
-    a code fence is not a section."""
+    """[(level, heading, lines)] of a PR template, the first (0, '', lines)
+    for what comes before its first heading. A heading inside an HTML comment
+    or a code fence is not a section."""
     if path is None:
         return []
     try:
@@ -690,7 +727,8 @@ def _sections(path):
         return []
     # Each comment on one line, so a heading inside one isn't read as a section.
     text = COMMENT_RE.sub(lambda m: "<!-- " + " ".join(m.group(1).split()) + " -->", text)
-    sections, current, fence = [], None, None
+    current = [0, "", []]  # what comes before the first heading
+    sections, fence = [current], None
     for line in text.splitlines():
         mark = FENCE_RE.match(line)
         if mark and fence in (None, mark.group(1)):
@@ -700,11 +738,11 @@ def _sections(path):
             continue
         match = HEADING_RE.match(line)
         if match:
-            current = [match.group(1).strip(), []]
+            current = [len(line) - len(line.lstrip("#")), match.group(1).strip(), []]
             sections.append(current)
-        elif current is not None:
-            current[1].append(line)
-    return sections
+        else:
+            current[2].append(line)
+    return [tuple(sec) for sec in sections]
 
 
 def fit(body, sha):
@@ -2251,7 +2289,7 @@ def split_sections(text, top=False):
                 len(mark.group(1)) >= len(fence) and not mark.group(2).strip():
             fence = None
         elif fence is None and (line.startswith("## ") if top else (
-                HEADING_LINE_RE.match(line) or line.strip() == EVIDENCE_CLOSE)):
+                HEADING_LINE_RE.match(line) or line.strip() in (EVIDENCE_CLOSE, PREAMBLE))):
             parts.append((heading, "\n".join(body)))
             heading, body = line.rstrip(), []
             continue

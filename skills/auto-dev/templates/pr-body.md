@@ -1,7 +1,9 @@
 <!-- auto-dev template: pr-body.md (required sections strict, prose flexible). Copy everything below this comment, filling in every <...>. -->
 <The description's form is the repo's. With a PR template (the one the
-profile's `pr_body.template` names, else the repo's default), each of its
-sections in its order, under its own heading: the first that asks what changed
+profile's `pr_body.template` names, else the repo's default), its text before
+the first heading first, then each of its sections in its order, under its own
+heading at its own level (a heading that holds only the sections under it
+stays bare): the first that asks what changed
 and why (Description, What, Why, Changes…) holds the summary and the ticket
 link, and a Summary comes first when none asks; a checklist is copied with its
 items unchanged and a box ticked only when PLAN.md, the task (`autodev.py
@@ -18,7 +20,7 @@ recent merged PRs; with neither, the Summary then the Verification section.>
 
 <The evidence block, the same in every repo, under the template's first
 testing section (How has this been tested?, Testing…) with the template's
-heading text, else the heading the profile's `pr_body.evidence_heading`
+heading text at level 2, below that section's own checklist if it has one, else the heading the profile's `pr_body.evidence_heading`
 names, else `## Verification`, added after the template's sections.>
 ## Verification
 <!-- auto-dev:evidence -->

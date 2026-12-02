@@ -42,6 +42,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lib import recipe  # the run recipe's schema, which `app` checks too
+from lib.cmd_pr import SUMMARY_LIKE, norm  # the headings that hold the summary
 from lib.cmd_run import quoted_placeholder  # the rule `run` applies too
 
 # The schema doc, located from this script so the path is right from any cwd.
@@ -396,6 +397,11 @@ def main() -> int:
                     text = value.get(field)
                     if isinstance(text, str) and (not text.strip() or "\n" in text.strip()):
                         errors.append(f"pr_body.{field}: must be one non-empty line")
+                heading = value.get("evidence_heading")
+                if isinstance(heading, str) and norm(heading) in SUMMARY_LIKE:
+                    errors.append(f"pr_body.evidence_heading: `{heading}` is where the "
+                                  "summary goes; name the section for the tests and their "
+                                  "results (or omit the key)")
         elif key == "run_recipe":
             # A profile holds the recipe. A repo's .auto-dev.yml may only turn
             # it off: its text is nobody's confirmation of a start command.

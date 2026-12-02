@@ -6524,13 +6524,14 @@ class TemplateTest(unittest.TestCase):
     def lines(self, settings=None, template=None):
         """The skeleton's sections as the description writes them."""
         out = []
-        for _, heading, lines in self.cmd_pr.skeleton(settings or {}, self.tmp, template):
-            out += [f"## {heading}", *lines, ""]
+        for _, heading, lines, level in self.cmd_pr.skeleton(settings or {}, self.tmp,
+                                                             template):
+            out += [f"{'#' * level} {heading}"] * bool(level) + [*lines, ""]
         return "\n".join(out)
 
     def kinds(self, settings=None, template=None):
-        return [(k, h) for k, h, _ in self.cmd_pr.skeleton(settings or {}, self.tmp,
-                                                            template)]
+        return [(k, h) for k, h, _, _ in self.cmd_pr.skeleton(settings or {}, self.tmp,
+                                                               template)]
 
     def test_the_template_is_the_skeleton_each_section_under_its_own_heading(self):
         self.write(".GitHub/PULL_REQUEST_TEMPLATE.md",
@@ -6599,11 +6600,13 @@ class TemplateTest(unittest.TestCase):
 
     def test_a_checklist_may_be_ticked_never_reworded(self):
         self.write("pull_request_template.md",
-                   "## Testing\n- [ ] Ran it\n\n"  # the testing section holds the evidence
+                   "## Testing\n- [ ] Ran it\n\n"  # the evidence's home keeps its boxes
                    "## Checklist\n<!-- tick what applies -->\n- [ ] I added tests\n"
                    "- [ ] Docs updated\n")
         problems = self.cmd_pr.checklist_problems
-        ok = "## Summary\nx\n\n## Checklist\n- [x] I added tests\n- [ ] Docs updated\n"
+        ok = ("## Summary\nx\n\n## Testing\n- [x] Ran it\n\n<!-- auto-dev:evidence -->\n"
+              "### Acceptance conditions\nx\n<!-- /auto-dev:evidence -->\n\n"
+              "## Checklist\n- [x] I added tests\n- [ ] Docs updated\n")
         self.assertEqual(problems(ok, self.tmp), [])
         self.assertEqual(problems(ok.replace("- [ ] Docs", "- [X] Docs"), self.tmp), [])
         for bad in (ok.replace("I added tests", "I added unit tests"),
@@ -6614,6 +6617,36 @@ class TemplateTest(unittest.TestCase):
             self.assertEqual(len(problems(bad, self.tmp)), 1, bad)
             self.assertIn("keep the PR template's items", problems(bad, self.tmp)[0])
         self.assertIn("missing", problems("## Summary\nx\n", self.tmp)[0])
+        self.assertEqual(len(problems(ok.replace("- [x] Ran it\n", ""), self.tmp)), 1)
+
+    def test_the_template_keeps_its_text_before_any_heading_and_its_testing_boxes(self):
+        self.write("pull_request_template.md",
+                   "<!-- Thanks! -->\nFixes #\n\n## How was this tested?\n- [ ] Unit tests\n"
+                   "- [ ] Tried it by hand\n")
+        plan = self.cmd_pr.skeleton({}, self.tmp)
+        self.assertEqual([(k, h, lv) for k, h, _, lv in plan],
+                         [("write", "", 0), ("summary", "Summary", 2),
+                          ("evidence", "How was this tested?", 2)])
+        self.assertIn("(Thanks! Fixes #)", plan[0][2][0])
+        self.assertEqual(plan[2][2][:2], ["- [ ] Unit tests", "- [ ] Tried it by hand"])
+        self.write("pull_request_template.md", "- [ ] Tests pass\n- [ ] Docs updated\n")
+        self.assertEqual([(k, h) for k, h, _, _ in self.cmd_pr.skeleton({}, self.tmp)],
+                         [("checklist", ""), ("summary", "Summary"),
+                          ("evidence", "Verification")])
+
+    def test_the_template_s_heading_levels_stand(self):
+        self.write("pull_request_template.md",
+                   "# Pull request\n## Changes\n### Code\nWhat changed in it.\n"
+                   "### Docs\n- [ ] Updated\n")
+        plan = self.cmd_pr.skeleton({}, self.tmp)
+        self.assertEqual([(k, h, lv) for k, h, _, lv in plan],
+                         [("parent", "Pull request", 1), ("summary", "Changes", 2),
+                          ("write", "Code", 3), ("checklist", "Docs", 3),
+                          ("evidence", "Verification", 2)])
+
+    def test_a_summary_like_evidence_heading_is_not_taken(self):
+        self.assertEqual(self.kinds({"pr_body": {"evidence_heading": "Summary"}}),
+                         [("summary", "Summary"), ("evidence", "Verification")])
 
     def test_a_generated_checklist_passes_as_it_is(self):
         # Two sections under one heading, and an item the secret filter drops.
@@ -6741,7 +6774,7 @@ class ReviewFindingsTest(unittest.TestCase):
         tmp = Path(os.path.realpath(tempfile.mkdtemp()))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         (tmp / "pull_request_template.md").write_text("## Rollout\n<!-- flag a--b -->\n")
-        line = dict((h, ls) for _, h, ls in cmd_pr.skeleton({}, tmp))["Rollout"][0]
+        line = dict((h, ls) for _, h, ls, _ in cmd_pr.skeleton({}, tmp))["Rollout"][0]
         self.assertEqual(line.count("--"), 2)  # only the comment's own <!-- and -->
 
     def test_the_ticket_link(self):
@@ -6922,14 +6955,16 @@ class PrConventionsTest(NextCase):
         self.ship_ready()
         (self.worktree / ".github").mkdir(exist_ok=True)
         (self.worktree / ".github" / "pull_request_template.md").write_text(
-            "## Description\n<!-- what and why -->\n\n## How was this tested?\n\n"
-            "## Rollout\n<!-- the plan -->\n")
+            "Fixes #\n\n## Description\n<!-- what and why -->\n\n## How was this tested?\n"
+            "- [ ] Tried it by hand\n\n## Rollout\n<!-- the plan -->\n")
         _, _, out, body = self.to_body(started=True)
         text = body.read_text()
         heads = [ln for ln in text.splitlines() if ln.startswith("## ")]
         self.assertEqual(heads, ["## Description", "## How was this tested?", "## Rollout"])
-        self.assertIn("## How was this tested?\n<!-- auto-dev:evidence -->\n"
-                      "### Acceptance conditions", text)
+        self.assertTrue(text.startswith("<!-- WRITE: the repo's PR template starts with this "
+                                        "text (Fixes #)"), text[:200])
+        self.assertIn("## How was this tested?\n- [ ] Tried it by hand\n<!-- WRITE: tick", text)
+        self.assertIn("\n\n<!-- auto-dev:evidence -->\n### Acceptance conditions", text)
         self.assertLess(text.index("<!-- /auto-dev:evidence -->"), text.index("## Rollout"))
         self.assertEqual(self.state()["phase6"]["summary_heading"], "Description")
         _, mine = self.slots(fill=None)
@@ -6939,6 +6974,9 @@ class PrConventionsTest(NextCase):
         self.after(out)
         sent = self.published()
         self.assertIn("## Description\nTodos can carry a due date.", sent)
+        self.assertTrue(sent.startswith("Todos can carry a due date.\n"), sent[:100])
+        self.assertIn("## How was this tested?\n- [ ] Tried it by hand\nTodos can carry a "
+                      "due date.\n\n<!-- auto-dev:evidence -->\n### Acceptance", sent)
         self.assertTrue(sent.endswith("Generated with [Claude Code]"
                                       "(https://claude.com/claude-code)\n<!-- auto-dev -->\n"))
         log = [json.loads(ln) for ln in (self.tmp / "gh.log").read_text().splitlines()]
