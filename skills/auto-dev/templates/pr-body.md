@@ -60,7 +60,7 @@ is under _Checks for a person_. Checked at commit <sha>.">
   ```
   <the last lines of output>
   ```
-  <for each further run in evidence/C<n>.txt: Also ran `<command>`, expecting
+  <for each further run in evidence/<id>.txt: Also ran `<command>`, expecting
   <the expectation>, and the same kind of block>
   <only for a condition SPEC_EVAL.md's Level column says was exercised in the
   running app, for each of its latest runs on this code that the script's

@@ -15,8 +15,81 @@ class ArtifactError(Exception):
 
 
 SEPARATOR_RE = re.compile(r"^\|?[\s:|-]+\|?$")
-# `1.` and `S1.` items under PLAN.md's Conditions / Security sections.
-SPEC_ITEM_RE = re.compile(r"^(S?\d+)\.\s+(.*)$")
+# `P1.` and `PS1.` items under PLAN.md's Conditions / Security sections. A plan
+# written before 5.3 numbered them `1.` and `S1.`: condition_id reads those too.
+SPEC_ITEM_RE = re.compile(r"^((?:PS|P|S)?\d+)\.\s+(.*)$", re.IGNORECASE)
+# A condition's ID in any form a run has written: `P3` and `PS1` (5.3 on), the
+# `3` and `S1` of an earlier plan or table, and the `C3` and `CS1` of an earlier
+# evidence file name.
+CONDITION_ID_RE = re.compile(r"(PS|P|CS|C|S)?(\d+)", re.IGNORECASE)
+# The pattern a regex embeds to find a condition's ID in a line of prose.
+CONDITION_ID_PATTERN = r"(?:PS|P|CS|C|S)?\d+"
+
+
+def condition_id(text):
+    """`text` as a condition's ID: `P<n>` for a condition, `PS<n>` for a
+    security criterion (the codes in references/tables.md, _Codes_). An earlier
+    run's `3`, `C3`, `S1` or `CS1` reads as `P3` or `PS1`; anything else comes
+    back stripped and unchanged."""
+    text = (text or "").strip().strip("`")
+    match = CONDITION_ID_RE.fullmatch(text)
+    if not match:
+        return text
+    prefix = (match.group(1) or "").upper()
+    return ("PS" if prefix in ("PS", "CS", "S") else "P") + str(int(match.group(2)))
+
+
+# The folders where a run keeps one file per condition, named by its code.
+CONDITION_FOLDERS = ("acceptance/base-run", "held-back/base-run", "evidence",
+                     "evidence/old-code")
+LEGACY_FILE_RE = re.compile(r"C(S?)(\d+)(\.txt)")
+
+
+def rename_legacy_files(ad):
+    """Rename a run's condition files from their pre-5.3 names to their codes,
+    once: `C3.txt` → `P3.txt`, `CS1.txt` → `PS1.txt`, in CONDITION_FOLDERS. A
+    worker told to add to `<code>.txt` then finds the file it ran before. A
+    file whose new name is taken is left as it is. The running-app folders
+    (evidence/running/C3/) keep their names: the transcript records the paths
+    in them; condition_path finds them. Returns the names renamed."""
+    renamed = []
+    for rel in CONDITION_FOLDERS:
+        folder = Path(ad) / rel
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.iterdir()):
+            match = LEGACY_FILE_RE.fullmatch(path.name)
+            if not match or not path.is_file():
+                continue
+            new = path.with_name(f"P{match.group(1)}{int(match.group(2))}{match.group(3)}")
+            if not new.exists():
+                path.rename(new)
+                renamed.append(f"{rel}/{path.name} → {new.name}")
+    return renamed
+
+
+def is_security(cid):
+    """Whether condition `cid` is a security/compliance criterion (`PS<n>`)."""
+    return condition_id(cid).startswith("PS")
+
+
+def condition_path(folder, cid, suffix=""):
+    """`folder/<cid><suffix>`, where a condition's file or folder is kept
+    (evidence/P3.txt, base-run/PS1.txt, evidence/running/P3/). A run started
+    before 5.3 named it `C3`/`CS1`: that one is returned when it exists and the
+    new one doesn't, so the run can be resumed (rename_legacy_files renames the
+    files once; a running-app folder keeps its old name)."""
+    cid = condition_id(cid)
+    path = Path(folder) / f"{cid}{suffix}"
+    legacy = Path(folder) / f"C{cid[1:]}{suffix}"
+    return legacy if not path.exists() and legacy.exists() else path
+
+
+def condition_files(folder, suffix=".txt"):
+    """The files in `folder` named for a condition, sorted: `P3.txt` and
+    `PS1.txt`, and a run's from before 5.3, `C3.txt` and `CS1.txt`."""
+    return sorted(p for p in Path(folder).glob(f"*{suffix}")
+                  if re.fullmatch(r"(?:PS|P|CS|C)\d+", p.name[:-len(suffix)]))
 SUB_LINE_RE = re.compile(r"^\s+-\s+(Example|Edge|Verify by):\s*(.*)$", re.IGNORECASE)
 LEVELS = ("unit", "integration", "end-to-end")
 
@@ -97,6 +170,12 @@ def split_row(line, width=0):
     return cells
 
 
+# The table columns that hold a condition's ID (MANIFEST.md, SPEC_EVAL.md,
+# HELD_BACK.md; SPEC_EVAL.md's mutants and PLAN.md's test plan name it under
+# Condition, where MANIFEST.md has the condition's words instead).
+ID_COLUMNS = {"#", "Condition"}
+
+
 def tables(body):
     """Every Markdown table in `body`, as (header, [row dicts])."""
     found, lines, i = [], body.splitlines(), 0
@@ -108,7 +187,16 @@ def tables(body):
             while i < len(lines) and lines[i].lstrip().startswith("|"):
                 cells = split_row(lines[i], len(header))
                 cells += [""] * (len(header) - len(cells))
-                rows.append(dict(zip(header, cells)))
+                row = dict(zip(header, cells))
+                # An earlier run's `3` is `P3`, and its `3 (Edge)` is `P3 (Edge)`.
+                if "#" in row:
+                    head, *rest = row["#"].split(None, 1) or [""]
+                    if CONDITION_ID_RE.fullmatch(head.strip("`")):
+                        row["#"] = " ".join([condition_id(head), *rest])
+                for col in ID_COLUMNS & row.keys():  # a cell that is an ID alone
+                    if CONDITION_ID_RE.fullmatch(row[col].strip().strip("`")):
+                        row[col] = condition_id(row[col])
+                rows.append(row)
                 i += 1
             found.append((header, rows))
         else:
@@ -137,7 +225,8 @@ def spec_conditions(path):
         for line in body.splitlines():
             match = SPEC_ITEM_RE.match(line)
             if match:
-                current = {"id": match.group(1), "text": match.group(2).strip(),
+                current = {"id": condition_id(match.group(1)),
+                           "text": match.group(2).strip(),
                            "example": "", "edge": "", "verify": ""}
                 items.append(current)
                 continue
@@ -293,7 +382,7 @@ def check_path(cell):
 # committed check caught, and proves it on the code as built, where it fails.
 # It never ran on the untouched tree, and never reads as if it had.
 BUILT_FAIL = "failed on the built code"
-# The Not automatable row (`<n> (Running)`) for such a fault that no test the
+# The Not automatable row (`<id> (Running)`) for such a fault that no test the
 # repo can run reaches: its proxy is the `autodev.py app do` call that showed it.
 RUNNING_ROW = "(Running)"
 
@@ -304,18 +393,18 @@ def after_build(row):
     return row.get("Base run", "").strip().strip("`*_ ").lower().startswith(BUILT_FAIL)
 
 
-# A tester's scope that names its conditions: `ONLY conditions 1, S2: <why>`.
+# A tester's scope that names its conditions: `ONLY conditions P1, PS2: <why>`.
 ONLY_RE = re.compile(r"ONLY conditions ([^:]+):")
 
 
 def only_ids(scope):
     """The condition ids a scope names (`ONLY conditions <ids>: …`), or []."""
     match = ONLY_RE.match(scope or "")
-    return [x.strip() for x in match.group(1).split(",") if x.strip()] if match else []
+    return [condition_id(x) for x in match.group(1).split(",") if x.strip()] if match else []
 
 
 def base_run_results(path):
-    """{test name: result text} from a base-run/C<n>.txt file's Result lines."""
+    """{test name: result text} from a base-run/<id>.txt file's Result lines."""
     results, in_result = {}, False
     for line in read(path).splitlines():
         if line.startswith("Result:"):
@@ -388,17 +477,18 @@ def behavior_changes(body):
 
 # SPEC_EVAL.md's section for a fault the running-system pass showed that no
 # committed check catches (agents/verifier.md, step 9): one bullet each,
-# `- <condition #>: <what a user or caller gets, and what the condition says>`.
+# `- <condition ID>: <what a user or caller gets, and what the condition says>`.
 RUNNING_FAULTS = "Faults the running system showed"
-FAULT_RE = re.compile(r"^[`*_\s]*(?:condition\s+)?C?(S?\d+)[`*_\s]*:\s*(\S.*)$",
-                      re.IGNORECASE)
+FAULT_RE = re.compile(r"^[`*_\s]*(?:condition\s+)?(" + CONDITION_ID_PATTERN
+                      + r")[`*_\s]*:\s*(\S.*)$", re.IGNORECASE)
 
 
 def running_faults(body):
     """([(condition id, what was seen)], problems) from the RUNNING_FAULTS
-    section's body: each `- <condition #>: <text>` bullet, with the lines that
-    continue it (`C2:` reads as `2:`). A section that says `None…`, as plain
-    text or as its one bullet, lists none, and so does one missing (a report
+    section's body: each `- <condition ID>: <text>` bullet, with the lines that
+    continue it (an earlier run's `2:` or `C2:` reads as `P2:`). A section that
+    says `None…`, as plain text or as its one bullet, lists none, and so does one
+    missing (a report
     written before the section existed) or holding only the template's note (a
     paragraph in `<…>`). Any other line is a problem, whether a bullet that
     names no condition or text that is no bullet (`2: …`, `1. 2: …`): a fault
@@ -420,11 +510,11 @@ def running_faults(body):
                     continue
                 match = FAULT_RE.match(item)
                 if match:
-                    current = [match.group(1).upper(), match.group(2).strip()]
+                    current = [condition_id(match.group(1)), match.group(2).strip()]
                     faults.append(current)
                 else:
                     problems.append(f"{head}: `{item[:60]}` does not start with a "
-                                    "condition's number and a colon (`- 2: …`)")
+                                    "condition's ID and a colon (`- P2: …`)")
             elif current is not None and line[:1] in " \t":
                 current[1] += " " + line.strip()
             elif line.strip().lower().startswith("none"):
@@ -432,7 +522,7 @@ def running_faults(body):
             else:
                 current = None
                 problems.append(f"{head}: `{line.strip()[:60]}` is not a `- <condition "
-                                "#>: …` line, a line that continues one (indented), or "
+                                "ID>: …` line, a line that continues one (indented), or "
                                 "`None.`")
     return [(cid, text) for cid, text in faults], problems
 

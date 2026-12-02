@@ -57,7 +57,7 @@ do
     the recipe names one). The command gets two environment variables:
     AUTO_DEV_RUN_DIR (the recipe's own scratch folder, <artifact-dir>/tmp/app/,
     where `sign_in` leaves what later commands need) and AUTO_DEV_EVIDENCE_DIR
-    (<artifact-dir>/evidence/running/C<id>/, where a command may leave a file
+    (<artifact-dir>/evidence/running/<id>/, where a command may leave a file
     for that condition, such as a screenshot). It is stopped after --timeout
     seconds (default 120, at most 170).
 down
@@ -564,15 +564,16 @@ def report_end(ad, wt, session, out, restore):
 # ---------------------------------------------------------------- do
 
 def condition_id(ad, given):
-    """The PLAN.md condition or criterion `given` names (`C3` reads as 3)."""
+    """The PLAN.md condition or criterion `given` names (`3` and `C3` read as
+    `P3`)."""
     try:
         ids = [c["id"] for c in art.spec_conditions(ad / "PLAN.md")]
     except art.ArtifactError as exc:
         raise Fail(f"PLAN.md's conditions can't be read: {exc}", CANNOT_RUN,
                    "ERROR") from None
-    for cid in (given, given[1:] if given[:1] in "Cc" else given):
-        if cid in ids:
-            return cid
+    cid = art.condition_id(given)
+    if cid in ids:
+        return cid
     raise Fail(f"{given!r} is not a condition or criterion of PLAN.md ({', '.join(ids)}): "
                "the running app is used only for what the conditions name", CANNOT_RUN,
                "ERROR")
@@ -617,14 +618,14 @@ def do(args, ad, wt, rec, out, timeout=None):
         raise Fail(f"the app is not up ({why}): run `app up` first", CANNOT_RUN, "ERROR")
     timeout = args.timeout if timeout is None else timeout
     sid = session["id"]
-    evidence = app_run.folder(ad) / f"C{cid}"
+    evidence = art.condition_path(app_run.folder(ad), cid)
     evidence.mkdir(parents=True, exist_ok=True)
     os.environ[app_run.RUN_DIR_ENV] = str(app_run.run_dir(ad))
     os.environ[app_run.EVIDENCE_ENV] = str(evidence)
     k = 1
     while True:
         try:
-            output = app_run.folder(ad) / sid / f"do-{k}-C{cid}.txt"
+            output = app_run.folder(ad) / sid / f"do-{k}-{cid}.txt"
             with open(output, "x", encoding="utf-8"):
                 break
         except FileExistsError:

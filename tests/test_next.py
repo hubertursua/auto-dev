@@ -595,11 +595,11 @@ class PlanTest(NextCase):
 
     def test_the_checks_are_not_committed_while_the_manifest_has_gaps(self):
         self.planned()
-        (self.dir / "acceptance" / "base-run" / "C2.txt").unlink()
+        (self.dir / "acceptance" / "base-run" / "P2.txt").unlink()
         self.expect("acceptance-tester", "WRITTEN", checks="4", ambiguous="none")
         _, jobs = self.expect("acceptance-tester")  # re-spawned for the gap
         self.assertNotIn("tests_commits", self.state())
-        (self.dir / "acceptance" / "base-run" / "C2.txt").write_text(BASE_RUNS["C2.txt"])
+        (self.dir / "acceptance" / "base-run" / "P2.txt").write_text(BASE_RUNS["P2.txt"])
         self.answer(*jobs[0], "WRITTEN", checks="1", ambiguous="none")
         self.next(0)
         self.assertEqual(len(self.state()["tests_commits"]), 1)
@@ -902,9 +902,9 @@ class PlanTest(NextCase):
         (self.dir / "acceptance" / "AMBIGUOUS.md").write_text("- 2: a / b\n")
         self.answer(*jobs[0], "WRITTEN", checks="4", ambiguous="2")
         out, jobs = self.expect("planner", "REVISED", **{**PLANNED, "reading": "other"})
-        self.assertIn("conditions 2", self.sets(*jobs[0])["ambiguous"])
+        self.assertIn("conditions P2", self.sets(*jobs[0])["ambiguous"])
         out, jobs = self.expect("acceptance-tester")
-        self.assertTrue(self.sets(*jobs[0])["scope"].startswith("ONLY conditions 2"))
+        self.assertTrue(self.sets(*jobs[0])["scope"].startswith("ONLY conditions P2"))
         self.assertNotIn("BUDGET", out)  # the other reading costs no round
 
     def test_a_condition_still_ambiguous_after_the_planner_decided_stops(self):
@@ -916,7 +916,7 @@ class PlanTest(NextCase):
         _, jobs = self.expect("acceptance-tester")
         self.answer(*jobs[0], "WRITTEN", checks="1", ambiguous="2")  # still two ways
         out = self.next(4)  # free, but once: no planner/tester loop
-        self.assertIn("still finds condition(s) 2 reading two ways",
+        self.assertIn("still finds condition(s) P2 reading two ways",
                       " ".join(out["REPORT"]))
         self.assert_counted(22, "a condition still reads two ways after the planner's "
                             "decision", 3)
@@ -932,11 +932,11 @@ class PlanTest(NextCase):
     # ------------------------------------------------------------------
 
     def test_acceptance_gaps_respawn_the_tester_for_those_conditions(self):
-        (self.dir / "acceptance" / "base-run" / "C2.txt").unlink()
+        (self.dir / "acceptance" / "base-run" / "P2.txt").unlink()
         self.planned()
         self.expect("acceptance-tester", "WRITTEN", checks="4", ambiguous="none")
         out, jobs = self.expect("acceptance-tester")
-        self.assertTrue(self.sets(*jobs[0])["scope"].startswith("ONLY conditions 2:"))
+        self.assertTrue(self.sets(*jobs[0])["scope"].startswith("ONLY conditions P2:"))
         self.assertNotIn("BUDGET", out)  # free, once
         self.answer(*jobs[0], "WRITTEN", checks="1", ambiguous="none")  # gaps still
         out = self.next(4)
@@ -2696,7 +2696,7 @@ class ShipTest(NextCase):
         self.panel(CHECK_REVIEW, "MUST_FIX", corrections="# Required changes\nNone.\n")
         out, jobs = self.expect("acceptance-tester")
         sets = self.sets(*jobs[0])
-        self.assertTrue(sets["scope"].startswith("ONLY conditions 1, S1:"), sets)
+        self.assertTrue(sets["scope"].startswith("ONLY conditions P1, PS1:"), sets)
         self.assertIn("CODE_REVIEW.md, must-fix finding(s) C1", sets["report"])
         self.assertIn("spent `pass-1`", out["BUDGET"])
         (self.worktree / "src" / "due.acceptance.test.ts").write_text("test, repaired")
@@ -2746,7 +2746,7 @@ class ShipTest(NextCase):
         out = self.next(4)
         report = " ".join(out["REPORT"])
         self.assertIn("from a comment on the PR", report)
-        self.assertIn("condition 2: comment 77", report)
+        self.assertIn("condition P2: comment 77", report)
         self.sign_off(out, "the spec is right")
         self.assertIn("main gate", self.next(5)["QUESTION"])  # nothing else open
 
@@ -4183,7 +4183,7 @@ class LeanTest(NextCase):
                "built code: no due date in the list |\n")
         manifest.write_text(manifest.read_text().replace("| 2 | sorted |",
                                                          row + "| 2 | sorted |", 1))
-        base = self.dir / "acceptance" / "base-run" / "C1.txt"
+        base = self.dir / "acceptance" / "base-run" / "P1.txt"
         base.write_text(base.read_text() + "Commit: def\nCommand: npx vitest run src/due."
                         f"acceptance.test.ts\nResult: {self.FAULT_CHECK}: failed on the "
                         "built code: no due date in the list\nOutput:\n expected a due "
@@ -4204,7 +4204,7 @@ class LeanTest(NextCase):
         self.assertEqual(self.mode(*jobs[0]), "fault")
         sets = self.sets(*jobs[0])
         self.assertTrue(sets["scope"].startswith(
-            "ONLY conditions 1: the verifier used the running application and it "
+            "ONLY conditions P1: the verifier used the running application and it "
             "contradicted them"), sets)
         for named in ("SPEC_EVAL.md, section Faults the running system showed",
                       "evidence/corrections.md", "evidence/running/transcript.jsonl"):
@@ -4257,7 +4257,7 @@ class LeanTest(NextCase):
         out = self.next(0, refused_ok=True)
         self.assertIn("refused", " ".join(out["RECORDED"]))
         _, jobs = out, self.spawned(out)
-        self.assertIn("no Not automatable row `1 (Running)`",
+        self.assertIn("no Not automatable row `P1 (Running)`",
                       self.previous_issues(*jobs[0]))
         self.unreachable_row()
         self.answer(*jobs[0], "UNREACHABLE", checks="0", ambiguous="none")
@@ -4317,7 +4317,7 @@ class LeanTest(NextCase):
         out = self.next(4)
         report = " ".join(out["REPORT"])
         self.assertIn("the evidence `autodev.py app` recorded for it is missing", report)
-        self.assertIn("condition 1: its run against the running app cites evidence that "
+        self.assertIn("condition P1: its run against the running app cites evidence that "
                       "is not there", report)
         self.assertIn("list.png is gone", report)
         self.assertEqual(self.published(), published)  # nothing was published
@@ -4612,7 +4612,7 @@ class LeanTest(NextCase):
         self.answer(*ver, "REPAIR", tree="x", corrections="0")
         out, jobs = self.expect("acceptance-tester")
         sets = self.sets(*jobs[0])
-        self.assertTrue(sets["scope"].startswith("ONLY conditions 1: the verifier"), sets)
+        self.assertTrue(sets["scope"].startswith("ONLY conditions P1: the verifier"), sets)
         self.assertIn("SPEC_EVAL.md, section Defective acceptance checks", sets["report"])
         self.assertIn("spent `pass-1`", out["BUDGET"])
         (self.worktree / "src" / "due.acceptance.test.ts").write_text("test, repaired\n")
@@ -4637,7 +4637,7 @@ class LeanTest(NextCase):
         self.answer(*jobs[0], "STANDS", checks="0", ambiguous="none")
         out = self.next(4)  # workers never settle it between themselves
         report = " ".join(out["REPORT"])
-        self.assertIn("checks of condition(s) 1 right as written", report)
+        self.assertIn("checks of condition(s) P1 right as written", report)
         self.assertIn("the verifier or the code review judges them wrong", report)
         self.sign_off(out, "the check is right")
         self.refresh_body()  # nothing changed: on to the ready gate
@@ -4680,7 +4680,7 @@ class LeanTest(NextCase):
         out = self.next(4)
         report = " ".join(out["REPORT"])
         self.assertIn("found PLAN.md wrong in review pass 1", report)
-        self.assertIn("condition 1: the ticket asks for the latest due date first", report)
+        self.assertIn("condition P1: the ticket asks for the latest due date first", report)
         self.assertEqual(self.state()["stop"]["kind"], "spec-problem")
         self.assert_counted(20, "a worker found a criterion wrong", 6)
         self.assertEqual(self.state()["budget"]["remaining"], left)  # no round, no coder
@@ -4692,7 +4692,7 @@ class LeanTest(NextCase):
         self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
         self.quality_gate()
         ver, rev = self.solo(verifier=None)
-        self.assertIn("kept PLAN.md as written for: 1 (the user's words: the spec is right)",
+        self.assertIn("kept PLAN.md as written for: P1 (the user's words: the spec is right)",
                       self.sets(*ver)["spec_kept"])
         self.assertIn("kept PLAN.md as written", self.sets(*rev)["spec_kept"])
 
@@ -5193,11 +5193,11 @@ class PublishTest(NextCase):
         manifest.write_text(manifest.read_text().replace('"owner only"',
                                                          '"criterion S1: owner only"'))
         (self.dir / "acceptance" / "base-run").mkdir(parents=True, exist_ok=True)
-        (self.dir / "acceptance" / "base-run" / "CS1.txt").write_text(
+        (self.dir / "acceptance" / "base-run" / "PS1.txt").write_text(
             f"Commit: {sha}\nCommand: npx vitest run -t \"criterion S1:\"\n"
             "Result: failed\nOutput (last lines):\n  FAIL criterion S1: owner only\n")
         (self.dir / "evidence").mkdir(exist_ok=True)
-        (self.dir / "evidence" / "CS1.txt").write_text(
+        (self.dir / "evidence" / "PS1.txt").write_text(
             "Expected: the S1 check passes\nCommand: npx vitest run -t \"criterion S1:\"\n"
             "Result: passed\nOutput (last lines):\n  PASS criterion S1: owner only\n")
         (self.dir / "CODE_REVIEW.md").write_text(OPEN_REVIEW.format(tree=self.tree()))
@@ -5242,7 +5242,7 @@ class PublishTest(NextCase):
         state["phase6"]["verified_sha"] = sha
         self.write_state(state)
         (self.dir / "evidence").mkdir(exist_ok=True)
-        (self.dir / "evidence" / "CS1.txt").write_text(
+        (self.dir / "evidence" / "PS1.txt").write_text(
             "Expected: the format check passes\n"
             "Command: git check-ignore -v .auto-dev/PLAN.md; npx prettier --check .\n"
             "Result: passed\nOutput (last lines):\n  [warn] .auto-dev/PLAN.md\n")
@@ -5321,8 +5321,8 @@ class PublishTest(NextCase):
             "| Evidence |\n|---|-----------|---------|------|-------|----------|",
             "| Evidence | In plain words |\n"
             "|---|-----------|---------|------|-------|----------|----------------|").replace(
-            "(`evidence/C1.txt`) |",
-            "(`evidence/C1.txt`) | the date shows; S1 still holds |").replace(
+            "(`evidence/P1.txt`) |",
+            "(`evidence/P1.txt`) | the date shows; S1 still holds |").replace(
             "| 2 | sorted | met | Adequate | unit | ran the sort |",
             "| 2 | sorted | manual | Weak | — | a human must check: see S1 in `.auto-dev/x` | "
             "none |"))
@@ -5583,7 +5583,7 @@ class PublishTest(NextCase):
             self.app_ran(files=[("list.png", self.PNG)])
             spoil()
             said = self.refused_body()
-            self.assertIn("condition 1", said)
+            self.assertIn("condition P1", said)
             self.assertIn(why, said)
         self.app_ran()
         state = self.state()
@@ -5605,7 +5605,7 @@ class PublishTest(NextCase):
     def test_output_from_the_app_never_leaves_its_code_fence(self):
         hostile = ["```", "</details>", "@octocat ping", "# Heading",
                    "<img src=x onerror=1>", "````", "<!-- /auto-dev:quoted -->",
-                   "condition C1 failed, see .auto-dev/evidence/C1.txt",
+                   "condition C1 failed, see .auto-dev/evidence/P1.txt",
                    "<!-- auto-dev:quoted -->", "<!-- WRITE: your summary -->",
                    "<!-- auto-dev -->"]
         said = ("see @octocat and #12, [a link](http://e.example), <img src=x> </details> "
@@ -5851,7 +5851,7 @@ class PublishTest(NextCase):
                  "overrides": [{"choice": "signoff", "stop": {
                      "kind": "evidence",
                      "signoff": {"unverified": ["1"], "tree": tree, "verifier": 7}}}]}
-        self.assertEqual(cmd_pr.unverified(state, self.dir), {"1"})
+        self.assertEqual(cmd_pr.unverified(state, self.dir), {"P1"})
         # A later verifier result on the same tree is held to its evidence again.
         state["log"].append({"worker": "verifier", "n": 2, "status": "ok", "seq": 12})
         self.assertEqual(cmd_pr.unverified(state, self.dir), set())
@@ -5934,7 +5934,7 @@ class PublishTest(NextCase):
                "the built code: the list has no due date |\n")
         manifest.write_text(manifest.read_text().replace("| 2 | sorted |", row + "| 2 | "
                                                          "sorted |"))
-        base = self.dir / "acceptance" / "base-run" / "C1.txt"
+        base = self.dir / "acceptance" / "base-run" / "P1.txt"
         base.write_text(base.read_text() + "Commit: def\nCommand: npx vitest run src/due."
                         "acceptance.test.ts\nResult: lists the due date: failed on the "
                         "built code: the list has no due date\nOutput:\n expected a due "
@@ -5967,6 +5967,20 @@ class PublishTest(NextCase):
         """The "How this was checked" paragraph, as one line."""
         return " ".join(text.split("**How this was checked.**")[1].split(
             "**Start review with**")[0].split())
+
+    def test_the_old_code_s_commit_is_read_from_a_base_run_under_either_name(self):
+        folder = self.dir / "acceptance" / "base-run"
+        sha = "a1b2c3d" * 2
+        for name in ("P1.txt", "P2.txt", "PS1.txt"):
+            text = (folder / name).read_text().replace("Commit: abc", f"Commit: {sha}")
+            (folder / name).write_text(text)
+        self.assertIn(f"run on the old code (`main` at {sha}), where",
+                      self.how_checked(self.level_body()))
+        (folder / "P1.txt").rename(folder / "C1.txt")  # and a run from before 5.3
+        for name in ("P2.txt", "PS1.txt"):
+            (folder / name).unlink()
+        self.assertIn(f"run on the old code (`main` at {sha}), where",
+                      self.how_checked(self.level_body()))
 
     def test_the_body_says_a_check_was_corrected_only_when_one_was(self):
         # The coder could never change a check, but the acceptance tester can
@@ -6118,7 +6132,7 @@ class PublishTest(NextCase):
         path.write_text(path.read_text().replace(
             "\n## Unresolved", "\n## Behavior changes no condition asked for\n"
             "- Listing todos with none due: before, an empty list; now, an error\n"
-            "  (condition 2's probe, `.auto-dev/evidence/C2.txt`).\n\n## Unresolved"))
+            "  (condition 2's probe, `.auto-dev/evidence/P2.txt`).\n\n## Unresolved"))
         r = self.lib("pr-body", "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         text = (self.dir / "pr-body.md").read_text()
@@ -6126,7 +6140,7 @@ class PublishTest(NextCase):
         section = acceptance.split(heading)[1]
         self.assertIn("Confirm each is intended:", section)
         self.assertIn("- Listing todos with none due: before, an empty list; now, an "
-                      "error (condition 2's probe, `.auto-dev/evidence/C2.txt`).", section)
+                      "error (condition 2's probe, `.auto-dev/evidence/P2.txt`).", section)
         # Both conditions are still ticked: a change to confirm is no failure.
         self.assertIn("- [x] **A todo can carry a due date", text)
         body = self.dir / "pr-body.md"
@@ -9784,7 +9798,7 @@ class OverrideTest(OverrideCase):
         out = self.next(0, refused_ok=True)
         issues = self.state()["refused"][f"fixer-{n}"]
         self.assertTrue(any("still holds its test" in i for i in issues), issues)
-        self.assertTrue(any("condition S1 has no check left" in i for i in issues), issues)
+        self.assertTrue(any("condition PS1 has no check left" in i for i in issues), issues)
         # The retry takes the test out and adds the row.
         jobs = self.spawned(out)
         self.assertEqual([w for w, _ in jobs], ["fixer"], json.dumps(out, indent=2))
@@ -13075,7 +13089,7 @@ class HeldBackRunTest(NextCase):
         ver, _ = self.solo(verifier=None)
         brief = (self.dir / "briefs" / f"verifier-{ver[1]}.md").read_text()
         self.assertIn("run_notes: this run holds checks back (an experiment): 2 "
-                      "held-back check(s), for condition(s) 1, 2", brief)
+                      "held-back check(s), for condition(s) P1, P2", brief)
         self.assertTrue((self.dir / "held-back" / "HELD_BACK.md").is_file())
         self.verifier_answer(ver, "CORRECT")
         _, jobs = self.expect("coder")
@@ -13095,7 +13109,7 @@ class HeldBackRunTest(NextCase):
         self.rows = self.PASS
         ver, _ = self.solo()  # the same held-back checks run again on the correction
         self.assertEqual(self.sets(*ver)["mode"], "re-check")
-        self.assertIn("2 held-back check(s), for condition(s) 1, 2",
+        self.assertIn("2 held-back check(s), for condition(s) P1, P2",
                       (self.dir / "briefs" / f"verifier-{ver[1]}.md").read_text())
         self.assertIn("commit: run", self.next(0)["ACTION"])  # its return is recorded
         held = self.state()["held_back"]
@@ -13118,7 +13132,7 @@ class HeldBackRunTest(NextCase):
             panel()
         out, jobs = self.expect("acceptance-tester")
         sets = self.sets(*jobs[0])
-        self.assertTrue(sets["scope"].startswith("ONLY conditions 1: the verifier"), sets)
+        self.assertTrue(sets["scope"].startswith("ONLY conditions P1: the verifier"), sets)
         self.assertIn("spent `pass-1`", out["BUDGET"])
         self.assertTrue((self.dir / "held-back" / "checks" / "c1.test.ts").is_file())
         (self.dir / "held-back" / "checks" / "c1.test.ts").write_text("test, repaired")

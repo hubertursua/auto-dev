@@ -1070,7 +1070,7 @@ def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha, running=No
         body.text(f"  {plain or 'see the output below'}")
     if row:
         body.text(f"  {level_line(cond, row, waived)}")
-    base_run = parse_runs(ad / "acceptance" / "base-run" / f"C{cond['id']}.txt")
+    base_run = parse_runs(art.condition_path(ad / "acceptance" / "base-run", cond["id"], ".txt"))
     for check in checks:
         cell = check["Check (path :: test name)"]
         path = art.check_path(cell) or ""
@@ -1101,7 +1101,8 @@ def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha, running=No
         if art.BUILT_FAIL in later.get("Result", "") and later.get("Command"):
             runs.append((f"On the code as built, ran `{later['Command']}` before the fix:",
                          later.get("Output", [])[-TAIL:]))
-    for i, evidence in enumerate(parse_runs(ad / "evidence" / f"C{cond['id']}.txt")):
+    runs_now = parse_runs(art.condition_path(ad / "evidence", cond["id"], ".txt"))
+    for i, evidence in enumerate(runs_now):
         lead = "Now, ran" if i == 0 else "Also ran"
         expect = evidence.get("Expected", "")
         runs.append((f"{lead} `{evidence.get('Command', '')}`"
@@ -1209,7 +1210,7 @@ def unverified(state, ad):
         signoff = (o.get("stop") or {}).get("signoff") or {}
         if o.get("choice") == "signoff" and o["stop"].get("kind") == "evidence" and tree \
                 and signoff.get("tree") == tree and signoff.get("verifier", latest) == latest:
-            waived |= {str(cid) for cid in signoff.get("unverified") or []}
+            waived |= {art.condition_id(str(cid)) for cid in signoff.get("unverified") or []}
     return waived
 
 
@@ -1717,7 +1718,7 @@ def cut_sha(ad, wt):
 
 
 def old_sha(ad, cut):
-    for path in sorted((ad / "acceptance" / "base-run").glob("C*.txt")):
+    for path in art.condition_files(ad / "acceptance" / "base-run"):
         runs = parse_runs(path)
         if runs and re.fullmatch(r"[0-9a-f]{7,64}", runs[0].get("Commit", "")):
             return runs[0]["Commit"]

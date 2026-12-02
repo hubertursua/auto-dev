@@ -101,7 +101,7 @@ auto-dev, and keep every `## ` heading as it is:
   counts only when the PR has no description yet: after that the live
   checklist stands, as a person may have ticked or edited it on GitHub.
 
-No condition IDs (`C1`), no finding IDs, no `.auto-dev/` paths, no words like
+No condition IDs (`P1`), no finding IDs, no `.auto-dev/` paths, no words like
 "verifier" or "pipeline". What the description quotes word for word (test
 names, commands and their output, and what the workers wrote: the verifier's
 plain words and reasons, each check for a person, and the reviews' reasons and

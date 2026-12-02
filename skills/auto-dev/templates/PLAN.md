@@ -10,12 +10,12 @@ this lives in the code, the modules and flows involved, similar precedents,
 constraints>
 
 ## Conditions
-1. <observable, testable condition in plain language: what must be true, not how>
+P1. <observable, testable condition in plain language: what must be true, not how>
    - Example: Given <starting state>, when <action>, then <observable result>.
    - Edge: <negative, boundary or error case> → <observable result>
      (or `none — <why the condition has no edge>`)
    - Verify by: <unit | integration | end-to-end | manual — <why no agent can observe it>>
-2. <…>
+P2. <…>
 
 <where a condition is hard to observe, say so in Verify by and give the closest
 observable proxy>
@@ -24,7 +24,7 @@ observable proxy>
 - <each ambiguity resolved, and how it was resolved>
 
 ## Security/Compliance criteria
-S1. <the specific control, pulled from the sources profile.md names>
+PS1. <the specific control, pulled from the sources profile.md names>
    - Example: Given <state>, when <the abusive or unauthorized action>, then <it is refused, and how>.
    - Verify by: <unit | integration | end-to-end | manual — <why>>
 <Omit this section entirely when the task touches no sensitive path.>
@@ -42,13 +42,13 @@ suggested part of the task.>
 why this shape where it is not obvious>
 
 ## Build sequence
-1. <small, independently verifiable unit> — conditions: <C1, …> — test: `<test file>`
+1. <small, independently verifiable unit> — conditions: <P1, …> — test: `<test file>`
 2. <…>
 
 ## Test plan
 | Test | Location | Proves | Condition |
 |------|----------|--------|-----------|
-| <test name> | `<path>` | <the behavior> | <#> |
+| <test name> | `<path>` | <the behavior> | <P1, …> |
 
 ## Migrations / config
 <schema migrations, config or env changes — or "none">

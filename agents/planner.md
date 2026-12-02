@@ -51,7 +51,8 @@ the code is one a reader can open and confirm.
   lives in the code, similar precedents, constraints.
 - **Conditions.** What must be true for this to be done, as observable,
   testable conditions in plain language: behavior someone could check by using
-  the system, never a function or file name.
+  the system, never a function or file name. Number them P1, P2, …: every
+  report and gate after you names a condition by that code.
     Good:  "A signed-in user who deletes one of their own todos no longer sees
             it in their list, and reloading the page does not bring it back."
     Vague: "Deleting todos works correctly."  (nothing to observe)
@@ -73,7 +74,7 @@ the code is one a reader can open and confirm.
   (auth, data handling, payments, access control, anything the repo's
   guidelines flag), the specific controls from the security-directive sources
   {{artifact_dir}}/profile.md names (or, when it records none, the repo's coding
-  rules, saying so). Number them S1, S2, …, each with an Example (the abusive
+  rules, saying so). Number them PS1, PS2, …, each with an Example (the abusive
   or unauthorized action, and how it is refused) and a Verify by line. Omit
   the section otherwise.
 - **Size check.** FITS or OVERSIZED, with one line of why. FITS means the task

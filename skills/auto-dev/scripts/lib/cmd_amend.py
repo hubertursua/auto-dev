@@ -3,8 +3,8 @@ the user asked for at a stop.
 
 Usage:
     autodev.py amend-checks [--drop "<path> :: <test name>"]...
-                            [--row "| <#> | … |"]...
-                            [--not-automatable "| <#> | … |"]...
+                            [--row "| <id> | … |"]...
+                            [--not-automatable "| <id> | … |"]...
 
 Only the fixer runs this, and only while the fix the user asked for is open
 (`override fix` or `override approve`, then `next` spawned the fixer, and
@@ -21,10 +21,10 @@ against from then on.
     takes the test out of the file itself. `record` refuses the fixer's result
     while a dropped test is still in its file, or when a condition that had a
     check has none left and no Not automatable row (and is still in PLAN.md).
---row "| <#> | <condition> | `<path>` :: \"<test name>\" | … |"   (repeatable)
+--row "| <id> | <condition> | `<path>` :: \"<test name>\" | … |"   (repeatable)
     Adds a row to the checks table, with as many cells as its header. A
     rename is a --drop of the old name and a --row with the new one.
---not-automatable "| <#> | … |"   (repeatable)
+--not-automatable "| <id> | … |"   (repeatable)
     Adds a row to the Not automatable table (made from the template's header
     when the section says None).
 
