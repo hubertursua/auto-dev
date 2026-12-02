@@ -868,6 +868,40 @@ class ValidateConfigTest(unittest.TestCase):
             self.assertEqual(r.returncode, 1, bad)
             self.assertIn("property_testing", r.stderr)
 
+    PR_KEYS = ('commit_format: "<type>(<scope>): <summary>, e.g. feat(todos): add due '
+               'dates"\n'
+               'pr_title_format: "Same as the commit subject"\n'
+               'pr_title_check: "node scripts/check-title.js --title <title> --branch '
+               '<branch>"\n'
+               'pr_body:\n  template: ".github/PULL_REQUEST_TEMPLATE/feature.md"\n'
+               '  evidence_heading: "How was this tested?"\n'
+               '  sections: ["What", "Why"]\n'
+               'pr_guidance: ["CONTRIBUTING.md", "~/.claude/skills/pr/SKILL.md"]\n')
+
+    def test_the_pr_conventions_are_profile_keys_the_repo_may_set_too(self):
+        r = self.validate(self.PR_KEYS)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.validate_profile(self.PROFILE + self.PR_KEYS)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for key in ("commit_format", "pr_title_format", "pr_title_check", "pr_body",
+                    "pr_guidance"):
+            self.assertIn(key, r.stdout)
+
+    def test_the_pr_conventions_are_checked(self):
+        for bad, said in (('commit_format: ""\n', "commit_format: must be one non-empty"),
+                          ('pr_title_format: "a\\nb"\n', "pr_title_format: must be one"),
+                          ("commit_format: [a]\n", "commit_format: expected a string"),
+                          ('pr_title_check: "npm run check-title"\n', "must contain <title>"),
+                          ("pr_title_check: \"check '<title>'\"\n", "write <title> unquoted"),
+                          ('pr_body:\n  heading: "Tests"\n', "did you mean `evidence_heading`"),
+                          ('pr_body:\n  sections: "What"\n', "pr_body.sections: expected a list"),
+                          ('pr_body:\n  sections: [1]\n', "pr_body.sections[0]"),
+                          ('pr_body:\n  evidence_heading: ""\n', "pr_body.evidence_heading"),
+                          ('pr_guidance: "CLAUDE.md"\n', "pr_guidance: expected a list")):
+            r = self.validate(bad)
+            self.assertEqual(r.returncode, 1, bad)
+            self.assertIn(said, r.stderr, bad)
+
     def test_held_back_checks_is_true_or_false(self):
         for value in ("true", "false"):
             r = self.validate(f"held_back_checks: {value}\n")

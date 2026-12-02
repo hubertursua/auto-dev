@@ -13,7 +13,8 @@ Usage:
 --profile checks a saved profile (the file scripts/profile-path.py names)
 instead: only the profile keys are allowed (stack, setup, gate, test_notes,
 worktree_files, symbol_lookup, property_testing, run_recipe,
-old_code_runs, publish_app_output, held_back_checks, sensitive_paths, ci), and
+old_code_runs, publish_app_output, held_back_checks, sensitive_paths, ci,
+commit_format, pr_title_format, pr_title_check, pr_body, pr_guidance), and
 `setup` and `gate` are required. A missing or empty saved profile is invalid
 (exit 1), not a pass.
 
@@ -90,6 +91,11 @@ TOP_LEVEL = {
     "held_back_checks": (bool, ("an experiment, off by default: one extra check per "
                                 "condition that the coder is not shown")),
     "worktree_files": (list, "gitignored files to seed each worktree with"),
+    "commit_format": (str, "how the repo writes a commit subject, with an example"),
+    "pr_title_format": (str, "how the repo writes a PR title, with an example"),
+    "pr_title_check": (str, "the repo's own check of a PR title, with <title>"),
+    "pr_body": (dict, "template, evidence_heading, sections"),
+    "pr_guidance": (list, "files with the written rules for commits and PRs"),
     "sensitive_paths": (list, "globs of files the risk re-check treats as sensitive"),
     "branches": (dict, "base / prefix"),
     "ci": (str, "CI provider"),
@@ -106,7 +112,9 @@ TOP_LEVEL = {
 # checks itself. Repo policy (branches, budget, gates, Jira) stays in .auto-dev.yml.
 PROFILE_KEYS = ("stack", "setup", "gate", "test_notes", "worktree_files",
                 "symbol_lookup", "property_testing", "run_recipe", "old_code_runs",
-                "publish_app_output", "held_back_checks", "sensitive_paths", "ci")
+                "publish_app_output", "held_back_checks", "sensitive_paths", "ci",
+                "commit_format", "pr_title_format", "pr_title_check", "pr_body",
+                "pr_guidance")
 PROFILE_REQUIRED = ("setup", "gate")
 assert set(PROFILE_KEYS) <= set(TOP_LEVEL), "PROFILE_KEYS must be TOP_LEVEL keys"
 BRANCHES = {"base": str, "prefix": str}
@@ -120,6 +128,13 @@ SYMBOL_PLACEHOLDER = "<symbol>"
 FILES_PLACEHOLDER = "<files>"
 TESTS_PLACEHOLDERS = ("<tests>", "<test>")
 ARGS_PLACEHOLDER = "<args>"  # where `autodev.py run` puts the words after `--`
+# How the repo writes a PR (`pr publish` reads it): its template, the heading
+# the evidence block goes under, and the headings its recent PRs use.
+PR_BODY = {"template": str, "evidence_heading": str, "sections": list}
+TITLE_PLACEHOLDER = "<title>"  # where `pr publish` puts the PR's title, quoted
+BRANCH_PLACEHOLDER = "<branch>"
+# Read into one line of an ACTION or profile.md.
+ONE_LINE = ("commit_format", "pr_title_format", "pr_title_check")
 
 errors: list[str] = []
 warnings: list[str] = []
@@ -324,7 +339,8 @@ def main() -> int:
         expected, _ = TOP_LEVEL[key]
         if key == "gate":
             check_gate(value, profile)
-        elif key in ("setup", "security_docs", "worktree_files", "sensitive_paths"):
+        elif key in ("setup", "security_docs", "worktree_files", "sensitive_paths",
+                     "pr_guidance"):
             check_str_list(value, key)
         elif key == "branches":
             if isinstance(value, dict) and "staging" in value:
@@ -353,6 +369,15 @@ def main() -> int:
                     errors.append(f"symbol_lookup.{field}: the command must contain "
                                   f"{SYMBOL_PLACEHOLDER}, which is replaced by the "
                                   f"name looked up")
+        elif key == "pr_body":
+            check_mapping(value, PR_BODY, "pr_body")
+            if isinstance(value, dict):
+                if isinstance(value.get("sections"), list):
+                    check_str_list(value["sections"], "pr_body.sections")
+                for field in ("template", "evidence_heading"):
+                    text = value.get(field)
+                    if isinstance(text, str) and (not text.strip() or "\n" in text.strip()):
+                        errors.append(f"pr_body.{field}: must be one non-empty line")
         elif key == "run_recipe":
             # A profile holds the recipe. A repo's .auto-dev.yml may only turn
             # it off: its text is nobody's confirmation of a start command.
@@ -378,6 +403,17 @@ def main() -> int:
                 errors.append("property_testing: must name the library on one line, "
                               "with no backtick; write `none` for no library, or "
                               "omit the key")
+            if key in ONE_LINE and (not value.strip() or "\n" in value.strip()):
+                errors.append(f"{key}: must be one non-empty line; omit the key for "
+                              "auto-dev's default")
+            if key == "pr_title_check" and isinstance(value, str) and value.strip():
+                if TITLE_PLACEHOLDER not in value:
+                    errors.append(f"pr_title_check: the command must contain "
+                                  f"{TITLE_PLACEHOLDER}, which is replaced by the title")
+                quoted = quoted_placeholder(value, (TITLE_PLACEHOLDER, BRANCH_PLACEHOLDER))
+                if quoted:
+                    errors.append(f"pr_title_check: write {quoted} unquoted, as a word of "
+                                  f"its own: `pr publish` quotes the value itself")
             if key == "ci" and value not in CI_PROVIDERS:
                 errors.append(
                     f"ci: `{value}` is not one of {', '.join(sorted(CI_PROVIDERS))}")
