@@ -573,6 +573,43 @@ class InitTest(RunCase):
         self.assertIn("- **Old-code runs:** off — `old_code_runs: false`\n",
                       (self.dir / "profile.md").read_text())
 
+    def test_a_profile_without_pr_conventions_keeps_the_defaults(self):
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        text = (self.dir / "profile.md").read_text()
+        for line in ("- **Commit format:** Conventional Commits — none in profile\n",
+                     "- **PR title:** the commit's subject — none in profile\n",
+                     "- **PR title check:** none\n",
+                     ("- **PR body:** template none; the evidence under the template's "
+                      "testing section, else `Verification`\n"),
+                     "- **PR guidance:** none\n"):
+            self.assertIn(line, text)
+        settings = self.state()["settings"]
+        self.assertEqual((settings["commit_format"], settings["pr_body"],
+                          settings["pr_guidance"]), ("", {}, []))
+
+    def test_the_pr_conventions_reach_profile_md_and_the_repo_s_file_wins(self):
+        rules = self.tmp / "pr-skill.md"
+        rules.write_text("Write titles in the imperative.\n")
+        self.profile.write_text(PROFILE + (
+            'commit_format: "<area>: <summary>, e.g. todos: add due dates"\n'
+            'pr_title_format: "[<area>] <summary>"\n'
+            'pr_title_check: "node scripts/check-title.js <title>"\n'
+            'pr_body:\n  evidence_heading: "Proof"\n  sections: ["What", "Why"]\n'
+            f'pr_guidance: ["{rules}", "docs/gone.md"]\n'))
+        (self.repo / ".auto-dev.yml").write_text('commit_format: "<summary> (#<ticket>)"\n')
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        text = (self.dir / "profile.md").read_text()
+        for line in ("- **Commit format:** <summary> (#<ticket>)\n",
+                     "- **PR title:** [<area>] <summary>\n",
+                     "- **PR title check:** `node scripts/check-title.js <title>`\n",
+                     ("- **PR body:** template none; sections of the repo's recent PRs: "
+                      "What, Why; the evidence under `Proof`\n"),
+                     f"- **PR guidance:** `{rules}` (not found: docs/gone.md)\n"):
+            self.assertIn(line, text)
+        self.assertEqual(self.state()["settings"]["pr_title_format"], "[<area>] <summary>")
+
     def test_a_profile_without_property_testing_reads_none(self):
         r = self.init()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -1147,27 +1184,31 @@ Generated with [Claude Code](https://claude.com/claude-code)
 GOOD_BODY = """## Summary
 Adds due dates.
 
-## Acceptance conditions
+## Verification
+<!-- auto-dev:evidence -->
+### Acceptance conditions
 Checked at commit {sha}: every result below was produced on this code.
 - [x] **A todo can have a due date**
 
-### Checks for a person
+#### Checks for a person
 None: every requirement was checked automatically.
 
-### Changes to tests
+#### Changes to tests
 No existing test was deleted, skipped or weakened, and every new test checks something.
 
-### Test strength
+#### Test strength
 We put 3 small deliberate bugs into the changed code. They caught 3.
 
-## Quality gate
+### Quality gate
 - `npm test`: passed
 
-## Review
+### Review
 - Code review (3 independent reviewers) — confidence High: all covered.
 
-## Assumptions
+### Assumptions to check
 none
+
+<!-- /auto-dev:evidence -->
 
 Generated with [Claude Code](https://claude.com/claude-code)
 """
@@ -1764,6 +1805,16 @@ class ShipTest(RunCase):
                                             "mergeCommitAllowed": True})}
         self.assertEqual(self.merge_body(repo=merge_only), MERGE_SUMMARY)
 
+    def test_merge_pr_squashes_with_the_section_the_summary_was_written_in(self):
+        # A repo whose PR template asks for a Description: the summary is there.
+        state = self.state()
+        state.setdefault("phase6", {})["summary_heading"] = "Description"
+        self.write_state(state)
+        text = MERGE_DESCRIPTION.replace("## Summary", "## Description")
+        self.assertEqual(self.merge_body(description={"stdout": json.dumps({"body": text})}),
+                         MERGE_SUMMARY)
+        self.assertEqual(self.merge_body(), "")  # no Description: never the whole text
+
     def test_merge_pr_without_a_summary_has_an_empty_body(self):
         for body in ("## Testing\n\nRan everything.\n\n## Review\n\nFine.\n",
                      "Just prose, no headings.", "",
@@ -1867,14 +1918,38 @@ class ShipTest(RunCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         (self.dir / "CODE_REVIEW.md").write_text(
             "# Code review\n\n| # | Finding |\n|---|---|\n| C2 | an empty list |\n")
-        body.write_text(GOOD_BODY.format(sha="b" * 40).replace("### Test strength", "")
-                        + f"See C2 in .auto-dev/PLAN.md, from {self.worktree}.\n"
+        body.write_text(GOOD_BODY.format(sha="b" * 40).replace("#### Test strength", "")
+                        .replace("### Assumptions to check\nnone",
+                                 "### Assumptions to check\nC2 stands.")
+                        + f"See .auto-dev/PLAN.md, from {self.worktree}.\n"
                         + "token = ghp_" + "x" * 30 + "\n")
         r = self.lib("pr-body", "--check", body, "--dir", self.dir)
         self.assertEqual(r.returncode, 1)
-        for text in ("### Test strength", "not the verified commit", ".auto-dev/",
+        for text in ("#### Test strength", "not the verified commit", ".auto-dev/",
                      "C2", "worktree", "secret"):
             self.assertIn(text, r.stdout)
+
+    def test_pr_body_lint_holds_only_the_evidence_block_to_its_wording(self):
+        # The rest of the description is the repo's: an ID or a pipeline term
+        # there passes; a path nobody else can open, or a secret, never does.
+        state = self.state()
+        state["phase6"]["verified_sha"] = "a" * 40
+        self.write_state(state)
+        (self.dir / "CODE_REVIEW.md").write_text(
+            "# Code review\n\n| # | Finding |\n|---|---|\n| C2 | an empty list |\n")
+        body = self.tmp / "body.md"
+        good = GOOD_BODY.format(sha="a" * 40)
+        body.write_text(good.replace("Adds due dates.", "Adds due dates (C2, held-out)."))
+        r = self.lib("pr-body", "--check", body, "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        body.write_text(good.replace("Adds due dates.", "See .auto-dev/PLAN.md."))
+        r = self.lib("pr-body", "--check", body, "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(".auto-dev/", r.stdout)
+        body.write_text(good.replace("<!-- auto-dev:evidence -->\n", ""))
+        r = self.lib("pr-body", "--check", body, "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("missing the evidence block", r.stdout)
 
     def test_pr_body_lint_passes_ordinary_words(self):
         state = self.state()
@@ -1893,8 +1968,9 @@ class ShipTest(RunCase):
         r = self.lib("pr-body", "--check", body, "--dir", self.dir)
         self.env = env
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        body.write_text(GOOD_BODY.format(sha="a" * 40)
-                        + "Fixes S1; see /app/src/x.ts | met | Strong |\n"
+        body.write_text(GOOD_BODY.format(sha="a" * 40).replace(
+            "### Assumptions to check\nnone",
+            "### Assumptions to check\nFixes S1; see /app/src/x.ts | met | Strong |")
                         + "GH=ghp_" + "y" * 36 + "\n")
         self.env["HOME"] = "/app"
         r = self.lib("pr-body", "--check", body, "--dir", self.dir)

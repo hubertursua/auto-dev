@@ -4,7 +4,9 @@ Phase 6's git and gh steps. Each takes `--dir <artifact-dir>` (default
 `./.auto-dev`) and `--json`, re-reads git and gh rather than trusting the stored
 state, and records what it did in state.json.
 
-commit --message "<type>(<scope>): <summary>" [--body TEXT]
+commit --message "<subject>" [--body TEXT]
+    The subject is written as the repo writes one (profile.md's Commit
+    format line; references/ship.md, section 3).
     Re-checks that every report checked the code as it is now (check-fresh.py;
     before the first review pass, which runs on the draft PR, only the quality
     gate's lint reports),
@@ -72,11 +74,12 @@ ci-watch [--pr N] [--sha COMMIT] [--max-wait SECONDS] [--interval SECONDS]
 merge-pr --pr N --sha <checked commit>
     `gh pr merge` with the repo's allowed method (squash first), locked with
     --match-head-commit, never --admin; then confirms the PR state is MERGED.
-    A squash or merge commit's body is the description's `## Summary` section
-    (read with `gh pr view N --json body`), up to the next `## ` heading,
-    trimmed, without any line holding a claude.ai session link: never the
-    whole description. With no Summary section the body is empty (the subject
-    is the PR title either way). A rebase merge passes no body.
+    A squash or merge commit's body is the description's section the summary
+    was written in (`## Summary`, or the PR template's own, such as
+    `## Description`, as generate recorded it; read with `gh pr view N --json
+    body`), up to the next `## ` heading, trimmed, without any line holding a
+    claude.ai session link: never the whole description. With no such section
+    the body is empty (the subject is the PR title either way). A rebase merge passes no body.
     Exit: 0 merged; 1 the head moved (re-check the code and ask the main gate
     again); 2 could not run: gh missing, signed out, offline or too old, the
     repo's merge methods or the PR's description unreadable (nothing merged),
@@ -128,9 +131,11 @@ TRAILER = "Co-Authored-By: Claude Code <noreply@anthropic.com>"
 EXIT_NOT_VERIFIED = EXIT_PENDING = EXIT_QUEUED = 3
 EXIT_UNAVAILABLE = EXIT_REFUSED = 4
 BODY_LIMIT = 60000
-STRICT_HEADINGS = ("## Acceptance conditions", "### Checks for a person",
-                   "### Changes to tests", "### Test strength", "## Quality gate",
-                   "## Review")
+# The headings the evidence block (cmd_pr.evidence) must hold. The rest of
+# the description is the repo's form.
+STRICT_HEADINGS = ("### Acceptance conditions", "#### Checks for a person",
+                   "#### Changes to tests", "#### Test strength", "### Quality gate",
+                   "### Review", "### Assumptions to check")
 ATTRIBUTION = "Generated with [Claude Code](https://claude.com/claude-code)"
 # The ID forms the run's artifacts use (lib/codes.py): condition (P1, PS1, and
 # CS1 in a run started before 5.3), finding (C1, S1) and mutant (M1) numbers.
@@ -316,7 +321,6 @@ GH_BROKEN_RE = re.compile(
 HEAD_MOVED_RE = re.compile(r"head (branch )?(was modified|has moved)|not the expected head|"
                            r"expected head (sha|oid)", re.IGNORECASE)
 # The squash commit's body: the description's Summary, up to the next `## `.
-SUMMARY_RE = re.compile(r"^## Summary[ \t]*$(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
 SESSION_LINK_RE = re.compile(r"claude\.ai/code/session", re.IGNORECASE)
 # A stored CI status that ends a watch: watching the same commit again starts anew.
 FINAL_CI = ("green", "red", "unavailable", "timeout", "conflict")
@@ -727,11 +731,14 @@ def merge_method(cwd):
                "to the repo", CANNOT_RUN, "ERROR")
 
 
-def squash_body(description):
-    """The merge commit's body: `description`'s `## Summary` section, up to the
-    next `## ` heading, trimmed, with each line holding a claude.ai session link
-    dropped. Empty when there is no Summary: never the whole description."""
-    found = SUMMARY_RE.search(description.replace("\r\n", "\n"))
+def squash_body(description, heading="Summary"):
+    """The merge commit's body: `description`'s `## <heading>` section (the one
+    the summary was written in: `## Summary`, or the repo's PR template's own,
+    such as `## Description`), up to the next `## ` heading, trimmed, with each
+    line holding a claude.ai session link dropped. Empty when there is no such
+    section: never the whole description."""
+    found = re.search(rf"^## {re.escape(heading)}[ \t]*$(.*?)(?=^## |\Z)",
+                      description.replace("\r\n", "\n"), re.MULTILINE | re.DOTALL)
     if not found:
         return ""
     lines = [line for line in found.group(1).splitlines()
@@ -761,7 +768,8 @@ def merge_pr(args):
     method = merge_method(wt)
     body = []
     if method != "--rebase":  # a rebase merge writes no commit message
-        body = ["--body", squash_body(pr_description(wt, args.pr))]
+        body = ["--body", squash_body(pr_description(wt, args.pr), (state.get(
+            "phase6") or {}).get("summary_heading") or "Summary")]
     code, out, err = gh_json(wt, "pr", "merge", str(args.pr), method,
                              "--match-head-commit", args.sha, *body)
     text = (out + err).strip()
@@ -811,60 +819,75 @@ def note_merge(args, state, result):
 
 
 def lint_body(text, state, checklist=True):
-    """The problems in a PR description, which `pr publish` refuses: a strict
-    section or the attribution line missing, `Checked at commit <sha>` not
-    naming the verified commit, over 60,000 characters (`pr publish` cuts the
-    quoted command output first, so only text written by hand is left to
-    shorten), or holding a
-    `.auto-dev/` path, one of the run's own condition, finding or mutant IDs,
-    "held-out" / "fail-to-pass" / "pass-to-pass", an evidence tier used as one,
-    an absolute worktree or home path, a held-back check's file or test name
-    (on a run that holds checks back), or something that looks like a secret;
-    or lacking the "Not verified against the running system" line generate
-    wrote for a condition SPEC_EVAL.md's Level column marks so, or that
-    condition's item in the list of the same name; or citing evidence from
-    the running application that is no longer there (cmd_pr.evidence_problems:
-    a condition the report says was exercised with no valid `autodev.py app`
-    observation on the report's tree, an output or listed file gone or
-    changed since the description was generated).
-    The ID, term and tier checks skip what generate quoted word for word
-    between `<!-- auto-dev:quoted -->` markers, and the condition titles and
-    gate commands it copies; a quoted region edited since is checked like the
-    rest. `checklist` also checks the repo's PR template checklists kept their
-    items; off once the PR is open, where a person may have edited them on
-    GitHub."""
+    """The problems in a PR description, which `pr publish` refuses.
+
+    Everywhere: over 60,000 characters (`pr publish` cuts the quoted command
+    output first, so only text written by hand is left to shorten), the
+    attribution line missing, a `.auto-dev/` path, an absolute worktree or
+    home path, a held-back check's file or test name (on a run that holds
+    checks back), or something that looks like a secret; and, with
+    `checklist`, a checklist from the repo's PR template that lost its items
+    (off once the PR is open, where a person may have edited it on GitHub).
+    In the evidence block only (cmd_pr.evidence, between its markers; the
+    rest of the description is the repo's form): the block missing, a
+    strict heading missing, `Checked at commit <sha>` not naming the verified
+    commit, one of the run's own condition, finding or mutant IDs,
+    "held-out" / "fail-to-pass" / "pass-to-pass", an evidence tier used as
+    one; or lacking the "Not verified against the running system" line
+    generate wrote for a condition SPEC_EVAL.md's Level column marks so, or
+    that condition's item in the list of the same name; or citing evidence
+    from the running application that is no longer there
+    (cmd_pr.evidence_problems: a condition the report says was exercised with
+    no valid `autodev.py app` observation on the report's tree, an output or
+    listed file gone or changed since the description was generated).
+    The ID, `.auto-dev/` path, term and tier checks skip what generate quoted
+    word for word between `<!-- auto-dev:quoted -->` markers, and the
+    condition titles and gate commands it copies; a quoted region edited
+    since is checked like the rest."""
+    from .cmd_pr import EVIDENCE_RE, NOT_RUNNING_HEADING, checklist_problems, evidence_problems
     problems = []
     if len(text) > BODY_LIMIT:
         problems.append(f"{len(text)} characters, over {BODY_LIMIT} even with the quoted "
                         "command output cut or moved to the output comment: shorten the "
-                        "sections written by hand (the Summary, the Assumptions, a "
-                        "template section; or text edited on GitHub)")
-    for heading in STRICT_HEADINGS:
-        if not re.search(rf"^{re.escape(heading)}\s*$", text, re.MULTILINE):
-            problems.append(f"missing the strict heading `{heading}`")
+                        "sections written by hand (the summary, the Assumptions to check, "
+                        "a template section; or text edited on GitHub)")
+    found = EVIDENCE_RE.search(text)
+    block = found.group(0) if found else ""
+    if not found:
+        problems.append("missing the evidence block: its `<!-- auto-dev:evidence -->` and "
+                        "`<!-- /auto-dev:evidence -->` lines, and what is between them")
+    else:
+        for heading in STRICT_HEADINGS:
+            if not re.search(rf"^{re.escape(heading)}\s*$", block, re.MULTILINE):
+                problems.append(f"missing the strict heading `{heading}`")
     if ATTRIBUTION not in text:
         problems.append("missing the attribution line")
-    checked = CHECKED_RE.search(text)
-    verified = state.get("phase6", {}).get("verified_sha")
-    if not checked:
+    p6 = state.get("phase6", {})
+    checked = CHECKED_RE.search(block)
+    verified = p6.get("verified_sha")
+    if found and not checked:
         problems.append("missing `Checked at commit <sha>`")
-    elif verified and not verified.startswith(checked.group(1)):
+    elif checked and verified and not verified.startswith(checked.group(1)):
         problems.append(f"`Checked at commit {checked.group(1)}` is not the verified "
                         f"commit {verified}")
-    prose = unquoted(text, state.get("phase6", {}).get("quoted", []))
-    for copied in state.get("phase6", {}).get("verbatim", []):
-        prose = prose.replace(copied, " ")
-    if ARTIFACTS in prose:
+
+    def prose(part):
+        part = unquoted(part, p6.get("quoted", []))
+        for copied in p6.get("verbatim", []):
+            part = part.replace(copied, " ")
+        return part
+    if ARTIFACTS in prose(text):
         problems.append("names a .auto-dev/ path, which nobody else can open")
+    words = prose(block)
     own = run_ids(state.get("artifact_dir"))
-    found = sorted({m.group(1) for m in ID_USE_RE.finditer(prose)} & own)
-    if found:
-        problems.append(f"uses a condition or finding ID: {', '.join(found[:5])}")
+    ids = sorted({m.group(1) for m in ID_USE_RE.finditer(words)} & own)
+    if ids:
+        problems.append(f"uses a condition or finding ID: {', '.join(ids[:5])}")
     for pattern, what in ((TERMS_RE, "a pipeline term"),
                           (TIER_RE, "an evidence tier")):
-        found = sorted({m.group(0) for m in pattern.finditer(prose)})
-        if found:
-            problems.append(f"uses {what}: {', '.join(found[:5])}")
+        hits = sorted({m.group(0) for m in pattern.finditer(words)})
+        if hits:
+            problems.append(f"uses {what}: {', '.join(hits[:5])}")
     for path, what, whole in ((state["worktree"], "the worktree's absolute path", True),
                               (os.path.expanduser("~"), "a home directory", False)):
         if path_shown(text, path, whole):
@@ -875,29 +898,27 @@ def lint_body(text, state, checklist=True):
     if secrets:
         problems.append(f"{len(secrets)} line(s) look like a secret; drop them")
     # The draft's description lists no verdict (the verifier runs on the draft).
-    # Each line as generate writes it: the words elsewhere (a Summary
+    # Each line as generate writes it: the words elsewhere (a summary
     # sentence, a reason) don't stand in for a condition's own line.
-    expected = Counter() if NOT_VERIFIED_YET in text else Counter(
+    expected = Counter() if NOT_VERIFIED_YET in block else Counter(
         not_running_lines(state.get("artifact_dir"), state))
-    dropped = sum(max(0, n - text.count(line)) for line, n in expected.items())
+    dropped = sum(max(0, n - block.count(line)) for line, n in expected.items())
     if dropped > 0:
         problems.append(f"{dropped} requirement(s) the verifier marked `{art.NOT_RUNNING}` "
                         "no longer say so: put the line back under each")
-    from .cmd_pr import NOT_RUNNING_HEADING, evidence_problems
-    listed = text.split(NOT_RUNNING_HEADING + "\n", 1)[1].split("\n#", 1)[0] \
-        if NOT_RUNNING_HEADING + "\n" in text else ""
+    listed = block.split(NOT_RUNNING_HEADING + "\n", 1)[1].split("\n#", 1)[0] \
+        if NOT_RUNNING_HEADING + "\n" in block else ""
     unlisted = sum(expected.values()) - len(re.findall(r"^- \*\*", listed, re.MULTILINE))
     if unlisted > 0:
         problems.append(f"{unlisted} requirement(s) the verifier marked `{art.NOT_RUNNING}` "
                         f"are missing from the list under `{NOT_RUNNING_HEADING}`: put "
                         "each item back, with its reason")
-    if NOT_VERIFIED_YET not in text and state.get("artifact_dir"):
+    if found and NOT_VERIFIED_YET not in block and state.get("artifact_dir"):
         # The evidence the description cites must still be there, and be the
         # evidence it was generated from: never published on trust.
         problems += evidence_problems(state, state["artifact_dir"])
     if checklist:
-        from .cmd_pr import checklist_problems
-        problems += checklist_problems(text, state["worktree"])
+        problems += checklist_problems(text, state["worktree"], state.get("settings"))
     return problems
 
 

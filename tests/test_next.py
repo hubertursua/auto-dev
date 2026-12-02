@@ -2115,15 +2115,15 @@ class ShipTest(NextCase):
 
     def test_the_draft_s_acceptance_section_is_folded_too(self):
         _, _, _, body = self.to_body()
-        acceptance = body.read_text().split("## Acceptance conditions\n")[1]
+        acceptance = body.read_text().split("### Acceptance conditions\n")[1]
         shown, _, rest = acceptance.partition("<details><summary>Details: ")
         self.assertEqual([ln for ln in shown.splitlines() if ln.strip()],
                          [("- **Requirements:** 3 requirements, not verified yet; the "
                            "details list the tests written for each")])
-        folded, _, after = rest.partition("\n</details>\n\n## Quality gate")
+        folded, _, after = rest.partition("\n</details>\n\n### Quality gate")
         self.assertTrue(after, "the fold does not close before the Quality gate")
         self.assertIn("Not verified yet", folded)
-        self.assertIn("### Checks for a person", folded)
+        self.assertIn("#### Checks for a person", folded)
 
     def refresh_body(self):
         """`next` asks to publish the refreshed description: publish it."""
@@ -2194,10 +2194,10 @@ class ShipTest(NextCase):
         generated = body.read_text()
         sources, mine = self.slots(fill=None)
         self.assertIn("## Summary\n<!-- WRITE:", mine)
-        self.assertIn("## Assumptions\n<!-- WRITE:", mine)
-        self.assertNotIn("## Acceptance conditions", mine)  # the script's own sections
+        self.assertIn("### Assumptions to check\n<!-- WRITE:", mine)
+        self.assertNotIn("### Acceptance conditions", mine)  # the script's own sections
         self.assertNotIn("<!-- auto-dev -->", mine)  # the closing lines stay put
-        self.assertNotIn("## Quality gate", mine)
+        self.assertNotIn("### Quality gate", mine)
         spec = (self.dir / "PLAN.md").read_text()
         context = spec.split("## Context", 1)[1].split("\n## ", 1)[0].strip()
         self.assertIn("### Source: PLAN.md Context\n> " + context.splitlines()[0], sources)
@@ -2231,7 +2231,7 @@ class ShipTest(NextCase):
         sent = self.published()
         self.assertIn("## Summary\nBy hand.", sent)
         self.assertNotIn("## Summary\nFrom the slots.", sent)
-        self.assertIn("## Assumptions\nFrom the slots.", sent)
+        self.assertIn("### Assumptions to check\nFrom the slots.", sent)
 
     def test_a_heading_in_the_task_text_never_reaches_the_description(self):
         _, _, out, _ = self.to_body()
@@ -2260,12 +2260,13 @@ class ShipTest(NextCase):
             return r.stderr
         stray = mine.replace("Todos can carry a due date.", "Todos can carry a due date."
                              "\n## Assumptions\nextra", 1)
-        self.assertIn("start no line of an answer with `## `",
+        self.assertIn("start no line of an answer with `#`",
                       publish(sources + self.MARK + stray))
-        renamed = mine.replace("## Assumptions", "## assumptions")
+        renamed = mine.replace("### Assumptions to check", "### assumptions to check")
         err = publish(sources + self.MARK + renamed)
-        self.assertIn("`## Assumptions` is not written", err)
-        self.assertIn("`## assumptions` section(s) where it was written with 0", err)
+        self.assertIn("`### Assumptions to check` is not written", err)
+        self.assertIn("`### assumptions to check` section(s) where it was written with 0",
+                      err)
         self.assertIn("has lost its line", publish(sources + mine))
         # A heading of the description that pr-write.md was not written with.
         review = mine.replace("Todos can carry a due date.", "Line one.\n## Review\nlost", 1)
@@ -2410,7 +2411,7 @@ class ShipTest(NextCase):
                  for ln in (self.tmp / "gh.log").read_text().splitlines()]
         merge = next(c for c in calls if c[:2] == ["pr", "merge"])
         self.assertEqual(merge[merge.index("--body") + 1], "Todos can carry a due date.")
-        self.assertIn("## Acceptance conditions", self.published())
+        self.assertIn("### Acceptance conditions", self.published())
         out = self.next(0)
         self.assertIn("mark main-ci", out["AFTER"][0])
         self.assertIn("gh pr view 12 --json mergeCommit", out["ACTION"])  # names the PR
@@ -3093,16 +3094,17 @@ class ShipTest(NextCase):
             self.assertIn(f"line {lines:04d} ok", body.read_text())
         return sha
 
-    def finished(self, summary):
-        """Write pr-write.md with `summary` as its Summary; return the finished
-        description `pr publish` assembles from it (a draft: no live one)."""
+    def finished(self, summary, assumptions="Due dates are stored in UTC."):
+        """Write pr-write.md with `summary` as its Summary (and `assumptions`
+        in every other section); return the finished description `pr
+        publish` assembles from it (a draft: no live one)."""
         sys.path.insert(0, str(SCRIPTS))
         cmd_pr = import_module("lib.cmd_pr")
         if not hasattr(self, "unwritten"):  # pr-write.md as generate wrote it
             self.unwritten = (self.dir / "pr-write.md").read_text()
         sources, mine = self.unwritten.split(self.MARK)
         mine = re.sub(r"<!-- WRITE: .*?-->", lambda _: summary, mine, count=1)
-        mine = re.sub(r"<!-- WRITE: .*?-->", "Due dates are stored in UTC.", mine)
+        mine = re.sub(r"<!-- WRITE: .*?-->", lambda _: assumptions, mine)
         self.write_slots(sources, mine)
         return cmd_pr.splice_written((self.dir / "pr-body.md").read_text(), self.dir,
                                      self.state()["phase6"].get("slots"))
@@ -3113,11 +3115,11 @@ class ShipTest(NextCase):
         text = ("\nDue dates sort the list, the earliest first." * (size // 40 + 1))[:size]
         return text[:-1] + "." if size else ""
 
-    def written_to(self, total, head="Todos can carry a due date."):
+    def written_to(self, total, head="Todos can carry a due date.", **kw):
         """Write a Summary that brings the finished description to `total`
         characters; return the finished description."""
-        size = len(self.finished(head))
-        text = self.finished(head + self.padding(total - size))
+        size = len(self.finished(head, **kw))
+        text = self.finished(head + self.padding(total - size), **kw)
         self.assertEqual(len(text), total)
         return text
 
@@ -3193,9 +3195,9 @@ class ShipTest(NextCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("PUBLISHED", r.stdout)
 
-    def test_an_id_written_in_the_summary_of_an_over_limit_description_is_refused(self):
+    def test_an_id_written_in_the_evidence_of_an_over_limit_description_is_refused(self):
         self.long_output_body(last="PASS criterion S1: owner only")
-        self.written_to(60293, head="Todos can carry a due date (S1).")
+        self.written_to(60293, assumptions="Due dates are stored in UTC (S1).")
         r, calls = self.publish_now()
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("PROBLEMS", r.stdout)
@@ -3218,7 +3220,7 @@ class ShipTest(NextCase):
         long = [p for p in problems if over(p)]
         self.assertEqual(len(long), 1, problems)
         self.assertTrue("60000" in long[0] or "60,000" in long[0], long[0])
-        for section in ("Summary", "Assumptions", "template"):
+        for section in ("summary", "Assumptions to check", "template"):
             self.assertIn(section, long[0])
 
     def test_a_summary_too_long_by_itself_is_refused_without_asking_to_cut_output(self):
@@ -4362,7 +4364,7 @@ class LeanTest(NextCase):
                       "other code, and this was published without it at the user's "
                       "decision", text)
         self.assertIn("publish it without the screenshot",
-                      text.split("## Overrides by the user")[1])
+                      text.split("### Overrides by the user")[1])
         out = self.next(5)
         self.assertIn("ready gate", out["QUESTION"])
         # The gate does not count it as checked against the running system.
@@ -4424,7 +4426,7 @@ class LeanTest(NextCase):
         self.assertIn("pr publish", out["ACTION"], json.dumps(out, indent=2))
         body = self.dir / "pr-body.md"
         good = body.read_text()
-        body.write_text(good.replace("## Quality gate\n", "## Quality gate\nSee "
+        body.write_text(good.replace("### Quality gate\n", "### Quality gate\nSee "
                                      ".auto-dev/lint/TEST.md.\n", 1))
         r = self.publish_refused()
         self.assertIn("names a .auto-dev/ path", r.stdout)
@@ -4476,7 +4478,7 @@ class LeanTest(NextCase):
         self.solo()
         self.next(0)  # the refreshed description
         text = (self.dir / "pr-body.md").read_text()
-        self.assertIn("### Test strength", text)
+        self.assertIn("#### Test strength", text)
         self.assertIn("We put 3 small deliberate bugs", text)
         self.assertIn("They caught 2.", text)
 
@@ -5066,21 +5068,76 @@ class LeanTest(NextCase):
 
 
 class PublishTest(NextCase):
+    @staticmethod
+    def evidence(acceptance, extra="", assumptions="<!-- WRITE: y -->", person="- [ ] **Looks "
+              "right on a phone**"):
+        """An evidence block as generate writes it, cut down."""
+        return ("<!-- auto-dev:evidence -->\n### Acceptance conditions\n" + acceptance
+                + f"\n\n#### Checks for a person\n{person}\n\n### Quality gate\n"
+                + acceptance + "\n\n### Review\n" + acceptance + "\n\n" + extra
+                + f"### Assumptions to check\n{assumptions}\n\n"
+                "<!-- /auto-dev:evidence -->\n")
+
     def test_a_refresh_brings_the_overrides_made_after_the_draft_opened(self):
         sys.path.insert(0, str(SCRIPTS))
         cmd_pr = import_module("lib.cmd_pr")
-        live = ("## Summary\nWritten on GitHub.\n\n## Acceptance conditions\nold\n\n"
-                "## Quality gate\nold\n\n## Review\nold\n\n## Assumptions\nUTC.\n")
-        new = ("## Summary\n<!-- WRITE: x -->\n\n## Acceptance conditions\nnew\n\n"
-               "## Quality gate\nnew\n\n## Review\nnew\n\n## Overrides by the user\n"
-               "- signed off TEST.md\n\n## Assumptions\n<!-- WRITE: y -->\n")
+        live = "## Summary\nWritten on GitHub.\n\n## Testing\n" + self.evidence(
+            "old", assumptions="UTC.")
+        new = "## Summary\n<!-- WRITE: x -->\n\n## Testing\n" + self.evidence(
+            "new", "### Overrides by the user\n- signed off TEST.md\n\n")
         merged = cmd_pr.merge_live(live, new)
-        self.assertIn("## Overrides by the user\n- signed off TEST.md", merged)
+        self.assertIn("### Overrides by the user\n- signed off TEST.md", merged)
         again = cmd_pr.merge_live(merged, new.replace("signed off TEST.md", "a fix"))
         self.assertIn("- a fix", again)  # refreshed, never frozen at the draft's
         self.assertNotIn("signed off TEST.md", again)
-        gone = cmd_pr.merge_live(again, new.split("## Overrides")[0] + "## Assumptions\nx\n")
-        self.assertNotIn("## Overrides by the user", gone)
+        gone = cmd_pr.merge_live(again, "## Summary\nz\n\n## Testing\n" + self.evidence("x"))
+        self.assertNotIn("### Overrides by the user", gone)
+        self.assertIn("### Assumptions to check\nUTC.\n", gone)  # written once, kept
+
+    def test_a_refresh_replaces_only_the_evidence_block_wherever_it_is(self):
+        cmd_pr = self.cmd_pr()
+        live = ("## What\nBy hand.\n\n## How it was tested\nA note above.\n"
+                + self.evidence("old") + "A note below.\n\n## Rollout\nOn GitHub.\n")
+        new = "## Summary\n<!-- WRITE: x -->\n\n## Verification\n" + self.evidence("new")
+        merged = cmd_pr.merge_live(live, new)
+        for kept in ("## What\nBy hand.", "## How it was tested\nA note above.\n<!-- auto",
+                     "A note below.", "## Rollout\nOn GitHub."):
+            self.assertIn(kept, merged)
+        self.assertNotIn("old", merged)
+        self.assertNotIn("## Verification", merged)
+        self.assertEqual(merged.count("<!-- auto-dev:evidence -->"), 1)
+
+    def test_a_description_from_before_5_3_gets_the_evidence_block(self):
+        # A run in flight resumed on 5.3: its PR still has the old sections.
+        cmd_pr = self.cmd_pr()
+        live = ("## Summary\nWritten on GitHub.\n\n## Acceptance conditions\nold\n\n"
+                "### Checks for a person\n- [x] **Looks right on a phone**\n\n"
+                "## Quality gate\nold\n\n## Review\nold\n\n## Rollout\nBy hand.\n\n"
+                "## Assumptions\nUTC.\n\n" + cmd_pr.ATTRIBUTION + "\n")
+        new = "## Summary\n<!-- WRITE: x -->\n\n## Verification\n" + self.evidence("new")
+        merged = cmd_pr.merge_live(live, new)
+        self.assertNotIn("old", merged)
+        self.assertNotIn("WRITE", merged)
+        self.assertIn("## Summary\nWritten on GitHub.\n\n## Verification\n<!-- auto-dev:"
+                      "evidence -->\n### Acceptance conditions\nnew", merged)
+        self.assertIn("### Assumptions to check\nUTC.\n", merged)
+        self.assertNotIn("## Assumptions\n", merged)
+        self.assertIn("## Rollout\nBy hand.", merged)
+        self.assertLess(merged.index("<!-- /auto-dev:evidence -->"), merged.index("## Rollout"))
+
+    def test_a_refresh_keeps_the_live_summary_and_ticked_boxes(self):
+        cmd_pr = self.cmd_pr()
+        live = ("## Summary\nWritten on GitHub.\n\n## Verification\n"
+                + self.evidence("old", assumptions="UTC.", person="- [x] **Looks right on a "
+                             "phone**") + "\nGenerated with [Claude Code]"
+                "(https://claude.com/claude-code)\n")
+        new = "## Summary\n<!-- WRITE: x -->\n\n## Verification\n" + self.evidence("new")
+        merged = cmd_pr.merge_live(live, new)
+        self.assertIn("Written on GitHub.", merged)
+        self.assertIn("UTC.", merged)
+        self.assertNotIn("WRITE", merged)
+        self.assertNotIn("old", merged)
+        self.assertIn("- [x] **Looks right on a phone**", merged)
 
     def test_the_review_line_names_one_reviewer_or_the_panel(self):
         sys.path.insert(0, str(SCRIPTS))
@@ -5092,24 +5149,6 @@ class PublishTest(NextCase):
             "reviewers finished: 3/3", "reviewers finished: 1/1"))
         lines = " ".join(cmd_pr.review_lines(self.dir, self.state()))
         self.assertIn("Code review (one reviewer)", lines)
-
-    def test_a_refresh_keeps_the_live_summary_and_ticked_boxes(self):
-        from importlib import import_module
-        sys.path.insert(0, str(SCRIPTS))
-        cmd_pr = import_module("lib.cmd_pr")
-        live = ("## Summary\nWritten on GitHub.\n\n## Acceptance conditions\nold\n\n"
-                "### Checks for a person\n- [x] **Looks right on a phone**\n\n"
-                "## Quality gate\nold\n\n## Review\nold\n\n## Assumptions\nUTC.\n\n"
-                "Generated with [Claude Code](https://claude.com/claude-code)\n")
-        new = ("## Summary\n<!-- WRITE: x -->\n\n## Acceptance conditions\nnew\n\n"
-               "### Checks for a person\n- [ ] **Looks right on a phone**\n\n"
-               "## Quality gate\nnew\n\n## Review\nnew\n\n## Assumptions\n<!-- WRITE: y -->\n")
-        merged = cmd_pr.merge_live(live, new)
-        self.assertIn("Written on GitHub.", merged)
-        self.assertIn("UTC.", merged)
-        self.assertNotIn("WRITE", merged)
-        self.assertNotIn("old", merged)
-        self.assertIn("- [x] **Looks right on a phone**", merged)
 
     def test_a_refresh_keeps_a_checklist_a_person_edited_on_github(self):
         cmd_pr = self.cmd_pr()
@@ -5132,8 +5171,8 @@ class PublishTest(NextCase):
 
     def test_everything_posted_ends_with_the_marker(self):
         cmd_pr = self.cmd_pr()
-        live = "## Summary\nx\n\n## Assumptions\ny\n\n" + cmd_pr.ATTRIBUTION + "\n"
-        new = "## Summary\nz\n\n## Quality gate\nnew\n\n## Assumptions\nw\n"
+        live = "## Summary\nx\n\n## Testing\n" + self.evidence("y") + cmd_pr.ATTRIBUTION + "\n"
+        new = "## Summary\nz\n\n## Testing\n" + self.evidence("new")
         merged = cmd_pr.merge_live(live, new).rstrip("\n").split("\n")
         self.assertEqual(merged[-2:], [cmd_pr.ATTRIBUTION, cmd_pr.MARKER])
         posted = []
@@ -5188,8 +5227,16 @@ class PublishTest(NextCase):
         body.write_text(written)
         r = self.lib("pr-body", "--check", body, "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # The summary is the repo's form: only the evidence block is held to
+        # the wording rules. An ID in the Assumptions to check is refused.
         body.write_text(written.replace("Todos can carry a due date.",
                                         "Todos can carry a due date (S1).", 1))
+        r = self.lib("pr-body", "--check", body, "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        last = written.rindex("Todos can carry a due date.")
+        self.assertGreater(last, written.index("### Assumptions to check"))
+        body.write_text(written[:last] + "Due dates are UTC (S1)."
+                        + written[last + len("Todos can carry a due date."):])
         r = self.lib("pr-body", "--check", body, "--dir", self.dir)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("uses a condition or finding ID: S1", r.stdout)
@@ -5250,7 +5297,7 @@ class PublishTest(NextCase):
         self.lint()
         r = self.lib("pr-body", "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        gate = (self.dir / "pr-body.md").read_text().split("## Quality gate")[1]
+        gate = (self.dir / "pr-body.md").read_text().split("### Quality gate")[1]
         self.assertIn("`true --`: passed", gate)
         self.assertNotIn("<args>", gate)
 
@@ -5429,7 +5476,7 @@ class PublishTest(NextCase):
 
     TITLE = "A todo can carry a due date that the list shows next to its title"
     POINTER = " (why is in the list under that heading below)."
-    NOT_RUNNING = "### Not verified against the running system"
+    NOT_RUNNING = "#### Not verified against the running system"
 
     def not_running(self, text):
         """The list beside the checks for a person: [(condition, its reason)]."""
@@ -5442,12 +5489,12 @@ class PublishTest(NextCase):
     def test_the_not_verified_list_sits_beside_the_checks_for_a_person(self):
         nv = "not verified against the running system"
         text = self.level_body(cell=f"integration — {nv}: the profile has no run recipe")
-        acceptance = text.split("## Acceptance conditions")[1].split("## Quality gate")[0]
-        person, listed = acceptance.split("### Checks for a person")[1].split(
+        acceptance = text.split("### Acceptance conditions")[1].split("### Quality gate")[0]
+        person, listed = acceptance.split("#### Checks for a person")[1].split(
             self.NOT_RUNNING)
         self.assertIn("None: every requirement was checked automatically.", person)
         self.assertIn("Nobody started the built application and used it for these "
-                      "requirements", listed.split("### Changes to tests")[0])
+                      "requirements", listed.split("#### Changes to tests")[0])
         self.assertEqual(self.not_running(text), [
             (self.TITLE, "The profile has no run recipe.")])
         # A condition checked at the level the plan asked is not in it, and with
@@ -6003,8 +6050,8 @@ class PublishTest(NextCase):
 
         text = fix([held[0], "src/other.ts"])
         self.assertIn(said, self.how_checked(text))
-        self.assertIn("## Overrides by the user", text)
-        self.assertIn(held[0], text.split("## Overrides by the user")[1])
+        self.assertIn("### Overrides by the user", text)
+        self.assertIn(held[0], text.split("### Overrides by the user")[1])
         # A fix that left the check files alone, one that changed nothing in
         # the end, and one made before the checks were committed: not said.
         for text in (fix(["src/other.ts"]), fix([held[0]], status="failed"),
@@ -6035,7 +6082,7 @@ class PublishTest(NextCase):
 
     def summary(self, text):
         """The acceptance section's lines shown above the folded details."""
-        acceptance = text.split("## Acceptance conditions\n")[1]
+        acceptance = text.split("### Acceptance conditions\n")[1]
         shown, fold, rest = acceptance.partition("<details><summary>Details: ")
         self.assertTrue(fold, "the acceptance section has no folded details")
         return [ln for ln in shown.splitlines() if ln.strip()], rest
@@ -6053,11 +6100,11 @@ class PublishTest(NextCase):
             "- **Test strength:** the tests caught 3 of 4 deliberate bugs"])
         # Everything else in the section sits inside the fold, which closes
         # right before the next section.
-        folded, _, after = rest.partition("\n</details>\n\n## Quality gate")
+        folded, _, after = rest.partition("\n</details>\n\n### Quality gate")
         self.assertTrue(after, "the fold does not close before the Quality gate")
         for part in ("**How this was checked.**", "- [x] **A todo can carry a due date",
-                     "### Checks for a person", self.NOT_RUNNING, "### Changes to tests",
-                     "### Test strength"):
+                     "#### Checks for a person", self.NOT_RUNNING, "#### Changes to tests",
+                     "#### Test strength"):
             self.assertIn(part, folded)
         # A condition a person checks is counted for them, with its box below.
         shown, _ = self.summary(self.level_body(manual="2"))
@@ -6092,7 +6139,7 @@ class PublishTest(NextCase):
             "- **Behavior changes to confirm:** 1"])
 
     def test_the_body_lists_behavior_changes_for_a_person_to_confirm(self):
-        heading = "### Behavior changes to confirm"
+        heading = "#### Behavior changes to confirm"
         # None found, or a report from before the section existed: no heading.
         self.assertNotIn(heading, self.level_body())
         path = self.dir / "SPEC_EVAL.md"
@@ -6104,7 +6151,7 @@ class PublishTest(NextCase):
         r = self.lib("pr-body", "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         text = (self.dir / "pr-body.md").read_text()
-        acceptance = text.split("## Acceptance conditions")[1].split("## Quality gate")[0]
+        acceptance = text.split("### Acceptance conditions")[1].split("### Quality gate")[0]
         section = acceptance.split(heading)[1]
         self.assertIn("Confirm each is intended:", section)
         self.assertIn("- Listing todos with none due: before, an empty list; now, an "
@@ -6152,12 +6199,12 @@ class PublishTest(NextCase):
                 "<!-- auto-dev:quoted -->\n  The tests cannot start the app.\n"
                 "  <!-- /auto-dev:quoted -->\n")
         self.assertIn(item, written)
-        for cut in (item, "### Not verified against the running system\n"):
+        for cut in (item, "#### Not verified against the running system\n"):
             body.write_text(written.replace(cut, ""))
             r = self.lib("pr-body", "--check", body, "--dir", self.dir)
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("1 requirement(s) the verifier marked `not verified against the "
-                          "running system` are missing from the list under `### Not "
+                          "running system` are missing from the list under `#### Not "
                           "verified against the running system`", r.stdout)
 
     # ------------------------------------------ cutting output to fit the limit
@@ -6180,7 +6227,7 @@ class PublishTest(NextCase):
         """A description quoting each (label, output lines) of `blocks` as one
         check's output in a quoted region of its own, the way generate does."""
         body = self.cmd_pr().Body()
-        for line in ("## Summary", "Todos can carry a due date.", "", "## Quality gate",
+        for line in ("## Summary", "Todos can carry a due date.", "", "### Quality gate",
                      "The repo's own checks, run on commit aaaaaaaaaaaa:"):
             body.text(line)
         for label, lines in blocks:
@@ -6411,7 +6458,7 @@ class PublishTest(NextCase):
                 (("lint", "unscoped"), ("- `echo all`: not run before the push; CI runs it",)),
                 (("lint", "unit", "checks"), ("- `echo all`: passed", "- `true`: passed"))):
             text = self.gate_on_the_change("github-actions", gate)
-            section = text.split("## Quality gate", 1)[-1].split("\n## ", 1)[0]
+            section = text.split("### Quality gate", 1)[-1].split("\n## ", 1)[0]
             for line in lines:
                 self.assertTrue(line in text,
                                 f"no {line!r} in the quality-gate section:\n{section}")
@@ -6421,7 +6468,7 @@ class PublishTest(NextCase):
 
     def test_a_check_left_to_ci_is_named_without_its_args_placeholder(self):
         text = self.gate_on_the_change("github-actions", ("lint", "unscoped_args"))
-        section = text.split("## Quality gate", 1)[-1].split("\n## ", 1)[0]
+        section = text.split("### Quality gate", 1)[-1].split("\n## ", 1)[0]
         self.assertIn("- `echo all`: not run before the push; CI runs it", section)
         self.assertNotIn("<args>", section)
 
@@ -6439,7 +6486,7 @@ class PublishTest(NextCase):
 
     def test_the_pr_body_shows_a_whole_run_as_before_when_ci_is_not_watched(self):
         text = self.gate_on_the_change("none", ("lint", "unit", "checks"))
-        gate = text.split("## Quality gate", 1)[-1].split("\n## ", 1)[0]
+        gate = text.split("### Quality gate", 1)[-1].split("\n## ", 1)[0]
         for line in ("- `echo all`: passed", "- `true`: passed"):
             self.assertTrue(line in text, f"no {line!r} in the quality-gate section:\n{gate}")
 
@@ -6459,26 +6506,85 @@ class TemplateTest(unittest.TestCase):
         path.write_text(text)
         return path
 
-    def test_template_sections_are_added_answered_or_left_to_write(self):
+    def lines(self, settings=None, template=None):
+        """The skeleton's sections as the description writes them."""
+        out = []
+        for _, heading, lines in self.cmd_pr.skeleton(settings or {}, self.tmp, template):
+            out += [f"## {heading}", *lines, ""]
+        return "\n".join(out)
+
+    def kinds(self, settings=None, template=None):
+        return [(k, h) for k, h, _ in self.cmd_pr.skeleton(settings or {}, self.tmp,
+                                                            template)]
+
+    def test_the_template_is_the_skeleton_each_section_under_its_own_heading(self):
         self.write(".GitHub/PULL_REQUEST_TEMPLATE.md",
                    "## Description\n<!-- what and why -->\n\n"
                    "## How has this been tested?\n<!-- describe -->\n\n"
                    "## Screenshots\n<!-- add screenshots for UI changes -->\n\n"
                    "## Checklist\nPlease check:\n- [x] I added tests\n- [ ] Docs updated\n")
-        found = self.cmd_pr.find_template(self.tmp)
-        self.assertIsNotNone(found)
-        text = "\n".join(self.cmd_pr.template_sections(found))
-        self.assertNotIn("Description", text)
-        self.assertIn("## How has this been tested?\nSee _Acceptance conditions_", text)
+        self.assertIsNotNone(self.cmd_pr.find_template(self.tmp))
+        self.assertEqual(self.kinds(), [("summary", "Description"),
+                                        ("evidence", "How has this been tested?"),
+                                        ("write", "Screenshots"), ("checklist", "Checklist")])
+        text = self.lines()
+        self.assertIn("## Description\n<!-- WRITE: what changed and why, 2–4 sentences, "
+                      "drawn from PLAN.md's Context, as the repo's PR template asks here "
+                      "(what and why) -->", text)
         self.assertIn("## Screenshots\n<!-- WRITE: the repo's PR template asks for this "
                       "section (add screenshots for UI changes)", text)
         self.assertIn("## Checklist\n- [ ] I added tests\n- [ ] Docs updated\n"
                       "<!-- WRITE: tick each box", text)
         self.assertNotIn("Please check", text)
+        self.assertNotIn("## Summary", text)  # the template's Description holds it
+
+    def test_with_no_template_the_default_is_summary_then_verification(self):
+        self.assertIsNone(self.cmd_pr.find_template(self.tmp))
+        self.assertEqual(self.kinds(), [("summary", "Summary"),
+                                        ("evidence", "Verification")])
+        self.assertIn("## Summary\n" + self.cmd_pr.SUMMARY_WRITE, self.lines())
+
+    def test_with_no_template_the_recent_prs_shape_is_followed(self):
+        shape = {"pr_body": {"sections": ["What", "Why", "## How to test", "Notes"]}}
+        self.assertEqual(self.kinds(shape), [("summary", "What"), ("write", "Why"),
+                                             ("evidence", "How to test"),
+                                             ("write", "Notes")])
+
+    def test_the_profile_s_heading_places_the_evidence(self):
+        self.write("pull_request_template.md",
+                   "## Summary\n\n## Testing\nHow you tested it.\n\n## Rollout\nThe plan.\n")
+        self.assertEqual(self.kinds({"pr_body": {"evidence_heading": "rollout"}}),
+                         [("summary", "Summary"), ("pointer", "Testing"),
+                          ("evidence", "Rollout")])
+        self.assertIn("## Testing\nSee _Rollout_.",
+                      self.lines({"pr_body": {"evidence_heading": "rollout"}}))
+        # A heading the template lacks is added, as the profile writes it.
+        self.assertEqual(self.kinds({"pr_body": {"evidence_heading": "## Proof"}})[-1],
+                         ("evidence", "Proof"))
+        self.assertEqual(self.kinds()[1], ("evidence", "Testing"))  # its own testing section
+
+    def test_a_template_with_no_testing_section_gets_verification_last(self):
+        self.write("pull_request_template.md", "## Why\n\n## Risk\nDescribe it.\n")
+        self.assertEqual(self.kinds(), [("summary", "Why"), ("write", "Risk"),
+                                        ("evidence", "Verification")])
+
+    def test_a_template_that_asks_no_summary_gets_one_first(self):
+        self.write("pull_request_template.md", "## Checklist\n- [ ] Docs updated\n")
+        self.assertEqual(self.kinds(), [("summary", "Summary"), ("checklist", "Checklist"),
+                                        ("evidence", "Verification")])
+
+    def test_the_profile_s_template_wins_and_may_be_in_the_template_folder(self):
+        self.write(".github/pull_request_template.md", "## Default\n")
+        named = self.write(".github/PULL_REQUEST_TEMPLATE/feature.md", "## Feature notes\n")
+        settings = {"pr_body": {"template": ".github/PULL_REQUEST_TEMPLATE/feature.md"}}
+        self.assertEqual(self.cmd_pr.find_template(self.tmp, settings), named)
+        self.assertIn(("write", "Feature notes"), self.kinds(settings))
+        gone = {"pr_body": {"template": "docs/nope.md"}}  # not there: the default
+        self.assertIn(("write", "Default"), self.kinds(gone))
 
     def test_a_checklist_may_be_ticked_never_reworded(self):
         self.write("pull_request_template.md",
-                   "## Testing\n- [ ] Ran it\n\n"  # a testing section is ours to fill
+                   "## Testing\n- [ ] Ran it\n\n"  # the testing section holds the evidence
                    "## Checklist\n<!-- tick what applies -->\n- [ ] I added tests\n"
                    "- [ ] Docs updated\n")
         problems = self.cmd_pr.checklist_problems
@@ -6500,8 +6606,7 @@ class TemplateTest(unittest.TestCase):
                    "## Frontend\n### Checklist\n- [ ] a11y checked\n"
                    "## Backend\n### Checklist\n- [ ] migrations reversible\n"
                    "- [ ] No hardcoded password: verified by grep\n")
-        lines = self.cmd_pr.template_sections(self.cmd_pr.find_template(self.tmp))
-        body = self.cmd_pr.clean("\n".join(lines), str(self.tmp))
+        body = self.cmd_pr.clean(self.lines(), str(self.tmp))
         self.assertEqual(body.count("## Checklist"), 2)
         self.assertEqual(self.cmd_pr.checklist_problems(body, self.tmp), [])
         swapped = body.replace("a11y checked", "X").replace("migrations reversible",
@@ -6517,7 +6622,7 @@ class TemplateTest(unittest.TestCase):
         # GitHub accepts a .txt template in the same places as a .md one.
         txt = self.write(".github/Pull_Request_Template.TXT", "## Rollout\nThe plan.\n")
         self.assertEqual(self.cmd_pr.find_template(self.tmp), txt)
-        self.assertIn("## Rollout", self.cmd_pr.template_sections(txt))
+        self.assertIn("## Rollout", self.lines())
         md = self.write(".github/pull_request_template.md", "## Risk\n")
         self.assertEqual(self.cmd_pr.find_template(self.tmp), md)
         self.write("pull_request_template.md", "## Root\n")
@@ -6532,23 +6637,27 @@ class TemplateTest(unittest.TestCase):
         self.assertIsNone(self.cmd_pr.find_template(self.tmp))
 
     def test_headings_in_comments_and_code_blocks_are_not_sections(self):
-        found = self.write("pull_request_template.md",
-                           "## Rollout\n<!--\n## Example heading in a comment\n-->\n"
-                           "```md\n# not a heading\n```\n~~~\n## nor this\n~~~\n")
-        lines = self.cmd_pr.template_sections(found)
-        self.assertEqual([ln for ln in lines if ln.startswith("#")], ["## Rollout"])
-        self.assertNotIn("not a heading", "\n".join(lines))
+        self.write("pull_request_template.md",
+                   "## Rollout\n<!--\n## Example heading in a comment\n-->\n"
+                   "```md\n# not a heading\n```\n~~~\n## nor this\n~~~\n")
+        self.assertEqual([h for _, h in self.kinds()], ["Summary", "Rollout",
+                                                        "Verification"])
+        self.assertNotIn("not a heading", self.lines())
 
     def test_a_section_s_plain_instructions_reach_its_write_line(self):
-        found = self.write("pull_request_template.md",
-                           "## Risk\nDescribe the risk and the rollout plan.\n")
+        self.write("pull_request_template.md",
+                   "## Risk\nDescribe the risk and the rollout plan.\n")
         self.assertIn("## Risk\n<!-- WRITE: the repo's PR template asks for this section "
-                      "(Describe the risk and the rollout plan.)",
-                      "\n".join(self.cmd_pr.template_sections(found)))
+                      "(Describe the risk and the rollout plan.)", self.lines())
 
-    def test_no_template_adds_nothing(self):
-        self.assertEqual(self.cmd_pr.template_sections(self.cmd_pr.find_template(self.tmp)),
-                         [])
+    def test_sections_split_at_every_heading_outside_code_fences(self):
+        text = ("## Summary\nx\n```sh\n# a comment, not a heading\n```\n"
+                "<!-- auto-dev:evidence -->\n### Review\n  ````\n  ```\n  ## out\n"
+                "  ````\nok\n<!-- /auto-dev:evidence -->\n")
+        parts = self.cmd_pr.split_sections(text)
+        self.assertEqual([h for h, _ in parts], ["## Summary", "### Review",
+                                                 "<!-- /auto-dev:evidence -->"])
+        self.assertEqual("\n".join((f"{h}\n" if h else "") + b for h, b in parts), text)
 
 
 class ReviewFindingsTest(unittest.TestCase):
@@ -6605,7 +6714,7 @@ class ReviewFindingsTest(unittest.TestCase):
         tmp = Path(os.path.realpath(tempfile.mkdtemp()))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         (tmp / "pull_request_template.md").write_text("## Rollout\n<!-- flag a--b -->\n")
-        line = cmd_pr.template_sections(cmd_pr.find_template(tmp))[1]
+        line = dict((h, ls) for _, h, ls in cmd_pr.skeleton({}, tmp))["Rollout"][0]
         self.assertEqual(line.count("--"), 2)  # only the comment's own <!-- and -->
 
     def test_the_ticket_link(self):
@@ -6706,7 +6815,7 @@ class TicketTest(NextCase):
     def test_the_ticket_is_linked_in_the_summary(self):
         self.open_pr()
         text = (self.dir / "pr-body.md").read_text()
-        summary = text.split("## Acceptance conditions")[0]
+        summary = text.split("### Acceptance conditions")[0]
         self.assertIn("Ticket: [TODO-7](https://acme.atlassian.net/browse/TODO-7)", summary)
 
     def test_the_verifier_s_reasons_may_name_an_id(self):
@@ -6730,10 +6839,143 @@ class TicketTest(NextCase):
         self.lint_tail = ("[warn] .auto-dev/PLAN.md\n[warn] .auto-dev/state.json\n"
                           "[warn] Code style issues found in 2 files.")
         self.open_pr()
-        gate = (self.dir / "pr-body.md").read_text().split("## Quality gate")[1]
+        gate = (self.dir / "pr-body.md").read_text().split("### Quality gate")[1]
         self.assertNotIn(".auto-dev/", gate)
         self.assertIn("Code style issues found in 2 files.", gate)
         self.assertIn("(2 line(s) about git-ignored pipeline files left out)", gate)
+
+
+class PrConventionsTest(NextCase):
+    """The commit subject, the PR title and the description follow the repo's
+    conventions the profile recorded, with auto-dev's default without them."""
+    to_body = ShipTest.to_body
+    ship_ready = ShipTest.ship_ready
+    published = ShipTest.published
+    slots = ShipTest.slots
+    write_slots = ShipTest.write_slots
+    MARK = ShipTest.MARK
+
+    def conventions(self, **settings):
+        state = self.state()
+        state["settings"].update(settings)
+        self.write_state(state)
+
+    def test_the_commit_subject_follows_the_profile_s_format_and_guidance(self):
+        self.ship_ready()
+        self.lint()
+        rules = self.tmp / "commit-skill.md"
+        rules.write_text("Subjects name the area first.\n")
+        self.conventions(commit_format="<area>: <summary>, e.g. todos: add due dates",
+                         pr_guidance=[str(rules), "docs/missing.md"])
+        action = self.next(0)["ACTION"]
+        self.assertIn("--message '<subject>'", action)
+        self.assertIn("as profile.md's Commit format line says (<area>: <summary>, e.g. "
+                      "todos: add due dates)", action)
+        self.assertIn(f"read {rules} first", action)
+        self.assertNotIn("missing.md", action)
+        self.assertNotIn("Conventional Commits", action)
+        self.conventions(commit_format="")  # written rules only: they come first
+        action = self.next(0)["ACTION"]
+        self.assertIn("as the repo's written rules say, else a Conventional Commits one",
+                      action)
+
+    def test_a_run_started_before_the_keys_writes_conventional_commits(self):
+        self.ship_ready()
+        self.lint()
+        state = self.state()
+        for key in ("commit_format", "pr_title_format", "pr_title_check", "pr_body",
+                    "pr_guidance"):
+            state["settings"].pop(key, None)  # a state.json written by 5.2
+        self.write_state(state)
+        action = self.next(0)["ACTION"]
+        self.assertIn("--message '<type>(<scope>): <summary>'", action)
+        self.assertIn("with a Conventional Commits subject", action)
+
+    def test_the_description_follows_the_repo_s_template(self):
+        self.ship_ready()
+        (self.worktree / ".github").mkdir(exist_ok=True)
+        (self.worktree / ".github" / "pull_request_template.md").write_text(
+            "## Description\n<!-- what and why -->\n\n## How was this tested?\n\n"
+            "## Rollout\n<!-- the plan -->\n")
+        _, _, out, body = self.to_body(started=True)
+        text = body.read_text()
+        heads = [ln for ln in text.splitlines() if ln.startswith("## ")]
+        self.assertEqual(heads, ["## Description", "## How was this tested?", "## Rollout"])
+        self.assertIn("## How was this tested?\n<!-- auto-dev:evidence -->\n"
+                      "### Acceptance conditions", text)
+        self.assertLess(text.index("<!-- /auto-dev:evidence -->"), text.index("## Rollout"))
+        self.assertEqual(self.state()["phase6"]["summary_heading"], "Description")
+        _, mine = self.slots(fill=None)
+        self.assertIn("## Description\n<!-- WRITE: what changed and why", mine)
+        self.assertIn("### Assumptions to check\n<!-- WRITE:", mine)
+        self.write_slots(*self.slots())
+        self.after(out)
+        sent = self.published()
+        self.assertIn("## Description\nTodos can carry a due date.", sent)
+        self.assertTrue(sent.endswith("Generated with [Claude Code]"
+                                      "(https://claude.com/claude-code)\n<!-- auto-dev -->\n"))
+        log = [json.loads(ln) for ln in (self.tmp / "gh.log").read_text().splitlines()]
+        self.assertTrue(any(e["args"][:3] == ["pr", "create", "--draft"] for e in log))
+
+    def test_the_repo_s_title_check_runs_before_the_pr_opens(self):
+        script = self.tmp / "check-title.py"
+        script.write_text("import sys\nok = sys.argv[1].startswith('todos: ')\n"
+                          "print('' if ok else 'a title starts with its area')\n"
+                          "sys.exit(0 if ok else 1)\n")
+        self.ship_ready()
+        self.conventions(pr_title_format="<area>: <summary>",
+                         pr_title_check=f"{shlex.quote(sys.executable)} "
+                                        f"{shlex.quote(str(script))} <title>")
+        _, _, out, _ = self.to_body(started=True)
+        self.assertIn("'<title>'", out["AFTER"][0])
+        self.assertIn("as profile.md's PR title line says (<area>: <summary>)", out["ACTION"])
+        self.write_slots(*self.slots())
+
+        def publish(title):
+            return self.autodev("pr", "publish", "--title", title, "--dir", self.dir)
+
+        def created():
+            log = [json.loads(ln) for ln in (self.tmp / "gh.log").read_text().splitlines()]
+            return [e["args"] for e in log if e["args"][:2] == ["pr", "create"]]
+        r = publish("Add due dates")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("a title starts with its area", r.stderr)
+        self.assertEqual(created(), [])
+        out = self.next(0)  # written again, once
+        self.assertIn("refused the last one: the repo's PR title check refused",
+                      out["ACTION"])
+        self.assertIn("'<title>'", out["AFTER"][0])
+        r = publish("todos: add due dates")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        args = created()[0]
+        self.assertEqual(args[args.index("--title") + 1], "todos: add due dates")
+
+    def test_a_title_refused_twice_stops_the_run(self):
+        script = self.tmp / "check-title.py"
+        script.write_text("import sys\nsys.exit(1)\n")
+        self.ship_ready()
+        self.conventions(pr_title_check=f"{shlex.quote(sys.executable)} "
+                                        f"{shlex.quote(str(script))} <title>")
+        _, _, out, _ = self.to_body(started=True)
+        self.assertIn("as the commit's subject", out["ACTION"])
+        self.write_slots(*self.slots())
+        r = self.autodev("pr", "publish", "--title", "x", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("title check refused", self.next(0)["ACTION"])
+        r = self.autodev("pr", "publish", "--title", "x", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        out = self.next(4)
+        self.assertIn("`pr publish` refused the PR description (title)", out["REPORT"][0])
+
+    def test_a_title_check_that_cannot_run_is_no_pass(self):
+        self.ship_ready()
+        self.conventions(pr_title_check="no-such-title-checker-xyz <title>")
+        self.to_body(started=True)
+        self.write_slots(*self.slots())
+        r = self.autodev("pr", "publish", "--title", "x", "--dir", self.dir)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("could not run", r.stderr)
+        self.assertNotIn("publish_attempt", self.state()["phase6"])
 
 
 class InlineCommentsTest(NextCase):
@@ -10032,8 +10274,8 @@ class OverrideShipTest(OverrideCase):
         head = self.sh("git", "rev-parse", "HEAD", cwd=self.worktree).strip()
         body = import_module("lib.cmd_pr").generate(self.state(), self.dir, head)
         text = body.read_text()
-        self.assertIn("## Overrides by the user", text)
-        self.assertIn("C1 can’t happen in production", text.split("## Overrides")[1])
+        self.assertIn("### Overrides by the user", text)
+        self.assertIn("C1 can’t happen in production", text.split("### Overrides")[1])
 
     def at_the_ready_gate(self):
         out = self.unchanged_correction()
@@ -13137,7 +13379,7 @@ class HeldBackRunTest(NextCase):
                       "time while every committed check of its condition passed, and the "
                       "verifier's own probe also caught 0 of those; all pass now", summary)
         body = self.published()
-        self.assertIn("### Test strength", body)
+        self.assertIn("#### Test strength", body)
         self.assertIn("Experiment: 2 extra checks, one for a requirement each, written "
                       "before the code and kept from the agent writing it. They are not "
                       "in this PR.", " ".join(body.split()))

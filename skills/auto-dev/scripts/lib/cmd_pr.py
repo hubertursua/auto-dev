@@ -7,11 +7,22 @@ Publishes the PR description `next` generated (`<artifact-dir>/pr-body.md`,
 from templates/pr-body.md and the run's artifacts) for the verified commit,
 with each section of `<artifact-dir>/pr-write.md` (the sections that hold a
 WRITE line, which the orchestrator fills in there) put in place of the section
-of the same heading:
+of the same heading.
+
+The description's form is the repo's: its PR template (the profile's
+`pr_body.template`, else the repo's default) is the skeleton, each section
+under its own heading; with none, the sections of its recent PRs the profile
+recorded (`pr_body.sections`), else a Summary. auto-dev's evidence block (the
+acceptance results, the quality gate, the reviews, the overrides, the
+Assumptions to check and `Checked at commit <sha>`) sits between the lines
+`<!-- auto-dev:evidence -->` and `<!-- /auto-dev:evidence -->`, under the
+template's testing heading, the profile's `pr_body.evidence_heading`, or
+`## Verification`.
 
  - It refuses while the description still holds a `<!-- WRITE: ... -->` line
-   (the Summary, the Assumptions, any section the repo's PR template adds and
-   the boxes of its checklist are yours to write), or while its lint
+   (the summary, the Assumptions to check, any section the repo's PR
+   template adds and the boxes of its checklist are yours to write), or
+   while its lint
    (cmd_ship.lint_body) finds a problem. The lint also checks the evidence
    the description shows from the running application (what `autodev.py app`
    recorded for each condition SPEC_EVAL.md says was exercised there): each
@@ -26,12 +37,16 @@ of the same heading:
    is the live one: its boxes and items stand, and are not checked again.
  - No PR yet: it looks for an open PR from this branch first and uses that one;
    otherwise it opens a draft PR to the base branch, titled with the commit's
-   subject (or --title). There is never a second PR.
- - A PR already open: it reads the live description and replaces only the
-   sections the pipeline writes (Acceptance conditions, Quality gate, Review,
-   and Overrides by the user),
-   so the Summary, the Assumptions and any edit made on GitHub survive, and a
-   box someone ticked under "Checks for a person" stays ticked.
+   subject (or --title). There is never a second PR. When the profile names
+   a PR title check (`pr_title_check`), it runs it on that title first, in
+   the worktree, with <title> (and <branch>) filled in, quoted: a title it
+   refuses is exit 1 (TITLE), recorded so `next` asks for the title again.
+ - A PR already open: it reads the live description and replaces only its
+   evidence block, so everything around it, the Assumptions to check once
+   written, any edit made on GitHub and a box someone ticked under "Checks
+   for a person" survive. A description published before 5.3 (no evidence
+   block) has its Acceptance conditions, Quality gate, Review and Overrides
+   sections replaced by the evidence section, its Assumptions moved into it.
  - Output too long for the description goes to one PR comment, edited in place
    on every refresh (never a second one), and is marked superseded once the
    description fits again. When the sections written since take the finished
@@ -63,16 +78,18 @@ Exit codes:
     1  refused: a WRITE line is left; pr-write.md lost its mark line, or a
        heading in it is not one it was written with, or leaves a section
        unwritten; the lint failed (evidence from the running application
-       that is missing, changed or for other code included); or
-       GitHub did not take it
+       that is missing, changed or for other code included); the repo's
+       title check refused the title (TITLE); or GitHub did not take it
     2  could not run (no state, no description generated yet, gh missing, signed
-       out or offline, or the PR could not be read back)
+       out or offline, the PR could not be read back, or the title check
+       could not run: its command missing, or over 120 s)
 """
 
 import hashlib
 import json
 import os
 import re
+import subprocess
 import tempfile
 from collections import Counter
 from pathlib import Path
@@ -108,10 +125,25 @@ WRITE_HEAD = ("<!-- The parts of the PR description you write. The quoted source
               "are for you to draw on; they are not published. Below the line that "
               "says your sections start, replace each WRITE line as it asks, in plain "
               "words for a developer who has never heard of auto-dev, and change "
-              "nothing else. Keep each `## ` heading as it is, and start no line of an "
-              "answer with `## `: `pr publish` puts each section into the description "
+              "nothing else. Keep each heading as it is, and start no line of an "
+              "answer with `#`: `pr publish` puts each section into the description "
               "by its heading. -->")
-STRICT = ("Acceptance conditions", "Quality gate", "Review")
+# pr-write.md's line naming the written rules for PRs the profile lists.
+GUIDANCE_HEAD = ("<!-- Before you write: read {paths}. They are how this repository (or "
+                 "you) write a PR: follow their wording and form for your sections, as "
+                 "guidance only; never run a skill they belong to. Where they disagree, "
+                 "the repository's files come before your own, and profile.md's PR "
+                 "lines before both. -->")
+# The evidence block (evidence()): the same in every repo, whatever the
+# description around it looks like, between these two lines.
+EVIDENCE_OPEN, EVIDENCE_CLOSE = "<!-- auto-dev:evidence -->", "<!-- /auto-dev:evidence -->"
+EVIDENCE_RE = re.compile(rf"^{re.escape(EVIDENCE_OPEN)}[ \t]*$.*?^{re.escape(EVIDENCE_CLOSE)}"
+                         r"[ \t]*$", re.MULTILINE | re.DOTALL)
+H_ACCEPTANCE, H_GATE, H_REVIEW = ("### Acceptance conditions", "### Quality gate",
+                                  "### Review")
+H_PERSON, H_CHANGES, H_STRENGTH = ("#### Checks for a person", "#### Changes to tests",
+                                   "#### Test strength")
+H_OVERRIDES, H_ASSUMPTIONS = "### Overrides by the user", "### Assumptions to check"
 NOT_REVIEWED = [("Not reviewed yet. This draft opened as soon as the build passed its "
                  "checks, so CI runs"),
                 ("while the verifier and the review run; this section is "
@@ -280,45 +312,20 @@ def generate(state, ad, sha, reviewed=True, ready=True):
     if missing:
         raise Fail("the description would cite evidence from the running application "
                    "that is not there: " + "; ".join(missing), FAILED, "EVIDENCE")
+    plan = skeleton(state.get("settings") or {}, wt)
     body = Body()
-    body.text("## Summary")
-    body.text("<!-- WRITE: what changed and why, 2–4 sentences, drawn from PLAN.md's "
-              "Context -->")
-    ticket = ticket_link(state["task"])
-    if ticket:
+    for kind, heading, extra in plan:
+        body.text(f"## {heading}")
+        if kind == "evidence":
+            evidence(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows, ev,
+                     old, cut, running, reviewed, ready)
+            continue
+        for line in extra:
+            body.text(line)
+        if kind == "summary" and ticket_link(state["task"]):
+            body.text("")
+            body.text(ticket_link(state["task"]))
         body.text("")
-        body.text(ticket)
-    body.text("")
-    body.text("## Acceptance conditions")
-    if ev is None:
-        not_verified(body, conditions, rows, url, sha, wt)
-    else:
-        verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows, ev,
-                 old, cut, running)
-    body.text("## Quality gate")
-    body.text(f"The repo's own checks, run on commit {sha[:12]}:")
-    quality_gate(body, ad, state)
-    body.text("")
-    body.text("## Review")
-    for line in (review_lines(ad, state, ready) if reviewed else NOT_REVIEWED):
-        body.text(line)
-    body.text("")
-    overridden = overrides.summary_lines(state)
-    if overridden:
-        body.text("## Overrides by the user")
-        body.text("The run stopped at these steps, and the user chose how it went on:")
-        # The user's own words, quoted: they may name a finding ID.
-        start = body.quote()
-        for line in overridden:
-            body.text(f"- {line}")
-        body.unquote(start)
-        body.text("")
-    for line in template_sections(find_template(wt)):
-        body.text(line)
-    body.text("## Assumptions")
-    body.text("<!-- WRITE: the unresolved assumptions from PLAN.md a reviewer should "
-              "sanity-check -->")
-    body.text("")
     body.text(ATTRIBUTION)
     body.text(MARKER)
     text, comment = fit(body, sha)
@@ -341,9 +348,14 @@ def generate(state, ad, sha, reviewed=True, ready=True):
         {s for s in (clean(x, wt) for x in copied) if s.strip("*`") and s in text})
     # The headings pr-write.md is written with: splice takes no others.
     state["phase6"]["slots"] = [h for h, b in split_sections(text) if h and WRITE_RE.search(b)]
+    # The section the squash merge takes its commit body from (merge-pr).
+    state["phase6"]["summary_heading"] = next(
+        (h for k, h, _ in plan if k == "summary"), "Summary")
     path = ad / "pr-body.md"
     path.write_text(text, encoding="utf-8")
-    (ad / WRITE_FILE).write_text(write_slots(text, ad, state["task"]), encoding="utf-8")
+    (ad / WRITE_FILE).write_text(write_slots(
+        text, ad, state["task"], guidance_paths(state.get("settings"), wt)),
+        encoding="utf-8")
     comment_path = ad / "pr-output-comment.md"
     if comment:
         comment_path.write_text(f"{COMMENT_HEAD} {sha[:12]}\n\n{comment.rstrip()}\n\n"
@@ -353,14 +365,56 @@ def generate(state, ad, sha, reviewed=True, ready=True):
     return path
 
 
-def write_slots(text, ad, task):
+def evidence(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows, ev, old,
+             cut, running, reviewed, ready):
+    """The evidence block: the same in every repo, between EVIDENCE_OPEN and
+    EVIDENCE_CLOSE, under whichever heading the description gives it. `pr
+    publish` replaces it whole on a refresh (merge_live); the lint's wording
+    checks read only it (cmd_ship.lint_body)."""
+    body.text(EVIDENCE_OPEN)
+    body.text(H_ACCEPTANCE)
+    if ev is None:
+        not_verified(body, conditions, rows, url, sha, wt)
+    else:
+        verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows, ev,
+                 old, cut, running)
+    body.text(H_GATE)
+    body.text(f"The repo's own checks, run on commit {sha[:12]}:")
+    quality_gate(body, ad, state)
+    body.text("")
+    body.text(H_REVIEW)
+    for line in (review_lines(ad, state, ready) if reviewed else NOT_REVIEWED):
+        body.text(line)
+    body.text("")
+    overridden = overrides.summary_lines(state)
+    if overridden:
+        body.text(H_OVERRIDES)
+        body.text("The run stopped at these steps, and the user chose how it went on:")
+        # The user's own words, quoted: they may name a finding ID.
+        start = body.quote()
+        for line in overridden:
+            body.text(f"- {line}")
+        body.unquote(start)
+        body.text("")
+    body.text(H_ASSUMPTIONS)
+    body.text("<!-- WRITE: the unresolved assumptions from PLAN.md a reviewer should "
+              "sanity-check -->")
+    body.text("")
+    body.text(EVIDENCE_CLOSE)
+    body.text("")
+
+
+def write_slots(text, ad, task, guidance=()):
     """pr-write.md: the text the WRITE lines draw on (PLAN.md's Context and
     Assumptions, the task, and the description's requirements, Quality gate and
     Review), each line quoted so no heading in it counts, then SLOTS_MARK and
     each section of the description that holds a WRITE line, as it stands but
     for the closing attribution: the orchestrator writes them without reading
-    the whole description."""
+    the whole description. `guidance`: the written rules for PRs the profile
+    names (guidance_paths); a line above the sources says to read them first."""
     out = [WRITE_HEAD, ""]
+    if guidance:
+        out += [GUIDANCE_HEAD.format(paths=", ".join(guidance)), ""]
 
     def source(title, body):
         body = (body or "none").strip() or "none"
@@ -379,12 +433,12 @@ def write_slots(text, ad, task):
     ask = (task.get("ask") or "").strip()
     if ask and ask != (task.get("text") or "").strip():
         source("what the user asked for", ask)
-    asked = re.findall(r"^- \[[ x]\] \*\*(.+?)\*\*", section_of(text, "Acceptance conditions"),
+    asked = re.findall(r"^- \[[ x]\] \*\*(.+?)\*\*", evidence_part(text, H_ACCEPTANCE),
                        re.MULTILINE)
     source("the requirements this description says were checked",
            "\n".join(f"- {a}" for a in asked) or None)
-    for name in ("Quality gate", "Review"):
-        source(f"this description's {name}", section_of(text, name))
+    for heading in (H_GATE, H_REVIEW):
+        source(f"this description's {heading.lstrip('# ')}", evidence_part(text, heading))
     out += [SLOTS_MARK, ""]
     for heading, body in split_sections(text):
         if heading and WRITE_RE.search(body):
@@ -425,7 +479,7 @@ def splice_written(text, ad, slots=None):
         if have[heading] > allowed[heading]:
             problems.append(f"{path} has {have[heading]} `{heading}` section(s) where it "
                             f"was written with {allowed[heading]}: keep each heading as it "
-                            "is, and start no line of an answer with `## `")
+                            "is, and start no line of an answer with `#`")
     for heading in need:
         if have[heading] < need[heading]:
             problems.append(f"the description's `{heading}` is not written: {path} has "
@@ -463,26 +517,42 @@ def ticket_link(task):
 # has both, so the .md one is taken first.
 TEMPLATE_PLACES = tuple(f"{folder}pull_request_template{ext}"
                         for folder in (".github/", "", "docs/") for ext in (".md", ".txt"))
-# Template headings the generated sections already answer.
-OURS = {"summary", "acceptance conditions", "quality gate", "review", "assumptions",
-        "description", "what", "why", "what and why", "what changed", "changes",
-        "overview", "summary of changes", "what does this pr do", "context",
-        "motivation", "details"}
+# Template headings that ask what changed and why: the first gets the summary
+# (and the ticket link), any other one a WRITE line of its own.
+SUMMARY_LIKE = {"summary", "description", "what", "why", "what and why", "what changed",
+                "changes", "overview", "summary of changes", "what does this pr do",
+                "what this pr does", "context", "motivation", "details", "background",
+                "purpose", "proposed changes", "changes made"}
+# Template headings that ask how the change was tested: the first holds the
+# evidence block, under the template's own heading text.
 TESTING = {"testing", "tests", "test", "test plan", "testing done", "how to test",
            "how has this been tested", "how was this tested", "how is this tested",
-           "verification"}
+           "verification", "how to verify", "validation", "testing instructions",
+           "qa", "test coverage"}
+# The section the evidence block goes in when nothing names one.
+VERIFICATION = "Verification"
+SUMMARY_WRITE = ("<!-- WRITE: what changed and why, 2–4 sentences, drawn from PLAN.md's "
+                 "Context -->")
 HEADING_RE = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$")
 BOX_RE = re.compile(r"^\s*[-*] \[[ xX]\]\s+")
 COMMENT_RE = re.compile(r"<!--(.*?)-->", re.DOTALL)
 FENCE_RE = re.compile(r"^\s{0,3}(```|~~~)")
 HINT_LIMIT = 200
+CHECKLIST_WRITE = ("<!-- WRITE: tick each box PLAN.md, the task (`autodev.py show`) or "
+                   "this description shows is true, and leave unticked any only a person "
+                   "can confirm. Keep every item's words as they are -->")
 
 
-def find_template(wt):
-    """The repo's default PR template, the one GitHub puts in a new PR, or None.
-    A template in a PULL_REQUEST_TEMPLATE/ folder is used only when a PR asks
-    for it by name, never by default, so none from there is used."""
+def find_template(wt, settings=None):
+    """The PR template the description follows, or None: the one the
+    profile's `pr_body.template` names (a path in the repo) when it is there,
+    else the repo's default, the one GitHub puts in a new PR. A template in a
+    PULL_REQUEST_TEMPLATE/ folder is used only when a PR asks for it by name,
+    never by default, so none from there is used unless the profile names it."""
     root = Path(wt)
+    named = str(((settings or {}).get("pr_body") or {}).get("template") or "").strip()
+    if named and (root / named).is_file():
+        return root / named
     for rel in TEMPLATE_PLACES:
         found = _ci_path(root, rel)
         if found and found.is_file():
@@ -504,60 +574,96 @@ def norm(heading):
     return " ".join(re.sub(r"[^a-z0-9 ]", " ", heading.lower()).split())
 
 
-def template_sections(path):
-    """Lines for the template's sections the generated description lacks.
+def skeleton(settings, wt, template=None):
+    """The description's sections, in order: [(kind, heading, lines)].
 
-    A section the description already answers is left out; a testing section
-    points at the checks; a checklist is copied with every box unticked and a
-    WRITE line asking for the boxes the run shows are true to be ticked; any
-    other section gets a WRITE line carrying what the template asks there (its
-    comments and plain text), so the orchestrator answers it from PLAN.md.
-    """
-    out = []
-    for heading, lines in _sections(path):
+    The repo's form leads. Its PR template (find_template) is the skeleton:
+    each section it asks for is answered under its own heading. With none,
+    the headings the profile recorded from the repo's recent merged PRs
+    (`pr_body.sections`); with neither, Summary then Verification.
+    kind is `summary` (the first section asking what changed and why, which
+    gets the summary and the ticket link; a Summary is put first when no
+    section asks), `evidence` (the evidence block: under the profile's
+    `pr_body.evidence_heading`, else the template's first testing section,
+    else a Verification section at the end), `pointer` (another testing
+    section, which points at the evidence), `checklist` (copied with every
+    box unticked and a WRITE line asking for the boxes the run shows are true
+    to be ticked) or `write` (a WRITE line carrying what the template asks
+    there, its comments and plain text, answered from PLAN.md or N/A).
+    `template`: this template file instead of the one find_template finds."""
+    shape = (settings or {}).get("pr_body") or {}
+    path = find_template(wt, settings) if template is None else template
+    if path:
+        sections = _sections(path)
+    else:
+        sections = [(str(h).strip().lstrip("#").strip(), [])
+                    for h in shape.get("sections") or [] if str(h).strip()]
+        if not sections:
+            sections = [("Summary", []), (VERIFICATION, [])]
+    want = str(shape.get("evidence_heading") or "").strip().lstrip("#").strip()
+    keys = [norm(h) for h, _ in sections]
+    if want and norm(want) in keys:
+        home = keys.index(norm(want))
+    elif want:
+        sections, home = sections + [(want, [])], len(sections)
+    else:
+        home = next((i for i, k in enumerate(keys) if k in TESTING), None)
+        if home is None:
+            sections, home = sections + [(VERIFICATION, [])], len(sections)
+    plan, summary = [], False
+    for i, (heading, lines) in enumerate(sections):
         key = norm(heading)
-        if not key or key in OURS:
+        if not key:
+            continue
+        if i == home:
+            plan.append(("evidence", heading, []))
             continue
         raw = "\n".join(lines)
         plain = COMMENT_RE.sub("", raw)
         boxes = ["- [ ] " + item for item in _items(plain)]
-        asks = [" ".join(m.split()) for m in COMMENT_RE.findall(raw)]
-        asks += [" ".join(ln.split()) for ln in plain.splitlines()
-                 if ln.strip() and not BOX_RE.match(ln)]
-        hint = " ".join(a for a in asks if a)
-        if len(hint) > HINT_LIMIT:
-            hint = hint[:HINT_LIMIT - 1].rstrip() + "…"
-        out.append(f"## {heading}")
-        if key in TESTING:
-            out.append("See _Acceptance conditions_ and _Quality gate_ above.")
+        hint = template_hint(raw, plain)
+        if key in SUMMARY_LIKE and not summary:
+            summary = True
+            plan.append(("summary", heading, [SUMMARY_WRITE if not hint else (
+                "<!-- WRITE: what changed and why, 2–4 sentences, drawn from PLAN.md's "
+                f"Context, as the repo's PR template asks here ({hint}) -->")]))
+        elif key in TESTING:
+            plan.append(("pointer", heading, [f"See _{sections[home][0]}_."]))
         elif boxes:
-            out += boxes
-            out.append("<!-- WRITE: tick each box PLAN.md, the task (`autodev.py show`) "
-                       "or this description shows is true, and leave unticked any only a "
-                       "person can confirm. "
-                       "Keep every item's words as they are -->")
+            plan.append(("checklist", heading, boxes + [CHECKLIST_WRITE]))
         else:
-            hint = re.sub(r"-{2,}", "-", hint)  # it can't end the WRITE comment
-            out.append("<!-- WRITE: the repo's PR template asks for this section"
-                       + (f" ({hint})" if hint else "") + ". Answer it in plain words "
-                       "from PLAN.md, or write N/A -->")
-        out.append("")
-    return out
+            plan.append(("write", heading, [
+                "<!-- WRITE: the repo's PR template asks for this section"
+                + (f" ({hint})" if hint else "") + ". Answer it in plain words "
+                "from PLAN.md, or write N/A -->"]))
+    if not summary:
+        plan.insert(0, ("summary", "Summary", [SUMMARY_WRITE]))
+    return plan
 
 
-def checklist_problems(text, wt):
+def template_hint(raw, plain):
+    """What a template section asks for, in one line a WRITE comment can hold."""
+    asks = [" ".join(m.split()) for m in COMMENT_RE.findall(raw)]
+    asks += [" ".join(ln.split()) for ln in plain.splitlines()
+             if ln.strip() and not BOX_RE.match(ln)]
+    hint = " ".join(a for a in asks if a)
+    if len(hint) > HINT_LIMIT:
+        hint = hint[:HINT_LIMIT - 1].rstrip() + "…"
+    return re.sub(r"-{2,}", "-", hint)  # it can't end the WRITE comment
+
+
+def checklist_problems(text, wt, settings=None):
     """A template checklist in `text` that is missing, or whose items differ
     from the template's: the boxes may be ticked, never reworded, added to,
     dropped or reordered. Two sections under one heading pair up in order."""
     problems, body = [], split_sections(text)
     seen = {}
-    for heading, lines in _sections(find_template(wt)):
-        key = norm(heading)
-        items = _items(COMMENT_RE.sub("", "\n".join(lines)))
-        if not key or key in OURS or key in TESTING or not items:
+    for kind, heading, lines in skeleton(settings or {}, wt):
+        if kind != "checklist":
             continue
+        items = _items("\n".join(lines[:-1]))
         nth = seen[heading] = seen.get(heading, -1) + 1
-        found = [b for h, b in body if h[3:].strip() == heading]
+        found = [b for h, b in body if h.lstrip("#").strip() == heading]
         if len(found) <= nth:
             problems.append(f"missing the PR template's checklist `## {heading}`")
         elif _items(COMMENT_RE.sub("", found[nth])) != items:
@@ -932,7 +1038,7 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
                         (running or {}).get(cond["id"]), cond["id"] in waived,
                         (state.get("settings") or {}).get(APP_OUTPUT) is not False)
     body.text("")
-    body.text("### Checks for a person")
+    body.text(H_PERSON)
     if person:
         for line in person:
             body.text(line)
@@ -946,10 +1052,10 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
         for line in unseen:
             body.text(line)
         body.text("")
-    body.text("### Changes to tests")
+    body.text(H_CHANGES)
     quoted_lines(body, test_changes(ev, url, sha, cut, wt))
     body.text("")
-    body.text("### Test strength")
+    body.text(H_STRENGTH)
     quoted_lines(body, test_strength(ev, state) + held_back.pr_lines(state))
     body.text("")
     if ev["behavior_changes"]:
@@ -1038,7 +1144,7 @@ def not_verified(body, conditions, rows, url, sha, wt):
                       f"({link(url, sha, path, test_line(wt, path, name))})")
         body.unquote(start)
     body.text("")
-    for heading in ("### Checks for a person", "### Changes to tests", "### Test strength"):
+    for heading in (H_PERSON, H_CHANGES, H_STRENGTH):
         body.text(heading)
         body.text("Not checked yet: the verifier's results fill this in.")
         body.text("")
@@ -1119,13 +1225,13 @@ def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha, running=No
 NOT_RUNNING_LEAD = "**Not verified against the running system.**"
 # The list beside the checks for a person: each condition marked so, with the
 # verifier's reason. The condition's own line says the level and points here.
-NOT_RUNNING_HEADING = "### Not verified against the running system"
+NOT_RUNNING_HEADING = "#### Not verified against the running system"
 NOT_RUNNING_INTRO = (
     "Nobody started the built application and used it for these requirements: what is",
     "said about them above rests on tests, or on nothing where it says so. Each says why:")
 NOT_RUNNING_POINTER = "(why is in the list under that heading below)"
 # Shown only when the verifier's probes on the old code found one.
-BEHAVIOR_CHANGES_HEADING = "### Behavior changes to confirm"
+BEHAVIOR_CHANGES_HEADING = "#### Behavior changes to confirm"
 BEHAVIOR_CHANGES_LEAD = (
     "The same command was run on the old code and on this change, and what it showed",
     "differs in a way no requirement above asks for. Confirm each is intended:")
@@ -1817,6 +1923,10 @@ def publish_body(args, state):
         emit(args.json, "PROBLEMS", f"{len(problems)} problem(s); nothing published",
              problem=problems)
         return FAILED
+    title = None
+    if not pr:
+        title = (args.title or "").strip() or git(wt, "log", "-1", "--format=%s").strip()
+        check_title(state, title)
     with tempfile.NamedTemporaryFile("w", suffix=".md", dir=str(ad), delete=False,
                                      encoding="utf-8") as fh:
         fh.write(text)
@@ -1825,7 +1935,6 @@ def publish_body(args, state):
         if pr:
             code, out, err = gh(wt, "pr", "edit", str(pr), "--body-file", final)
         else:
-            title = args.title or git(wt, "log", "-1", "--format=%s").strip()
             code, out, err = gh(wt, "pr", "create", "--draft", "--base",
                                 state["repo"]["base"], "--head", state["branch"],
                                 "--title", title, "--body-file", final)
@@ -1869,6 +1978,42 @@ def publish_body(args, state):
     emit(args.json, "PUBLISHED", f"PR #{pr}", url=live.get("url", ""), commit=sha,
          inline_comments=inline, output_cut=cut)
     return 0
+
+
+TITLE = "<title>"     # where the title check's command takes the title
+BRANCH = "<branch>"   # and the PR's branch
+TITLE_CHECK_TIMEOUT = 120
+
+
+def check_title(state, title):
+    """Run the profile's `pr_title_check` on the title of the PR about to be
+    opened: refused (TITLE) when it fails, so the title is written again;
+    could not run when the command is missing or hangs. No check, no run."""
+    command = str((state.get("settings") or {}).get("pr_title_check") or "").strip()
+    if not command:
+        return
+    if not title:
+        raise Fail("the PR has no title to check: pass --title", FAILED, "TITLE")
+    values = {TITLE: cmd_run.quote([title]), BRANCH: cmd_run.quote([state["branch"]])}
+    filled = cmd_run.fill(command, {k: v for k, v in values.items() if k in command})
+    try:
+        done = subprocess.run(filled, shell=True, cwd=state["worktree"], text=True,
+                              capture_output=True, timeout=TITLE_CHECK_TIMEOUT,
+                              stdin=subprocess.DEVNULL, check=False)
+    except subprocess.TimeoutExpired:
+        raise Fail(f"the PR title check `{command}` did not finish in "
+                   f"{TITLE_CHECK_TIMEOUT} s", CANNOT_RUN, "ERROR") from None
+    except OSError as exc:
+        raise Fail(f"the PR title check `{command}` could not run: {exc}", CANNOT_RUN,
+                   "ERROR") from None
+    said = (done.stdout + done.stderr).strip()
+    if done.returncode in (126, 127):
+        raise Fail(f"the PR title check `{command}` could not run (exit "
+                   f"{done.returncode}): {said[-500:]}", CANNOT_RUN, "ERROR")
+    if done.returncode != 0:
+        raise Fail(f"the repo's PR title check refused the title {title!r} (`{command}` "
+                   f"exited {done.returncode}): {said[-800:]}. Write the title again as "
+                   "it asks, and pass it with --title", FAILED, "TITLE")
 
 
 # ---------------------------------------------------------------- inline findings
@@ -2013,65 +2158,149 @@ def existing_pr(wt, branch):
     return found[0]["number"] if found else None
 
 
-# A section the pipeline writes only when it applies: refreshed from the new
-# description, and dropped when the new one has none.
-OVERRIDES = "Overrides by the user"
+# The sections a description written before 5.3 held the evidence in, at the
+# top level: merge_live swaps them for the evidence block.
+LEGACY = ("Acceptance conditions", "Quality gate", "Review", "Overrides by the user")
 
 
 def merge_live(live, new):
-    """The live description with the pipeline's sections replaced from `new`:
-    the strict ones, and the user's overrides (which can come after the draft
-    opened)."""
+    """The live description with its evidence block replaced from `new`'s:
+    everything else stands, the sections written by hand and any edit made on
+    GitHub. A box a person ticked under Checks for a person stays ticked, and
+    the Assumptions to check, once written, are kept. A live description from
+    before 5.3 (no evidence block, the evidence in top-level sections) has
+    those sections replaced by `new`'s evidence section, where the first of
+    them was, its Assumptions moved into the block."""
     if not live.strip():
         return new
-    new_sections = split_sections(new)
-    ticked = set(re.findall(r"^- \[x\] \*\*(.+?)\*\*", section_of(live, "Acceptance "
-                                                                     "conditions"),
-                            re.MULTILINE))
-    out = []
-    owned = STRICT + (OVERRIDES,)
-    for heading, body in split_sections(live):
-        name = heading[3:].strip() if heading else ""
-        if name == OVERRIDES and heading not in dict(new_sections):
+    fresh = EVIDENCE_RE.search(new)
+    if fresh is None:
+        return close_text(live)
+    block = fresh.group(0)
+    old = EVIDENCE_RE.search(live)
+    if old is not None:
+        block = carry(old.group(0), block)
+        return close_text(live[:old.start()] + block + live[old.end():])
+    # Before 5.3: the evidence was in top-level sections of its own.
+    heading = new[:fresh.start()].rstrip("\n").rsplit("\n", 1)[-1]
+    out, placed, assumptions = [], False, None
+    for head, body in split_sections(live, top=True):
+        name = head[3:].strip() if head else ""
+        if name in LEGACY:
+            if not placed:
+                out.append((heading, block + "\n"))
+                placed = True
             continue
-        if name in owned:
-            body = dict(new_sections).get(heading, body)
-            if name == "Acceptance conditions":
-                body = keep_ticks(body, ticked)
-        out.append((heading, body))
-    present = {h for h, _ in out}
-    for heading, body in new_sections:
-        if heading and heading[3:].strip() in owned and heading not in present:
-            out.append((heading, body))
+        if name == "Assumptions" and not WRITE_RE.search(body):
+            assumptions = body
+            continue
+        out.append((head, body))
+    if not placed:
+        out.append((heading, block + "\n"))
     text = "\n".join((f"{h}\n" if h else "") + b for h, b in out)
-    # The attribution and the marker close the description, whatever moved.
+    if assumptions is not None:
+        text = replace_part(text, H_ASSUMPTIONS, assumptions.strip("\n"))
+    return close_text(text)
+
+
+def carry(live_block, block):
+    """`block`, the new evidence block, with what a person did to the live one:
+    the boxes ticked under Checks for a person, and the Assumptions to check
+    once written."""
+    ticked = set(re.findall(r"^- \[x\] \*\*(.+?)\*\*", evidence_part(live_block, H_ACCEPTANCE),
+                            re.MULTILINE))
+    block = keep_ticks(block, ticked)
+    written = evidence_part(live_block, H_ASSUMPTIONS)
+    if written.strip() and not WRITE_RE.search(written):
+        block = replace_part(block, H_ASSUMPTIONS, written.strip("\n"))
+    return block
+
+
+def close_text(text):
+    """The attribution and the marker close the description, whatever moved."""
     kept = [ln for ln in text.split("\n") if ln.strip() not in (ATTRIBUTION, MARKER)]
     return "\n".join(kept).rstrip() + f"\n\n{ATTRIBUTION}\n{MARKER}\n"
 
 
-def split_sections(text):
-    """[(heading line or '', body)] split at `## ` headings."""
-    parts, heading, body = [], "", []
+HEADING_LINE_RE = re.compile(r"^#{1,6} ")
+FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+
+
+def split_sections(text, top=False):
+    """[(heading line or '', body)] split at each heading line (`#` to
+    `######`) and the evidence block's closing line (so the Assumptions to
+    check end there), outside code fences; with `top`, at `## ` headings only.
+    Joined back with "\n".join(f"{h}\n" + b), the parts give the text again
+    when no heading is followed at once by another."""
+    parts, heading, body, fence = [], "", [], None
     for line in text.split("\n"):
-        if line.startswith("## "):
+        mark = FENCE_OPEN_RE.match(line)
+        if fence is None and mark:
+            fence = mark.group(1)
+        elif fence is not None and mark and mark.group(1)[0] == fence[0] and \
+                len(mark.group(1)) >= len(fence) and not mark.group(2).strip():
+            fence = None
+        elif fence is None and (line.startswith("## ") if top else (
+                HEADING_LINE_RE.match(line) or line.strip() == EVIDENCE_CLOSE)):
             parts.append((heading, "\n".join(body)))
             heading, body = line.rstrip(), []
-        else:
-            body.append(line)
+            continue
+        body.append(line)
     parts.append((heading, "\n".join(body)))
     return [(h, b) for h, b in parts if h or b.strip()]
 
 
 def section_of(text, name):
-    return next((b for h, b in split_sections(text) if h[3:].strip() == name), "")
+    """The body of the `## <name>` section, up to the next `## ` heading."""
+    return next((b for h, b in split_sections(text, top=True) if h[3:].strip() == name), "")
+
+
+def _part_re(heading):
+    level = len(heading) - len(heading.lstrip("#"))
+    return re.compile(rf"^{re.escape(heading)}[ \t]*\n(.*?)(?=^#{{1,{level}}} |"
+                      rf"^{re.escape(EVIDENCE_CLOSE)}|\Z)", re.MULTILINE | re.DOTALL)
+
+
+def evidence_part(text, heading):
+    """What the evidence block holds under `heading` (H_ACCEPTANCE, …), up to
+    the next heading of its level or above, or the block's end: '' without it."""
+    block = EVIDENCE_RE.search(text)
+    found = _part_re(heading).search(block.group(0)) if block else None
+    return found.group(1) if found else ""
+
+
+def replace_part(text, heading, body):
+    """`text` with what its evidence block holds under `heading` replaced by
+    `body` (followed by one blank line)."""
+    block = EVIDENCE_RE.search(text)
+    if block is None:
+        return text
+    inner = _part_re(heading).sub(lambda m: m.group(0)[:m.start(1) - m.start(0)]
+                                  + body + "\n\n", block.group(0), count=1)
+    return text[:block.start()] + inner + text[block.end():]
 
 
 def keep_ticks(body, ticked):
     """A person's ticked box under Checks for a person stays ticked."""
-    head, sep, rest = body.partition("### Checks for a person")
+    head, sep, rest = body.partition(H_PERSON)
     for title in ticked:
         rest = rest.replace(f"- [ ] **{title}**", f"- [x] **{title}**")
     return head + sep + rest
+
+
+def guidance_paths(settings, wt):
+    """The written rules for PRs the profile names (`pr_guidance`) that are
+    there: a path in the repo, or one on this machine (`~` is the home
+    folder). Shown as the profile writes them."""
+    found = []
+    for path in (settings or {}).get("pr_guidance") or []:
+        path = str(path).strip()
+        full = Path(os.path.expanduser(path))
+        if not full.is_absolute() and wt:
+            full = Path(wt) / full
+        if path and full.is_file():
+            found.append(path)
+    return found
 
 
 def output_comment(wt, ad, pr, comment_id, sha, moved=()):
