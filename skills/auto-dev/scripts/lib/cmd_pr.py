@@ -2164,6 +2164,8 @@ def existing_pr(wt, branch):
 # The sections a description written before 5.3 held the evidence in, at the
 # top level: merge_live swaps them for the evidence block.
 LEGACY = ("Acceptance conditions", "Quality gate", "Review", "Overrides by the user")
+# What a template's testing section held before 5.3: dropped on a refresh.
+LEGACY_POINTER = "See _Acceptance conditions_ and _Quality gate_ above."
 
 
 def merge_live(live, new):
@@ -2186,9 +2188,13 @@ def merge_live(live, new):
         return close_text(live[:old.start()] + block + live[old.end():])
     # Before 5.3: the evidence was in top-level sections of its own.
     heading = new[:fresh.start()].rstrip("\n").rsplit("\n", 1)[-1]
-    out, placed, assumptions = [], False, None
+    out, placed, assumptions, ticked = [], False, None, set()
     for head, body in split_sections(live, top=True):
         name = head[3:].strip() if head else ""
+        if name == "Acceptance conditions":  # a person's ticks under its checks
+            ticked = set(re.findall(r"^- \[x\] \*\*(.+?)\*\*", body, re.MULTILINE))
+        if head and (norm(name) == norm(heading[3:]) or body.strip() == LEGACY_POINTER):
+            continue  # 5.2's testing section, which pointed at the evidence
         if name in LEGACY:
             if not placed:
                 out.append((heading, block + "\n"))
@@ -2200,7 +2206,8 @@ def merge_live(live, new):
         out.append((head, body))
     if not placed:
         out.append((heading, block + "\n"))
-    text = "\n".join((f"{h}\n" if h else "") + b for h, b in out)
+    text = "\n".join((f"{h}\n" if h else "") + (keep_ticks(b, ticked) if h == heading else b)
+                     for h, b in out)
     if assumptions is not None:
         text = replace_part(text, H_ASSUMPTIONS, assumptions.strip("\n"))
     return close_text(text)

@@ -5124,6 +5124,21 @@ class PublishTest(NextCase):
         self.assertNotIn("## Assumptions\n", merged)
         self.assertIn("## Rollout\nBy hand.", merged)
         self.assertLess(merged.index("<!-- /auto-dev:evidence -->"), merged.index("## Rollout"))
+        self.assertIn("- [x] **Looks right on a phone**", merged)  # a person's tick stands
+
+    def test_a_5_2_testing_section_gives_way_to_the_evidence(self):
+        # 5.2 answered a template's testing section with a pointer; 5.3 puts
+        # the evidence under that heading, once.
+        cmd_pr = self.cmd_pr()
+        for name in ("Testing", "How it was tested"):
+            live = ("## Summary\nBy hand.\n\n## Acceptance conditions\nold\n\n"
+                    "## Quality gate\nold\n\n## Review\nold\n\n"
+                    f"## {name}\nSee _Acceptance conditions_ and _Quality gate_ above.\n\n"
+                    "## Assumptions\nUTC.\n")
+            new = "## Summary\n<!-- WRITE: x -->\n\n## Testing\n" + self.evidence("new")
+            merged = cmd_pr.merge_live(live, new)
+            self.assertEqual(merged.count("## Testing\n"), 1, merged)
+            self.assertNotIn("See _Acceptance conditions_", merged)
 
     def test_a_refresh_keeps_the_live_summary_and_ticked_boxes(self):
         cmd_pr = self.cmd_pr()

@@ -1813,7 +1813,11 @@ class ShipTest(RunCase):
         text = MERGE_DESCRIPTION.replace("## Summary", "## Description")
         self.assertEqual(self.merge_body(description={"stdout": json.dumps({"body": text})}),
                          MERGE_SUMMARY)
-        self.assertEqual(self.merge_body(), "")  # no Description: never the whole text
+        # A PR a 5.2 run opened kept `## Summary`, whatever the template asked.
+        self.assertEqual(self.merge_body(), MERGE_SUMMARY)
+        neither = MERGE_DESCRIPTION.replace("## Summary", "## Notes")
+        self.assertEqual(self.merge_body(
+            description={"stdout": json.dumps({"body": neither})}), "")
 
     def test_merge_pr_without_a_summary_has_an_empty_body(self):
         for body in ("## Testing\n\nRan everything.\n\n## Review\n\nFine.\n",

@@ -734,11 +734,16 @@ def merge_method(cwd):
 def squash_body(description, heading="Summary"):
     """The merge commit's body: `description`'s `## <heading>` section (the one
     the summary was written in: `## Summary`, or the repo's PR template's own,
-    such as `## Description`), up to the next `## ` heading, trimmed, with each
-    line holding a claude.ai session link dropped. Empty when there is no such
-    section: never the whole description."""
-    found = re.search(rf"^## {re.escape(heading)}[ \t]*$(.*?)(?=^## |\Z)",
-                      description.replace("\r\n", "\n"), re.MULTILINE | re.DOTALL)
+    such as `## Description`, else `## Summary`, as a description published
+    before 5.3 has it), up to the next `## ` heading, trimmed, with each line
+    holding a claude.ai session link dropped. Empty when there is neither:
+    never the whole description."""
+    description = description.replace("\r\n", "\n")
+    found = None
+    # A PR opened before 5.3 kept its `## Summary` whatever the template asked.
+    for name in dict.fromkeys((heading, "Summary")):
+        found = found or re.search(rf"^## {re.escape(name)}[ \t]*$(.*?)(?=^## |\Z)",
+                                   description, re.MULTILINE | re.DOTALL)
     if not found:
         return ""
     lines = [line for line in found.group(1).splitlines()
