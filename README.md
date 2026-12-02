@@ -84,7 +84,7 @@ orchestrator runs:
 | 3 Tests | acceptance tester | `acceptance/` — a check per condition of the approved plan, proven to fail on the old code and **committed before the build** |
 | 4 Build | coder | code + tests from the plan, making the committed checks pass, and the profile's quality gate run to green |
 | 5 Gate | orchestrator (a script, no worker) | `autodev.py quality-gate` confirms the quality gate → `lint/` (red: one coder correction, then you decide); the risk tier re-checked from the diff |
-| 6 Ship | orchestrator, verifier + reviewer (high risk: 3 code reviewers + judge, security reviewer), triager; the acceptance tester for a fault the running app showed | commit + **draft PR** first (CI starts there), then the verifier and the review on it alongside CI → `SPEC_EVAL.md`, `CODE_REVIEW.md`, `SECURITY_REVIEW.md`. The verifier runs the checks, its own probes (a few on the old code too, for changes nobody asked for) and a few planted bugs, then, when the profile has a run recipe, starts the app and uses it once per user-visible condition. A fault the running app showed that no check caught first gets a committed check from the acceptance tester; one correction takes what they left open and red CI (each committed on top), then the ready-for-review gate, the PR marked ready, merge to main + Jira Done, pausing at each gate |
+| 6 Ship | orchestrator, verifier + reviewer (high risk: 3 code reviewers + judge, security reviewer), triager; the acceptance tester for a fault the running app showed | commit + **draft PR** first (CI starts there), then the verifier and the review on it alongside CI → `SPEC_EVAL.md`, `CODE_REVIEW.md`, `SECURITY_REVIEW.md`. The verifier runs the checks, its own probes (a few on the old code too, for changes nobody asked for) and a few planted bugs, then, when the profile has a run recipe, starts the app and uses it once per user-visible condition. A fault the running app showed that no check caught first gets a committed check from the acceptance tester; one correction takes what they left open and red CI (each committed on top), then the ready-for-review gate, the PR marked ready, the merge into the base branch + Jira Done (In Review stays when the base isn't the default branch), pausing at each gate |
 
 Workers never negotiate the contract between themselves. A coder that finds
 a plan step wrong builds it the way that works and records the deviation for
@@ -620,7 +620,9 @@ runs while the change is reviewed. The pipeline pauses for approval:
   committed), and, on a run that holds checks back, the experiment's
   numbers),
   and
-- before the **main merge**,
+- before the **main merge** (the PR merges into the run's base branch: the
+  repo's default, `branches.base`, or the branch you name for the run; a merge
+  into a branch other than the default leaves a Jira ticket In Review),
 - plus an optional **post-plan gate** (on for high-risk tasks, when the plan
   critic left blockers open after the planner's one revision, which it lists,
   or with `gates.post_plan`) and an optional **open-the-PR gate** before the first
@@ -985,7 +987,7 @@ The keys most runs touch:
 | `mutation.standard_max` | the same cap on a standard-risk run (default 3, never more than `mutation.max`, `0` = off on standard-risk runs) |
 | `gates.post_plan` | turn the post-plan gate on |
 | `gates.open_pr` | ask before the first push (off: the draft PR opens before any review) |
-| `branches` | `base` and `prefix` |
+| `branches` | `base` (the branch every run is cut from and opens its PR into; one run can name another with `next --repo … --base <branch>`) and `prefix` |
 | `ci`, `ci_timeout_minutes` | the CI provider, and how long to watch it (default 30 minutes) |
 | `worktree_files` | gitignored files (an `.env`, say) to copy into the run's worktree |
 | `security_docs` | the repo's security directives (default: `SECURITY.md`, `.github/SECURITY.md`, `docs/security/*.md`; `[]` = none) |
@@ -1234,7 +1236,7 @@ Autonomous but bounded:
   right after its own re-run stops the run.
 - **It refuses a quality gate with no test command**, which would pass by having
   nothing to check.
-- **It merges to main only through a PR**, only after your approval, and if
+- **It merges into the run's base branch only through a PR**, only after your approval, and if
   `gh pr merge` is refused it tells you why instead of working around branch
   protection.
 

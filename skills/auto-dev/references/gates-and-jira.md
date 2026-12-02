@@ -40,6 +40,11 @@ matches none of the three, use the status category `getJiraIssue` returns:
   and In Review alike, so it doesn't tell them apart).
 - `new`, or no category: not at or past it, so ask or move as usual.
 
+A PR that merges into a branch other than the repo's default (a release or
+feature branch, from `--base` or `branches.base`) leaves the ticket In Review:
+the work may not have shipped yet, so `next` does not move it to Done, and the
+final report says why.
+
 ## Moving a ticket
 
 `next` names the ticket and the target state (from `jira.states` in
