@@ -10060,7 +10060,7 @@ class OverrideShipTest(OverrideCase):
         # The fixer reads the finding, not just its code.
         self.assertEqual(self.sets(*jobs[0])["instruction"],
                          "fix C1 after all: guard the sort\nCodes in the user's words: "
-                         "C1 = null due date crashes sort")
+                         "#C1 = null due date crashes sort")
         self.assertIn("at the ready-for-review gate", self.sets(*jobs[0])["stopped"])
         n = jobs[0][1]
         (self.worktree / "src").mkdir(exist_ok=True)
