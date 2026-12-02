@@ -6937,6 +6937,12 @@ class PrConventionsTest(NextCase):
         def created():
             log = [json.loads(ln) for ln in (self.tmp / "gh.log").read_text().splitlines()]
             return [e["args"] for e in log if e["args"][:2] == ["pr", "create"]]
+        r = publish("<title>")  # AFTER run as printed
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("still the placeholder <title>", r.stderr)
+        state = self.state()
+        state["phase6"].pop("publish_attempt")
+        self.write_state(state)
         r = publish("Add due dates")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("a title starts with its area", r.stderr)

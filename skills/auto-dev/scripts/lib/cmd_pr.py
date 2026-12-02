@@ -1926,6 +1926,9 @@ def publish_body(args, state):
     title = None
     if not pr:
         title = (args.title or "").strip() or git(wt, "log", "-1", "--format=%s").strip()
+        if re.fullmatch(r"<[^<>]*>", title):
+            raise Fail(f"the PR title is still the placeholder {title}: write the title "
+                       "in its place", FAILED, "TITLE")
         check_title(state, title)
     with tempfile.NamedTemporaryFile("w", suffix=".md", dir=str(ad), delete=False,
                                      encoding="utf-8") as fh:
@@ -2248,11 +2251,6 @@ def split_sections(text, top=False):
         body.append(line)
     parts.append((heading, "\n".join(body)))
     return [(h, b) for h, b in parts if h or b.strip()]
-
-
-def section_of(text, name):
-    """The body of the `## <name>` section, up to the next `## ` heading."""
-    return next((b for h, b in split_sections(text, top=True) if h[3:].strip() == name), "")
 
 
 def _part_re(heading):
