@@ -1966,7 +1966,7 @@ def publish_body(args, state):
         title = (args.title or "").strip() or git(wt, "log", "-1", "--format=%s").strip()
         if re.fullmatch(r"<[^<>]*>", title):
             raise Fail(f"the PR title is still the placeholder {title}: write the title "
-                       "in its place", FAILED, "TITLE")
+                       "in its place", FAILED, "UNWRITTEN")
         check_title(state, title)
     with tempfile.NamedTemporaryFile("w", suffix=".md", dir=str(ad), delete=False,
                                      encoding="utf-8") as fh:

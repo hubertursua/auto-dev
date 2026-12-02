@@ -3592,9 +3592,13 @@ def body_step(c, sha):
         c.dirty = True
     attempt = c.p6.get("publish_attempt")
     if attempt and attempt["seq"] > max(body["seq"], c.resumed()):
-        # A WRITE line left goes back to the write step once; anything else stops.
+        # A WRITE line left goes back to the write step once, and so does a title
+        # the repo's check refused; anything else stops.
+        # A WRITE line left (or a title left as its placeholder) and a title the
+        # repo's check refused each go back to the write step once.
+        once = "retitle" if attempt["result"] == "title" else "rewrite"
         if attempt["result"] not in ("unwritten", "title") or \
-                body.get("rewrite", attempt["seq"]) != attempt["seq"]:
+                body.get(once, attempt["seq"]) != attempt["seq"]:
             return stop([(f"`pr publish` refused the PR description "
                           f"({attempt['result']}). Tell the user what it found:"),
                          *attempt.get("problems", []),
@@ -3608,8 +3612,8 @@ def body_step(c, sha):
                           "again.")],
                         "pr publish was refused", retry={"lift": True},
                         no_signoff="the PR description must pass its checks", number=None)
-        if "rewrite" not in body:
-            body["rewrite"] = attempt["seq"]
+        if once not in body:
+            body[once] = attempt["seq"]
             c.dirty = True
         return write_body(c, body, "the PR title check refused the title"
                           if attempt["result"] == "title" else

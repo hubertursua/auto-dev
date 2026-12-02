@@ -7005,9 +7005,7 @@ class PrConventionsTest(NextCase):
         r = publish("<title>")  # AFTER run as printed
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("still the placeholder <title>", r.stderr)
-        state = self.state()
-        state["phase6"].pop("publish_attempt")
-        self.write_state(state)
+        self.assertIn("'<title>'", self.next(0)["AFTER"][0])  # written again, once
         r = publish("Add due dates")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("a title starts with its area", r.stderr)
