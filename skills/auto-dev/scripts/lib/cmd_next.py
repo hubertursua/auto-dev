@@ -368,6 +368,11 @@ class Ctx:
         self.probing = False
         self.peeked = {}
         self.prev_stopped = None  # the budget stop the last `next` saved, if any
+        if not self.readonly:  # a run started before 5.3: its files under their codes
+            for name in art.rename_legacy_files(self.ad):
+                st.add_note(self.state, f"renamed {name} (conditions are named by code "
+                        "from 5.3 on)")
+                self.dirty = True
 
     # ------------------------------------------------------------ reading
 
@@ -2217,7 +2222,8 @@ def kept_texts(c):
         if o["choice"] != "signoff":
             continue
         kind = o["stop"].get("kind")
-        kept = (o["stop"].get("signoff") or {}).get("kept") or []
+        kept = [k if k == "missing" else art.condition_id(str(k))
+                for k in (o["stop"].get("signoff") or {}).get("kept") or []]
         words = (o.get("text") or "").splitlines()[0] if o.get("text") else ""
         named = ", ".join("a missing criterion" if k == "missing" else k for k in kept)
         if kind == "spec-problem" and kept:

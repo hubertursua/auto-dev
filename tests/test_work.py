@@ -3440,6 +3440,11 @@ class CheckArtifactTest(WorkCase):
         r = self.check("PLAN.md", no_edge)
         self.assertEqual(r.returncode, 1)
         self.assertIn("condition P1 has no `Edge:` line", r.stdout)
+        # A plan mixing the old numbering and the codes names one condition twice.
+        twice = PLAN.replace("2. The list sorts", "P1. The list sorts")
+        r = self.check("PLAN.md", twice)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("condition P1 is numbered twice", r.stdout)
 
     # SPEC_EVAL.md's rows as the fixture writes them: condition 1 is `Verify
     # by: integration` with integration checks, condition 2 unit with a unit one.

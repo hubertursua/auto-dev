@@ -1210,7 +1210,7 @@ def unverified(state, ad):
         signoff = (o.get("stop") or {}).get("signoff") or {}
         if o.get("choice") == "signoff" and o["stop"].get("kind") == "evidence" and tree \
                 and signoff.get("tree") == tree and signoff.get("verifier", latest) == latest:
-            waived |= {str(cid) for cid in signoff.get("unverified") or []}
+            waived |= {art.condition_id(str(cid)) for cid in signoff.get("unverified") or []}
     return waived
 
 

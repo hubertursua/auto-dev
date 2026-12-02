@@ -39,6 +39,35 @@ def condition_id(text):
     return ("PS" if prefix in ("PS", "CS", "S") else "P") + str(int(match.group(2)))
 
 
+# The folders where a run keeps one file per condition, named by its code.
+CONDITION_FOLDERS = ("acceptance/base-run", "held-back/base-run", "evidence",
+                     "evidence/old-code")
+LEGACY_FILE_RE = re.compile(r"C(S?)(\d+)(\.txt)")
+
+
+def rename_legacy_files(ad):
+    """Rename a run's condition files from their pre-5.3 names to their codes,
+    once: `C3.txt` → `P3.txt`, `CS1.txt` → `PS1.txt`, in CONDITION_FOLDERS. A
+    worker told to add to `<code>.txt` then finds the file it ran before. A
+    file whose new name is taken is left as it is. The running-app folders
+    (evidence/running/C3/) keep their names: the transcript records the paths
+    in them; condition_path finds them. Returns the names renamed."""
+    renamed = []
+    for rel in CONDITION_FOLDERS:
+        folder = Path(ad) / rel
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.iterdir()):
+            match = LEGACY_FILE_RE.fullmatch(path.name)
+            if not match or not path.is_file():
+                continue
+            new = path.with_name(f"P{match.group(1)}{int(match.group(2))}{match.group(3)}")
+            if not new.exists():
+                path.rename(new)
+                renamed.append(f"{rel}/{path.name} → {new.name}")
+    return renamed
+
+
 def is_security(cid):
     """Whether condition `cid` is a security/compliance criterion (`PS<n>`)."""
     return condition_id(cid).startswith("PS")
@@ -48,7 +77,8 @@ def condition_path(folder, cid, suffix=""):
     """`folder/<cid><suffix>`, where a condition's file or folder is kept
     (evidence/P3.txt, base-run/PS1.txt, evidence/running/P3/). A run started
     before 5.3 named it `C3`/`CS1`: that one is returned when it exists and the
-    new one doesn't, so the run can be resumed."""
+    new one doesn't, so the run can be resumed (rename_legacy_files renames the
+    files once; a running-app folder keeps its old name)."""
     cid = condition_id(cid)
     path = Path(folder) / f"{cid}{suffix}"
     legacy = Path(folder) / f"C{cid[1:]}{suffix}"

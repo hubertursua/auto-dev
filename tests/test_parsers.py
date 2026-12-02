@@ -181,6 +181,62 @@ class ConditionIdTest(unittest.TestCase):
             self.assertEqual([p.name for p in self.art.condition_files(folder)],
                              ["C2.txt", "CS2.txt", "P1.txt", "PS1.txt"])
 
+    def test_a_run_s_pre_5_3_files_are_renamed_once_to_their_codes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ad = Path(tmp)
+            for rel in ("acceptance/base-run/C2.txt", "acceptance/base-run/CS1.txt",
+                        "held-back/base-run/C1.txt", "evidence/C2.txt",
+                        "evidence/old-code/C3.txt", "evidence/integrity.txt",
+                        "evidence/running/C2/shot.png"):
+                (ad / rel).parent.mkdir(parents=True, exist_ok=True)
+                (ad / rel).write_text(rel, encoding="utf-8")
+            (ad / "evidence" / "P3.txt").write_text("taken", encoding="utf-8")
+            (ad / "evidence" / "C3.txt").write_text("old", encoding="utf-8")
+            renamed = self.art.rename_legacy_files(ad)
+            self.assertEqual(len(renamed), 5, renamed)
+            for rel in ("acceptance/base-run/P2.txt", "acceptance/base-run/PS1.txt",
+                        "held-back/base-run/P1.txt", "evidence/P2.txt",
+                        "evidence/old-code/P3.txt"):
+                self.assertTrue((ad / rel).is_file(), rel)
+            self.assertEqual((ad / "acceptance/base-run/P2.txt").read_text(),
+                             "acceptance/base-run/C2.txt")  # the run itself, kept
+            # A taken name, other files and the running-app folders stay.
+            self.assertEqual((ad / "evidence" / "P3.txt").read_text(), "taken")
+            self.assertTrue((ad / "evidence" / "C3.txt").is_file())
+            self.assertTrue((ad / "evidence" / "integrity.txt").is_file())
+            self.assertTrue((ad / "evidence/running/C2/shot.png").is_file())
+            self.assertEqual(self.art.condition_path(ad / "evidence/running", "P2").name, "C2")
+            self.assertEqual(self.art.rename_legacy_files(ad), [])  # once
+
+    def test_what_state_json_holds_from_an_earlier_run_reads_as_codes(self):
+        from lib import app_run, cmd_pr, held_back
+        tree = "a" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            ad = Path(tmp)
+            (ad / "SPEC_EVAL.md").write_text(f"# Acceptance evaluation\nTree: {tree}\n",
+                                             encoding="utf-8")
+            # A sign-off at the evidence stop, saved by 5.2 with the old numbers.
+            state = {"overrides": [{"choice": "signoff", "stop": {
+                "kind": "evidence", "signoff": {"tree": tree, "unverified": ["2", "S1"]}}}]}
+            self.assertEqual(cmd_pr.unverified(state, ad), {"P2", "PS1"})
+            # An `app do` the transcript recorded as condition 3 counts for P3.
+            transcript = app_run.path(ad, "transcript")
+            transcript.parent.mkdir(parents=True, exist_ok=True)
+            transcript.write_text(json.dumps({"step": "exercise", "condition": "3"}) + "\n",
+                                  encoding="utf-8")
+            _, why = app_run.observations(ad, "P3", {})
+            self.assertNotEqual(why, "`autodev.py app do` recorded no run for it")
+            _, why = app_run.observations(ad, "P4", {})
+            self.assertEqual(why, "`autodev.py app do` recorded no run for it")
+        # The held-back conditions an earlier run saved are matched to the rows.
+        state = {"settings": {held_back.SETTING: True},
+                 "held_back": {"written": 1, "conditions": ["2"]}}
+        text = (f"## {held_back.SECTION}\n| # | Held-back check | Committed checks | Own probe |"
+                "\n|---|---|---|---|\n| 2 | passed | passed | passed |\n")
+        ev = {"rows": [{"#": "P2", "Verdict": "met"}], "defective": ""}
+        problems = held_back.spec_eval_problems(text, ev, Path(tmp), state)
+        self.assertFalse([p for p in problems if "has no row" in p], problems)
+
     def test_a_fault_or_a_scope_names_a_condition_in_either_form(self):
         faults, problems = self.art.running_faults("- 2: still listed\n- PS1: open\n- C3: x\n")
         self.assertEqual(problems, [])
