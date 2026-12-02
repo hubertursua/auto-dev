@@ -1086,13 +1086,17 @@ class VotesTest(ArtifactCase):
         self.assertIn("must-fix decided 2–1: C1", (self.dir / "CODE_REVIEW.md").read_text())
 
 
+# The codes a run knows, and what each is, for CodeTagTest.
+KNOWN_CODES = {"C1": "null due date crashes sort", "P2": "the list sorts by due date",
+               "D1": "a deviation", "C4": "the export drops a newline"}
+
+
 class CodeTagTest(unittest.TestCase):
     """What the user is shown writes a code with its # (gate_view.tag); what
     they answer gets a key line only for a code they plainly meant
     (gate_view.answer_key)."""
 
-    KNOWN = {"C1": "null due date crashes sort", "P2": "the list sorts by due date",
-             "D1": "a deviation", "C4": "the export drops a newline"}
+    KNOWN = KNOWN_CODES
 
     def setUp(self):
         from lib import gate_view

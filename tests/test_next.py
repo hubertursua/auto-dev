@@ -2710,7 +2710,7 @@ class ShipTest(NextCase):
         out = self.next(4)
         report = " ".join(out["REPORT"])
         self.assertIn("from a comment on the PR", report)
-        self.assertIn("condition P2: comment 77", report)
+        self.assertIn("condition #P2: comment 77", report)
         self.sign_off(out, "the spec is right")
         self.assertIn("main gate", self.next(5)["QUESTION"])  # nothing else open
 
@@ -4282,7 +4282,7 @@ class LeanTest(NextCase):
         out = self.next(4)
         report = " ".join(out["REPORT"])
         self.assertIn("the evidence `autodev.py app` recorded for it is missing", report)
-        self.assertIn("condition P1: its run against the running app cites evidence that "
+        self.assertIn("condition #P1: its run against the running app cites evidence that "
                       "is not there", report)
         self.assertIn("list.png is gone", report)
         self.assertEqual(self.published(), published)  # nothing was published
@@ -4367,11 +4367,11 @@ class LeanTest(NextCase):
         # The gate does not count it as checked against the running system.
         summary = "\n".join(out["SUMMARY"])
         self.assertNotIn("condition(s) checked against the running system", summary)
-        self.assertIn("P1: not verified against the running system: the report says the "
+        self.assertIn("#P1: not verified against the running system: the report says the "
                       "running app was used for it, and the evidence of that run was "
                       "missing or changed; published without it at your decision",
                       summary)
-        self.assertIn("  P1  A todo can carry a due date that the list shows next to its "
+        self.assertIn("  #P1  A todo can carry a due date that the list shows next to its "
                       "title", summary)  # in the key
 
     def test_evidence_rewritten_before_every_publish_stops_instead_of_looping(self):
@@ -4604,7 +4604,7 @@ class LeanTest(NextCase):
         self.answer(*jobs[0], "STANDS", checks="0", ambiguous="none")
         out = self.next(4)  # workers never settle it between themselves
         report = " ".join(out["REPORT"])
-        self.assertIn("checks of condition(s) P1 right as written", report)
+        self.assertIn("checks of condition(s) #P1 right as written", report)
         self.assertIn("the verifier or the code review judges them wrong", report)
         self.sign_off(out, "the check is right")
         self.refresh_body()  # nothing changed: on to the ready gate
@@ -4647,7 +4647,7 @@ class LeanTest(NextCase):
         out = self.next(4)
         report = " ".join(out["REPORT"])
         self.assertIn("found PLAN.md wrong in review pass 1", report)
-        self.assertIn("condition P1: the ticket asks for the latest due date first", report)
+        self.assertIn("condition #P1: the ticket asks for the latest due date first", report)
         self.assertEqual(self.state()["stop"]["kind"], "spec-problem")
         self.assert_counted(20, "a worker found a criterion wrong", 6)
         self.assertEqual(self.state()["budget"]["remaining"], left)  # no round, no coder
@@ -10020,13 +10020,13 @@ class OverrideShipTest(OverrideCase):
         self.assertIn("ready gate", out["QUESTION"])
         summary = " ".join(out["SUMMARY"])
         self.assertIn("Signed off by the user", summary)
-        self.assertIn("C1 can’t happen in production", summary)
+        self.assertIn("#C1 can’t happen in production", summary)
         # The finding it signed off is no longer asked about, but still listed.
         self.assertNotIn("unless it is fixed", summary)
-        self.assertIn("Open must-fix finding C1 at src/sort.ts:4 (code review): you signed "
+        self.assertIn("Open must-fix finding #C1 at src/sort.ts:4 (code review): you signed "
                       "it off at a stop", summary)
         self.assertIn("Codes in this summary:", summary)
-        self.assertIn("  C1  null due date crashes sort", out["SUMMARY"])
+        self.assertIn("  #C1  null due date crashes sort", out["SUMMARY"])
         sys.path.insert(0, str(SCRIPTS))
         head = self.sh("git", "rev-parse", "HEAD", cwd=self.worktree).strip()
         body = import_module("lib.cmd_pr").generate(self.state(), self.dir, head)
