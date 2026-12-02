@@ -3292,7 +3292,8 @@ class ShipTest(NextCase):
         self.assertIn("line 1200 ok", sent)
         self.assertNotIn("line 1190 ok", sent)
 
-    READY_ANSWERS = ("Mark ready for review", "Hold (keep it a draft)", "Stop")
+    READY_ANSWERS = ("Mark ready for review", "Fix these first (say what)",
+                     "Hold (keep it a draft)", "Stop")
     ADD_A_ROUND = "Add a round and fix it"
 
     def gate_labels(self, out):
@@ -10003,6 +10004,66 @@ class OverrideShipTest(OverrideCase):
         self.assertIn("## Overrides by the user", text)
         self.assertIn("C1 (null due date crashes sort) can’t happen in production",
                       text.split("## Overrides")[1])
+
+    def at_the_ready_gate(self):
+        out = self.unchanged_correction()
+        r = self.answer_stop(out, "Sign off and go on", "C1 can't happen in production")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.refresh_body()
+        out = self.next(5)
+        self.assertIn("ready gate", out["QUESTION"])
+        return out
+
+    def test_fix_these_first_sends_the_fixer_then_checks_and_asks_again(self):
+        out = self.at_the_ready_gate()
+        labels = json.loads(out["QUESTION"])["questions"][0]["options"]
+        self.assertEqual(labels[1]["label"], "Fix these first (say what)")
+        self.assertTrue(any(ln.startswith('"Fix these first (say what)" → ')
+                            and "gate ready fix --reason" in ln for ln in out["AFTER"]))
+        left = self.state()["budget"]["remaining"]
+        r = self.autodev("gate", "ready", "fix", "--reason",
+                         "fix C1 after all: guard the sort", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        fix = self.state()["overrides"][-1]
+        self.assertEqual((fix["gate"], fix["status"]), ("ready", "open"))
+        _, jobs = self.expect("fixer")
+        # The fixer reads the finding, not just its code.
+        self.assertEqual(self.sets(*jobs[0])["instruction"],
+                         "fix C1 (null due date crashes sort) after all: guard the sort")
+        self.assertIn("at the ready-for-review gate", self.sets(*jobs[0])["stopped"])
+        n = jobs[0][1]
+        (self.worktree / "src").mkdir(exist_ok=True)
+        (self.worktree / "src" / "sort.ts").write_text("guarded\n")
+        self.report(n, changed="- `src/sort.ts` — the guard")
+        self.answer("fixer", n, "FIXED", fix_report="x", changed="1")
+        self.quality_gate()  # then commit and a review pass, before the gate again
+        self.assertEqual(self.state()["overrides"][-1]["status"], "fixed")
+        self.assertEqual(self.state()["budget"]["remaining"], left)  # no round
+        self.assertNotIn("ready gate", json.dumps(self.next()))
+
+    def test_a_fix_the_fixer_could_not_make_is_shown_when_the_gate_asks_again(self):
+        self.at_the_ready_gate()
+        r = self.autodev("gate", "ready", "fix", "--reason", "rewrite the sort",
+                         "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, jobs = self.expect("fixer")
+        n = jobs[0][1]
+        self.report(n, proposal="move the sort to the server")
+        self.answer("fixer", n, "NEEDS_CONSENT", fix_report="x", changed="0")
+        out = self.next(5)
+        self.assertIn("ready gate", out["QUESTION"])
+        summary = "\n".join(out["SUMMARY"])
+        self.assertIn('The fix you asked for here ("rewrite the sort") was not made: the '
+                      "fixer needs more than your words allow", summary)
+        self.assertEqual(self.state()["overrides"][-1]["status"], "proposed")
+
+    def test_fix_these_first_needs_the_user_s_words(self):
+        self.at_the_ready_gate()
+        r = self.autodev("gate", "ready", "fix", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("needs --reason", r.stdout + r.stderr)
+        r = self.autodev("gate", "main", "fix", "--reason", "x", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)  # the ready gate only
 
     def test_a_fix_before_the_first_commit_is_gated_with_the_build(self):
         self.ship_ready()

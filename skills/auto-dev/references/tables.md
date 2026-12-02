@@ -177,6 +177,7 @@ what they said, then run `next`.
 | | Hold (don't push yet) | `gate pr hold --reason "<why>"` | the run is held before anything is pushed |
 | | Stop | `gate pr stop --reason "<why>"` | the run stops; nothing is pushed |
 | Ready for review (Phase 6, once the reviews on the draft PR settle and CI on it was watched) | Mark ready for review | `gate ready proceed` | `gh pr ready`, then Jira In Review, CI once more, people's comments, the main gate |
+| | Fix these first (say what) | `gate ready fix --reason "<what the user wants fixed>"` (their words, codes and all: `gate` writes each code out) | the fixer does what they said and nothing more (no round); once it fixed something, the quality gate, a commit and a review pass run on it, and this gate is asked again. A fixer that proposes something else or can't do it changes nothing, and the gate asks again, saying so |
 | | Hold (keep it a draft) | `gate ready hold --reason "<why>"` | the run is held; the PR stays a draft |
 | | Stop | `gate ready stop --reason "<why>"` | the run stops; the draft PR stays open |
 | | Add a round and fix it (only when a review pass left must-fix findings open for want of a round, before the PR is marked ready) | `budget raise --by 1` | one round is added; `next` spends it on the correction for what is open, then the review pass and the commit, and asks this gate again |

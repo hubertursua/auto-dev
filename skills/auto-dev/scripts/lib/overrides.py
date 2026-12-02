@@ -156,6 +156,38 @@ def main(args):
     return 0
 
 
+# The stop a fix asked for at the ready-for-review gate stands in for: the run
+# did not stop, the user named what to fix before the PR leaves draft.
+GATE_FIX_RULE = "the user asked for fixes at the ready-for-review gate"
+
+
+def gate_fix(state, text, seq):
+    """Record the fix the user asked for at the ready-for-review gate (`gate
+    ready fix`), as a fix at a stop records one: `next` spawns the fixer with
+    their words, and once it fixed something, runs the quality gate, a commit
+    and a review pass, then asks the gate again."""
+    for earlier in fixes(state):  # a new answer replaces a fix not yet settled
+        if earlier.get("status") == "open":
+            earlier["status"] = "dropped"
+    stop = {"kind": "ready-gate", "rule": GATE_FIX_RULE, "retry": {},
+            "report": [("The run did not stop: at the ready-for-review gate, before the "
+                        "draft PR is marked ready, the user named what to fix.")]}
+    state.setdefault("overrides", []).append({
+        "k": len(state.get("overrides") or []) + 1, "choice": "fix", "status": "open",
+        "text": text, "stop": stop, "seq": seq, "at": st.now(), "gate": "ready"})
+    st.add_note(state, f"at the ready-for-review gate the user asked for a fix: "
+                f"{text.splitlines()[0]}")
+
+
+def gate_fix_result(state, after=0):
+    """The last fix asked for at the ready-for-review gate since seq `after`
+    that the fixer did not carry out (proposed, cannot, failed), or None."""
+    found = [o for o in fixes(state) if o.get("gate") == "ready" and o["seq"] > after]
+    if found and found[-1].get("status") in ("proposed", "cannot", "failed"):
+        return found[-1]
+    return None
+
+
 # ---------------------------------------------------------------- applying
 
 def log_entry(state, job):

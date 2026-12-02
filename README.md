@@ -655,8 +655,12 @@ open-the-PR, ready-for-review and main gates, pauses it so you can resume later.
 disk. When a review pass left must-fix findings open because no round was
 left to correct them, the ready-for-review gate names them and offers a fourth
 answer, **Add a round and fix it**: it adds one round to the budget, the run
-corrects what is open, reviews and commits it, and asks the gate again. What
-each option does is in `skills/auto-dev/references/tables.md`.
+corrects what is open, reviews and commits it, and asks the gate again. At the
+ready-for-review gate you can also answer **Fix these first** and say what, in
+your own words and by code ("D1 is fine; fix C2"): the fixer does that and
+nothing more, at no round, then the quality gate, a commit and a review pass
+run on the change, and the gate is asked again. What each option does is in
+`skills/auto-dev/references/tables.md`.
 
 - **The PR** opens as a draft before any review, its description saying it is
   not reviewed yet; once the reviews settle the description is published
