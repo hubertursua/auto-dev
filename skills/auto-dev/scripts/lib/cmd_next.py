@@ -907,9 +907,8 @@ def add_key(c, result):
         lines = result.get(field)
         if not isinstance(lines, list) or not lines:
             continue
-        if known is None:
-            known = {**gv.names(c.ad, c.state),
-                     **((c.state.get("gate_codes") or {}).get("codes") or {})}
+        if known is None:  # a gate's D and N items are its summary's alone
+            known = gv.names(c.ad, c.state)
         if not any(str(ln).startswith("Codes in this ") for ln in lines):
             lines = lines + gv.key_lines([str(ln) for ln in lines], known,
                                          head="Codes in this report:")

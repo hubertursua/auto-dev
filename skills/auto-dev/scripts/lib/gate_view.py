@@ -31,7 +31,7 @@ DECIDE, UNCHECKED = "D", "N"
 # The codes a user's answer may name (lib/codes.py): the conditions, the plan
 # critic's blockers, the findings, and the gate's own D and N items.
 # A code stands alone: not inside a word, a path or a file name (`P2P`,
-# `C1.ts`, `C1-ish`), though a range (`D1-D3`) names both ends. What the user
+# `C1.ts`, `C1-ish`); in a range (`D1-D3`) only the first end counts. What the user
 # sees writes it with a `#` (`#C1`, TAG); the run's files and the scripts keep
 # it bare, and the user may type it either way.
 TAG = "#"
