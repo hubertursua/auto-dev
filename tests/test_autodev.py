@@ -244,6 +244,21 @@ class InitTest(RunCase):
         self.assertIn("from --base", r.stderr)
         self.assertFalse(self.worktree.exists())
 
+    def test_the_base_is_fixed_once_the_run_exists(self):
+        self.sh("git", "push", "-q", "origin", "main:release-2", cwd=self.repo)
+        self.assertEqual(self.init().returncode, 0)
+        r = self.init("--base", "release-2")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("the base is fixed for a run: --base release-2 can't change it",
+                      r.stderr)
+        self.assertEqual(self.init("--base", "main").returncode, 0)  # the same base
+
+    def test_a_base_from_the_override_origin_lacks_says_so(self):
+        (self.repo / ".auto-dev.yml").write_text("branches:\n  base: nowhere\n")
+        r = self.init()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("from branches.base in .auto-dev.yml", r.stderr)
+
     def test_override_wins_over_profile(self):
         (self.repo / ".auto-dev.yml").write_text("branches:\n  prefix: feature\n"
                                                  "iteration_budget: 2\n")

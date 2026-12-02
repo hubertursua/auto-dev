@@ -234,6 +234,10 @@ def existing_run(worktree, args, adopted=False):
         artifact_dir = worktree / ".auto-dev"
         state = st.load(artifact_dir)
         if same_task(state["task"], args):
+            asked, base = getattr(args, "base", None), state["repo"].get("base")
+            if asked and base and asked != base:
+                raise Fail(f"this task's run in {worktree} is cut from {base}, and the "
+                           f"base is fixed for a run: --base {asked} can't change it")
             return wait_for_setup(artifact_dir, state, args)
         other = state["task"].get("text", "")
         if adopted:

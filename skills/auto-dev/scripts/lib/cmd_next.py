@@ -5,11 +5,15 @@ Usage:
                     [--max-wait SECONDS] [--json]
     autodev.py next --repo <checkout> --task "<task>" [--ask "<restated ask>"]
                     [--ticket KEY] [--ticket-url URL] [--ticket-text-file PATH]
-                    [--jira "<text>"] [--reissue] [--max-wait SECONDS] [--json]
+                    [--jira "<text>"] [--base BRANCH] [--reissue]
+                    [--max-wait SECONDS] [--json]
 
 Before the run exists (Phase 1, setup), run it with --repo, the checkout you
-started in, and --task (the ticket key when there is a ticket; --ask and the
-ticket flags are needed on the first call only). --ask, the task restated in
+started in, and --task (the ticket key when there is a ticket; --ask, --base
+and the ticket flags are needed on the first call only). --base names the
+branch the run is cut from and its PR opens and merges into, over
+.auto-dev.yml's branches.base and the repo's default branch; once the run
+exists it is fixed, and a different --base is refused. --ask, the task restated in
 the user's words, is stored as the run's ask: the planner gets it when there
 is no ticket text, and a later --task naming it finds the run (here and in
 `resume`) as the task text does. It prints one step at a time, in the same
@@ -816,7 +820,7 @@ def main(args):
             for error in metrics.write(made):  # the run as init left it: no stop counted
                 print(error, file=sys.stderr)
         return show(result, args)
-    for flag in ("task", "ask", "ticket", "ticket_url", "ticket_text_file", "jira"):
+    for flag in ("task", "ask", "ticket", "ticket_url", "ticket_text_file", "jira", "base"):
         if getattr(args, flag):
             raise Fail(f"--{flag.replace('_', '-')} needs --repo (it sets a run up)",
                        CANNOT_RUN, "ERROR")
@@ -3858,7 +3862,10 @@ def main_step(c, sha):
     if not c.mark("final-report"):
         failed = (p6.get("inline") or {}).get("error")
         ticket = c.state["task"].get("ticket")
-        if off_default and ticket and ticket != "none":
+        jira_gate = c.gate("jira")
+        in_review = (c.mark("jira-in-review") or {}).get("value") != "skipped"
+        if off_default and ticket and ticket != "none" and in_review and jira_gate \
+                and jira_gate["choice"] in ("proceed", "already"):
             kept = (f"; and that {ticket} stays In Review: the PR merged into "
                     f"{off_default[0]}, not the default branch {off_default[1]}, so "
                     "the work may not have shipped yet")

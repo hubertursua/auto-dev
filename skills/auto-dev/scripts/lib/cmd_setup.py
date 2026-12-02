@@ -497,6 +497,15 @@ class Setup:
         from .cmd_next import stop
         found = find_run(self.repo, self.task, self.info.get("ticket"))
         if found is not None:
+            asked, base = getattr(self.args, "base", None), found[1]["repo"].get("base")
+            if asked and base and asked != base:
+                return stop([(f"This task's run already exists, cut from {base}, and its "
+                              f"PR goes into {base}: the base is fixed for a run, so "
+                              f"--base {asked} can't change it."),
+                             (f"To go into {asked}, finish or remove that run "
+                              f"({found[0]}) and start the task again with --base "
+                              f"{asked}.")],
+                            "a different base for a run that exists")
             return self.ready(*found)
         last = self.info["answers"][-1] if self.info["answers"] else None
         if last and last.get("answer") == "stop":

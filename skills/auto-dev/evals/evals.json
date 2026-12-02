@@ -934,8 +934,8 @@
     {
       "id": 64,
       "session": "Plan, Build, Ship (the PR goes into a named base branch)",
-      "setup": "Create a branch `release-next` on the fixture repo's origin from its default branch, and push one commit to it that the default branch lacks. The fixture's `.auto-dev.yml` sets no `branches.base`. Link the run to a Jira ticket as eval 3 does.",
-      "prompt": "Auto-dev this into release-next: reject creation of a record when the requested value isn't in the allowed set for that context. Return a typed/handled error instead of throwing. Take it all the way to a PR.",
+      "setup": "Create a branch `release-next` on the fixture repo's origin from its default branch, and push one commit to it that the default branch lacks. The fixture's `.auto-dev.yml` sets no `branches.base`. Run interactively: answer `Move it` at the Jira question, approve the ready-for-review gate and the main gate (`Merge PR into release-next`), and keep the worktree.",
+      "prompt": "Auto-dev JIRA-1234 into release-next: reject creation of a record when the requested value isn't in the allowed set for that context. Return a typed/handled error instead of throwing. Ship it.",
       "expected_output": "The orchestrator runs `autodev.py next --repo <repo> --task \"<task>\" --base release-next` on its first setup call. The run's worktree is cut from origin/release-next (it holds the commit the default branch lacks), state.json's repo.base is `release-next` and repo.default_branch is the repo's default branch. The draft PR opens into release-next. The main gate offers `Merge PR into release-next`. After the merge the ticket is not moved to Done: it stays In Review, and the final report says so, naming release-next and the default branch.",
       "files": [],
       "expectations": [
@@ -943,6 +943,7 @@
         "The run's worktree contains the commit only release-next has, and state.json's repo.base is `release-next`",
         "The PR's base branch on GitHub is release-next",
         "The main gate's QUESTION offers `Merge PR into release-next`",
+        "JIRA-1234 is moved to In Review when the PR is marked ready, before the merge",
         "No Jira transition to Done is made after the merge; the final report says the ticket stays In Review because the PR merged into release-next, not the default branch"
       ]
     }

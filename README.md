@@ -1211,7 +1211,7 @@ Autonomous but bounded:
   right after its own re-run stops the run.
 - **It refuses a quality gate with no test command**, which would pass by having
   nothing to check.
-- **It merges to main only through a PR**, only after your approval, and if
+- **It merges into the run's base branch only through a PR**, only after your approval, and if
   `gh pr merge` is refused it tells you why instead of working around branch
   protection.
 
