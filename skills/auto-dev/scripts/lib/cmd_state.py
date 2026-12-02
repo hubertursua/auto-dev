@@ -248,14 +248,14 @@ def gate(args):
     if choice not in GATE_CHOICES[args.gate]:
         raise Fail(f"gate {args.gate} offers {', '.join(sorted(GATE_CHOICES[args.gate]))}, "
                    f"not {args.choice!r}", FAILED, "ERROR")
-    # Each code the user's words name (D2, P3, C1) is written out with what it
-    # is (lib/gate_view.py), so the worker that acts on them reads the item.
-    reason = gate_view.expand(args.reason,
-                              gate_view.gate_names(Path(args.dir), state, args.gate))
+    # The user's words, as they typed them, and what each code they name is
+    # (lib/gate_view.py): the worker that acts on them gets that key beside them.
+    reason = args.reason
     entry = {"gate": args.gate, "choice": choice, "reason": reason, "at": st.now(),
              "seq": st.seq(state)}
-    if reason != args.reason:
-        entry["said"] = args.reason
+    key = gate_view.used(reason, gate_view.gate_names(Path(args.dir), state, args.gate))
+    if key:
+        entry["key"] = key
     if choice == "fix" and not reason.strip():
         raise Fail("gate ready fix needs --reason: what the user wants fixed",
                    FAILED, "ERROR")
@@ -279,7 +279,7 @@ def gate(args):
         after = ("spawn the planner in revise mode with the user's direction, "
                  "then ask this gate again (no round is spent)")
     elif choice == "fix":
-        overrides.gate_fix(state, reason, entry["seq"])
+        overrides.gate_fix(state, reason, entry["seq"], key)
         if st.phase(state, number)["status"] == "held":  # the fix goes on from a hold
             st.set_phase(state, number, "in-progress")
         after = ("run `next`: it spawns the fixer with the user's words; the quality "

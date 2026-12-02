@@ -1,5 +1,5 @@
-"""How a gate's summary is laid out for the person answering it, and the codes
-it gives what it lists.
+"""How a gate's summary is laid out for the person answering it, and the key
+to the codes it and a stop's report use.
 
 Every gate summary (post-plan, pr, ready, main) has the same blocks, in this
 order, so the user always knows where to look:
@@ -9,13 +9,15 @@ order, so the user always knows where to look:
     Not checked in the running app (n): N1, N2, … (gates after the build)
     Checks:                            one line each; green collapses to one line
     Details: <where to read more>
+    Codes in this summary:             each other code the lines use, and what it is
 
-A code a summary shows always comes with its name or a few words of what it
-is: `P3 "<the condition's words>"`, `C1 "<the finding's title>"`. The D and N
-codes are numbered afresh each time a gate is asked; `next` saves them in
-state.json (gate_codes), and `autodev.py gate … --reason` writes each code the
-user's answer names out in full (expand), so the worker that acts on their
-words never has to guess what `D2` was.
+Codes stay short in the lines; the key at the end says what each one is (a
+condition's words, a finding's title), so the user never looks one up. `next`
+adds the same key to a stop's report. D and N need none: each is its own
+line. When the user's answer names codes, their words are kept as they typed
+them, and the worker that acts on them gets the same kind of key beside them
+(key_text): `next` saves what the gate's D and N items were (state.json
+gate_codes), since nothing else records them.
 """
 
 import re
@@ -35,12 +37,6 @@ CODE_RE = re.compile(r"(?<![\w/.-])(" + codes.pattern(("P", "PS", "B", "C", "S",
                      + r")(?!\w|\.\w|-[a-z])")
 
 
-def has_name(text, end):
-    """Whether the code ending at `end` in `text` already has its name beside
-    it: ` (…)`, `(…)` or ` "…"`."""
-    return text[end:].startswith((" (", "(", ' "'))
-
-
 def short(text, limit=NAME_MAX):
     """`text` on one line, cut at a word boundary with `…` past `limit`."""
     text = " ".join(str(text or "").split())
@@ -50,13 +46,6 @@ def short(text, limit=NAME_MAX):
     return (cut or text[:limit]).rstrip(",;:—- ") + "…"
 
 
-def named(code, names):
-    """`code` with its name beside it: `P3 "the list shows the due date"`, or the
-    code alone when the run has no name for it."""
-    name = names.get(code)
-    return f'{code} "{short(name)}"' if name else code
-
-
 class View:
     """One gate summary: the blocks above, filled in by a gate's builder."""
 
@@ -64,6 +53,8 @@ class View:
         self.header, self.decisions, self.unchecked = [], [], []
         self.checks, self.notes, self.details = [], [], []
         self.questions = []  # extra AskUserQuestion questions (the triage ones)
+        self.defined = set()  # codes the header lists with their words (the plan's)
+        self.known = {}  # {code: what it is}, for the key at the end
 
     def decide(self, text):
         """An item the user decides on: D<n>. Returns its code."""
@@ -100,19 +91,10 @@ class View:
         out += self.notes
         if self.details:
             out.append("Details: " + " · ".join(self.details))
+        out += key_lines(out, self.known, skip=self.defined)
         if self.decisions or self.unchecked:
-            out.append("When you answer, name an item by its code (D2, P3): the run "
-                       "reads it as the item.")
+            out.append("When you answer, you can name an item by its code (D2, P3).")
         return out
-
-
-def label(text, known):
-    """`text` with a name beside each code it holds that the run can name
-    (`must-fix decided 2-1: C1` → `… C1 "null due date crashes sort"`)."""
-    def one(match):
-        code = match.group(1)
-        return code if has_name(text, match.end()) else named(code, known)
-    return CODE_RE.sub(one, text or "")
 
 
 # ---------------------------------------------------------------- names
@@ -189,19 +171,35 @@ def stop_names(ad, state):
     return {c: n for c, n in names(ad, state).items() if c in allowed}
 
 
-def expand(text, known):
-    """`text` with each code it names written out: `D2` → `D2 (<its text>)`,
-    once per code, and never inside a code already followed by its name."""
-    seen = set()
-
-    def one(match):
+def used(text, known):
+    """{code: what it is} for each code in `text` that `known` names, in the
+    order the text first uses them."""
+    out = {}
+    for match in CODE_RE.finditer(text or ""):
         code = match.group(1)
-        if code in seen or code not in known or has_name(text, match.end()):
-            return code
-        seen.add(code)
-        return f"{code} ({short(known[code], 300)})"
+        if code in known and code not in out:
+            out[code] = known[code]
+    return out
 
-    return CODE_RE.sub(one, text or "")
+
+def key_lines(lines, known, head="Codes in this summary:", skip=()):
+    """The key to the codes `lines` use: a heading, then one `  <code>  <what it
+    is>` line each, leaving out `skip` (codes the lines define themselves);
+    [] when they use none."""
+    found = {c: n for c, n in used("\n".join(lines), known).items() if c not in skip}
+    if not found:
+        return []
+    return [head] + [f"  {code}  {short(name)}" for code, name in found.items()]
+
+
+def key_text(words, key):
+    """The user's `words` as they typed them, with the key to the codes they
+    name below them, for a worker that never saw the summary."""
+    if not key:
+        return words
+    ordered = {**used(words, key), **key}  # in the order the words name them
+    return (words + "\nCodes in the user's words: "
+            + "; ".join(f"{code} = {short(name, 300)}" for code, name in ordered.items()))
 
 
 # ---------------------------------------------------------------- the plan

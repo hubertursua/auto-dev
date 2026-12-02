@@ -762,7 +762,8 @@ def fixer_spawn(c, fix):
     why = (list(stop_.get("report") or []) if fix.get("gate") == "ready" else
            [f"Why the run stopped: {stop_.get('rule')}"] + list(stop_.get("report") or []))
     result = spawn(c, "fixer", sets={
-        "instruction": fix["text"], "stopped": "\n".join(why)},
+        "instruction": cmd_review.gate_view.key_text(fix["text"], fix.get("key")),
+        "stopped": "\n".join(why)},
         rule="the user said how to fix the stop: the fixer does that, and nothing more "
              "(no round)")
     fix["job"] = ["fixer", c.state["briefs"][-1]["n"]]
@@ -850,6 +851,7 @@ def main(args):
             write_metrics(c)  # the run as saved: nothing of the step was
         return show(failed, args)
     result = stop_point(c, result)
+    add_key(c, result)
     if not c.readonly:
         if result["code"] == NEXT_STOP:
             changed = metrics.note_stop(c.state, result.get(TALLY) or {},
@@ -894,6 +896,22 @@ def setup_before_run(args):
         return stop([f"`next` could not take its setup step ({exc.token}): {exc}",
                      "Tell the user; nothing more was created."],
                     f"a setup step failed: {exc.token}")
+
+
+def add_key(c, result):
+    """End what the user is shown (REPORT, and a SUMMARY a gate did not key
+    already) with the key to the codes it uses: what each condition, finding
+    or blocker is (lib/gate_view.py), so the user never looks a code up."""
+    known = None
+    for field in ("REPORT", "SUMMARY"):
+        lines = result.get(field)
+        if not isinstance(lines, list) or any(
+                str(ln).startswith("Codes in this ") for ln in lines):
+            continue
+        if known is None:
+            known = cmd_review.gate_view.names(c.ad, c.state)
+        result[field] = lines + cmd_review.gate_view.key_lines(
+            [str(ln) for ln in lines], known, head="Codes in this report:")
 
 
 def show(result, args):
@@ -1668,7 +1686,8 @@ def post_plan_gate(c, after):
     if gate and gate["choice"] == "revise":
         revised = c.last("planner", after=gate["seq"], mode="revise")
         if revised is None:
-            return spawn(c, "planner", "revise", {"direction": gate["reason"] or
+            words = cmd_review.gate_view.key_text(gate["reason"], gate.get("key"))
+            return spawn(c, "planner", "revise", {"direction": words or
                                                   "the user asked for changes"},
                          rule="the user chose to revise the plan (no round is spent)")
         if c.state.get("plan_blockers") is not None and not c.readonly:
@@ -1702,7 +1721,7 @@ def gate_question(c, gate, answers, rule):
         return stop([f"The {gate} gate's checks failed, so it can't be asked: {exc}"],
                     f"a {gate} gate precondition failed", retry={},
                     no_signoff="the gate's checks protect what ships", number=None)
-    # What D1, N2 … stand for, for `gate … --reason` (gate_view.expand). Saved
+    # What D1, N2 … stand for, for `gate … --reason` (gate_view.key_text). Saved
     # quietly: asking a gate is not an event of the run.
     saved = {"gate": gate, "codes": codes,
              "shown": sorted(cmd_review.gate_view.shown(lines))}

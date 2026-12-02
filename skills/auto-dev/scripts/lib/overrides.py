@@ -98,9 +98,9 @@ def main(args):
         raise Fail("`next` did not just stop on a step that can be overridden: run "
                    "`next` and answer the question its stop prints", FAILED, "REFUSED")
     choice, text = args.choice, args.text.strip()
-    # A code the user named (P3, C1) is written out, so the fixer reads the item.
+    # What each code the user named (P3, C1) is, for the fixer's brief.
     from . import gate_view
-    text = gate_view.expand(text, gate_view.stop_names(Path(args.dir), state))
+    key = gate_view.used(text, gate_view.stop_names(Path(args.dir), state))
     if choice == "talk":
         emit(args.json, "TALK", "nothing recorded: talk the stop through with the user "
              "(send a lookup for any fact about the code), then run `next`, which asks "
@@ -121,9 +121,12 @@ def main(args):
                 "nothing more.")
         if args.text.strip():
             text += f"\nThe user added: {args.text.strip()}"
+        key = {**(fix.get("key") or {}), **key}
     seq = st.seq(state)
     entry = {"k": len(state.get("overrides") or []) + 1, "choice": choice, "text": text,
              "stop": stop, "seq": seq, "at": st.now()}
+    if key:
+        entry["key"] = key
     for earlier in fixes(state):  # a new answer replaces a fix not yet settled
         if earlier.get("status") == "open":
             earlier["status"] = "dropped"
@@ -161,7 +164,7 @@ def main(args):
 GATE_FIX_RULE = "the user asked for fixes at the ready-for-review gate"
 
 
-def gate_fix(state, text, seq):
+def gate_fix(state, text, seq, key=None):
     """Record the fix the user asked for at the ready-for-review gate (`gate
     ready fix`), as a fix at a stop records one: `next` spawns the fixer with
     their words, and once it fixed something, runs the quality gate, a commit
@@ -174,7 +177,8 @@ def gate_fix(state, text, seq):
                         "draft PR is marked ready, the user named what to fix.")]}
     state.setdefault("overrides", []).append({
         "k": len(state.get("overrides") or []) + 1, "choice": "fix", "status": "open",
-        "text": text, "stop": stop, "seq": seq, "at": st.now(), "gate": "ready"})
+        "text": text, "stop": stop, "seq": seq, "at": st.now(), "gate": "ready",
+        **({"key": key} if key else {})})
     st.add_note(state, "at the ready-for-review gate the user asked for a fix: "
                 + text.strip().splitlines()[0])
 

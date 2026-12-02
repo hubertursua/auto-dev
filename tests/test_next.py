@@ -851,9 +851,15 @@ class PlanTest(NextCase):
         self.expect("planner", "REVISED", **{**PLANNED, "risk": "standard"})
         self.critic("REVISE", risk="standard", blockers=1, mode="recheck")
         self.next(5)
-        self.autodev("gate", "post-plan", "revise", "--reason", "drop case 1",
+        self.autodev("gate", "post-plan", "revise", "--reason", "D1: drop case 1",
                      "--dir", self.dir)
-        self.expect("planner", "REVISED", **{**PLANNED, "risk": "standard"})
+        _, jobs = self.expect("planner")
+        # The planner gets the user's words as typed, and what D1 was.
+        direction = self.sets(*jobs[0])["direction"]
+        self.assertTrue(direction.startswith("D1: drop case 1\nCodes in the user's words: "
+                                             "D1 = Open blocker B1 from the plan critic"),
+                        direction)
+        self.answer(*jobs[0], "REVISED", **{**PLANNED, "risk": "standard"})
         out = self.next(5)  # asked again, without the old blockers
         self.assertNotIn("plan_blockers", self.state())
         self.assertNotIn("Open blocker", json.dumps(out))
@@ -935,6 +941,10 @@ class PlanTest(NextCase):
         out = self.next(4)  # free, but once: no planner/tester loop
         self.assertIn("still finds condition(s) P2 reading two ways",
                       " ".join(out["REPORT"]))
+        # The report ends with the key to the codes it uses.
+        self.assertEqual(out["REPORT"][-2:], [
+            "Codes in this report:",
+            "  P2  The list sorts todos by due date with the earliest first"])
         self.assert_counted(22, "a condition still reads two ways after the planner's "
                             "decision", 3)
 
@@ -4358,11 +4368,12 @@ class LeanTest(NextCase):
         # The gate does not count it as checked against the running system.
         summary = "\n".join(out["SUMMARY"])
         self.assertNotIn("condition(s) checked against the running system", summary)
-        self.assertIn('P1 "A todo can carry a due date that the list shows next to its title": '
-                      "not verified against the running system: the report says the "
+        self.assertIn("P1: not verified against the running system: the report says the "
                       "running app was used for it, and the evidence of that run was "
                       "missing or changed; published without it at your decision",
                       summary)
+        self.assertIn("  P1  A todo can carry a due date that the list shows next to its "
+                      "title", summary)  # in the key
 
     def test_evidence_rewritten_before_every_publish_stops_instead_of_looping(self):
         self.draft_pr()
@@ -10013,8 +10024,10 @@ class OverrideShipTest(OverrideCase):
         self.assertIn("C1 can’t happen in production", summary)
         # The finding it signed off is no longer asked about, but still listed.
         self.assertNotIn("unless it is fixed", summary)
-        self.assertIn('Open must-fix finding C1 "null due date crashes sort" at src/sort.ts:4 '
-                      "(code review): you signed it off at a stop", summary)
+        self.assertIn("Open must-fix finding C1 at src/sort.ts:4 (code review): you signed "
+                      "it off at a stop", summary)
+        self.assertIn("Codes in this summary:", summary)
+        self.assertIn("  C1  null due date crashes sort", out["SUMMARY"])
         sys.path.insert(0, str(SCRIPTS))
         head = self.sh("git", "rev-parse", "HEAD", cwd=self.worktree).strip()
         body = import_module("lib.cmd_pr").generate(self.state(), self.dir, head)
@@ -10046,7 +10059,8 @@ class OverrideShipTest(OverrideCase):
         _, jobs = self.expect("fixer")
         # The fixer reads the finding, not just its code.
         self.assertEqual(self.sets(*jobs[0])["instruction"],
-                         "fix C1 (null due date crashes sort) after all: guard the sort")
+                         "fix C1 after all: guard the sort\nCodes in the user's words: "
+                         "C1 = null due date crashes sort")
         self.assertIn("at the ready-for-review gate", self.sets(*jobs[0])["stopped"])
         n = jobs[0][1]
         (self.worktree / "src").mkdir(exist_ok=True)
@@ -10069,7 +10083,7 @@ class OverrideShipTest(OverrideCase):
         out = self.next(5)
         self.assertIn("ready gate", out["QUESTION"])
         self.assertIn("Fixed at the user's instruction at the ready-for-review gate: fix "
-                      "C1 (null due date crashes sort) after all", " ".join(out["SUMMARY"]))
+                      "C1 after all", " ".join(out["SUMMARY"]))
 
     def test_a_fix_that_changed_nothing_asks_the_gate_again_with_no_pass(self):
         self.at_the_ready_gate()
