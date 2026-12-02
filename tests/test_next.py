@@ -2346,6 +2346,31 @@ class ShipTest(NextCase):
         self.write_state(state)
         self.assertNotIn("move Jira ticket", self.next(0)["ACTION"])
 
+    def test_a_merge_into_a_branch_other_than_the_default_leaves_the_ticket_in_review(self):
+        sha, _ = self.open_pr()
+        state = self.state()
+        state["task"]["ticket"] = "TODO-7"
+        state["repo"]["default_branch"] = "trunk"  # the run's base, main, is not it
+        state["gates"].append({"gate": "jira", "choice": "already", "reason": None,
+                               "at": "2026-01-01T00:00:00Z", "seq": 1})
+        self.write_state(state)
+        self.after(self.next(0))  # In Review, when the PR is marked ready
+        self.expect("triager", "TRIAGED", blockers="0", acceptance_checks="0",
+                    triage_file="none", checks_file="none")
+        out = self.next(5)
+        self.assertIn("Merge PR into main", [o["label"] for o in json.loads(
+            out["QUESTION"])["questions"][0]["options"]])
+        self.after(out, "Merge PR into main")
+        r = self.autodev("merge-pr", "--pr", "12", "--sha", sha, "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.next(0)
+        self.autodev("mark", "main-ci", "--value", "green", "--dir", self.dir)
+        out = self.next(0)
+        self.assertNotIn("move Jira ticket", out["ACTION"])
+        self.assertIn("write the final report", out["ACTION"])
+        self.assertIn("TODO-7 stays In Review: the PR merged into main, not the default "
+                      "branch trunk", out["ACTION"])
+
     def test_a_ticket_already_in_progress_still_moves_to_done_after_the_merge(self):
         sha, _ = self.open_pr()
         state = self.state()
@@ -2358,7 +2383,7 @@ class ShipTest(NextCase):
         self.after(out)
         self.expect("triager", "TRIAGED", blockers="0", acceptance_checks="0",
                     triage_file="none", checks_file="none")
-        self.after(self.next(5), "Merge PR to main")
+        self.after(self.next(5), "Merge PR into main")
         r = self.autodev("merge-pr", "--pr", "12", "--sha", sha, "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.next(0)
@@ -2373,7 +2398,7 @@ class ShipTest(NextCase):
                     triage_file="none", checks_file="none")
         out = self.next(5)
         self.assertIn("main gate", out["QUESTION"])
-        self.after(out, "Merge PR to main")
+        self.after(out, "Merge PR into main")
         out = self.next(0)
         self.assertIn(f"merge-pr --pr 12 --sha {sha}", out["ACTION"])
         r = self.autodev("merge-pr", "--pr", "12", "--sha", sha, "--dir", self.dir)
@@ -2409,7 +2434,7 @@ class ShipTest(NextCase):
         self.write_state(state)
         self.expect("triager", "TRIAGED", blockers="0", acceptance_checks="0",
                     triage_file="none", checks_file="none")
-        self.after(self.next(5), "Merge PR to main")
+        self.after(self.next(5), "Merge PR into main")
         self.next(0)
         self.autodev("merge-pr", "--pr", "12", "--sha", sha, "--dir", self.dir)
         self.next(0)
@@ -2943,7 +2968,7 @@ class ShipTest(NextCase):
         sha, _ = self.open_pr(first=first)
         self.expect("triager", "TRIAGED", blockers="0", acceptance_checks="0",
                     triage_file="none", checks_file="none")
-        self.after(self.next(5), "Merge PR to main")
+        self.after(self.next(5), "Merge PR into main")
         return sha
 
     def test_a_merge_whose_outcome_is_unknown_is_never_offered_again(self):
@@ -7010,7 +7035,7 @@ class CiTest(NextCase):
         sha = self.ready()
         self.watch()
         self.no_comments()
-        self.after(self.next(5), "Merge PR to main")
+        self.after(self.next(5), "Merge PR into main")
         r = self.autodev("merge-pr", "--pr", "12", "--sha", sha, "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         state = self.state()
@@ -7024,7 +7049,7 @@ class CiTest(NextCase):
         sha = self.ready()
         self.watch()
         self.no_comments()
-        self.after(self.next(5), "Merge PR to main")
+        self.after(self.next(5), "Merge PR into main")
         r = self.autodev("merge-pr", "--pr", "12", "--sha", sha, "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         state = self.state()
@@ -10315,6 +10340,16 @@ class SetupFlowTest(RunCase):
         self.assertEqual([a for o in self.outs for a in o.get("AGENT", [])],
                          ["auto-dev:lookup"])
         self.assertFalse([o for o in self.outs if o.get("exit") == 5 or o.get("QUESTION")])
+
+    def test_the_base_the_user_names_reaches_the_run(self):
+        self.sh("git", "push", "-q", "origin", "main:release-2", cwd=self.repo)
+        self.save_profile()
+        out = self.setup_next("--base", "release-2", expect=0)
+        self.lookup_answers(out, BOTH_ADOPTED)
+        out = self.setup_next(expect=0)  # given on the first call only
+        self.ready(out, self.tmp / "app-add-due-dates-to-todos")
+        self.assertEqual(self.state()["repo"]["base"], "release-2")
+        self.assertEqual(self.state()["repo"]["default_branch"], "main")
 
     def test_a_lookup_with_no_usable_answer_keeps_every_check(self):
         cases = [("failed", "ANSWERED", "check 2: not adopted — no eslint config\n"),

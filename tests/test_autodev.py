@@ -223,6 +223,27 @@ class InitTest(RunCase):
         self.assertIn("not gitignored", r.stderr)
         self.assertFalse((self.worktree / "app.local").exists())
 
+    def test_base_names_the_branch_this_run_is_cut_from_and_opens_its_pr_into(self):
+        self.sh("git", "push", "-q", "origin", "main:release-2", cwd=self.repo)
+        self.sh("git", "push", "-q", "origin", "main:develop", cwd=self.repo)
+        (self.repo / ".auto-dev.yml").write_text("branches:\n  base: develop\n")
+        r = self.init("--base", "release-2")  # over branches.base
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        repo = self.state()["repo"]
+        self.assertEqual(repo["base"], "release-2")
+        self.assertEqual(repo["default_branch"], "main")  # to tell a merge off it
+        upstream = self.sh("git", "rev-parse", "origin/release-2", cwd=self.repo).strip()
+        cut = self.sh("git", "merge-base", "HEAD", "origin/release-2",
+                      cwd=self.worktree).strip()
+        self.assertEqual(cut, upstream)
+
+    def test_a_base_origin_lacks_stops_before_any_worktree_naming_where_it_came_from(self):
+        r = self.init("--base", "nowhere")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("origin/nowhere does not exist", r.stderr)
+        self.assertIn("from --base", r.stderr)
+        self.assertFalse(self.worktree.exists())
+
     def test_override_wins_over_profile(self):
         (self.repo / ".auto-dev.yml").write_text("branches:\n  prefix: feature\n"
                                                  "iteration_budget: 2\n")

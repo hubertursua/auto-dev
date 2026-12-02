@@ -5,7 +5,8 @@ Usage:
                     [--ticket KEY] [--ticket-url URL] [--ask "<restated ask>"]
                     [--ticket-text-file PATH]
                     [--profile <profile.yml>] [--profile-source "<text>"]
-                    [--prefix feat] [--security-doc PATH ...] [--jira "<text>"]
+                    [--prefix feat] [--base BRANCH] [--security-doc PATH ...]
+                    [--jira "<text>"]
                     [--assumption "<text>" ...] [--note "<text>" ...]
                     [--profile-origin FILE] [--max-wait SECONDS] [--json]
     autodev.py init --continue <worktree> [--profile <profile.yml>]
@@ -37,8 +38,10 @@ Does, in order, stopping at the first failure:
     then apply the override over the profile. Without `--profile`, the override
     must set both `setup` and `gate`. The resolved gate must have a `test`
     check.
- 3. Branches: base from the override, else the repo's default branch; prefix
-    from the override, else `--prefix` (default `feat`).
+ 3. Branches: base from `--base` (this run only), else the override's
+    branches.base, else the repo's default branch; prefix from the override,
+    else `--prefix` (default `feat`). The base must exist on origin: the run is
+    cut from it, checked against it, and its PR opens and merges into it.
  4. `git fetch origin`, then `git worktree add ../<repo>-<slug> -b
     <prefix>/<slug> origin/<base>`.
     When `--repo` is a linked worktree (one `git worktree add` made) on a branch
@@ -132,6 +135,8 @@ def add_arguments(parser):
     parser.add_argument("--profile-source", default="",
                         help="where the profile came from, for profile.md")
     parser.add_argument("--prefix", default="feat", help="branch prefix default")
+    parser.add_argument("--base", help="the branch to cut the run from and open its PR "
+                        "into (over branches.base and the default branch)")
     parser.add_argument("--security-doc", action="append", default=[],
                         help="a security-directive path (repeatable); default: "
                              "security_docs in .auto-dev.yml, else SECURITY.md, "
@@ -189,8 +194,9 @@ def main(args):
     config = resolve_config(repo, args.profile)
     default_branch = gh_default_branch(repo)
     branches = config.get("branches", {})
-    base = branches.get("base") or default_branch
+    base = getattr(args, "base", None) or branches.get("base") or default_branch
     prefix = branches.get("prefix") or args.prefix
+    args.default_branch = default_branch
     if current is not None and current not in (base, default_branch):
         return adopt(repo, current, config, args, base, prefix)
     worktree = sibling(repo, args.slug)
@@ -199,6 +205,7 @@ def main(args):
         if found is not None:
             return found
     git(repo, "fetch", "origin")
+    check_base(repo, base, args)
     branch = f"{prefix}/{args.slug}"
     code, _, err = git(repo, "worktree", "add", str(worktree), "-b", branch,
                        f"origin/{base}", check=False)
@@ -276,11 +283,7 @@ def adopt(repo, current, config, args, base, prefix):
         raise Fail(f"{worktree} has uncommitted changes; commit or stash them, then "
                    "run init again:\n" + dirty[:500])
     git(repo, "fetch", "origin")
-    code, _, _ = git(repo, "rev-parse", "-q", "--verify", f"origin/{base}^{{commit}}",
-                     check=False)
-    if code != 0:
-        raise Fail(f"origin/{base} does not exist after `git fetch origin`; check "
-                   "the base branch (`branches.base` in .auto-dev.yml)")
+    check_base(repo, base, args)
     code, _, err = git(repo, "merge-base", f"origin/{base}", "HEAD", check=False)
     if code != 0:
         raise Fail(f"{worktree}'s HEAD shares no history with origin/{base}: "
@@ -363,6 +366,22 @@ def remove_worktree(repo, worktree, branch):
     git(repo, "branch", "-D", branch, check=False)
 
 
+def check_base(repo, base, args):
+    """Refuse a base origin does not have, before a worktree is made, naming
+    where it came from."""
+    code, _, _ = git(repo, "rev-parse", "-q", "--verify", f"origin/{base}^{{commit}}",
+                     check=False)
+    if code != 0:
+        if getattr(args, "base", None):
+            where = "--base"
+        elif base == getattr(args, "default_branch", None):
+            where = "the repo's default branch"
+        else:
+            where = "branches.base in .auto-dev.yml"
+        raise Fail(f"origin/{base} does not exist after `git fetch origin` (the base, "
+                   f"from {where}): push the branch first, or name another")
+
+
 def create_run(repo, worktree, branch, config, args, base, prefix, seed_from=None):
     """Steps 5-7: exclude .auto-dev/, seed files, write profile.md and state.
     Files are seeded from `seed_from` (default: `repo`)."""
@@ -415,6 +434,8 @@ def create_run(repo, worktree, branch, config, args, base, prefix, seed_from=Non
         task["ticket_text"] = args.ticket_text
     repo_info = {"name": name, "main_checkout": repo, "base": base,
                  "prefix": prefix}
+    if getattr(args, "default_branch", None):  # to tell a merge off it (Jira stays In Review)
+        repo_info["default_branch"] = args.default_branch
     state = st.new_state(task, repo_info, worktree, branch, settings,
                          config.get("iteration_budget", DEFAULTS["iteration_budget"]))
     held_back.sweep(state)  # an earlier run in this worktree's place left its own

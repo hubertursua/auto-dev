@@ -116,7 +116,7 @@ GATE_OPTIONS = {
     "post-plan": ["Approve & build", "Revise plan (tell me what to change)", "Stop"],
     "pr": ["Open PR", "Hold (don't push yet)", "Stop"],
     "ready": ["Mark ready for review", "Hold (keep it a draft)", "Stop"],
-    "main": ["Merge PR to main", "Hold", "Stop"],
+    "main": ["Merge PR into <base>", "Hold", "Stop"],
 }
 # The ready gate's fourth answer, offered only when a review pass left findings
 # open for want of a round (gate_options).
@@ -127,11 +127,17 @@ def gate_options(state, gate):
     """The answers `gate` offers in `state`: GATE_OPTIONS[gate], plus ADD_ROUND
     at the ready gate when no round was left to correct what is open and the PR
     is not marked ready yet."""
-    options = list(GATE_OPTIONS[gate])
+    options = [merge_label(state) if o == GATE_OPTIONS["main"][0] else o
+               for o in GATE_OPTIONS[gate]]
     if gate == "ready" and (state.get("phase6") or {}).get("exhausted") and \
             not (state.get("marks") or {}).get("pr-ready"):
         options.append(ADD_ROUND)
     return options
+
+def merge_label(state):
+    """The main gate's merge answer, naming the branch the PR merges into."""
+    return f"Merge PR into {((state or {}).get('repo') or {}).get('base') or 'its base'}"
+
 
 # A pre-existing security finding's triage answers, and the value `mark
 # triage-<id>` records for each.

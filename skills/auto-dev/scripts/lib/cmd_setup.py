@@ -591,7 +591,10 @@ class Setup:
         return (self.override or {}).get("branches") or {}
 
     def base(self):
-        return self.branches().get("base") or cmd_init.gh_default_branch(self.repo)
+        """The branch the run is cut from and its PR opens into: `next --repo
+        --base`, else .auto-dev.yml's branches.base, else the default branch."""
+        return (self.info.get("base") or self.branches().get("base")
+                or cmd_init.gh_default_branch(self.repo))
 
     # ------------------------------------------------------------ workers
 
@@ -966,7 +969,7 @@ class Setup:
         cmd = [sys.executable, str(AUTODEV), "init", "--repo", self.repo, "--slug", slug,
                "--task", self.task, "--prefix", prefix]
         for flag, key in (("--ticket", "ticket"), ("--ticket-url", "ticket_url"),
-                          ("--ask", "ask"), ("--jira", "jira")):
+                          ("--ask", "ask"), ("--jira", "jira"), ("--base", "base")):
             if info.get(key):
                 cmd += [flag, info[key]]
         if ticket_text:
@@ -1054,7 +1057,7 @@ def run_setup(args):
     repo = cmd_init.repo_root(args.repo)
     folder = open_scratch(repo, task)
     info = load_info(folder)
-    for key in ("ticket", "ticket_url", "ask", "jira"):
+    for key in ("ticket", "ticket_url", "ask", "jira", "base"):
         value = getattr(args, key, None)
         if value:
             info[key] = value
