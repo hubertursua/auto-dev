@@ -739,7 +739,9 @@ def ready_summary(state, ad, args):
         view.decide(f"The fix you asked for here (\"{gate_view.short(fix['text'])}\") was "
                     f"not made: the fixer {outcome}; nothing it changed stays"
                     + (f" (its report: {fix['report']})" if fix.get("report") else "")
-                    + ". Answer again: fix it another way, or go on without it")
+                    + ". Answer again: fix it another way, go on without it, or, to "
+                    "accept what it proposes, answer Fix these first with \"do what the "
+                    "fixer's report proposes\"")
     if p6.get("exhausted"):
         open_ = "; ".join(str(x) for x in p6["exhausted"].get("open") or [] if x)
         view.decide(gate_view.label("No round was left to correct what is still open"

@@ -175,8 +175,16 @@ def gate_fix(state, text, seq):
     state.setdefault("overrides", []).append({
         "k": len(state.get("overrides") or []) + 1, "choice": "fix", "status": "open",
         "text": text, "stop": stop, "seq": seq, "at": st.now(), "gate": "ready"})
-    st.add_note(state, f"at the ready-for-review gate the user asked for a fix: "
-                f"{text.splitlines()[0]}")
+    st.add_note(state, "at the ready-for-review gate the user asked for a fix: "
+                + text.strip().splitlines()[0])
+
+
+def drop_gate_fix(state):
+    """Drop a fix asked for at the ready-for-review gate that the fixer has not
+    started settling: the user's later answer there replaces it."""
+    for o in fixes(state):
+        if o.get("gate") == "ready" and o.get("status") == "open":
+            o["status"] = "dropped"
 
 
 def gate_fix_result(state, after=0):
@@ -342,7 +350,9 @@ def summary_lines(state):
             out.append(f"Signed off by the user at a stop ({what}): {first}")
         elif o["choice"] == "fix" and o.get("status") == "fixed":
             files = o.get("changed") or []
-            out.append(f"Fixed at the user's instruction at a stop ({what}): {first}"
+            where = ("at the ready-for-review gate" if o.get("gate") == "ready"
+                     else f"at a stop ({what})")
+            out.append(f"Fixed at the user's instruction {where}: {first}"
                        + (f" ({len(files)} file(s): {', '.join(files[:6])}"
                           f"{', …' if len(files) > 6 else ''})" if files else
                           " (no file changed)"))

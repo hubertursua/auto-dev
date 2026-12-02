@@ -259,6 +259,11 @@ def gate(args):
     if choice == "fix" and not reason.strip():
         raise Fail("gate ready fix needs --reason: what the user wants fixed",
                    FAILED, "ERROR")
+    if choice == "fix" and st.phase(state, GATE_PHASE[args.gate])["status"] == "stopped":
+        raise Fail("the run was stopped at this gate: a fix needs a run that goes on",
+                   FAILED, "ERROR")
+    if args.gate == "ready" and choice != "fix":
+        overrides.drop_gate_fix(state)  # a later answer replaces a fix not yet made
     number = GATE_PHASE[args.gate]
     state["gates"].append(entry)
     after = "continue"
@@ -275,6 +280,8 @@ def gate(args):
                  "then ask this gate again (no round is spent)")
     elif choice == "fix":
         overrides.gate_fix(state, reason, entry["seq"])
+        if st.phase(state, number)["status"] == "held":  # the fix goes on from a hold
+            st.set_phase(state, number, "in-progress")
         after = ("run `next`: it spawns the fixer with the user's words; the quality "
                  "gate, a commit and a review pass follow, then this gate is asked "
                  "again (no round is spent)")

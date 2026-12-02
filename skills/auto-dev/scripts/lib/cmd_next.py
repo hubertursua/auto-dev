@@ -759,10 +759,10 @@ def fixer_spawn(c, fix):
     stop_ = fix["stop"]
     c.would("spawn the fixer with the user's instruction",
             "the user said how to fix the stop")
+    why = (list(stop_.get("report") or []) if fix.get("gate") == "ready" else
+           [f"Why the run stopped: {stop_.get('rule')}"] + list(stop_.get("report") or []))
     result = spawn(c, "fixer", sets={
-        "instruction": fix["text"],
-        "stopped": "\n".join([f"Why the run stopped: {stop_.get('rule')}"]
-                             + list(stop_.get("report") or []))},
+        "instruction": fix["text"], "stopped": "\n".join(why)},
         rule="the user said how to fix the stop: the fixer does that, and nothing more "
              "(no round)")
     fix["job"] = ["fixer", c.state["briefs"][-1]["n"]]

@@ -62,7 +62,8 @@ says when to start from the files you wrote then rather than redo the job.
 
 The worktree is {{worktree}}; the run's files are in {{artifact_dir}}.
 
-Why the run stopped:
+Why you were called (the stop, or the user's answer at the ready-for-review
+gate):
 {{stopped}}
 
 The user's instruction:

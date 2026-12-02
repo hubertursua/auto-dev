@@ -10056,7 +10056,51 @@ class OverrideShipTest(OverrideCase):
         self.quality_gate()  # then commit and a review pass, before the gate again
         self.assertEqual(self.state()["overrides"][-1]["status"], "fixed")
         self.assertEqual(self.state()["budget"]["remaining"], left)  # no round
-        self.assertNotIn("ready gate", json.dumps(self.next()))
+        # A review pass on what it changed, its commit, and the gate is asked again.
+        self.review_clean()
+        self.assertIn("commit: run", self.next(0)["ACTION"])
+        r = self.autodev("commit", "--message", "fix: guard the sort", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = self.next(0)
+        self.assertIn("push", out["ACTION"])
+        self.sh("git", "push", "-q", "origin", "HEAD", cwd=self.worktree)
+        self.after(out)
+        self.refresh_body()
+        out = self.next(5)
+        self.assertIn("ready gate", out["QUESTION"])
+        self.assertIn("Fixed at the user's instruction at the ready-for-review gate: fix "
+                      "C1 (null due date crashes sort) after all", " ".join(out["SUMMARY"]))
+
+    def test_a_fix_that_changed_nothing_asks_the_gate_again_with_no_pass(self):
+        self.at_the_ready_gate()
+        self.autodev("gate", "ready", "fix", "--reason", "tidy the sort", "--dir", self.dir)
+        _, jobs = self.expect("fixer")
+        self.report(jobs[0][1])
+        self.answer("fixer", jobs[0][1], "FIXED", fix_report="x", changed="0")
+        passes = len(self.state()["phase6"].get("passes") or [])
+        out = self.next(5)
+        self.assertIn("ready gate", out["QUESTION"])
+        self.assertEqual(len(self.state()["phase6"].get("passes") or []), passes)
+        self.assertIn("at the ready-for-review gate: tidy the sort (no file changed)",
+                      " ".join(out["SUMMARY"]))
+
+    def test_a_fix_after_a_hold_goes_on_and_a_later_answer_drops_an_open_fix(self):
+        self.at_the_ready_gate()
+        self.autodev("gate", "ready", "hold", "--reason", "later", "--dir", self.dir)
+        self.assertEqual(self.state()["phases"]["6"]["status"], "held")
+        r = self.autodev("gate", "ready", "fix", "--reason", "guard the sort",
+                         "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.state()["phases"]["6"]["status"], "in-progress")
+        # The user changes their mind before the fixer is out: it never is.
+        self.autodev("gate", "ready", "hold", "--reason", "not now", "--dir", self.dir)
+        self.assertEqual(self.state()["overrides"][-1]["status"], "dropped")
+        out = self.next(4)
+        self.assertNotIn("fixer", json.dumps(out.get("AGENT")))
+        # A stopped run takes no fix.
+        self.autodev("gate", "ready", "stop", "--reason", "done", "--dir", self.dir)
+        r = self.autodev("gate", "ready", "fix", "--reason", "x", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
 
     def test_a_fix_the_fixer_could_not_make_is_shown_when_the_gate_asks_again(self):
         self.at_the_ready_gate()
