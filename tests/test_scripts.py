@@ -879,13 +879,25 @@ class ValidateConfigTest(unittest.TestCase):
                'pr_guidance: ["CONTRIBUTING.md", "~/.claude/skills/pr/SKILL.md"]\n')
 
     def test_the_pr_conventions_are_profile_keys_the_repo_may_set_too(self):
-        r = self.validate(self.PR_KEYS)
+        r = self.validate(self.PR_KEYS.replace(', "~/.claude/skills/pr/SKILL.md"', ""))
         self.assertEqual(r.returncode, 0, r.stderr)
         r = self.validate_profile(self.PROFILE + self.PR_KEYS)
         self.assertEqual(r.returncode, 0, r.stderr)
         for key in ("commit_format", "pr_title_format", "pr_title_check", "pr_body",
                     "pr_guidance"):
             self.assertIn(key, r.stdout)
+
+    def test_the_repo_s_file_may_name_only_its_own_guidance(self):
+        # A committed .auto-dev.yml must not point the run at your own files.
+        for bad in ("~/.ssh/id_rsa", "/etc/hosts", "../../etc/hosts", "docs/../../x.md",
+                    "C:/Users/x.md"):
+            r = self.validate(f'pr_guidance: ["{bad}"]\n')
+            self.assertEqual(r.returncode, 1, bad)
+            self.assertIn("not a path inside the repo", r.stderr)
+            r = self.validate_profile(self.PROFILE + f'pr_guidance: ["{bad}"]\n')
+            self.assertEqual(r.returncode, 0, r.stderr)  # a profile you confirmed may
+        r = self.validate('pr_guidance: ["CONTRIBUTING.md", "docs/./pr.md"]\n')
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_the_pr_conventions_are_checked(self):
         for bad, said in (('commit_format: ""\n', "commit_format: must be one non-empty"),

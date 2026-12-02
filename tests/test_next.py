@@ -6665,6 +6665,18 @@ class TemplateTest(unittest.TestCase):
         self.assertIn("## Risk\n<!-- WRITE: the repo's PR template asks for this section "
                       "(Describe the risk and the rollout plan.)", self.lines())
 
+    def test_guidance_in_the_repo_stays_in_the_repo(self):
+        self.write("CONTRIBUTING.md", "Write PRs like this.\n")
+        outside = self.tmp.parent / f"{self.tmp.name}-outside.md"
+        outside.write_text("not the repo's\n")
+        self.addCleanup(outside.unlink)
+        own = self.write("../" + self.tmp.name + "-own/skill.md", "mine\n")
+        self.addCleanup(shutil.rmtree, own.parent, ignore_errors=True)
+        settings = {"pr_guidance": ["CONTRIBUTING.md", f"../{outside.name}",
+                                    f"docs/../../{outside.name}", str(own), "gone.md"]}
+        self.assertEqual(self.cmd_pr.guidance_paths(settings, self.tmp),
+                         ["CONTRIBUTING.md", str(own)])
+
     def test_sections_split_at_every_heading_outside_code_fences(self):
         text = ("## Summary\nx\n```sh\n# a comment, not a heading\n```\n"
                 "<!-- auto-dev:evidence -->\n### Review\n  ````\n  ```\n  ## out\n"

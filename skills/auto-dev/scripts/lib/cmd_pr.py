@@ -2295,14 +2295,23 @@ def keep_ticks(body, ticked):
 
 def guidance_paths(settings, wt):
     """The written rules for PRs the profile names (`pr_guidance`) that are
-    there: a path in the repo, or one on this machine (`~` is the home
-    folder). Shown as the profile writes them."""
+    there: a path in the repo (one that leads out of it is left out), or one
+    on this machine, absolute or under `~`, which only a confirmed profile
+    may name (validate-config refuses it in .auto-dev.yml). Shown as the
+    profile writes them."""
     found = []
     for path in (settings or {}).get("pr_guidance") or []:
         path = str(path).strip()
         full = Path(os.path.expanduser(path))
-        if not full.is_absolute() and wt:
-            full = Path(wt) / full
+        if path and not full.is_absolute():
+            if not wt:
+                continue
+            root = Path(wt).resolve()
+            full = (root / full).resolve()
+            try:  # a repo path stays in the repo
+                full.relative_to(root)
+            except ValueError:
+                continue
         if path and full.is_file():
             found.append(path)
     return found

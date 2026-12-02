@@ -36,6 +36,7 @@ Exit codes:
 """
 
 import difflib
+import posixpath
 import sys
 from pathlib import Path
 
@@ -138,6 +139,15 @@ ONE_LINE = ("commit_format", "pr_title_format", "pr_title_check")
 
 errors: list[str] = []
 warnings: list[str] = []
+
+
+def repo_path(path):
+    """Whether `path` is relative and stays inside the repo."""
+    path = path.strip().replace("\\", "/")
+    if not path or path.startswith(("/", "~")) or (len(path) > 1 and path[1] == ":"):
+        return False
+    normal = posixpath.normpath(path)
+    return normal != ".." and not normal.startswith("../")
 
 
 def unknown_key(key, known, where):
@@ -342,6 +352,14 @@ def main() -> int:
         elif key in ("setup", "security_docs", "worktree_files", "sensitive_paths",
                      "pr_guidance"):
             check_str_list(value, key)
+            if key == "pr_guidance" and not profile and isinstance(value, list):
+                # A committed file may point the run only at the repo's own
+                # files; your own go in the profile you confirmed.
+                for i, item in enumerate(value):
+                    if isinstance(item, str) and not repo_path(item):
+                        errors.append(f"pr_guidance[{i}]: `{item}` is not a path inside "
+                                      "the repo; .auto-dev.yml may name only the repo's "
+                                      "own files (name your own in your saved profile)")
         elif key == "branches":
             if isinstance(value, dict) and "staging" in value:
                 errors.append("branches.staging: removed in 4.0. auto-dev no longer "
