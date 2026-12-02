@@ -118,6 +118,67 @@ class ArtifactCase(unittest.TestCase):
                                                     judgment=judgment, defective=defective))
 
 
+class ConditionIdTest(unittest.TestCase):
+    """Conditions are P<n>, criteria PS<n> (references/tables.md, Codes); a run
+    started before 5.3 wrote `3`, `S1`, and `C3.txt`/`CS1.txt`, and resumes."""
+
+    def setUp(self):
+        from lib import artifacts
+        self.art = artifacts
+
+    def test_every_form_a_run_has_written_reads_as_its_code(self):
+        for given, code in (("P3", "P3"), ("PS1", "PS1"), ("3", "P3"), ("C3", "P3"),
+                            ("S1", "PS1"), ("CS1", "PS1"), ("p2", "P2"), ("`P2`", "P2"),
+                            (" 12 ", "P12"), ("03", "P3")):
+            self.assertEqual(self.art.condition_id(given), code, given)
+        for other in ("missing", "P3 (Edge)", "", "M4", "B1"):
+            self.assertEqual(self.art.condition_id(other), other.strip())
+        self.assertTrue(self.art.is_security("PS2"))
+        self.assertTrue(self.art.is_security("S2"))
+        self.assertFalse(self.art.is_security("P2"))
+
+    def test_plan_items_in_either_numbering_parse_to_codes(self):
+        new = ("## Conditions\nP1. Shows the due date.\n   - Example: x\n"
+               "P2. Sorts by it.\n\n## Security/Compliance criteria\nPS1. Owner only.\n")
+        old = new.replace("P1.", "1.").replace("P2.", "2.").replace("PS1.", "S1.")
+        with tempfile.TemporaryDirectory() as tmp:
+            for text in (new, old):
+                path = Path(tmp) / "PLAN.md"
+                path.write_text(text, encoding="utf-8")
+                ids = [c["id"] for c in self.art.spec_conditions(path)]
+                self.assertEqual(ids, ["P1", "P2", "PS1"], text)
+
+    def test_a_table_s_condition_column_reads_as_codes_and_keeps_its_note(self):
+        body = ("| # | Condition | Verdict |\n|---|---|---|\n| 1 | shows the date | met |\n"
+                "| S1 | owner only | met |\n| 2 (Edge) | its edge | manual |\n"
+                "| P3 | 3 retries are allowed | met |\n")
+        rows = self.art.tables(body)[0][1]
+        self.assertEqual([r["#"] for r in rows], ["P1", "PS1", "P2 (Edge)", "P3"])
+        self.assertEqual(rows[3]["Condition"], "3 retries are allowed")
+        mutants = ("| Mutant | Location | Change | Condition | Judgment |\n|---|---|---|---|---|\n"
+                   "| M4 | `a.ts:1` | x | 2 | Test gap |\n| M5 | `a.ts:2` | y | — | Killed |\n")
+        self.assertEqual([r["Condition"] for r in self.art.tables(mutants)[0][1]], ["P2", "—"])
+
+    def test_a_condition_s_file_is_its_code_or_an_earlier_run_s_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            self.assertEqual(self.art.condition_path(folder, "P3", ".txt").name, "P3.txt")
+            (folder / "C3.txt").write_text("x", encoding="utf-8")
+            (folder / "CS1.txt").write_text("x", encoding="utf-8")
+            self.assertEqual(self.art.condition_path(folder, "P3", ".txt").name, "C3.txt")
+            self.assertEqual(self.art.condition_path(folder, "PS1", ".txt").name, "CS1.txt")
+            (folder / "P3.txt").write_text("x", encoding="utf-8")
+            self.assertEqual(self.art.condition_path(folder, "3", ".txt").name, "P3.txt")
+            self.assertEqual(self.art.condition_path(folder, "P4").name, "P4")
+
+    def test_a_fault_or_a_scope_names_a_condition_in_either_form(self):
+        faults, problems = self.art.running_faults("- 2: still listed\n- PS1: open\n- C3: x\n")
+        self.assertEqual(problems, [])
+        self.assertEqual([cid for cid, _ in faults], ["P2", "PS1", "P3"])
+        self.assertEqual(self.art.only_ids("ONLY conditions 1, S2, P3: why"),
+                         ["P1", "PS2", "P3"])
+
+
 class HeldBackManifestTest(ArtifactCase):
     """check-manifest and eval-status on a run that holds checks back."""
 

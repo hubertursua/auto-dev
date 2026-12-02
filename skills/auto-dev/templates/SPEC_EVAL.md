@@ -7,12 +7,12 @@ Pass: <first | re-check after <what changed>> · acceptance run: <n passed / n t
 
 | # | Condition | Verdict | Tier | Level | Evidence | In plain words |
 |---|-----------|---------|------|-------|----------|----------------|
-| 1 | <condition, in the plan's own words> | met | Strong | integration | acceptance `todos.test.ts` :: "owner deleting…" passed (`evidence/C1.txt`) | the test written before the code passes |
-| 2 | <condition> | met | Adequate | integration — not verified against the running system: the profile has no run recipe | expected `GET /todos` without the deleted id; saw it (`evidence/C2.txt`) | checked by listing the todos after a delete |
-| 3 | <condition> | partial | Weak | none — not verified against the running system: <why nothing was run> | <what holds, what was not run, and why> | <the same, for a reader who doesn't know this pipeline> |
-| 4 | <condition> | unmet | Strong | unit | acceptance check failed: <the failing assertion, one line> | <what still fails, in a sentence> |
-| 5 | <condition> | manual | — | — | a human must check: <exactly what, and how> | <what a person should check> |
-| S1 | <security/compliance criterion> | met | Strong | integration | <check passed> | <one sentence> |
+| P1 | <condition, in the plan's own words> | met | Strong | integration | acceptance `todos.test.ts` :: "owner deleting…" passed (`evidence/P1.txt`) | the test written before the code passes |
+| P2 | <condition> | met | Adequate | integration — not verified against the running system: the profile has no run recipe | expected `GET /todos` without the deleted id; saw it (`evidence/P2.txt`) | checked by listing the todos after a delete |
+| P3 | <condition> | partial | Weak | none — not verified against the running system: <why nothing was run> | <what holds, what was not run, and why> | <the same, for a reader who doesn't know this pipeline> |
+| P4 | <condition> | unmet | Strong | unit | acceptance check failed: <the failing assertion, one line> | <what still fails, in a sentence> |
+| P5 | <condition> | manual | — | — | a human must check: <exactly what, and how> | <what a person should check> |
+| PS1 | <security/compliance criterion> | met | Strong | integration | <check passed> | <one sentence> |
 
 Verdicts: `met` needs every acceptance check for the condition passing AND Strong
 or Adequate evidence AND no surviving mutant judged a test gap on its lines; Weak evidence caps a condition at `partial`; a failing
@@ -39,7 +39,7 @@ lacks.
 
 | Finding | Location | Judgment | Reason |
 |---------|----------|----------|--------|
-| REMOVED_ASSERTION | `src/todos/todos.test.ts:-42` | Justified | condition 3 changes the response to 404 |
+| REMOVED_ASSERTION | `src/todos/todos.test.ts:-42` | Justified | condition P3 changes the response to 404 |
 | ADDED_SKIP | `src/todos/list.test.ts:10` | Unjustified | no condition removes this behavior |
 
 <"None." when the audit is clean and the diff shows no gaming>
@@ -49,7 +49,7 @@ lacks.
 
 | Mutant | Location | Change | Condition | Judgment |
 |--------|----------|--------|-----------|----------|
-| M4 | `src/todos/todos.ts:58` | `n <= 10` → `n < 10` | 2 | Test gap — no test accepts exactly 10; condition 2 partial |
+| M4 | `src/todos/todos.ts:58` | `n <= 10` → `n < 10` | P2 | Test gap — no test accepts exactly 10; condition P2 partial |
 | M7 | `src/todos/todos.ts:71` | `items.sort(byDue)` → `items.sort((a, b) => byDue(b, a))` | — | Equivalent — the list has at most one element here |
 
 <this pass's survivors only: a carried-forward mutant was caught, so it is never listed; "None survived." when none did>
@@ -72,8 +72,8 @@ none differed; "Not checked: <why>" when no probe could run on the old code.>
 ## Faults the running system showed
 <one line for each condition the running-system pass exercised (its Level is
 `running system`) whose result contradicted the condition while none of its
-acceptance checks failed, written as `- <condition #>: <what a user or caller
-gets, and what the condition says>` (for example `- 2: after a delete, the
+acceptance checks failed, written as `- <condition ID>: <what a user or caller
+gets, and what the condition says>` (for example `- P2: after a delete, the
 list still shows the deleted todo; the condition says it is gone`). Such a
 condition is `unmet` or `partial`, and the acceptance tester writes a check
 for the case before the coder fixes it. "None." when the pass showed no such
@@ -82,5 +82,5 @@ fault, or did not run.>
 ## Unresolved
 <every condition still partial or unmet, and every Unjustified finding, as this
 pass found them, then every `manual` condition, then every Edge left for a
-person (a met condition whose `<n> (Edge)` you could not observe). This is
+person (a met condition whose `<id> (Edge)` you could not observe). This is
 what the PR body's unticked boxes are drawn from.>

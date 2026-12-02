@@ -29,9 +29,9 @@ fail-to-pass check:
    import of it anywhere.
 3. Run it on the untouched tree with the scoped line your instructions give
    for running checks, the file given to `--files` and
-   `--out {artifact_dir}/tmp/held-back/base-C<n>.txt` added. It must fail for
+   `--out {artifact_dir}/tmp/held-back/base-<id>.txt` added. It must fail for
    the right reason, as your instructions define it. Save that run as
-   {artifact_dir}/held-back/base-run/C<n>.txt, in the shape of a base run.
+   {artifact_dir}/held-back/base-run/<id>.txt, in the shape of a base run.
 4. Write no held-back check for a condition, and list the condition under
    *Not written* with the reason, when:
    - its only checks are pass-to-pass, or it is under Not automatable (a
@@ -66,12 +66,12 @@ worktree, so no later test or lint run collects it and the coder's tools do
 not come across it; it puts the folder back for the verifier, and for you in
 a later spawn.
 
-In repair mode, when the report names a `held-back check for condition <n>`,
+In repair mode, when the report names a `held-back check for condition <id>`,
 it questions that condition's held-back check, not a committed one. Read it
 in {artifact_dir}/held-back/ (HELD_BACK.md names its file), decide against
 PLAN.md alone, and either return `next: STANDS` or repair it IN PLACE there:
 fix the test, update its HELD_BACK.md row, and treat its Base run and its
-held-back/base-run/C<n>.txt as your instructions say for any repaired check.
+held-back/base-run/<id>.txt as your instructions say for any repaired check.
 Change no file of the worktree for it: it is in no commit, so nothing is
 committed, and the verifier runs it again. If it cannot be made right, delete
 it and move the condition to *Not written* with the reason. Never write

@@ -1070,7 +1070,7 @@ def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha, running=No
         body.text(f"  {plain or 'see the output below'}")
     if row:
         body.text(f"  {level_line(cond, row, waived)}")
-    base_run = parse_runs(ad / "acceptance" / "base-run" / f"C{cond['id']}.txt")
+    base_run = parse_runs(art.condition_path(ad / "acceptance" / "base-run", cond["id"], ".txt"))
     for check in checks:
         cell = check["Check (path :: test name)"]
         path = art.check_path(cell) or ""
@@ -1101,7 +1101,8 @@ def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha, running=No
         if art.BUILT_FAIL in later.get("Result", "") and later.get("Command"):
             runs.append((f"On the code as built, ran `{later['Command']}` before the fix:",
                          later.get("Output", [])[-TAIL:]))
-    for i, evidence in enumerate(parse_runs(ad / "evidence" / f"C{cond['id']}.txt")):
+    runs_now = parse_runs(art.condition_path(ad / "evidence", cond["id"], ".txt"))
+    for i, evidence in enumerate(runs_now):
         lead = "Now, ran" if i == 0 else "Also ran"
         expect = evidence.get("Expected", "")
         runs.append((f"{lead} `{evidence.get('Command', '')}`"

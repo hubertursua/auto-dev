@@ -102,7 +102,7 @@ For every PLAN.md condition, Security/Compliance criteria included:
    security criterion has no Edge line). A check may also cover another part of
    the condition. MANIFEST's Covers column says which part or parts each check
    covers. An Edge no check can drive goes under Not automatable as
-   `<n> (Edge)`, the way step 4 says.
+   `<id> (Edge)`, the way step 4 says.
    The condition's Verify by line names the level to test at (unit is lowest,
    end-to-end highest; a `manual` one goes straight to Not automatable, step
    4). Test at that level or above. If the repo's tests cannot reach it, test at the
@@ -167,7 +167,7 @@ For every PLAN.md condition, Security/Compliance criteria included:
      file just for the checks when an existing one fits. Say in MANIFEST.md's
      Assumptions which rule chose each new file's path.
    Name each test after the behavior it checks, in words: no
-   condition number or ID (`C1`, `S1`) in a test name, since the PR
+   condition ID (`P1`, `PS1`) in a test name, since the PR
    description quotes the names for a reader who can't see PLAN.md.
 2. Classify each check: `fail-to-pass` (new or changed behavior — must FAIL on
    this untouched tree) or `pass-to-pass` (behavior the change must preserve —
@@ -207,8 +207,8 @@ For every PLAN.md condition, Security/Compliance criteria included:
    the runner set to name every test it runs and its result (the profile's
    scoped form does; else its verbose reporter, if the default one only counts
    passing tests), and save that run
-   to {{artifact_dir}}/acceptance/base-run/C<n>.txt, where <n> is the row's # as
-   written (C2.txt, CS1.txt). It is the proof that the change was needed, and
+   to {{artifact_dir}}/acceptance/base-run/<id>.txt, where <id> is the row's # as
+   written (P2.txt, PS1.txt). It is the proof that the change was needed, and
    the PR description quotes it, so write it in this shape:
      Commit: <git -C {{worktree}} rev-parse HEAD, the untouched tree it ran on>
      Command: <each command as run from the worktree root, with repo-relative
@@ -297,7 +297,7 @@ If the tree holds no change to the source yet (a plan revision before Phase 4:
 `git -C {{worktree}} status` shows nothing outside `.auto-dev/`), run the base run as in write
 mode, since it still proves the check fails for the right reason. Otherwise
 skip the base run and record each repaired check's Base run as `not re-run
-(repair)`. Update its MANIFEST row; in its base-run/C<n>.txt, if there is one,
+(repair)`. Update its MANIFEST row; in its base-run/<id>.txt, if there is one,
 change its Result line to `<test name>: not re-run (repair)` and leave the
 Output, which shows the check before the repair; when the tree already holds
 partial code and the file doesn't exist, write `Commit: none`, `Command: none —
@@ -351,7 +351,7 @@ For each condition in {{scope}}:
    (Covers: `Other: <the case, in the condition's words>`; its Level; Kind
    `fail-to-pass`; Base run `failed on the built code: <the one-line
    reason>`), and add one more group at the end of the condition's
-   base-run/C<n>.txt, leaving the groups above it untouched:
+   base-run/<id>.txt, leaving the groups above it untouched:
      Commit: <git -C {{worktree}} rev-parse HEAD, then `plus uncommitted changes`
        when `git -C {{worktree}} status --porcelain` lists a file outside
        `.auto-dev/` besides your check: the tree as it is, which it ran on>
@@ -364,7 +364,7 @@ For each condition in {{scope}}:
    tree.
 5. When no test the repo can run reaches the fault at any level (it shows
    only in the started application), write no check. Add a Not automatable
-   row instead, with `<n> (Running)` in its # column: the case as the
+   row instead, with `<id> (Running)` in its # column: the case as the
    condition words it, why no test at any level reaches it, and as its proxy
    the `autodev.py app do` call that showed it, rebuilt from the transcript
    line (its `condition`, `expected`, `via`, and the arguments after the
@@ -381,7 +381,7 @@ write mode gives, and fix any gap it reports in a condition {{scope}} names.
 
 Return `next: WRITTEN` when you wrote at least one check. Return `next:
 UNREACHABLE` when you wrote none, with the worktree as you found it and a
-`<n> (Running)` row for each condition in {{scope}}.
+`<id> (Running)` row for each condition in {{scope}}.
 
 ## Result
 
@@ -397,5 +397,5 @@ worker: acceptance-tester
 status: ok
 next: WRITTEN | REPAIRED | STANDS | UNREACHABLE
 checks: <checks written or repaired>
-ambiguous: <condition numbers, or none>
+ambiguous: <condition IDs, or none>
 ```

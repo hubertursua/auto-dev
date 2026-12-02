@@ -40,7 +40,7 @@ one JSON object per line, appended by the holder and by each `app do`:
 stop, stopped, ready-after, end, restore. An `exercise` entry (one per `app
 do`) adds `condition`, `expected` (written before the command ran, at
 `expected_at`), `via`, `files` (what the command left in the condition's
-evidence folder, evidence/running/C<id>/, such as a screenshot) and `hashes`
+evidence folder, evidence/running/<id>/, such as a screenshot) and `hashes`
 (each such file's SHA-256 as the command left it). The `end`
 entry closes a session: `outcome` (stopped, not_started, stop_failed,
 tree_changed), `message` and `changed` (the files that differ).
@@ -56,6 +56,7 @@ import sys
 import time
 from pathlib import Path
 
+from . import artifacts as art
 from . import cmd_init, cmd_run, recipe
 from . import state as st
 from .output import CANNOT_RUN, Fail
@@ -712,12 +713,12 @@ def image_kind(head):
 def evidence_files(ad, entry):
     """([{path, name, size, sha256, image}], [what is wrong]) for the files
     `exercise` entry `entry` says its command left in the condition's
-    evidence folder (evidence/running/C<id>/). A file counts only there and
+    evidence folder (evidence/running/<id>/). A file counts only there and
     present: one that is gone or elsewhere is a problem, never left out
     quietly. An empty file is listed as one (size 0): the command left it so,
     and running it again would leave it so again. Read in chunks: a recording
     can be large."""
-    home = (folder(ad) / f"C{entry.get('condition')}").resolve()
+    home = art.condition_path(folder(ad), entry.get("condition") or "").resolve()
     files, problems = [], []
     for name in entry.get("files") or []:
         path = Path(str(name))

@@ -323,6 +323,42 @@ def check_panel_lenses(agents_dir=ROOT / "agents", slots=None):
             fail(f"{rel}: panel slots {', '.join(sorted(set(shared)))} share the lens "
                  f"{lens!r}; give each its own")
 
+# A row of references/tables.md's _Codes_ table: `| P1 | <what> | <where> |`.
+CODE_ROW = re.compile(r"^\|\s*([A-Z]+)1\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*$",
+                      re.MULTILINE)
+
+
+def load_codes():
+    sys.path.insert(0, str(SKILL_DIR / "scripts"))
+    from lib import codes  # the scripts dir is only on sys.path from here
+    return codes.CODES
+
+
+def check_codes(tables=SKILL_DIR / "references" / "tables.md", codes=None):
+    """Each code prefix is unique, and references/tables.md's _Codes_ table
+    lists exactly lib/codes.py's CODES, in its order, with its words."""
+    rel = "skills/auto-dev/references/tables.md"
+    codes = tuple(load_codes() if codes is None else codes)
+    prefixes = [prefix for prefix, _, _ in codes]
+    for prefix in sorted({p for p in prefixes if prefixes.count(p) > 1}):
+        fail(f"scripts/lib/codes.py: the code prefix {prefix} is given twice")
+    try:
+        text = Path(tables).read_text(encoding="utf-8")
+    except OSError as exc:
+        fail(f"{rel}: unreadable, so the codes can't be checked: {exc}")
+        return
+    section = re.search(r"^## Codes\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    if not section:
+        fail(f"{rel}: no `## Codes` section")
+        return
+    listed = CODE_ROW.findall(section.group(1))
+    if listed != [tuple(c) for c in codes]:
+        fail(f"{rel}: the _Codes_ table does not match scripts/lib/codes.py CODES "
+             f"(table: {', '.join(p for p, _, _ in listed) or 'no rows'}; "
+             f"codes.py: {', '.join(prefixes)}); make the rows' prefixes, words and "
+             "order the same")
+
+
 # An eval fixture path, wherever it appears in evals.json. It ends on a name
 # character, so a sentence's closing period isn't part of it. A path with a
 # placeholder or glob (`<slug>`, `*`) is checked only up to that character.
@@ -457,6 +493,7 @@ def main():
     check_briefs()
     check_held_back()
     check_panel_lenses()
+    check_codes()
     check_eval_paths()
     check_skill_description()
     check_runbook_setup()

@@ -84,7 +84,7 @@ acceptance tester's fault mode first, in the correction's one round: it writes
 a check for the case, shown to fail on the code as built, which `next` commits
 as a tests commit of its own; then the coder fixes the code against it. When
 no test the repo can run reaches the fault (UNREACHABLE: MANIFEST.md's Not
-automatable section gets a `<n> (Running)` row), the coder goes next as
+automatable section gets a `<id> (Running)` row), the coder goes next as
 before, and a later fault on that condition goes straight to the coder.
 
 Before the PR description is generated, and again when `pr publish` lints it,
@@ -2913,7 +2913,7 @@ def review_carry(c, p, rows, sec, vrec=None):
     acceptance-check findings; and `fault` (scope, report) for the tester's
     fault mode: the conditions the running-system pass contradicted while no
     committed check failed, less any the tester already found no test reaches
-    (MANIFEST.md's `<n> (Running)` rows: those go straight to the coder)."""
+    (MANIFEST.md's `<id> (Running)` rows: those go straight to the coder)."""
     checks = [r for r in rows if _category(r) == "acceptance-check"]
     ids, reports, who = [], [], []
     fault = None
@@ -2961,7 +2961,7 @@ def review_carry(c, p, rows, sec, vrec=None):
 
 
 def unreachable_faults(c):
-    """The conditions MANIFEST.md lists as `<n> (Running)` under Not
+    """The conditions MANIFEST.md lists as `<id> (Running)` under Not
     automatable: a fault there that no test the repo can run reaches."""
     try:
         _, na_rows = art.manifest(c.ad / "acceptance" / "MANIFEST.md")
