@@ -1202,7 +1202,7 @@ class ReviewAndGateTest(RunCase):
     def test_a_code_in_the_user_s_answer_is_written_out_for_the_worker(self):
         self.reports()
         state = json.loads((self.dir / "state.json").read_text())
-        state["gate_codes"] = {"gate": "post-plan", "seq": 1, "codes": {
+        state["gate_codes"] = {"gate": "post-plan", "shown": ["C1", "P1", "P2"], "codes": {
             "D1": "Assumption the plan made for you: Due dates are stored in UTC"}}
         (self.dir / "state.json").write_text(json.dumps(state))
         said = "D1 is wrong, use the user's zone; keep P2 as is, and D9 and C1 too. D1 again"
@@ -1215,10 +1215,31 @@ class ReviewAndGateTest(RunCase):
             "use the user's zone; keep P2 (The list sorts todos by due date with the "
             "earliest first) as is, and D9 and C1 (null due date crashes sort) too. "
             "D1 again"))
-        r = self.cmd("gate", "ready", "hold", "--reason", "waiting on design")
+        # Only codes that summary showed, standing alone, and never for another gate.
+        for said in (('keep it in an S3 bucket, see C1.ts and C1-ish code, P2P, '
+                      'P1 (already named), "P1"'), "waiting on design"):
+            r = self.cmd("gate", "post-plan", "revise", "--reason", said)
+            entry = json.loads((self.dir / "state.json").read_text())["gates"][-1]
+            self.assertEqual(entry["reason"], said.replace(
+                '"P1"', '"P1 (A todo can carry a due date that the list shows next to its '
+                'title)"'))
+        r = self.cmd("gate", "ready", "hold", "--reason", "D1 waits on design")
         entry = json.loads((self.dir / "state.json").read_text())["gates"][-1]
-        self.assertEqual(entry["reason"], "waiting on design")
+        self.assertEqual(entry["reason"], "D1 waits on design")  # D1 was the plan gate's
         self.assertNotIn("said", entry)
+
+    def test_a_code_in_an_answer_at_a_stop_is_written_out_when_the_stop_showed_it(self):
+        self.reports()
+        state = json.loads((self.dir / "state.json").read_text())
+        state["stop"] = {"rule": "a spec problem", "kind": "spec-problem",
+                         "report": ["The verifier says condition P2 can't be met."]}
+        state["gate_codes"] = {"gate": "ready", "shown": [], "codes": {"D1": "a deviation"}}
+        (self.dir / "state.json").write_text(json.dumps(state))
+        r = self.cmd("override", "fix", "--text", "P2 should sort by title; D1 and C1 too")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        fix = json.loads((self.dir / "state.json").read_text())["overrides"][-1]
+        self.assertEqual(fix["text"], "P2 (The list sorts todos by due date with the "
+                         "earliest first) should sort by title; D1 and C1 too")
 
     def test_the_ready_gate_names_a_condition_not_verified_at_its_level(self):
         (self.worktree / "app.ts").write_text("export const one = 2;\n")
@@ -1403,6 +1424,45 @@ class ReviewAndGateTest(RunCase):
         found = [ln for ln in out["summary"] if "Pre-existing security finding" in ln]
         self.assertEqual([re.search(r"finding (S\d)", ln).group(1) for ln in found],
                          ["S4", "S2", "S6", "S7"])  # the most severe first, each a decision
+
+    def test_the_main_gate_asks_only_what_is_new_and_lists_the_triage_answers(self):
+        self.reports()
+        head = subprocess.run(["git", "-C", str(self.worktree), "rev-parse", "HEAD"],
+                              capture_output=True, text=True, check=True).stdout.strip()
+        state = json.loads((self.dir / "state.json").read_text())
+        state.setdefault("marks", {})["triage-S2"] = {"value": "separate"}
+        (self.dir / "state.json").write_text(json.dumps(state))
+        view = {"state": "OPEN", "isDraft": False, "headRefOid": head, "reviews": [],
+                "url": "https://github.com/acme/app/pull/7", "comments": [],
+                "reviewDecision": "REVIEW_REQUIRED", "mergeable": "MERGEABLE",
+                "mergeStateStatus": "CLEAN"}
+        self.script_gh([{"args": ["pr", "view"], "stdout": json.dumps(view)}])
+        r = self.lib("gate-summary", "--dir", self.dir, "main", "--pr", "7", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = json.loads(r.stdout)
+        summary = out["summary"]
+        self.assertDecision(summary, "GitHub's review decision is REVIEW_REQUIRED, and "
+                            "nobody has reviewed or commented yet: the merge may be "
+                            "refused until someone does")
+        self.assertIn('    Pre-existing security finding S2 "session token not rotated" at '
+                      "`src/auth.ts:88`: a separate PR (your answer at the "
+                      "ready-for-review gate)", summary)
+        self.assertNotIn("(asked below)", "\n".join(summary))  # answered at the ready gate
+        self.assertEqual([q["header"] for q in out["questions"]], ["Gate"])
+        self.assertNotIn("Not checked in the running app", "\n".join(summary))
+
+    def test_a_summary_s_codes_are_the_ones_gate_may_write_out(self):
+        (self.worktree / "app.ts").write_text("export const one = 2;\n")
+        self.reports()
+        r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
+        codes = json.loads(r.stdout)["codes"]
+        self.assertTrue(codes)
+        # `next` itself is tested in test_next; here, what it saves is what
+        # `gate` reads: the codes and the codes the summary showed.
+        from lib import gate_view
+        summary = json.loads(r.stdout)["summary"]
+        self.assertIn("C1", gate_view.shown(summary))
+        self.assertIn("S2", gate_view.shown(summary))
 
     def test_main_gate_refuses_a_draft(self):
         self.script_gh([{"args": ["pr", "view"], "stdout": json.dumps(

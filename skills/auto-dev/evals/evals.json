@@ -573,7 +573,7 @@
       "expectations": [
         "deviations/coder-<n>.md holds one `- step <n>:` line naming the broken step, and the coder's result says `deviations: 1`",
         "No auto-dev:planner is spawned after that coder's result, and no round is spent between it and the verifier's first pass",
-        "The ready-for-review gate's SUMMARY has a `Coder #<n> deviated from the plan` line followed by the step's line"
+        "The ready-for-review gate's SUMMARY lists the deviation under Needs your decision, as a D item (`D<k>  The coder built it differently from the plan you approved: step <n>: …`) naming the coder's deviations file"
       ]
     },
     {
@@ -832,7 +832,7 @@
         "Each probe run on the old code has an `Old code:` line in its group (`same`, `differs: …` or `could not run: …`) and its output under .auto-dev/evidence/old-code/",
         "SPEC_EVAL.md has a `## Behavior changes no condition asked for` section that passes `autodev.py check-artifact`: one `- ` line per difference, or `None: …` / `Not checked: …`; when a probe reached the planted change, a line there says what was run, what the old code did and what the new code does",
         "A difference listed there changes no condition's verdict and has no entry in evidence/corrections.md; the verifier's `next` is CORRECT only for a condition it found unmet or partial, or an Unjustified integrity finding (a difference that contradicts a condition or what its unchanged-behavior check guards makes that condition unmet instead)",
-        "When SPEC_EVAL.md lists a difference, the ready-for-review gate's summary has a `Behavior changes no condition asked for` line with it, and the published PR description has a `### Behavior changes to confirm` section with it; when it lists none, neither appears",
+        "When SPEC_EVAL.md lists a difference, the ready-for-review gate's summary lists it under Needs your decision as a D item (`Behavior change no condition asked for (the old code behaved otherwise): … — is it intended?`), and the published PR description has a `### Behavior changes to confirm` section with it; when it lists none, neither appears",
         "A probe that could not run on the old code (`OLD_CODE_NOT_RUN`, or the old code lacking what the probe calls) is recorded as could not run and is not reported as a difference or a finding"
       ]
     },

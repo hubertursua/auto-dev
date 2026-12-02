@@ -1704,7 +1704,8 @@ def gate_question(c, gate, answers, rule):
                     no_signoff="the gate's checks protect what ships", number=None)
     # What D1, N2 … stand for, for `gate … --reason` (gate_view.expand). Saved
     # quietly: asking a gate is not an event of the run.
-    saved = {"gate": gate, "codes": codes}
+    saved = {"gate": gate, "codes": codes,
+             "shown": sorted(cmd_review.gate_view.shown(lines))}
     if not c.readonly and c.state.get("gate_codes") != saved:
         c.state["gate_codes"] = saved
         c.quiet = True

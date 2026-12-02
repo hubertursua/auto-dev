@@ -250,7 +250,8 @@ def gate(args):
                    f"not {args.choice!r}", FAILED, "ERROR")
     # Each code the user's words name (D2, P3, C1) is written out with what it
     # is (lib/gate_view.py), so the worker that acts on them reads the item.
-    reason = gate_view.expand(args.reason, gate_view.names(Path(args.dir), state))
+    reason = gate_view.expand(args.reason,
+                              gate_view.gate_names(Path(args.dir), state, args.gate))
     entry = {"gate": args.gate, "choice": choice, "reason": reason, "at": st.now(),
              "seq": st.seq(state)}
     if reason != args.reason:

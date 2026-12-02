@@ -100,7 +100,7 @@ def main(args):
     choice, text = args.choice, args.text.strip()
     # A code the user named (P3, C1) is written out, so the fixer reads the item.
     from . import gate_view
-    text = gate_view.expand(text, gate_view.names(Path(args.dir), state))
+    text = gate_view.expand(text, gate_view.stop_names(Path(args.dir), state))
     if choice == "talk":
         emit(args.json, "TALK", "nothing recorded: talk the stop through with the user "
              "(send a lookup for any fact about the code), then run `next`, which asks "

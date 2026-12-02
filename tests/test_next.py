@@ -804,6 +804,21 @@ class PlanTest(NextCase):
         self.critic("REVISE", risk="standard", blockers=1, mode="recheck")
         out = self.next(5)  # asked even at standard risk, before any check is written
         state = self.state()
+        # What the summary's codes stand for is saved, for `gate --reason`.
+        self.assertEqual(state["gate_codes"]["gate"], "post-plan")
+        self.assertTrue(state["gate_codes"]["codes"]["D1"].startswith("Open blocker B1"))
+        self.assertIn("P1", state["gate_codes"]["shown"])
+        # Asking again is no event of the run, and --explain saves nothing.
+        events = state.get("events")
+        self.next(5)
+        self.assertEqual(self.state().get("events"), events)
+        state["gate_codes"] = {"gate": "post-plan", "codes": {}, "shown": []}
+        self.write_state(state)
+        r = self.autodev("next", "--dir", self.dir, "--explain")
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+        self.assertEqual(self.state()["gate_codes"]["codes"], {})
+        self.next(5)
+        state = self.state()
         self.assertEqual(state["plan_blockers"], 2)
         self.assertTrue(state["settings"]["post_plan_gate"])
         self.assertFalse(state["high_risk"])
@@ -9995,15 +10010,17 @@ class OverrideShipTest(OverrideCase):
         self.assertIn("ready gate", out["QUESTION"])
         summary = " ".join(out["SUMMARY"])
         self.assertIn("Signed off by the user", summary)
-        # The finding the user named is written out beside its code.
-        self.assertIn("C1 (null due date crashes sort) can’t happen in production", summary)
+        self.assertIn("C1 can’t happen in production", summary)
+        # The finding it signed off is no longer asked about, but still listed.
+        self.assertNotIn("unless it is fixed", summary)
+        self.assertIn('Open must-fix finding C1 "null due date crashes sort" at src/sort.ts:4 '
+                      "(code review): you signed it off at a stop", summary)
         sys.path.insert(0, str(SCRIPTS))
         head = self.sh("git", "rev-parse", "HEAD", cwd=self.worktree).strip()
         body = import_module("lib.cmd_pr").generate(self.state(), self.dir, head)
         text = body.read_text()
         self.assertIn("## Overrides by the user", text)
-        self.assertIn("C1 (null due date crashes sort) can’t happen in production",
-                      text.split("## Overrides")[1])
+        self.assertIn("C1 can’t happen in production", text.split("## Overrides")[1])
 
     def at_the_ready_gate(self):
         out = self.unchanged_correction()
