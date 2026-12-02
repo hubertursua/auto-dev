@@ -55,6 +55,7 @@ class View:
         self.questions = []  # extra AskUserQuestion questions (the triage ones)
         self.defined = set()  # codes the header lists with their words (the plan's)
         self.known = {}  # {code: what it is}, for the key at the end
+        self.hint = True  # the line on naming items by code: the run's first gate only
 
     def decide(self, text):
         """An item the user decides on: D<n>. Returns its code."""
@@ -92,9 +93,16 @@ class View:
         if self.details:
             out.append("Details: " + " · ".join(self.details))
         out += key_lines(out, self.known, skip=self.defined)
-        if self.decisions or self.unchecked:
+        if self.hint and (self.decisions or self.unchecked):
             out.append("When you answer, you can name an item by its code (D2, P3).")
         return out
+
+
+def first_gate(state):
+    """Whether no decision gate (post-plan, pr, ready, main) was answered yet in
+    this run: the line on naming items by code is shown then only."""
+    return not any(g.get("gate") in ("post-plan", "pr", "ready", "main")
+                   for g in (state or {}).get("gates") or [])
 
 
 # ---------------------------------------------------------------- names
