@@ -245,14 +245,14 @@ def gate(args):
     if choice not in GATE_CHOICES[args.gate]:
         raise Fail(f"gate {args.gate} offers {', '.join(sorted(GATE_CHOICES[args.gate]))}, "
                    f"not {args.choice!r}", FAILED, "ERROR")
-    # Each code the user's words name (D2, P3, C1) is written out with what it
-    # is (lib/gate_view.py), so the worker that acts on them reads the item.
-    reason = gate_view.expand(args.reason,
-                              gate_view.gate_names(Path(args.dir), state, args.gate))
+    # The user's words, as they typed them, and what each code they name is
+    # (lib/gate_view.py): the worker that acts on them gets that key beside them.
+    reason = args.reason
     entry = {"gate": args.gate, "choice": choice, "reason": reason, "at": st.now(),
              "seq": st.seq(state)}
-    if reason != args.reason:
-        entry["said"] = args.reason
+    key = gate_view.used(reason, gate_view.gate_names(Path(args.dir), state, args.gate))
+    if key:
+        entry["key"] = key
     number = GATE_PHASE[args.gate]
     state["gates"].append(entry)
     after = "continue"

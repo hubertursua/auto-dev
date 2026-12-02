@@ -1122,8 +1122,9 @@ class ReviewAndGateTest(RunCase):
         summary = "\n".join(out["summary"])
         self.assertIn("Acceptance — 3 met (2 Strong, 1 Adequate)", summary)
         self.assertIn("Test changes: 1 justified", summary)
-        self.assertIn('Pre-existing security finding S2 "session token not rotated" (Medium) '
-                      "at `src/auth.ts:88`", summary)
+        self.assertIn("Pre-existing security finding S2 (Medium) at `src/auth.ts:88`", summary)
+        self.assertIn("Codes in this summary:\n  C1  null due date crashes sort\n"
+                      "  S2  session token not rotated", summary)
         self.assertEqual([q["header"] for q in out["questions"]], ["Gate", "S2"])
         self.assertEqual(out["questions"][0]["options"][0]["label"],
                          "Mark ready for review")
@@ -1187,19 +1188,22 @@ class ReviewAndGateTest(RunCase):
         self.assertLess(decide, unchecked)
         self.assertLess(unchecked, checks)
         text = "\n".join(summary)
-        self.assertIn('Open must-fix finding C1 "null due date crashes sort" at '
-                      "src/sort.ts:4 (code review)", text)
-        self.assertIn('Pre-existing security finding S2 "session token not rotated"', text)
-        self.assertIn('  N1  P2 "The list sorts todos by due date with the earliest first": '
-                      "not verified against the running system (checked at: unit): the "
-                      "tests cannot start the app", summary)
-        self.assertIn("When you answer, name an item by its code (D2, P3): the run reads "
-                      "it as the item.", summary)
+        self.assertIn("Open must-fix finding C1 at src/sort.ts:4 (code review)", text)
+        self.assertIn("Pre-existing security finding S2 (Medium)", text)
+        self.assertIn("  N1  P2: not verified against the running system (checked at: "
+                      "unit): the tests cannot start the app", summary)
+        # The codes stay short in the lines; the key at the end says what each is.
+        key = summary.index("Codes in this summary:")
+        self.assertGreater(key, checks)
+        self.assertEqual(summary[key + 1:key + 4], [
+            "  C1  null due date crashes sort", "  S2  session token not rotated",
+            "  P2  The list sorts todos by due date with the earliest first"])
+        self.assertIn("When you answer, you can name an item by its code (D2, P3).", summary)
         self.assertEqual(sorted(k for k in codes if k.startswith("N")), ["N1"])
         for code, item in codes.items():  # each code is listed with what it stands for
             self.assertIn(f"  {code}  {item}", summary)
 
-    def test_a_code_in_the_user_s_answer_is_written_out_for_the_worker(self):
+    def test_the_user_s_words_are_kept_with_a_key_to_the_codes_they_name(self):
         self.reports()
         state = json.loads((self.dir / "state.json").read_text())
         state["gate_codes"] = {"gate": "post-plan", "shown": ["C1", "P1", "P2"], "codes": {
@@ -1209,26 +1213,27 @@ class ReviewAndGateTest(RunCase):
         r = self.cmd("gate", "post-plan", "revise", "--reason", said)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         entry = json.loads((self.dir / "state.json").read_text())["gates"][-1]
-        self.assertEqual(entry["said"], said)
-        self.assertEqual(entry["reason"], (
-            "D1 (Assumption the plan made for you: Due dates are stored in UTC) is wrong, "
-            "use the user's zone; keep P2 (The list sorts todos by due date with the "
-            "earliest first) as is, and D9 and C1 (null due date crashes sort) too. "
-            "D1 again"))
+        self.assertEqual(entry["reason"], said)  # as the user typed it
+        self.assertEqual(entry["key"], {
+            "D1": "Assumption the plan made for you: Due dates are stored in UTC",
+            "P2": "The list sorts todos by due date with the earliest first",
+            "C1": "null due date crashes sort"})
+        from lib import gate_view
+        self.assertEqual(gate_view.key_text(entry["reason"], entry["key"]), (
+            said + "\nCodes in the user's words: D1 = Assumption the plan made for you: "
+            "Due dates are stored in UTC; P2 = The list sorts todos by due date with the "
+            "earliest first; C1 = null due date crashes sort"))
         # Only codes that summary showed, standing alone, and never for another gate.
-        for said in (('keep it in an S3 bucket, see C1.ts and C1-ish code, P2P, '
-                      'P1 (already named), "P1"'), "waiting on design"):
-            r = self.cmd("gate", "post-plan", "revise", "--reason", said)
+        for said in ("keep it in an S3 bucket, see C1.ts and C1-ish code, P2P",
+                     "waiting on design"):
+            self.cmd("gate", "post-plan", "revise", "--reason", said)
             entry = json.loads((self.dir / "state.json").read_text())["gates"][-1]
-            self.assertEqual(entry["reason"], said.replace(
-                '"P1"', '"P1 (A todo can carry a due date that the list shows next to its '
-                'title)"'))
-        r = self.cmd("gate", "ready", "hold", "--reason", "D1 waits on design")
+            self.assertEqual((entry["reason"], entry.get("key")), (said, None))
+        self.cmd("gate", "ready", "hold", "--reason", "D1 waits on design")
         entry = json.loads((self.dir / "state.json").read_text())["gates"][-1]
-        self.assertEqual(entry["reason"], "D1 waits on design")  # D1 was the plan gate's
-        self.assertNotIn("said", entry)
+        self.assertNotIn("key", entry)  # D1 was the plan gate's
 
-    def test_a_code_in_an_answer_at_a_stop_is_written_out_when_the_stop_showed_it(self):
+    def test_an_answer_at_a_stop_keeps_a_key_to_the_codes_the_stop_showed(self):
         self.reports()
         state = json.loads((self.dir / "state.json").read_text())
         state["stop"] = {"rule": "a spec problem", "kind": "spec-problem",
@@ -1238,8 +1243,9 @@ class ReviewAndGateTest(RunCase):
         r = self.cmd("override", "fix", "--text", "P2 should sort by title; D1 and C1 too")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         fix = json.loads((self.dir / "state.json").read_text())["overrides"][-1]
-        self.assertEqual(fix["text"], "P2 (The list sorts todos by due date with the "
-                         "earliest first) should sort by title; D1 and C1 too")
+        self.assertEqual(fix["text"], "P2 should sort by title; D1 and C1 too")
+        self.assertEqual(fix["key"], {
+            "P2": "The list sorts todos by due date with the earliest first"})
 
     def test_the_ready_gate_names_a_condition_not_verified_at_its_level(self):
         (self.worktree / "app.ts").write_text("export const one = 2;\n")
@@ -1252,9 +1258,8 @@ class ReviewAndGateTest(RunCase):
         r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         summary = json.loads(r.stdout)["summary"]
-        self.assertIn('  N1  P2 "The list sorts todos by due date with the earliest first": '
-                      "not verified against the running system (checked at: unit): "
-                      "the tests cannot start the app", summary)
+        self.assertIn("  N1  P2: not verified against the running system (checked at: "
+                      "unit): the tests cannot start the app", summary)
         self.assertNotIn("1 not verified", "\n".join(summary))
         # A condition exercised in the running app is counted, and an app that
         # could not be stopped is said here, where the user reads it.
@@ -1444,9 +1449,9 @@ class ReviewAndGateTest(RunCase):
         self.assertDecision(summary, "GitHub's review decision is REVIEW_REQUIRED, and "
                             "nobody has reviewed or commented yet: the merge may be "
                             "refused until someone does")
-        self.assertIn('    Pre-existing security finding S2 "session token not rotated" at '
-                      "`src/auth.ts:88`: a separate PR (your answer at the "
-                      "ready-for-review gate)", summary)
+        self.assertIn("    Pre-existing security finding S2 at `src/auth.ts:88`: a separate "
+                      "PR (your answer at the ready-for-review gate)", summary)
+        self.assertIn("  S2  session token not rotated", summary)
         self.assertNotIn("(asked below)", "\n".join(summary))  # answered at the ready gate
         self.assertEqual([q["header"] for q in out["questions"]], ["Gate"])
         self.assertNotIn("Not checked in the running app", "\n".join(summary))

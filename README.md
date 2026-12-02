@@ -633,12 +633,13 @@ must-fix finding, a pre-existing security finding, a deviation from the plan),
 then, after the build, **Not checked in the running app** (N1, N2, …), then the
 checks, with everything green on one line, and where to read more. At the
 post-plan gate that means the conditions (P1, P2, …), the decisions, the scope
-and the risk with its reason, not the whole `PLAN.md`. Every code is shown with
-its name or a few words of what it is. You can answer in your own words and
-name items by code ("D2 is wrong; keep P3"): before your words reach a worker,
-the run writes each code out with what it stands for
-(`skills/auto-dev/scripts/lib/gate_view.py`; the codes are in
-`skills/auto-dev/references/tables.md`, *Codes*).
+and the risk with its reason, not the whole `PLAN.md`. Codes stay short in the
+lines, and every summary, and every stop's report, ends with a key to the codes
+it uses (`C1  null due date crashes sort`), so you never look one up. You can
+answer in your own words and name items by code ("D2 is wrong; keep P3"): the
+worker that acts on your answer gets your words as you typed them, with the
+same kind of key below them (`skills/auto-dev/scripts/lib/gate_view.py`; the
+codes are in `skills/auto-dev/references/tables.md`, *Codes*).
 
 Four more pauses fire only when their situation arises: the **profile
 question** (a repo with no valid saved profile and no `.auto-dev.yml`

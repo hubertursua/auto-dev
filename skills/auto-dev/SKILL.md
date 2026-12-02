@@ -124,7 +124,7 @@ Its exit code says what kind of step it is:
 | 2 | could not run | Tell the user the `ERROR` line and stop. Don't work around it |
 | 3 | the run is complete | Do the `ACTION` if it names a command, then stop |
 | 4 | stop and report | Tell the user every `REPORT` line, in your own words if needed. With a `QUESTION`, the user decides how to go on (_A stop_, below); without one, stop. Do nothing more (one exception: more rounds after a budget stop, below) |
-| 5 | ask the user | Show the `SUMMARY` lines as given, codes and all (when you name a code yourself, put its name beside it: `references/tables.md`, _Codes_), then call AskUserQuestion with the `QUESTION` JSON as given, unless `ACTION` says to read the ticket first: then follow it, and ask only when it says to. Run the `AFTER` line whose label matches the answer, filling in any `<…>` with what the user said |
+| 5 | ask the user | Show the `SUMMARY` lines as given, their key to the codes included (when you name a code in your own words, put a few words of what it is beside it: `references/tables.md`, _Codes_), then call AskUserQuestion with the `QUESTION` JSON as given, unless `ACTION` says to read the ticket first: then follow it, and ask only when it says to. Run the `AFTER` line whose label matches the answer, filling in any `<…>` with what the user said |
 | 6 | a checkpoint | Run the `AFTER` command, give the user the message it prints, and stop |
 
 `next` never exits 1: a step it can't take is a stop (4) that says why.

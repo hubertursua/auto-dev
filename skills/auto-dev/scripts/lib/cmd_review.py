@@ -463,7 +463,9 @@ def post_plan_summary(state, ad, args):
     will be true when it is done, the decisions the plan made for them, its
     scope and risk; the rest of PLAN.md is for the workers."""
     view = gate_view.View()
+    view.known = gate_view.names(ad, state)
     conditions = art.spec_conditions(ad / "PLAN.md")
+    view.defined = {c["id"] for c in conditions}  # listed with their words above
     facts = gate_view.plan_facts(ad)
     view.header += [f"Task: {state['task'].get('text', '')}",
                     f"What will be true when it's done ({len(conditions)}):"]
@@ -508,12 +510,13 @@ def acceptance_block(ad, state=None, view=None, names=None):
     met in full under Checks, each condition not checked against the running
     system as an N item, and what the user must confirm (a behavior change no
     condition asked for, an app left running, what the verifier left
-    unresolved) as a D item. Every condition is named with its words. Returns
+    unresolved) as a D item. The view's key names each condition. Returns
     the view's lines when no view is given."""
     from .cmd_pr import unverified
     own = view is None
     view = view or gate_view.View()
-    names = names if names is not None else gate_view.plan_names(ad)
+    if names is None:
+        view.known.update(gate_view.plan_names(ad))
     ev = art.spec_eval(ad / "SPEC_EVAL.md")
     verdicts, tiers = {}, {}
     named, running = [], 0
@@ -523,7 +526,7 @@ def acceptance_block(ad, state=None, view=None, names=None):
     for row in ev["rows"]:
         verdict, tier = row["Verdict"].strip().lower(), row["Tier"].strip()
         cid = row["#"].strip()
-        who = gate_view.named(cid, names)
+        who = cid
         verdicts[verdict] = verdicts.get(verdict, 0) + 1
         level = art.verified_level(row.get("Level", ""))
         if verdict != "manual" and level["level"] == art.RUNNING_LEVEL \
@@ -593,22 +596,23 @@ def review_block(ad, view=None, names=None, triage=True, state=None):
     view's lines, questions) when no view is given, else ([], questions)."""
     own = view is None
     view = view or gate_view.View()
-    names = names if names is not None else gate_view.finding_names(ad)
+    if names is None:
+        view.known.update(gate_view.finding_names(ad))
     questions = []
     for name in ("CODE_REVIEW.md", "SECURITY_REVIEW.md"):
         text = art.read(ad / name)
         head = art.header_line(text, "**Overall confidence")
         counts = art.header_line(text, "Must-fix:")
         label = name.split("_")[0].title()
-        view.checks.append(gate_view.label(
-            f"{label} review — {head.replace('**', '').replace('Overall ', '')}", names))
+        view.checks.append(f"{label} review — "
+                           f"{head.replace('**', '').replace('Overall ', '')}")
         view.checks.append(f"  {counts}")
         if head and "Low" in head.split("—")[0]:
             view.decide(f"{label} review has Low confidence, which is not a clean pass: "
                         "say what failed before you accept it")
         signed = signed_off(state)
         for row in open_must_fix(text):
-            item = (f"Open must-fix finding {row['ID']} \"{row['Finding']}\" at "
+            item = (f"Open must-fix finding {row['ID']} at "
                     f"{row.get('Location', '').strip('`')} ({label.lower()} review)")
             if row["ID"] in signed:
                 view.checks.append(f"  {item}: you signed it off at a stop; it ships "
@@ -623,12 +627,12 @@ def review_block(ad, view=None, names=None, triage=True, state=None):
             answer = (marks.get(f"triage-{row['ID']}") or marks.get("triage-Others")
                       or {}).get("value") or "not answered"
             said = {"separate": "a separate PR", "ignore": "ignored"}.get(answer, answer)
-            view.checks.append(f"  Pre-existing security finding {row['ID']} "
-                               f"\"{row.get('Finding', '')}\" at {row.get('Location', '')}: "
-                               f"{said} (your answer at the ready-for-review gate)")
+            view.checks.append(f"  Pre-existing security finding {row['ID']} at "
+                               f"{row.get('Location', '')}: {said} (your answer at the "
+                               "ready-for-review gate)")
         pre = []
     for row in pre:
-        view.decide(f"Pre-existing security finding {row['ID']} \"{row.get('Finding', '')}\" "
+        view.decide(f"Pre-existing security finding {row['ID']} "
                     f"({row.get('Confidence', '')}) at {row.get('Location', '')}: "
                     "a separate PR, or ignore it? (asked below)")
     shown = pre if len(pre) <= 3 else pre[:2]
@@ -729,9 +733,8 @@ def ready_summary(state, ad, args):
                           f"draft: {ci_text(state)}")
     if p6.get("exhausted"):
         open_ = "; ".join(str(x) for x in p6["exhausted"].get("open") or [] if x)
-        view.decide(gate_view.label("No round was left to correct what is still open"
-                                    + (f" ({open_})" if open_ else ""),
-                                    gate_view.names(ad, state))
+        view.decide("No round was left to correct what is still open"
+                    + (f" ({open_})" if open_ else "")
                     + ": marking the PR ready ships it, listed in its description")
     recheck = state.get("risk_recheck") or {}
     if recheck.get("high"):
@@ -788,7 +791,7 @@ def pr_summary(state, ad, args, reviewed=True):
     files = sorted({f for f in names if f and not f.startswith(".auto-dev/")
                     and f not in left})
     view = gate_view.View()
-    known = gate_view.names(ad, state)
+    known = view.known = gate_view.names(ad, state)
     view.header += [f"Task: {state['task'].get('text', '')}",
                     f"Branch {state['branch']} → {state['repo']['base']}"]
     view.checks.append(f"Files changed: {len(files)}" + (
@@ -879,7 +882,7 @@ def main_summary(state, ad, args):
                   "bring it in and re-run the stale results first.", "--ref", head)
     from .cmd_pr import MARKER  # the pipeline's own posts are not people's
     view = gate_view.View()
-    known = gate_view.names(ad, state)
+    known = view.known = gate_view.names(ad, state)
     people = [x for x in (info.get("comments") or []) + (info.get("reviews") or [])
               if MARKER not in (x.get("body") or "")]
     decision = info.get("reviewDecision") or "none"

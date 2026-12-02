@@ -257,9 +257,11 @@ instead:`, and pass the answer on as a fact, never as a ruling. To ask one:
 
 Each thing a run numbers has a code whose prefix names its kind, the same in
 every artifact, report and gate, so a code means one thing wherever the user
-reads or types it (`scripts/lib/codes.py` holds this list for the scripts). When
-you name a code to the user, give its name or a few words of what it is beside
-it ("C2, the unchecked null in the export"), never the code alone.
+reads or types it (`scripts/lib/codes.py` holds this list for the scripts). What
+`next` shows the user (a gate's summary, a stop's report) ends with a key to the
+codes it uses: `Codes in this summary:` (or `report:`), one `<code>  <what it
+is>` line each. When you name a code to the user in your own words, give a few
+words of what it is beside it ("C2, the unchecked null in the export").
 
 | Code | What it numbers | Defined in |
 |---|---|---|
@@ -278,9 +280,11 @@ it ("C2, the unchecked null in the export"), never the code alone.
 D and N are numbered afresh each time a gate is asked (`scripts/lib/gate_view.py`
 lays every gate summary out the same way: what needs a decision, what was not
 checked in the running app, the checks, where to read more). `next` saves what
-each one stood for, and `autodev.py gate … --reason` and `autodev.py override
-… --text` write out every code the user's words name, D2 as `D2 (<the item>)`,
-so the worker that acts on their words reads the item, not the code.
+each one stood for. `autodev.py gate … --reason` and `autodev.py override …
+--text` keep the user's words as they typed them and record a key to the codes
+they name (for a gate, only codes its summary showed; for a stop, only codes its
+report showed), and the worker that acts on their words gets that key below
+them: `Codes in the user's words: D2 = <the item>; P3 = <its words>`.
 
 A run started before 5.3 numbered its conditions `1`, `2`, … and its criteria
 `S1`, … in PLAN.md, and named their evidence files `C1.txt` and `CS1.txt`: the
