@@ -668,17 +668,35 @@ run on the change, and the gate is asked again. What each option does is in
 - **The PR** opens as a draft before any review, its description saying it is
   not reviewed yet; once the reviews settle the description is published
   again with them, and the PR is marked ready after the ready-for-review gate.
-  Its description follows the repo's default PR template (never one from a
-  `PULL_REQUEST_TEMPLATE/` folder) and links the Jira ticket. A checklist box in
-  the template is ticked only when the run's files show it is true.
+  Its form is the repo's: the repo's PR template (its default one, or the one
+  the profile names) is the skeleton, each section answered under the
+  template's own heading, and the first section asking what changed and why
+  holds the summary and the Jira ticket link. With no template it takes the
+  sections the repo's recent merged PRs use, as the profile recorded them,
+  else a Summary. A checklist box in the template is ticked only when the
+  run's files show it is true. What auto-dev adds is the same in every repo:
+  one **evidence block** (the acceptance results with their details folded,
+  the quality gate, the reviews, the assumptions to check and the commit they
+  were checked at) under the template's testing heading, else under
+  `## Verification`, and the closing `Generated with Claude Code` line. Only
+  the evidence block is held to auto-dev's wording checks (no internal IDs or
+  pipeline terms); the whole description is checked for secrets and local
+  paths, and a refresh replaces only the evidence block, so what you edit on
+  GitHub stays. The commit subject and the PR title follow the repo's
+  conventions the profile recorded (`commit_format`, `pr_title_format`), and
+  the written rules it names (`pr_guidance`: the repo's CLAUDE.md,
+  CONTRIBUTING and the like, then your own commit or PR skill, read as
+  guidance, never run), else Conventional Commits and the commit's subject.
+  A title check the repo runs (`pr_title_check`) runs before the PR opens
+  (`skills/auto-dev/references/ship.md`).
   With `pr_review.inline_comments: true`, the review findings left open or
   advisory are posted on the PR once the reviews settle.
 - **The merge** goes only through `gh pr merge`, respecting branch protection
   and never with `--admin`: `--squash` by default, `--merge` if the repo
   disallows squash, `--rebase` only when it is the one method allowed. It is
   locked to the checked commit with `--match-head-commit`. The squash commit's
-  body is the description's Summary section only, never the whole
-  description. If someone pushed to the PR branch, the run stops before it
+  body is the section the summary was written in only (the Summary, or the
+  template's own, such as Description), never the whole description. If someone pushed to the PR branch, the run stops before it
   watches CI, pushes or asks a gate, and tells you how to bring those commits
   in to be checked; a commit you pushed
   from the run's worktree (a base merged in by hand, say) is checked again with
@@ -775,8 +793,17 @@ worker to spawn or the question to ask) gets one in this order:
    service, so the verifier never sets the old code up beside it; and a
    `run_recipe`, how to start the repo's app and use it, taken from the
    repo's own run instructions, process or container files and
-   task-runner entries. It never proposes `publish_app_output` or
-   `held_back_checks`: those are yours to set. The
+   task-runner entries. It also records how the repo writes a commit and a
+   PR, so the run's commit and PR follow the repo: the subject's and the
+   title's form, a title check the repo runs, which PR template to follow and
+   where the evidence goes in it, and the files with written rules for them.
+   It reads the repo's rules and CI first (CLAUDE.md, AGENTS.md,
+   CONTRIBUTING, a commit-message lint config, a title check), then its PR
+   templates, then your own CLAUDE.md and commit or PR skills, then the
+   repo's recent commits and merged PRs; where they conflict, the profile and
+   `.auto-dev.yml` win, then the repo's rules and CI, then your machine, then
+   history, then auto-dev's default (Conventional Commits). It never proposes
+   `publish_app_output` or `held_back_checks`: those are yours to set. The
    run shows you the draft and asks: save it for this repo, use it for this run
    only, change something (the profiler redoes the draft as you say, and you're
    asked again), or stop. `autodev.py` writes the saved file.
@@ -996,14 +1023,19 @@ The keys most runs touch:
 | `publish_app_output` | whether the PR description shows the command lines the verifier ran against the running app and the last lines of their output (default `true`, with credentials redacted; `false` shows only the way the app was used, what was expected and the exit code) |
 | `held_back_checks` | an experiment, default `false`: with `true`, the acceptance tester writes one extra check per condition that the coder is not shown and that is never committed, and the verifier runs it first (see *How the build is verified*) |
 | `sensitive_paths` | globs of files the risk re-check treats as sensitive (replaces the profile's list) |
+| `commit_format`, `pr_title_format` | how the repo writes a commit subject and a PR title, each one line with an example (default: a Conventional Commits subject, and the commit's subject as the title) |
+| `pr_title_check` | the repo's own command that checks a PR title, with `<title>` (and `<branch>`); `pr publish` runs it before the PR opens |
+| `pr_body` | `template` (the PR template to follow, when not the default one), `evidence_heading` (the heading the evidence block goes under), `sections` (with no template, the headings the repo's PRs use) |
+| `pr_guidance` | files with the written rules for commits and PRs, read before writing them (the repo's first, then your own) |
 | `pr_review.inline_comments` | post the open and advisory review findings on the PR, once the reviews settle |
 | `checkpoint_events` | events one session records before it checkpoints (default 80) |
 | `jira.states` | the board's state names for In Progress, In Review and Done |
 
 It can also set any profile key (`setup`, `gate`, `test_notes`, …) to override
 the profile. `symbol_lookup`, `property_testing`, `old_code_runs`,
-`publish_app_output`, `held_back_checks` and `sensitive_paths` may sit in
-either place; `run_recipe` belongs in a profile you confirmed, and
+`publish_app_output`, `held_back_checks`, `sensitive_paths` and the commit and
+PR keys (`commit_format`, `pr_title_format`, `pr_title_check`, `pr_body`,
+`pr_guidance`) may sit in either place; `run_recipe` belongs in a profile you confirmed, and
 `.auto-dev.yml` can only turn it off. A run copies these settings when it
 starts, so editing the profile or `.auto-dev.yml` changes the next run, not
 one in flight. Phase 1 (`next --repo`) validates the file with
@@ -1029,7 +1061,8 @@ silently ignored, before anything is created.
   profile's `symbol_lookup`, a property-based testing library the repo
   already depends on, named by the profile's `property_testing`, and
   whatever the profile's `run_recipe` names to use the app (a request tool, a
-  browser-automation tool): auto-dev installs none of them.
+  browser-automation tool), and the tool the repo's own PR title check
+  (`pr_title_check`) runs: auto-dev installs none of them.
 
 The helper scripts in `skills/auto-dev/scripts/` use only Python's standard
 library, except where they read YAML:
@@ -1158,7 +1191,7 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `SPEC_EVAL.md`, `evidence/` | Phase 6, the verifier | the verifier's verdicts, with the level each condition was checked at, the behavior changes no condition asked for, the faults the running app showed and (with the experiment on) the held-back checks' results, and what it ran: `verify prep`'s audit, change set, acceptance run, its exit code and starting tree (`evidence/integrity.txt`, `changes.diff`, `acceptance.txt`, `prep.json`, `tree-start.txt`) and one evidence file per condition (`evidence/<id>.txt`, such as `evidence/P1.txt`); its probes' runs on the old code (`evidence/old-code/`); its required changes (`evidence/corrections.md`); the mutants it chose (`evidence/mutation-set.json`) and runs this pass (`mutants.json`); and the files `autodev.py mutants` writes and keeps across passes (`mutation-*`, `mutate.*`) |
 | `evidence/running/` | `autodev.py app` (Phase 6, for the verifier) | the running-system pass, written by the script (`check-artifact` cross-checks it against the recipe and the session's files before it accepts a `running system` level): `transcript.jsonl` (one JSON line per command the recipe ran and per `app do`: the command, its exit code, the time, the tree hash and its last output lines; an `app do` line also names the condition, the expectation written before it ran and any file it left), each command's whole output (`s<k>/`), a folder per condition for files such as a screenshot (`<id>/`, such as `P1/`), the session's state (`session.json`), and a tracked file that changed while the app was up, as it was left, before `app down` put it back (`tree/s<k>/`). The PR description's "against the running application" lines are generated from these files, which `next` and `pr publish` check before anything is published; nothing here is committed or uploaded |
 | `review/`, `CODE_REVIEW.md`, `SECURITY_REVIEW.md` | Phase 6 | the panel's raw reports and their merged list (`review/pass-<n>/findings.md`), the re-votes (`VOTES-R<k>.md`), the judge's calls, or the standard-risk reviewer's own (`JUDGMENT.md`), the code review built from them (with the report as it stood before the pass, `CODE_REVIEW.before.md`), the security review, and the review's required changes for the coder (`review/pass-<n>/corrections.md`, `review/security-corrections.md`) |
-| `pr-body.md`, `pr-write.md`, `pr-output-comment.md` | Phase 6 | the generated PR description; the sections of it the orchestrator writes (the Summary, the Assumptions, a template section), with the text they draw on, which `pr publish` puts into the description; and output moved out of it when too long |
+| `pr-body.md`, `pr-write.md`, `pr-output-comment.md` | Phase 6 | the generated PR description; the sections of it the orchestrator writes (the summary, the Assumptions to check, a template section), with the text they draw on and the written rules to read first, which `pr publish` puts into the description; and output moved out of it when too long |
 | `triage/` | Phase 6 | the triager's required changes for red CI and human comments, and the comments about an acceptance check, for the tester (`human-<n>-checks.md`) |
 | `deviations/` | Phases 4–6, coder | each plan step the coder built differently, and why (`coder-<n>.md`), for the ready-for-review gate |
 | `spec-problems/` | Phase 6 | a condition a later worker found wrong or missing in `PLAN.md` (`<worker>-<n>.md`), for you to decide |

@@ -94,6 +94,15 @@ run_recipe:
 sensitive_paths: ["src/middleware.ts", "src/users/**"]
 # Optional: the CI provider Phase 6 watches (github-actions|circleci|gitlab|none).
 ci: github-actions
+# Optional: how this repo writes a commit and a PR (each omitted: auto-dev's default).
+commit_format: "<area>: <summary>, lowercase and imperative, e.g. todos: sort by due date"
+pr_title_format: "<summary> (<ticket>), e.g. Sort todos by due date (TODO-7)"
+pr_title_check: "node scripts/check-title.js <title>"   # the repo's own title check
+pr_body:
+  template: ".github/PULL_REQUEST_TEMPLATE/feature.md"  # when not the default template
+  evidence_heading: "How was this tested?"   # the heading the evidence block goes under
+  sections: ["What", "Why"]                  # no template: the recent merged PRs' headings
+pr_guidance: ["CONTRIBUTING.md", "<claude-dir>/skills/pr/SKILL.md"]
 ```
 
 Fields:
@@ -352,6 +361,56 @@ Fields:
   an error. A list in `.auto-dev.yml` replaces the profile's whole list.
 - **`ci`** (optional) — the CI provider. When absent, Phase 1 reads the repo's CI
   config to find it.
+- **How the repo writes a commit and a PR** (all optional): what the commit
+  step and the PR description follow, so a run's commit and PR read like the
+  repo's own rather than auto-dev's (`references/ship.md`, sections 3 and 5).
+  The profiler researches them once, from the repo's written rules and the
+  checks its CI runs (CLAUDE.md, AGENTS.md, CONTRIBUTING, a commit-message
+  lint config, a title check), its PR templates, then the user's own
+  CLAUDE.md and commit or PR skills, then the repo's recent commits and
+  merged PRs; you confirm them with the rest of the profile. Where they
+  conflict, `.auto-dev.yml` and the saved profile come first, then the
+  repo's written rules and CI, then what is on your machine, then history,
+  then auto-dev's default. Without any of them, the commit gets a
+  Conventional Commits subject, the PR the commit's subject as its title,
+  and the repo's default PR template, if it has one, is the description's
+  skeleton; a profile saved before these keys works unchanged.
+  - `commit_format` — how a commit subject is written here, one line with an
+    example. `profile.md` records it on its Commit format line, and `next`'s
+    commit step asks for a subject in that form. Without it, a Conventional
+    Commits subject.
+  - `pr_title_format` — how a PR title is written, one line with an
+    example, when titles take a form the commit subject doesn't. With it,
+    `next` asks for a title of its own when the PR opens (`pr publish
+    --title`); without it the PR is titled with the commit's subject.
+  - `pr_title_check` — a command of the repo's that checks a PR title, with
+    `<title>` where the title goes and optionally `<branch>`, each unquoted
+    as a word of its own (`pr publish` quotes each value itself, and
+    `validate-config.py` refuses a quoted one). `pr publish` runs it in the
+    worktree before it opens the PR; a title it refuses goes back to be
+    written again once, and a command that can't run is exit 2, never a
+    pass. Like a gate command it runs on your machine as written, so read it
+    before you confirm the profile.
+  - `pr_body` — `template`, the repo path of the PR template to follow
+    when it is not GitHub's default one (a template in a
+    `PULL_REQUEST_TEMPLATE/` folder, say); `evidence_heading`, the heading
+    the evidence block goes under (it takes the template's section of that
+    name, or is added); `sections`, for a repo with no template, the
+    headings its recent merged PRs use, in order. Without them the default
+    template is the skeleton, the evidence goes under its first testing
+    section, else `## Verification`, and a repo with no template gets a
+    Summary.
+  - `pr_guidance` — files with written rules for commits and PRs that the
+    orchestrator reads before it writes the subject, the title and its
+    sections of the description: the repo's own first (repo paths), then
+    your own (absolute paths, or `~/…`; a skill's instructions are read,
+    the skill is never run). A path not there is left out, and
+    `profile.md`'s PR guidance line names it as not found.
+
+  Whatever they say, the PR opens as a draft, the evidence block (the
+  acceptance results, quality gate, reviews, assumptions to check and the
+  commit they were checked at) is in it, and it ends with the
+  `Generated with [Claude Code](https://claude.com/claude-code)` line.
 
 ## Saved profiles
 
@@ -545,6 +604,11 @@ sensitive_paths: ["src/middleware.ts"]  # files the risk re-check treats as sens
 security_docs:                # the security directives every worker must obey, used
   - "SECURITY.md"             # instead of the repo defaults; [] turns them off, and
   - "docs/security/authz.md"  # a listed path that doesn't exist is dropped with a warning
+commit_format: "<area>: <summary>"  # how a commit subject is written here; replaces the profile's
+pr_title_format: "<summary> (<ticket>)"  # how a PR title is written, when not as the commit subject
+pr_title_check: "node scripts/check-title.js <title>"  # the repo's own check, run before the PR opens
+pr_body: { evidence_heading: "Testing" }  # the template, the evidence's heading, or recent PRs' sections
+pr_guidance: ["CONTRIBUTING.md"]  # written rules for commits and PRs, read before writing them
 pr_review:
   inline_comments: false      # once the reviews finish, post the findings left open or advisory on the PR
 gates:
