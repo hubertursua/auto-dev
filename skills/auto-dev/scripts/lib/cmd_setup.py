@@ -504,6 +504,15 @@ class Setup:
         from .cmd_next import stop
         found = find_run(self.repo, self.task, self.info.get("ticket"))
         if found is not None:
+            asked, base = getattr(self.args, "base", None), found[1]["repo"].get("base")
+            if asked and base and asked != base:
+                return stop([(f"This task's run already exists, cut from {base}, and its "
+                              f"PR goes into {base}: the base is fixed for a run, so "
+                              f"--base {asked} can't change it."),
+                             (f"To go into {asked}, finish or remove that run "
+                              f"({found[0]}) and start the task again with --base "
+                              f"{asked}.")],
+                            "a different base for a run that exists")
             return self.ready(*found)
         last = self.info["answers"][-1] if self.info["answers"] else None
         if last and last.get("answer") == "stop":
@@ -598,7 +607,10 @@ class Setup:
         return (self.override or {}).get("branches") or {}
 
     def base(self):
-        return self.branches().get("base") or cmd_init.gh_default_branch(self.repo)
+        """The branch the run is cut from and its PR opens into: `next --repo
+        --base`, else .auto-dev.yml's branches.base, else the default branch."""
+        return (self.info.get("base") or self.branches().get("base")
+                or cmd_init.gh_default_branch(self.repo))
 
     # ------------------------------------------------------------ workers
 
@@ -973,7 +985,7 @@ class Setup:
         cmd = [sys.executable, str(AUTODEV), "init", "--repo", self.repo, "--slug", slug,
                "--task", self.task, "--prefix", prefix]
         for flag, key in (("--ticket", "ticket"), ("--ticket-url", "ticket_url"),
-                          ("--ask", "ask"), ("--jira", "jira")):
+                          ("--ask", "ask"), ("--jira", "jira"), ("--base", "base")):
             if info.get(key):
                 cmd += [flag, info[key]]
         if ticket_text:
@@ -1061,7 +1073,7 @@ def run_setup(args):
     repo = cmd_init.repo_root(args.repo)
     folder = open_scratch(repo, task)
     info = load_info(folder)
-    for key in ("ticket", "ticket_url", "ask", "jira"):
+    for key in ("ticket", "ticket_url", "ask", "jira", "base"):
         value = getattr(args, key, None)
         if value:
             info[key] = value
