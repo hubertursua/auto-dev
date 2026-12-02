@@ -628,6 +628,23 @@ runs while the change is reviewed. The pipeline pauses for approval:
   or with `gates.post_plan`) and an optional **open-the-PR gate** before the first
   push (with `gates.open_pr`, for repos that must not push unreviewed code).
 
+Every gate's summary is laid out the same way, for a person rather than for
+the workers: first **Needs your decision** (each item numbered #D1, #D2, …: an
+assumption the plan made for you, a behavior change nobody asked for, an open
+must-fix finding, a pre-existing security finding, a deviation from the plan),
+then, after the build, **Not checked in the running app** (#N1, #N2, …), then the
+checks, with everything green on one line, and where to read more. At the
+post-plan gate that means the conditions (#P1, #P2, …), the decisions, the scope
+and the risk with its reason, not the whole `PLAN.md`. A code you're shown
+carries a `#`, which sets it apart from words that look like one (a priority
+P1, an S3 bucket). Codes stay short in the lines, and every summary, and every
+stop's report, ends with a key to the codes it uses (`#C1  null due date crashes
+sort`), so you never look one up. You can answer in your own words and name
+items by code, with or without the `#` ("#D2 is wrong; keep P3"): the worker
+that acts on your answer gets your words as you typed them, with the same kind
+of key below them (`skills/auto-dev/scripts/lib/gate_view.py`; the
+codes are in `skills/auto-dev/references/tables.md`, *Codes*).
+
 Four more pauses fire only when their situation arises: the **profile
 question** (a repo with no valid saved profile and no `.auto-dev.yml`
 that declares one; `next --repo` asks it), the **gate-check question** (a
@@ -643,8 +660,12 @@ open-the-PR, ready-for-review and main gates, pauses it so you can resume later.
 disk. When a review pass left must-fix findings open because no round was
 left to correct them, the ready-for-review gate names them and offers a fourth
 answer, **Add a round and fix it**: it adds one round to the budget, the run
-corrects what is open, reviews and commits it, and asks the gate again. What
-each option does is in `skills/auto-dev/references/tables.md`.
+corrects what is open, reviews and commits it, and asks the gate again. At the
+ready-for-review gate you can also answer **Fix these first** and say what, in
+your own words and by code ("D1 is fine; fix C2"): the fixer does that and
+nothing more, at no round, then the quality gate, a commit and a review pass
+run on the change, and the gate is asked again. What each option does is in
+`skills/auto-dev/references/tables.md`.
 
 - **The PR** opens as a draft before any review, its description saying it is
   not reviewed yet; once the reviews settle the description is published

@@ -177,6 +177,7 @@ what they said, then run `next`.
 | | Hold (don't push yet) | `gate pr hold --reason "<why>"` | the run is held before anything is pushed |
 | | Stop | `gate pr stop --reason "<why>"` | the run stops; nothing is pushed |
 | Ready for review (Phase 6, once the reviews on the draft PR settle and CI on it was watched) | Mark ready for review | `gate ready proceed` | `gh pr ready`, then Jira In Review, CI once more, people's comments, the main gate |
+| | Fix these first (say what) | `gate ready fix --reason "<what the user wants fixed>"` (their words, codes and all: `gate` writes each code out) | the fixer does what they said and nothing more (no round); once it fixed something, the quality gate, a commit and a review pass run on it, and this gate is asked again. A fixer that proposes something else or can't do it changes nothing, and the gate asks again, saying so |
 | | Hold (keep it a draft) | `gate ready hold --reason "<why>"` | the run is held; the PR stays a draft |
 | | Stop | `gate ready stop --reason "<why>"` | the run stops; the draft PR stays open |
 | | Add a round and fix it (only when a review pass left must-fix findings open for want of a round, before the PR is marked ready) | `budget raise --by 1` | one round is added; `next` spends it on the correction for what is open, then the review pass and the commit, and asks this gate again |
@@ -257,9 +258,15 @@ instead:`, and pass the answer on as a fact, never as a ruling. To ask one:
 
 Each thing a run numbers has a code whose prefix names its kind, the same in
 every artifact, report and gate, so a code means one thing wherever the user
-reads or types it (`scripts/lib/codes.py` holds this list for the scripts). When
-you name a code to the user, give its name or a few words of what it is beside
-it ("C2, the unchecked null in the export"), never the code alone.
+reads or types it (`scripts/lib/codes.py` holds this list for the scripts). The
+run's files and the scripts write a code bare (`C2`); what `next` shows the
+user (a gate's summary, a stop's report) writes it with a `#` (`#C2`), which
+sets it apart from words that look like one (a priority P1, an S3 bucket), and
+ends with a key to the codes it uses: `Codes in this summary:` (or `report:`),
+one `#<code>  <what it is>` line each. When you name a code to the user in your
+own words, write it with its `#` and give a few words of what it is beside it
+("#C2, the unchecked null in the export"). The user may type a code with or
+without the `#`.
 
 | Code | What it numbers | Defined in |
 |---|---|---|
@@ -272,6 +279,18 @@ it ("C2, the unchecked null in the export"), never the code alone.
 | C1 | a code-review finding | CODE_REVIEW.md |
 | S1 | a security-review finding | SECURITY_REVIEW.md |
 | M1 | a planted mutant | SPEC_EVAL.md |
+| D1 | an item a gate asks you to decide on | the gate's summary |
+| N1 | a condition a gate shows as not checked in the running app | the gate's summary |
+
+D and N are numbered afresh each time a gate is asked (`scripts/lib/gate_view.py`
+lays every gate summary out the same way: what needs a decision, what was not
+checked in the running app, the checks, where to read more). `next` saves what
+each one stood for. `autodev.py gate … --reason` and `autodev.py override …
+--text` keep the user's words as they typed them and record a key to the codes
+they name (a code typed with its `#`, any the run has; one typed without it,
+only if the summary or report they answer showed it), and the worker that acts
+on their words gets that key below them: `Codes in the user's words: #D2 = <the
+item>; #P3 = <its words>`.
 
 A run started before 5.3 numbered its conditions `1`, `2`, … and its criteria
 `S1`, … in PLAN.md, and named their evidence files `C1.txt` and `CS1.txt`: the

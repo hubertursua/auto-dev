@@ -804,13 +804,30 @@ class PlanTest(NextCase):
         self.critic("REVISE", risk="standard", blockers=1, mode="recheck")
         out = self.next(5)  # asked even at standard risk, before any check is written
         state = self.state()
+        # What the summary's codes stand for is saved, for `gate --reason`.
+        self.assertEqual(state["gate_codes"]["gate"], "post-plan")
+        self.assertTrue(state["gate_codes"]["codes"]["D1"].startswith("Open blocker B1"))
+        self.assertIn("P1", state["gate_codes"]["shown"])
+        # Asking again is no event of the run, and --explain saves nothing.
+        events = state.get("events")
+        self.next(5)
+        self.assertEqual(self.state().get("events"), events)
+        state["gate_codes"] = {"gate": "post-plan", "codes": {}, "shown": []}
+        self.write_state(state)
+        r = self.autodev("next", "--dir", self.dir, "--explain")
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+        self.assertEqual(self.state()["gate_codes"]["codes"], {})
+        self.next(5)
+        state = self.state()
         self.assertEqual(state["plan_blockers"], 2)
         self.assertTrue(state["settings"]["post_plan_gate"])
         self.assertFalse(state["high_risk"])
         self.assertNotIn("tests_commits", state)
-        self.assertIn("left these blockers open", " ".join(out["SUMMARY"]))
+        self.assertIn("Open blocker #B1 from the plan critic, left after the planner's one "
+                      "revision", " ".join(out["SUMMARY"]))
         text = json.dumps(out)
-        self.assertIn("B1. the plan misses case 1", text)
+        self.assertIn("Open blocker #B1 from the plan critic, left after the planner's one "
+                      "revision: the plan misses case 1", text)
         self.assertIn("plan-review/2.md", text)
         self.assertEqual(self.state()["budget"]["remaining"], 3)  # one round in all
 
@@ -834,12 +851,18 @@ class PlanTest(NextCase):
         self.expect("planner", "REVISED", **{**PLANNED, "risk": "standard"})
         self.critic("REVISE", risk="standard", blockers=1, mode="recheck")
         self.next(5)
-        self.autodev("gate", "post-plan", "revise", "--reason", "drop case 1",
+        self.autodev("gate", "post-plan", "revise", "--reason", "D1: drop case 1",
                      "--dir", self.dir)
-        self.expect("planner", "REVISED", **{**PLANNED, "risk": "standard"})
+        _, jobs = self.expect("planner")
+        # The planner gets the user's words as typed, and what D1 was.
+        direction = self.sets(*jobs[0])["direction"]
+        self.assertTrue(direction.startswith("D1: drop case 1\nCodes in the user's words: "
+                                             "#D1 = Open blocker B1 from the plan critic"),
+                        direction)
+        self.answer(*jobs[0], "REVISED", **{**PLANNED, "risk": "standard"})
         out = self.next(5)  # asked again, without the old blockers
         self.assertNotIn("plan_blockers", self.state())
-        self.assertNotIn("left these blockers open", json.dumps(out))
+        self.assertNotIn("Open blocker", json.dumps(out))
         notes = [n["text"] for n in self.state()["notes"] if "still open" in n["text"]]
         self.assertEqual(len(notes), 1)  # the critic's blockers are not sent twice
         self.after(out, "Approve & build")
@@ -916,8 +939,12 @@ class PlanTest(NextCase):
         _, jobs = self.expect("acceptance-tester")
         self.answer(*jobs[0], "WRITTEN", checks="1", ambiguous="2")  # still two ways
         out = self.next(4)  # free, but once: no planner/tester loop
-        self.assertIn("still finds condition(s) P2 reading two ways",
+        self.assertIn("still finds condition(s) #P2 reading two ways",
                       " ".join(out["REPORT"]))
+        # The report ends with the key to the codes it uses.
+        self.assertEqual(out["REPORT"][-2:], [
+            "Codes in this report:",
+            "  #P2  The list sorts todos by due date with the earliest first"])
         self.assert_counted(22, "a condition still reads two ways after the planner's "
                             "decision", 3)
 
@@ -2746,7 +2773,7 @@ class ShipTest(NextCase):
         out = self.next(4)
         report = " ".join(out["REPORT"])
         self.assertIn("from a comment on the PR", report)
-        self.assertIn("condition P2: comment 77", report)
+        self.assertIn("condition #P2: comment 77", report)
         self.sign_off(out, "the spec is right")
         self.assertIn("main gate", self.next(5)["QUESTION"])  # nothing else open
 
@@ -2807,8 +2834,9 @@ class ShipTest(NextCase):
         self.review_clean()
         self.refresh_body()
         summary = "\n".join(self.next(5)["SUMMARY"])  # the ready-for-review gate
-        self.assertIn("Coder #1 deviated from the plan", summary)
-        self.assertIn("- step 1: the field goes on the Todo type", summary)
+        self.assertIn("The coder built it differently from the plan you approved: step 1: "
+                      "the field goes on the Todo type", summary)
+        self.assertIn("(coder #1, ", summary)
 
     def test_human_blockers_and_checks_share_one_round(self):
         self.open_pr()
@@ -3069,7 +3097,7 @@ class ShipTest(NextCase):
         out = self.next(5)  # nothing is committed or pushed before the answer
         self.assertIn("pr gate", out["QUESTION"])
         self.assertIn("Not verified or reviewed yet", " ".join(out["SUMMARY"]))
-        files = next(ln for ln in out["SUMMARY"] if ln.startswith("Files changed"))
+        files = next(ln for ln in out["SUMMARY"] if ln.strip().startswith("Files changed"))
         self.assertIn("src/due.acceptance.test.ts", files)  # committed before the build
         self.assertIn("due.ts", files)  # and the build, not committed yet
         self.assertNotIn("verified_sha", self.state()["phase6"])
@@ -3352,7 +3380,8 @@ class ShipTest(NextCase):
         self.assertIn("line 1200 ok", sent)
         self.assertNotIn("line 1190 ok", sent)
 
-    READY_ANSWERS = ("Mark ready for review", "Hold (keep it a draft)", "Stop")
+    READY_ANSWERS = ("Mark ready for review", "Fix these first (say what)",
+                     "Hold (keep it a draft)", "Stop")
     ADD_A_ROUND = "Add a round and fix it"
 
     def gate_labels(self, out):
@@ -4317,7 +4346,7 @@ class LeanTest(NextCase):
         out = self.next(4)
         report = " ".join(out["REPORT"])
         self.assertIn("the evidence `autodev.py app` recorded for it is missing", report)
-        self.assertIn("condition P1: its run against the running app cites evidence that "
+        self.assertIn("condition #P1: its run against the running app cites evidence that "
                       "is not there", report)
         self.assertIn("list.png is gone", report)
         self.assertEqual(self.published(), published)  # nothing was published
@@ -4402,10 +4431,12 @@ class LeanTest(NextCase):
         # The gate does not count it as checked against the running system.
         summary = "\n".join(out["SUMMARY"])
         self.assertNotIn("condition(s) checked against the running system", summary)
-        self.assertIn("1 not verified against the running system: the report says the "
+        self.assertIn("#P1: not verified against the running system: the report says the "
                       "running app was used for it, and the evidence of that run was "
-                      "missing or changed; published without it at the user's decision",
+                      "missing or changed; published without it at your decision",
                       summary)
+        self.assertIn("  #P1  A todo can carry a due date that the list shows next to its "
+                      "title", summary)  # in the key
 
     def test_evidence_rewritten_before_every_publish_stops_instead_of_looping(self):
         self.draft_pr()
@@ -4637,7 +4668,7 @@ class LeanTest(NextCase):
         self.answer(*jobs[0], "STANDS", checks="0", ambiguous="none")
         out = self.next(4)  # workers never settle it between themselves
         report = " ".join(out["REPORT"])
-        self.assertIn("checks of condition(s) P1 right as written", report)
+        self.assertIn("checks of condition(s) #P1 right as written", report)
         self.assertIn("the verifier or the code review judges them wrong", report)
         self.sign_off(out, "the check is right")
         self.refresh_body()  # nothing changed: on to the ready gate
@@ -4680,7 +4711,7 @@ class LeanTest(NextCase):
         out = self.next(4)
         report = " ".join(out["REPORT"])
         self.assertIn("found PLAN.md wrong in review pass 1", report)
-        self.assertIn("condition P1: the ticket asks for the latest due date first", report)
+        self.assertIn("condition #P1: the ticket asks for the latest due date first", report)
         self.assertEqual(self.state()["stop"]["kind"], "spec-problem")
         self.assert_counted(20, "a worker found a criterion wrong", 6)
         self.assertEqual(self.state()["budget"]["remaining"], left)  # no round, no coder
@@ -9240,7 +9271,7 @@ class RiskAtTheReadyGateTest(NextCase):
         out = self.next(5)
         self.assertIn("ready gate", out["QUESTION"])
         self.assertIn("Risk: high after the build (it touches src/auth/token.ts)",
-                      out["SUMMARY"])
+                      "\n".join(out["SUMMARY"]))
 
 
 class AppLeftFilesAtTheReadyGateTest(NextCase):
@@ -9262,7 +9293,8 @@ class AppLeftFilesAtTheReadyGateTest(NextCase):
         summary = "\n".join(out["SUMMARY"])
         self.assertIn("Left in the worktree by the running app (1, not part of the change, "
                       "not committed): logs/app.log", summary)
-        changed = next(line for line in out["SUMMARY"] if line.startswith("Files changed"))
+        changed = next(line for line in out["SUMMARY"]
+                       if line.strip().startswith("Files changed"))
         self.assertNotIn("logs/app.log", changed)
         # Gone, it is no longer shown.
         (self.worktree / "logs" / "app.log").unlink()
@@ -9291,7 +9323,7 @@ class DeclaredPathAtTheReadyGateTest(NextCase):
         out = self.next(5)
         self.assertIn("ready gate", out["QUESTION"])
         self.assertIn("Risk: high after the build (it touches src/users/controller.ts)",
-                      out["SUMMARY"])
+                      "\n".join(out["SUMMARY"]))
 
 
 class ReviewEffortTest(NextCase):
@@ -10052,13 +10084,124 @@ class OverrideShipTest(OverrideCase):
         self.assertIn("ready gate", out["QUESTION"])
         summary = " ".join(out["SUMMARY"])
         self.assertIn("Signed off by the user", summary)
-        self.assertIn("C1 can’t happen in production", summary)
+        self.assertIn("#C1 can’t happen in production", summary)
+        # The finding it signed off is no longer asked about, but still listed.
+        self.assertNotIn("unless it is fixed", summary)
+        self.assertIn("Open must-fix finding #C1 at src/sort.ts:4 (code review): you signed "
+                      "it off at a stop", summary)
+        self.assertIn("Codes in this summary:", summary)
+        self.assertIn("  #C1  null due date crashes sort", out["SUMMARY"])
         sys.path.insert(0, str(SCRIPTS))
         head = self.sh("git", "rev-parse", "HEAD", cwd=self.worktree).strip()
         body = import_module("lib.cmd_pr").generate(self.state(), self.dir, head)
         text = body.read_text()
         self.assertIn("## Overrides by the user", text)
         self.assertIn("C1 can’t happen in production", text.split("## Overrides")[1])
+
+    def at_the_ready_gate(self):
+        out = self.unchanged_correction()
+        r = self.answer_stop(out, "Sign off and go on", "C1 can't happen in production")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.refresh_body()
+        out = self.next(5)
+        self.assertIn("ready gate", out["QUESTION"])
+        return out
+
+    def test_fix_these_first_sends_the_fixer_then_checks_and_asks_again(self):
+        out = self.at_the_ready_gate()
+        labels = json.loads(out["QUESTION"])["questions"][0]["options"]
+        self.assertEqual(labels[1]["label"], "Fix these first (say what)")
+        self.assertTrue(any(ln.startswith('"Fix these first (say what)" → ')
+                            and "gate ready fix --reason" in ln for ln in out["AFTER"]))
+        left = self.state()["budget"]["remaining"]
+        r = self.autodev("gate", "ready", "fix", "--reason",
+                         "fix C1 after all: guard the sort", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        fix = self.state()["overrides"][-1]
+        self.assertEqual((fix["gate"], fix["status"]), ("ready", "open"))
+        _, jobs = self.expect("fixer")
+        # The fixer reads the finding, not just its code.
+        self.assertEqual(self.sets(*jobs[0])["instruction"],
+                         "fix C1 after all: guard the sort\nCodes in the user's words: "
+                         "#C1 = null due date crashes sort")
+        self.assertIn("at the ready-for-review gate", self.sets(*jobs[0])["stopped"])
+        n = jobs[0][1]
+        (self.worktree / "src").mkdir(exist_ok=True)
+        (self.worktree / "src" / "sort.ts").write_text("guarded\n")
+        self.report(n, changed="- `src/sort.ts` — the guard")
+        self.answer("fixer", n, "FIXED", fix_report="x", changed="1")
+        self.quality_gate()  # then commit and a review pass, before the gate again
+        self.assertEqual(self.state()["overrides"][-1]["status"], "fixed")
+        self.assertEqual(self.state()["budget"]["remaining"], left)  # no round
+        # A review pass on what it changed, its commit, and the gate is asked again.
+        self.review_clean()
+        self.assertIn("commit: run", self.next(0)["ACTION"])
+        r = self.autodev("commit", "--message", "fix: guard the sort", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = self.next(0)
+        self.assertIn("push", out["ACTION"])
+        self.sh("git", "push", "-q", "origin", "HEAD", cwd=self.worktree)
+        self.after(out)
+        self.refresh_body()
+        out = self.next(5)
+        self.assertIn("ready gate", out["QUESTION"])
+        self.assertIn("Fixed at the user's instruction at the ready-for-review gate: fix "
+                      "C1 after all", " ".join(out["SUMMARY"]))
+
+    def test_a_fix_that_changed_nothing_asks_the_gate_again_with_no_pass(self):
+        self.at_the_ready_gate()
+        self.autodev("gate", "ready", "fix", "--reason", "tidy the sort", "--dir", self.dir)
+        _, jobs = self.expect("fixer")
+        self.report(jobs[0][1])
+        self.answer("fixer", jobs[0][1], "FIXED", fix_report="x", changed="0")
+        passes = len(self.state()["phase6"].get("passes") or [])
+        out = self.next(5)
+        self.assertIn("ready gate", out["QUESTION"])
+        self.assertEqual(len(self.state()["phase6"].get("passes") or []), passes)
+        self.assertIn("at the ready-for-review gate: tidy the sort (no file changed)",
+                      " ".join(out["SUMMARY"]))
+
+    def test_a_fix_after_a_hold_goes_on_and_a_later_answer_drops_an_open_fix(self):
+        self.at_the_ready_gate()
+        self.autodev("gate", "ready", "hold", "--reason", "later", "--dir", self.dir)
+        self.assertEqual(self.state()["phases"]["6"]["status"], "held")
+        r = self.autodev("gate", "ready", "fix", "--reason", "guard the sort",
+                         "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.state()["phases"]["6"]["status"], "in-progress")
+        # The user changes their mind before the fixer is out: it never is.
+        self.autodev("gate", "ready", "hold", "--reason", "not now", "--dir", self.dir)
+        self.assertEqual(self.state()["overrides"][-1]["status"], "dropped")
+        out = self.next(4)
+        self.assertNotIn("fixer", json.dumps(out.get("AGENT")))
+        # A stopped run takes no fix.
+        self.autodev("gate", "ready", "stop", "--reason", "done", "--dir", self.dir)
+        r = self.autodev("gate", "ready", "fix", "--reason", "x", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+    def test_a_fix_the_fixer_could_not_make_is_shown_when_the_gate_asks_again(self):
+        self.at_the_ready_gate()
+        r = self.autodev("gate", "ready", "fix", "--reason", "rewrite the sort",
+                         "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, jobs = self.expect("fixer")
+        n = jobs[0][1]
+        self.report(n, proposal="move the sort to the server")
+        self.answer("fixer", n, "NEEDS_CONSENT", fix_report="x", changed="0")
+        out = self.next(5)
+        self.assertIn("ready gate", out["QUESTION"])
+        summary = "\n".join(out["SUMMARY"])
+        self.assertIn('The fix you asked for here ("rewrite the sort") was not made: the '
+                      "fixer needs more than your words allow", summary)
+        self.assertEqual(self.state()["overrides"][-1]["status"], "proposed")
+
+    def test_fix_these_first_needs_the_user_s_words(self):
+        self.at_the_ready_gate()
+        r = self.autodev("gate", "ready", "fix", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("needs --reason", r.stdout + r.stderr)
+        r = self.autodev("gate", "main", "fix", "--reason", "x", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)  # the ready gate only
 
     def test_a_fix_before_the_first_commit_is_gated_with_the_build(self):
         self.ship_ready()

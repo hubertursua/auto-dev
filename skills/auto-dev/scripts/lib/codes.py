@@ -19,6 +19,9 @@ CODES = (
     ("C", "a code-review finding", "CODE_REVIEW.md"),
     ("S", "a security-review finding", "SECURITY_REVIEW.md"),
     ("M", "a planted mutant", "SPEC_EVAL.md"),
+    ("D", "an item a gate asks you to decide on", "the gate's summary"),
+    ("N", "a condition a gate shows as not checked in the running app",
+     "the gate's summary"),
 )
 
 PREFIXES = tuple(prefix for prefix, _, _ in CODES)
