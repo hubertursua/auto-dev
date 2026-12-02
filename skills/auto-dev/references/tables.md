@@ -272,6 +272,15 @@ it ("C2, the unchecked null in the export"), never the code alone.
 | C1 | a code-review finding | CODE_REVIEW.md |
 | S1 | a security-review finding | SECURITY_REVIEW.md |
 | M1 | a planted mutant | SPEC_EVAL.md |
+| D1 | an item a gate asks you to decide on | the gate's summary |
+| N1 | a condition a gate shows as not checked in the running app | the gate's summary |
+
+D and N are numbered afresh each time a gate is asked (`scripts/lib/gate_view.py`
+lays every gate summary out the same way: what needs a decision, what was not
+checked in the running app, the checks, where to read more). `next` saves what
+each one stood for, and `autodev.py gate … --reason` and `autodev.py override
+… --text` write out every code the user's words name, D2 as `D2 (<the item>)`,
+so the worker that acts on their words reads the item, not the code.
 
 A run started before 5.3 numbered its conditions `1`, `2`, … and its criteria
 `S1`, … in PLAN.md, and named their evidence files `C1.txt` and `CS1.txt`: the

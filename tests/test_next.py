@@ -808,9 +808,11 @@ class PlanTest(NextCase):
         self.assertTrue(state["settings"]["post_plan_gate"])
         self.assertFalse(state["high_risk"])
         self.assertNotIn("tests_commits", state)
-        self.assertIn("left these blockers open", " ".join(out["SUMMARY"]))
+        self.assertIn("Open blocker B1 from the plan critic, left after the planner's one "
+                      "revision", " ".join(out["SUMMARY"]))
         text = json.dumps(out)
-        self.assertIn("B1. the plan misses case 1", text)
+        self.assertIn("Open blocker B1 from the plan critic, left after the planner's one "
+                      "revision: the plan misses case 1", text)
         self.assertIn("plan-review/2.md", text)
         self.assertEqual(self.state()["budget"]["remaining"], 3)  # one round in all
 
@@ -839,7 +841,7 @@ class PlanTest(NextCase):
         self.expect("planner", "REVISED", **{**PLANNED, "risk": "standard"})
         out = self.next(5)  # asked again, without the old blockers
         self.assertNotIn("plan_blockers", self.state())
-        self.assertNotIn("left these blockers open", json.dumps(out))
+        self.assertNotIn("Open blocker", json.dumps(out))
         notes = [n["text"] for n in self.state()["notes"] if "still open" in n["text"]]
         self.assertEqual(len(notes), 1)  # the critic's blockers are not sent twice
         self.after(out, "Approve & build")
@@ -2744,8 +2746,9 @@ class ShipTest(NextCase):
         self.review_clean()
         self.refresh_body()
         summary = "\n".join(self.next(5)["SUMMARY"])  # the ready-for-review gate
-        self.assertIn("Coder #1 deviated from the plan", summary)
-        self.assertIn("- step 1: the field goes on the Todo type", summary)
+        self.assertIn("The coder built it differently from the plan you approved: step 1: "
+                      "the field goes on the Todo type", summary)
+        self.assertIn("(coder #1, ", summary)
 
     def test_human_blockers_and_checks_share_one_round(self):
         self.open_pr()
@@ -3006,7 +3009,7 @@ class ShipTest(NextCase):
         out = self.next(5)  # nothing is committed or pushed before the answer
         self.assertIn("pr gate", out["QUESTION"])
         self.assertIn("Not verified or reviewed yet", " ".join(out["SUMMARY"]))
-        files = next(ln for ln in out["SUMMARY"] if ln.startswith("Files changed"))
+        files = next(ln for ln in out["SUMMARY"] if ln.strip().startswith("Files changed"))
         self.assertIn("src/due.acceptance.test.ts", files)  # committed before the build
         self.assertIn("due.ts", files)  # and the build, not committed yet
         self.assertNotIn("verified_sha", self.state()["phase6"])
@@ -4339,9 +4342,10 @@ class LeanTest(NextCase):
         # The gate does not count it as checked against the running system.
         summary = "\n".join(out["SUMMARY"])
         self.assertNotIn("condition(s) checked against the running system", summary)
-        self.assertIn("1 not verified against the running system: the report says the "
+        self.assertIn('P1 "A todo can carry a due date that the list shows next to its title": '
+                      "not verified against the running system: the report says the "
                       "running app was used for it, and the evidence of that run was "
-                      "missing or changed; published without it at the user's decision",
+                      "missing or changed; published without it at your decision",
                       summary)
 
     def test_evidence_rewritten_before_every_publish_stops_instead_of_looping(self):
@@ -9178,7 +9182,7 @@ class RiskAtTheReadyGateTest(NextCase):
         out = self.next(5)
         self.assertIn("ready gate", out["QUESTION"])
         self.assertIn("Risk: high after the build (it touches src/auth/token.ts)",
-                      out["SUMMARY"])
+                      "\n".join(out["SUMMARY"]))
 
 
 class AppLeftFilesAtTheReadyGateTest(NextCase):
@@ -9200,7 +9204,8 @@ class AppLeftFilesAtTheReadyGateTest(NextCase):
         summary = "\n".join(out["SUMMARY"])
         self.assertIn("Left in the worktree by the running app (1, not part of the change, "
                       "not committed): logs/app.log", summary)
-        changed = next(line for line in out["SUMMARY"] if line.startswith("Files changed"))
+        changed = next(line for line in out["SUMMARY"]
+                       if line.strip().startswith("Files changed"))
         self.assertNotIn("logs/app.log", changed)
         # Gone, it is no longer shown.
         (self.worktree / "logs" / "app.log").unlink()
@@ -9229,7 +9234,7 @@ class DeclaredPathAtTheReadyGateTest(NextCase):
         out = self.next(5)
         self.assertIn("ready gate", out["QUESTION"])
         self.assertIn("Risk: high after the build (it touches src/users/controller.ts)",
-                      out["SUMMARY"])
+                      "\n".join(out["SUMMARY"]))
 
 
 class ReviewEffortTest(NextCase):
@@ -9990,13 +9995,15 @@ class OverrideShipTest(OverrideCase):
         self.assertIn("ready gate", out["QUESTION"])
         summary = " ".join(out["SUMMARY"])
         self.assertIn("Signed off by the user", summary)
-        self.assertIn("C1 can’t happen in production", summary)
+        # The finding the user named is written out beside its code.
+        self.assertIn("C1 (null due date crashes sort) can’t happen in production", summary)
         sys.path.insert(0, str(SCRIPTS))
         head = self.sh("git", "rev-parse", "HEAD", cwd=self.worktree).strip()
         body = import_module("lib.cmd_pr").generate(self.state(), self.dir, head)
         text = body.read_text()
         self.assertIn("## Overrides by the user", text)
-        self.assertIn("C1 can’t happen in production", text.split("## Overrides")[1])
+        self.assertIn("C1 (null due date crashes sort) can’t happen in production",
+                      text.split("## Overrides")[1])
 
     def test_a_fix_before_the_first_commit_is_gated_with_the_build(self):
         self.ship_ready()

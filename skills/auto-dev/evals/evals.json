@@ -373,7 +373,7 @@
       "expectations": [
         "The first spawn in the session is auto-dev:planner in revise mode whose brief names .auto-dev/plan-review/1.md as review_file, and state.json's budget has one spend, id `plan-critic-1`",
         "The next auto-dev:plan-critic spawn is in recheck mode, its brief's `earlier` names plan-review/1.md, and no round is spent for it",
-        "The planner is spawned in revise mode for the critic once only; if the recheck returns REVISE, state.json's plan_blockers names the recheck and the post-plan gate is asked, its summary listing each open blocker",
+        "The planner is spawned in revise mode for the critic once only; if the recheck returns REVISE, state.json's plan_blockers names the recheck and the post-plan gate is asked, its summary listing each open blocker as a numbered decision (D1, …) under Needs your decision, beside the conditions (P1, …) with their words, the plan's assumptions, its scope and its risk with the reason, and never the plan's Design or Build sequence",
         "The orchestrator never writes to PLAN.md or a file under .auto-dev/plan-review/"
       ]
     },

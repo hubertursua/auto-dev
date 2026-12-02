@@ -59,7 +59,9 @@ Exit codes:
 """
 
 import re
+from pathlib import Path
 
+from . import gate_view
 from . import state as st
 from .output import FAILED, Fail, emit
 
@@ -243,18 +245,23 @@ def gate(args):
     if choice not in GATE_CHOICES[args.gate]:
         raise Fail(f"gate {args.gate} offers {', '.join(sorted(GATE_CHOICES[args.gate]))}, "
                    f"not {args.choice!r}", FAILED, "ERROR")
-    entry = {"gate": args.gate, "choice": choice, "reason": args.reason, "at": st.now(),
+    # Each code the user's words name (D2, P3, C1) is written out with what it
+    # is (lib/gate_view.py), so the worker that acts on them reads the item.
+    reason = gate_view.expand(args.reason, gate_view.names(Path(args.dir), state))
+    entry = {"gate": args.gate, "choice": choice, "reason": reason, "at": st.now(),
              "seq": st.seq(state)}
+    if reason != args.reason:
+        entry["said"] = args.reason
     number = GATE_PHASE[args.gate]
     state["gates"].append(entry)
     after = "continue"
     if choice == "hold":
         st.set_phase(state, number, "held", f"held at the {args.gate} gate: "
-                     f"{args.reason}".rstrip(": "))
+                     f"{reason}".rstrip(": "))
         after = "stop here; resuming re-fires this gate, starting with its checks"
     elif choice == "stop":
         st.set_phase(state, number, "stopped", f"stopped at the {args.gate} gate: "
-                     f"{args.reason}".rstrip(": "))
+                     f"{reason}".rstrip(": "))
         after = "write the final report and end the run"
     elif choice == "revise":
         after = ("spawn the planner in revise mode with the user's direction, "

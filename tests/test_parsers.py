@@ -1066,10 +1066,103 @@ class ReviewAndGateTest(RunCase):
         summary = "\n".join(out["summary"])
         self.assertIn("Acceptance — 3 met (2 Strong, 1 Adequate)", summary)
         self.assertIn("Test changes: 1 justified", summary)
-        self.assertIn("S2 (Medium) `src/auth.ts:88`", summary)
+        self.assertIn('Pre-existing security finding S2 "session token not rotated" (Medium) '
+                      "at `src/auth.ts:88`", summary)
         self.assertEqual([q["header"] for q in out["questions"]], ["Gate", "S2"])
         self.assertEqual(out["questions"][0]["options"][0]["label"],
                          "Mark ready for review")
+
+    def assertDecision(self, summary, text):
+        """`text` is one of the summary's D items, under its code."""
+        self.assertTrue(any(re.fullmatch(r"  D\d+  " + re.escape(text), ln) for ln in summary),
+                        (text, summary))
+
+    def summary(self, gate):
+        r = self.lib("gate-summary", "--dir", self.dir, gate, "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = json.loads(r.stdout)
+        return out["summary"], out["codes"]
+
+    def test_the_post_plan_summary_shows_what_a_person_decides_not_the_whole_plan(self):
+        plan = self.dir / "PLAN.md"
+        plan.write_text(plan.read_text().replace(
+            "## Assumptions\n- none", "## Assumptions\n- Due dates are stored in UTC, "
+            "since the ticket names no time zone\n- An empty list shows no header"))
+        summary, codes = self.summary("post-plan")
+        text = "\n".join(summary)
+        self.assertIn("What will be true when it's done (3):", summary)
+        self.assertIn("  P1  A todo can carry a due date that the list shows next to its "
+                      "title", summary)
+        self.assertIn("  PS1  Only the owner can set a todo's due date  [security]", summary)
+        self.assertIn("Needs your decision (2):", summary)
+        self.assertIn("  D1  Assumption the plan made for you: Due dates are stored in UTC, "
+                      "since the ticket names no time zone", summary)
+        self.assertIn("  D2  Assumption the plan made for you: An empty list shows no "
+                      "header", summary)
+        self.assertIn("  Risk: standard — only the owner may set a due date", summary)
+        self.assertIn("  Size: FITS — one field and one sort", summary)
+        self.assertIn("    `src/due.ts` — modify: add the due date", summary)
+        self.assertIn("  Migrations / config: none", summary)
+        # The parts written for the workers stay in PLAN.md.
+        for detail in ("A due date on each todo", "add the field", "Example:", "Verify by"):
+            self.assertNotIn(detail, text)
+        self.assertNotIn("Not checked in the running app", text)  # nothing is built yet
+        self.assertEqual(sorted(codes), ["D1", "D2"])
+        self.assertTrue(codes["D2"].endswith("An empty list shows no header"))
+        # A plan whose only assumption is "none" asks nothing.
+        plan.write_text(PLAN)
+        summary, codes = self.summary("post-plan")
+        self.assertIn("Needs your decision: nothing", summary)
+        self.assertEqual(codes, {})
+
+    def test_the_ready_summary_puts_what_needs_a_decision_first_with_names(self):
+        (self.worktree / "app.ts").write_text("export const one = 2;\n")
+        self.reports()
+        path = self.dir / "SPEC_EVAL.md"
+        path.write_text(path.read_text().replace(
+            "| 2 | sorted | met | Adequate | unit |",
+            "| 2 | sorted | met | Adequate | unit — not verified against the running "
+            "system: the tests cannot start the app |"))
+        summary, codes = self.summary("ready")
+        decide = summary.index(next(ln for ln in summary
+                                    if ln.startswith("Needs your decision (")))
+        unchecked = summary.index("Not checked in the running app (1):")
+        checks = summary.index("Checks:")
+        self.assertLess(decide, unchecked)
+        self.assertLess(unchecked, checks)
+        text = "\n".join(summary)
+        self.assertIn('Open must-fix finding C1 "null due date crashes sort" at '
+                      "src/sort.ts:4 (code review)", text)
+        self.assertIn('Pre-existing security finding S2 "session token not rotated"', text)
+        self.assertIn('  N1  P2 "The list sorts todos by due date with the earliest first": '
+                      "not verified against the running system (checked at: unit): the "
+                      "tests cannot start the app", summary)
+        self.assertIn("When you answer, name an item by its code (D2, P3): the run reads "
+                      "it as the item.", summary)
+        self.assertEqual(sorted(k for k in codes if k.startswith("N")), ["N1"])
+        for code, item in codes.items():  # each code is listed with what it stands for
+            self.assertIn(f"  {code}  {item}", summary)
+
+    def test_a_code_in_the_user_s_answer_is_written_out_for_the_worker(self):
+        self.reports()
+        state = json.loads((self.dir / "state.json").read_text())
+        state["gate_codes"] = {"gate": "post-plan", "seq": 1, "codes": {
+            "D1": "Assumption the plan made for you: Due dates are stored in UTC"}}
+        (self.dir / "state.json").write_text(json.dumps(state))
+        said = "D1 is wrong, use the user's zone; keep P2 as is, and D9 and C1 too. D1 again"
+        r = self.cmd("gate", "post-plan", "revise", "--reason", said)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        entry = json.loads((self.dir / "state.json").read_text())["gates"][-1]
+        self.assertEqual(entry["said"], said)
+        self.assertEqual(entry["reason"], (
+            "D1 (Assumption the plan made for you: Due dates are stored in UTC) is wrong, "
+            "use the user's zone; keep P2 (The list sorts todos by due date with the "
+            "earliest first) as is, and D9 and C1 (null due date crashes sort) too. "
+            "D1 again"))
+        r = self.cmd("gate", "ready", "hold", "--reason", "waiting on design")
+        entry = json.loads((self.dir / "state.json").read_text())["gates"][-1]
+        self.assertEqual(entry["reason"], "waiting on design")
+        self.assertNotIn("said", entry)
 
     def test_the_ready_gate_names_a_condition_not_verified_at_its_level(self):
         (self.worktree / "app.ts").write_text("export const one = 2;\n")
@@ -1082,7 +1175,8 @@ class ReviewAndGateTest(RunCase):
         r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         summary = json.loads(r.stdout)["summary"]
-        self.assertIn("  P2 not verified against the running system (checked at: unit): "
+        self.assertIn('  N1  P2 "The list sorts todos by due date with the earliest first": '
+                      "not verified against the running system (checked at: unit): "
                       "the tests cannot start the app", summary)
         self.assertNotIn("1 not verified", "\n".join(summary))
         # A condition exercised in the running app is counted, and an app that
@@ -1098,11 +1192,11 @@ class ReviewAndGateTest(RunCase):
         r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         summary = json.loads(r.stdout)["summary"]
-        self.assertIn("  1 condition(s) checked against the running system (the built "
-                      "app was used through its own interface)", summary)
-        self.assertIn("  The app the run recipe started may still be running: the app could "
-                      "not be stopped: the readiness check still passes (process group "
-                      "4242). Stop it by hand.", summary)
+        self.assertIn("1 checked against the running system (the built app was used "
+                      "through its own interface)", "\n".join(summary))
+        self.assertDecision(summary, "The app the run recipe started may still be running: "
+                            "the app could not be stopped: the readiness check still passes "
+                            "(process group 4242). Stop it by hand.")
         shutil.rmtree(running)
         # A report written before the column existed is still summarized.
         head, rest = path.read_text().split("## Test integrity")
@@ -1144,12 +1238,15 @@ class ReviewAndGateTest(RunCase):
         r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         summary = json.loads(r.stdout)["summary"]
-        at = summary.index("  Behavior changes no condition asked for (2; confirm each "
-                           "is intended):")
-        self.assertEqual(summary[at + 1:at + 3], [
-            ("    - Listing todos with none due: before, an empty list; now, an error. "
-             "Seen by running `npx vitest run probes/empty.test.ts`."),
-            "    - The export now ends with a newline."])
+        changes = [re.sub(r"^  D\d+  ", "", ln) for ln in summary
+                   if "Behavior change no condition asked for" in ln]
+        self.assertEqual(changes, [
+            ("Behavior change no condition asked for (the old code behaved "
+             "otherwise): Listing todos with none due: before, an empty list; now, an "
+             "error. Seen by running `npx vitest run probes/empty.test.ts`. — is it "
+             "intended?"),
+            ("Behavior change no condition asked for (the old code behaved "
+             "otherwise): The export now ends with a newline. — is it intended?")])
         # A change listed beside a "None" line, or continued on an unindented
         # line, is still shown whole: never dropped.
         path.write_text(report.replace(
@@ -1157,8 +1254,10 @@ class ReviewAndGateTest(RunCase):
             "- The export now ends\nwith a newline.\n\n## Unresolved"))
         r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("    - The export now ends with a newline.",
-                      json.loads(r.stdout)["summary"])
+        self.assertDecision(json.loads(r.stdout)["summary"],
+                            "Behavior change no condition asked for (the old code behaved "
+                            "otherwise): The export now ends with a newline. — is it "
+                            "intended?")
         # The conditions' verdicts stand: a change to confirm is not a failure.
         self.assertIn("Acceptance — 3 met (2 Strong, 1 Adequate)", "\n".join(summary))
 
@@ -1244,8 +1343,10 @@ class ReviewAndGateTest(RunCase):
         out = json.loads(r.stdout)
         self.assertEqual([q["header"] for q in out["questions"]],
                          ["Gate", "S4", "S2", "Others"])
-        self.assertIn("(S6, S7)", out["questions"][3]["question"])
-        self.assertIn("Pre-existing, for you: 4", "\n".join(out["summary"]))
+        self.assertIn('(S6 "finding S6", S7 "finding S7")', out["questions"][3]["question"])
+        found = [ln for ln in out["summary"] if "Pre-existing security finding" in ln]
+        self.assertEqual([re.search(r"finding (S\d)", ln).group(1) for ln in found],
+                         ["S4", "S2", "S6", "S7"])  # the most severe first, each a decision
 
     def test_main_gate_refuses_a_draft(self):
         self.script_gh([{"args": ["pr", "view"], "stdout": json.dumps(

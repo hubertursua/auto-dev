@@ -1688,7 +1688,7 @@ def gate_question(c, gate, answers, rule):
                "ready": cmd_review.ready_summary, "main": cmd_review.main_summary}[gate]
     ns = type("Args", (), {"pr": None, "dir": c.dir, "json": False})()
     try:
-        lines, extra = builder(c.state, c.ad, ns)
+        lines, extra, codes = builder(c.state, c.ad, ns)
     except Fail as exc:
         if exc.code == CANNOT_RUN:
             raise
@@ -1697,6 +1697,12 @@ def gate_question(c, gate, answers, rule):
         return stop([f"The {gate} gate's checks failed, so it can't be asked: {exc}"],
                     f"a {gate} gate precondition failed", retry={},
                     no_signoff="the gate's checks protect what ships", number=None)
+    # What D1, N2 … stand for, for `gate … --reason` (gate_view.expand). Saved
+    # quietly: asking a gate is not an event of the run.
+    saved = {"gate": gate, "codes": codes}
+    if not c.readonly and c.state.get("gate_codes") != saved:
+        c.state["gate_codes"] = saved
+        c.quiet = True
     options = cmd_review.gate_options(c.state, gate)
     questions = [cmd_review.question("Gate", f"{gate} gate: how do you want to proceed?",
                                      options)] + extra
