@@ -890,7 +890,7 @@ class ValidateConfigTest(unittest.TestCase):
     def test_the_repo_s_file_may_name_only_its_own_guidance(self):
         # A committed .auto-dev.yml must not point the run at your own files.
         for bad in ("~/.ssh/id_rsa", "/etc/hosts", "../../etc/hosts", "docs/../../x.md",
-                    "C:/Users/x.md"):
+                    "C:/x.md"):
             r = self.validate(f'pr_guidance: ["{bad}"]\n')
             self.assertEqual(r.returncode, 1, bad)
             self.assertIn("not a path inside the repo", r.stderr)

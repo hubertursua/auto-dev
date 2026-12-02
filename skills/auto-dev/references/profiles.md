@@ -404,7 +404,10 @@ Fields:
     orchestrator reads before it writes the subject, the title and its
     sections of the description: the repo's own first (repo paths), then
     your own (absolute paths, or `~/…`; a skill's instructions are read,
-    the skill is never run). A path not there is left out, and
+    the skill is never run). Your own files go only in the profile you
+    confirmed: in `.auto-dev.yml`, a file anyone can commit, `validate-config.py`
+    takes only paths inside the repo, and a repo path that leads out of it
+    is left out wherever it is set. A path not there is left out, and
     `profile.md`'s PR guidance line names it as not found.
 
   Whatever they say, the PR opens as a draft, the evidence block (the
@@ -503,6 +506,14 @@ Guidance to show (adapt the paths):
 >   the repo's `.auto-dev.yml`.
 >   Leave `run_recipe` out, or set `run_recipe: none` in `.auto-dev.yml`, and
 >   nothing is started.
+> - To have the run's commit and PR follow your own habits too, add
+>   `Read(~/.claude/CLAUDE.md)` and `Read(~/.claude/skills/**)` (your
+>   `$CLAUDE_CONFIG_DIR` instead, if you set it): the profiler reads your
+>   CLAUDE.md and your commit or PR skills there, as guidance it records in
+>   the profile. Add a `Read(...)` rule for each file of your own that
+>   `pr_guidance` names: the orchestrator reads it before it writes a commit
+>   subject or the PR. Without these the profiler skips your own files and
+>   says so under its questions, and the run follows the repo's rules alone.
 > - One rule per script, so any can be left out. The `autodev.py` rule also
 >   covers the test-integrity audit and mutation testing: `autodev.py verify
 >   prep` runs `check-tests.py`, and `autodev.py mutants run` runs `mutate.py`,
@@ -608,7 +619,7 @@ commit_format: "<area>: <summary>"  # how a commit subject is written here; repl
 pr_title_format: "<summary> (<ticket>)"  # how a PR title is written, when not as the commit subject
 pr_title_check: "node scripts/check-title.js <title>"  # the repo's own check, run before the PR opens
 pr_body: { evidence_heading: "Testing" }  # the template, the evidence's heading, or recent PRs' sections
-pr_guidance: ["CONTRIBUTING.md"]  # written rules for commits and PRs, read before writing them
+pr_guidance: ["CONTRIBUTING.md"]  # the repo's written rules for commits and PRs (repo paths only here)
 pr_review:
   inline_comments: false      # once the reviews finish, post the findings left open or advisory on the PR
 gates:

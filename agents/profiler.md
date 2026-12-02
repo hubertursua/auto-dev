@@ -199,7 +199,10 @@ Find, from the repo itself:
      any in a `.github/PULL_REQUEST_TEMPLATE/` folder.
    - The user's own, when {{claude_dir}} is not `none`: its CLAUDE.md, and
      each `SKILL.md` under its `skills/` folder whose name or description is
-     about commits or PRs. Read a skill's instructions; never run it.
+     about commits or PRs. Read a skill's instructions; never run it. This
+     part is optional: when a read there is refused or denied, skip the
+     user's own files without retrying, say so under QUESTIONS, and go on;
+     it is never a reason to return `blocked`.
    - History: `git -C {{repo}} log --format=%s -n 30 origin/{{base}}`, and
      the titles and section headings of the last 10 merged PRs
      (`gh pr list --state merged --limit 10 --json title,body`, run with the

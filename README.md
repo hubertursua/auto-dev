@@ -967,6 +967,14 @@ works in a worktree next to your repo, so both need rules too. Add these to
   redo the rules after each upgrade. Never start a rule with `*`: it allows
   any folder.
 - Installed without the plugin? Use `<home>/.claude/skills/auto-dev/scripts/<name>.py *`.
+- To have the run's commit and PR follow your own habits as well as the
+  repo's, allow the reads outside the repo: `Read(~/.claude/CLAUDE.md)` and
+  `Read(~/.claude/skills/**)` (your `$CLAUDE_CONFIG_DIR` instead, if you set
+  it), which the profiler reads while it researches the profile, and a
+  `Read(...)` rule for each file of your own the profile's `pr_guidance`
+  names, which the orchestrator reads before it writes a commit subject or
+  the PR. Without them the profiler skips your own files and says so, and
+  the run follows the repo's rules alone.
 - Each run works in a worktree beside the main checkout
   (`../<repo>-<slug>`), outside the folder Claude Code started in. Add
   `Read(//<parent>/<repo>-*/**)` and `Edit(//<parent>/<repo>-*/**)`, where
@@ -1026,7 +1034,7 @@ The keys most runs touch:
 | `commit_format`, `pr_title_format` | how the repo writes a commit subject and a PR title, each one line with an example (default: a Conventional Commits subject, and the commit's subject as the title) |
 | `pr_title_check` | the repo's own command that checks a PR title, with `<title>` (and `<branch>`); `pr publish` runs it before the PR opens |
 | `pr_body` | `template` (the PR template to follow, when not the default one), `evidence_heading` (the heading the evidence block goes under), `sections` (with no template, the headings the repo's PRs use) |
-| `pr_guidance` | files with the written rules for commits and PRs, read before writing them (the repo's first, then your own) |
+| `pr_guidance` | files with the written rules for commits and PRs, read before writing them (the repo's first, then your own; here only paths inside the repo, your own go in your saved profile) |
 | `pr_review.inline_comments` | post the open and advisory review findings on the PR, once the reviews settle |
 | `checkpoint_events` | events one session records before it checkpoints (default 80) |
 | `jira.states` | the board's state names for In Progress, In Review and Done |
