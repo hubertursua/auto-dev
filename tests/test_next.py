@@ -823,10 +823,10 @@ class PlanTest(NextCase):
         self.assertTrue(state["settings"]["post_plan_gate"])
         self.assertFalse(state["high_risk"])
         self.assertNotIn("tests_commits", state)
-        self.assertIn("Open blocker B1 from the plan critic, left after the planner's one "
+        self.assertIn("Open blocker #B1 from the plan critic, left after the planner's one "
                       "revision", " ".join(out["SUMMARY"]))
         text = json.dumps(out)
-        self.assertIn("Open blocker B1 from the plan critic, left after the planner's one "
+        self.assertIn("Open blocker #B1 from the plan critic, left after the planner's one "
                       "revision: the plan misses case 1", text)
         self.assertIn("plan-review/2.md", text)
         self.assertEqual(self.state()["budget"]["remaining"], 3)  # one round in all
@@ -857,7 +857,7 @@ class PlanTest(NextCase):
         # The planner gets the user's words as typed, and what D1 was.
         direction = self.sets(*jobs[0])["direction"]
         self.assertTrue(direction.startswith("D1: drop case 1\nCodes in the user's words: "
-                                             "D1 = Open blocker B1 from the plan critic"),
+                                             "#D1 = Open blocker B1 from the plan critic"),
                         direction)
         self.answer(*jobs[0], "REVISED", **{**PLANNED, "risk": "standard"})
         out = self.next(5)  # asked again, without the old blockers
@@ -939,12 +939,12 @@ class PlanTest(NextCase):
         _, jobs = self.expect("acceptance-tester")
         self.answer(*jobs[0], "WRITTEN", checks="1", ambiguous="2")  # still two ways
         out = self.next(4)  # free, but once: no planner/tester loop
-        self.assertIn("still finds condition(s) P2 reading two ways",
+        self.assertIn("still finds condition(s) #P2 reading two ways",
                       " ".join(out["REPORT"]))
         # The report ends with the key to the codes it uses.
         self.assertEqual(out["REPORT"][-2:], [
             "Codes in this report:",
-            "  P2  The list sorts todos by due date with the earliest first"])
+            "  #P2  The list sorts todos by due date with the earliest first"])
         self.assert_counted(22, "a condition still reads two ways after the planner's "
                             "decision", 3)
 
