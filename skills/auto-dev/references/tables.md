@@ -13,6 +13,7 @@ the user, and for the few steps `next` hands to you.
 - [What each gate option does](#what-each-gate-option-does)
 - [Freshness: when a report no longer matches the code](#freshness-when-a-report-no-longer-matches-the-code)
 - [Lookups](#lookups)
+- [Codes](#codes)
 
 ## The iteration budget
 
@@ -251,3 +252,27 @@ instead:`, and pass the answer on as a fact, never as a ruling. To ask one:
 1. `autodev.py brief lookup --set question='<the question>' --dir <artifact-dir>`
 2. Spawn the agent it names with the prompt it prints.
 3. Nothing to record: the next `next` you run records it.
+
+## Codes
+
+Each thing a run numbers has a code whose prefix names its kind, the same in
+every artifact, report and gate, so a code means one thing wherever the user
+reads or types it (`scripts/lib/codes.py` holds this list for the scripts). When
+you name a code to the user, give its name or a few words of what it is beside
+it ("C2, the unchecked null in the export"), never the code alone.
+
+| Code | What it numbers | Defined in |
+|---|---|---|
+| P1 | a plan condition | PLAN.md |
+| PS1 | a plan security/compliance criterion | PLAN.md |
+| B1 | a blocker the plan critic raised | plan-review/<n>.md |
+| R1 | a code-review panel slot (its lens) | review/pass-<n>/R<k>.md |
+| F1 | a panel finding, as merged for the judge | review/pass-<n>/findings.md |
+| J1 | the judge's call on one or more panel findings | review/pass-<n>/JUDGMENT.md |
+| C1 | a code-review finding | CODE_REVIEW.md |
+| S1 | a security-review finding | SECURITY_REVIEW.md |
+| M1 | a planted mutant | SPEC_EVAL.md |
+
+A run started before 5.3 numbered its conditions `1`, `2`, … and its criteria
+`S1`, … in PLAN.md, and named their evidence files `C1.txt` and `CS1.txt`: the
+scripts read those as P1 and PS1, so the run can be resumed.

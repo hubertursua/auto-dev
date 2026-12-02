@@ -84,7 +84,7 @@ acceptance tester's fault mode first, in the correction's one round: it writes
 a check for the case, shown to fail on the code as built, which `next` commits
 as a tests commit of its own; then the coder fixes the code against it. When
 no test the repo can run reaches the fault (UNREACHABLE: MANIFEST.md's Not
-automatable section gets a `<n> (Running)` row), the coder goes next as
+automatable section gets a `<id> (Running)` row), the coder goes next as
 before, and a later fault on that condition goes straight to the coder.
 
 Before the PR description is generated, and again when `pr publish` lints it,
@@ -368,6 +368,11 @@ class Ctx:
         self.probing = False
         self.peeked = {}
         self.prev_stopped = None  # the budget stop the last `next` saved, if any
+        if not self.readonly:  # a run started before 5.3: its files under their codes
+            for name in art.rename_legacy_files(self.ad):
+                st.add_note(self.state, f"renamed {name} (conditions are named by code "
+                        "from 5.3 on)")
+                self.dirty = True
 
     # ------------------------------------------------------------ reading
 
@@ -1537,6 +1542,8 @@ def acceptance_step(c, after):
                      rule="the acceptance tester writes checks from the approved plan")
     ambiguous = str(tester["data"].get("ambiguous", "none")).strip()
     if ambiguous.lower() not in ("none", ""):
+        # Named by its code (P2) even when the tester wrote an earlier form (2).
+        ambiguous = ", ".join(art.condition_id(x) for x in ambiguous.split(",") if x.strip())
         planner = next((r for r in c.recs("planner", after=tester["seq"], mode="revise")
                         if r.get("sets", {}).get("ambiguous")), None)
         decided = [r for r in c.recs("planner", after=after, before=tester["seq"],
@@ -2215,7 +2222,8 @@ def kept_texts(c):
         if o["choice"] != "signoff":
             continue
         kind = o["stop"].get("kind")
-        kept = (o["stop"].get("signoff") or {}).get("kept") or []
+        kept = [k if k == "missing" else art.condition_id(str(k))
+                for k in (o["stop"].get("signoff") or {}).get("kept") or []]
         words = (o.get("text") or "").splitlines()[0] if o.get("text") else ""
         named = ", ".join("a missing criterion" if k == "missing" else k for k in kept)
         if kind == "spec-problem" and kept:
@@ -2913,7 +2921,7 @@ def review_carry(c, p, rows, sec, vrec=None):
     acceptance-check findings; and `fault` (scope, report) for the tester's
     fault mode: the conditions the running-system pass contradicted while no
     committed check failed, less any the tester already found no test reaches
-    (MANIFEST.md's `<n> (Running)` rows: those go straight to the coder)."""
+    (MANIFEST.md's `<id> (Running)` rows: those go straight to the coder)."""
     checks = [r for r in rows if _category(r) == "acceptance-check"]
     ids, reports, who = [], [], []
     fault = None
@@ -2961,7 +2969,7 @@ def review_carry(c, p, rows, sec, vrec=None):
 
 
 def unreachable_faults(c):
-    """The conditions MANIFEST.md lists as `<n> (Running)` under Not
+    """The conditions MANIFEST.md lists as `<id> (Running)` under Not
     automatable: a fault there that no test the repo can run reaches."""
     try:
         _, na_rows = art.manifest(c.ad / "acceptance" / "MANIFEST.md")

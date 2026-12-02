@@ -44,7 +44,7 @@ prep
        seconds after the wait in 1, at least 60, and is stopped past that.
        A whole run that finished saves its time to tmp/run/timings.json, for
        `autodev.py run`'s default timeout.
-    6. For each PLAN.md condition with acceptance checks, evidence/C<n>.txt:
+    6. For each PLAN.md condition with acceptance checks, evidence/<id>.txt:
        Expected, Command and Result lines and the lines of the run's output
        that name the condition's checks (its last 30 lines when none does). A
        line that names several checks goes to the longest name it holds.
@@ -253,7 +253,7 @@ def ran(code, budget):
 
 
 def write_evidence(ad, conditions, names, command, code, lines, owners, budget):
-    """evidence/C<n>.txt for each condition with acceptance checks; the ids."""
+    """evidence/<id>.txt for each condition with acceptance checks; the ids."""
     written = []
     for cond in conditions:
         cid = cond["id"]
@@ -269,8 +269,8 @@ def write_evidence(ad, conditions, names, command, code, lines, owners, budget):
             "lines are below")
         text = "\n".join([f"Expected: {EXPECTED}", f"Command: {command}",
                           f"Result: {result}", "Output (last lines):", *output])
-        (ad / "evidence" / f"C{cid}.txt").write_text(text + "\n", encoding="utf-8")
-        written.append(f"C{cid}.txt")
+        (ad / "evidence" / f"{cid}.txt").write_text(text + "\n", encoding="utf-8")
+        written.append(f"{cid}.txt")
     return written
 
 

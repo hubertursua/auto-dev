@@ -3009,7 +3009,7 @@ class RunCommandTest(unittest.TestCase):
             self.assertIn("is not under", r.stderr)
         self.assertEqual((self.ad / "state.json").read_text(), state)
         self.assertEqual(manifest.read_text(), "sealed\n")
-        base_run = self.ad / "acceptance" / "base-run" / "C1.txt"
+        base_run = self.ad / "acceptance" / "base-run" / "P1.txt"
         self.assertEqual(self.run_("test", "--out", str(base_run)).returncode, 0)
         self.assertTrue(base_run.exists())
 
@@ -4722,7 +4722,7 @@ class RunWaitTest(unittest.TestCase):
 
     def test_wait_reads_a_run_given_out_under_evidence(self):
         self.checks(self.quick(0))
-        out = self.ad / "evidence" / "C1.txt"
+        out = self.ad / "evidence" / "P1.txt"
         done = self.cli("gate", "1", "--out", str(out))
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         r = self.cli("wait")
@@ -4939,7 +4939,7 @@ class VerifyPrepTest(unittest.TestCase):
         return (self.ad / "evidence" / name).read_text()
 
     def test_prep_drops_an_earlier_pass_s_runs_on_the_old_code(self):
-        self.write(".auto-dev/evidence/old-code/C1.txt", "an earlier pass's\n")
+        self.write(".auto-dev/evidence/old-code/P1.txt", "an earlier pass's\n")
         self.write(".auto-dev/evidence/mutation-set.json", "[]\n")
         temp = self.tmp / "temp"
         gone = subprocess.Popen([sys.executable, "-c", "pass"])
@@ -5014,18 +5014,18 @@ class VerifyPrepTest(unittest.TestCase):
         self.assertIn("export const todo = 2;", diff)
         # The acceptance run is scoped to the check files and names its tests.
         self.assertIn("ok  keeps the due date", self.evidence("acceptance.txt"))
-        c1 = self.evidence("C1.txt").splitlines()
+        c1 = self.evidence("P1.txt").splitlines()
         self.assertTrue(c1[0].startswith("Expected: "))
         self.assertIn("runner.py tests/due.test.ts", c1[1])
         self.assertIn("ok  keeps the due date", c1)
         self.assertNotIn("ok  an old test", c1)
         # Condition 2's check isn't in the check file: no line names it.
-        self.assertIn('  unnamed: 2: flags an overdue todo', r.stdout)
-        self.assertIn("C1.txt, C2.txt", r.stdout)
+        self.assertIn('  unnamed: P2: flags an overdue todo', r.stdout)
+        self.assertIn("evidence: P1.txt, P2.txt", r.stdout)
         # One check is named, so prep doesn't warn that none is.
         self.assertNotIn("warning:", r.stdout)
         # Each condition's checks run at the level its Verify by asks.
-        self.assertIn("  level: 1: unit\n  level: 2: unit\n", r.stdout)
+        self.assertIn("  level: P1: unit\n  level: P2: unit\n", r.stdout)
 
     def test_prep_leaves_a_file_the_running_app_left_out_of_the_change(self):
         self.write("data/dev.db", "rows the app wrote\n")
@@ -5067,9 +5067,9 @@ class VerifyPrepTest(unittest.TestCase):
         r = self.verify("prep")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         # The lowest of the condition's checks, and that check's own reason.
-        self.assertIn("  level: 1: unit, below Verify by end-to-end: unit (below "
+        self.assertIn("  level: P1: unit, below Verify by end-to-end: unit (below "
                       "end-to-end: the tests cannot start the app)\n", r.stdout)
-        self.assertIn("  level: 2: unit\n", r.stdout)
+        self.assertIn("  level: P2: unit\n", r.stdout)
 
     def test_prep_reads_a_manual_verify_by_as_asking_no_level(self):
         # The reason names a level; the condition asks for none.
@@ -5079,7 +5079,7 @@ class VerifyPrepTest(unittest.TestCase):
             "harness"))
         r = self.verify("prep")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("  level: 1: unit\n  level: 2: unit\n", r.stdout)
+        self.assertIn("  level: P1: unit\n  level: P2: unit\n", r.stdout)
 
     def test_a_property_check_s_level_counts_like_any_check_s(self):
         self.write(".auto-dev/PLAN.md", VERIFY_SPEC.replace(
@@ -5093,7 +5093,7 @@ class VerifyPrepTest(unittest.TestCase):
             'generator runs in-process) |'))
         r = self.verify("prep")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("  level: 1: unit, below Verify by integration: unit (below "
+        self.assertIn("  level: P1: unit, below Verify by integration: unit (below "
                       "integration: the generator runs in-process)\n", r.stdout)
 
     def test_an_edited_check_is_audited_against_every_tests_commit(self):
@@ -5130,7 +5130,7 @@ class VerifyPrepTest(unittest.TestCase):
                    "test: keeps the due date when edited\n")
         r = self.verify("prep")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        c1, c2 = self.evidence("C1.txt"), self.evidence("C2.txt")
+        c1, c2 = self.evidence("P1.txt"), self.evidence("P2.txt")
         self.assertIn("ok  keeps the due date\n", c1)
         self.assertNotIn("when edited", c1)
         self.assertIn("ok  keeps the due date when edited", c2)
@@ -5147,7 +5147,7 @@ class VerifyPrepTest(unittest.TestCase):
         r = self.verify("prep")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("unnamed:", r.stdout)
-        for name in ("C1.txt", "C2.txt"):
+        for name in ("P1.txt", "P2.txt"):
             self.assertIn("summary: keeps the due date, flags an overdue todo",
                           self.evidence(name))
 
@@ -5156,7 +5156,7 @@ class VerifyPrepTest(unittest.TestCase):
         r = self.verify("prep", "--budget", "1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("acceptance run ran past 1s and was stopped", r.stdout)
-        self.assertIn("Result: the run ran past 1s and was stopped;", self.evidence("C1.txt"))
+        self.assertIn("Result: the run ran past 1s and was stopped;", self.evidence("P1.txt"))
         self.assertNotIn("warning:", r.stdout)
 
     def test_without_a_scoped_form_the_whole_test_check_runs(self):
@@ -5167,7 +5167,7 @@ class VerifyPrepTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("the whole suite", r.stdout)
         self.assertIn("ok  keeps the due date", self.evidence("acceptance.txt"))
-        self.assertIn("runner.py tests\n", self.evidence("C1.txt"))
+        self.assertIn("runner.py tests\n", self.evidence("P1.txt"))
 
     def test_a_live_mutation_runner_is_waited_for(self):
         self.write(".auto-dev/evidence/mutation-run.lock", f"{os.getpid()}\n")
@@ -5213,11 +5213,11 @@ class VerifyPrepTest(unittest.TestCase):
         self.assertIn("runner.py tests/due.test.ts", acceptance[0])
         self.assertNotIn("the whole suite", acceptance[0])
         self.assertIn("ok  keeps the due date", self.evidence("acceptance.txt"))
-        command = [x for x in self.evidence("C1.txt").splitlines()
+        command = [x for x in self.evidence("P1.txt").splitlines()
                    if x.startswith("Command: ")]
-        self.assertEqual(len(command), 1, self.evidence("C1.txt"))
+        self.assertEqual(len(command), 1, self.evidence("P1.txt"))
         self.assertIn("runner.py tests/due.test.ts", command[0])
-        self.assertNotIn("  unnamed: 1:", r.stdout)
+        self.assertNotIn("  unnamed: P1:", r.stdout)
 
     def test_prep_runs_the_first_test_check_whole_when_none_has_a_scoped_form(self):
         py = shlex.quote(sys.executable)
@@ -5264,8 +5264,8 @@ class VerifyPrepTest(unittest.TestCase):
         self.assertEqual(len(warnings), 1, r.stdout)
         self.assertIn("names none of the 2 checks MANIFEST.md lists", warnings[0])
         self.assertIn(command, warnings[0])
-        self.assertIn("  unnamed: 1: keeps the due date", r.stdout.splitlines())
-        self.assertIn("  unnamed: 2: flags an overdue todo", r.stdout.splitlines())
+        self.assertIn("  unnamed: P1: keeps the due date", r.stdout.splitlines())
+        self.assertIn("  unnamed: P2: flags an overdue todo", r.stdout.splitlines())
         r = self.verify("prep", "--json")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         data = json.loads(r.stdout)
@@ -5277,7 +5277,7 @@ class VerifyPrepTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("warning:", r.stdout)
         unnamed = [x for x in r.stdout.splitlines() if x.startswith("  unnamed: ")]
-        self.assertEqual(unnamed, ["  unnamed: 2: flags an overdue todo"])
+        self.assertEqual(unnamed, ["  unnamed: P2: flags an overdue todo"])
 
     def test_prep_does_not_warn_when_the_manifest_lists_no_check(self):
         py = shlex.quote(sys.executable)

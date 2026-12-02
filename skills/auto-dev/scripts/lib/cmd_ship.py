@@ -116,7 +116,7 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
-from . import appeared, held_back
+from . import appeared, codes, held_back
 from . import artifacts as art
 from . import state as st
 from .output import CANNOT_RUN, FAILED, Fail, emit
@@ -132,10 +132,11 @@ STRICT_HEADINGS = ("## Acceptance conditions", "### Checks for a person",
                    "### Changes to tests", "### Test strength", "## Quality gate",
                    "## Review")
 ATTRIBUTION = "Generated with [Claude Code](https://claude.com/claude-code)"
-# The ID forms the run's artifacts use: condition (C1, CS1), finding (C1, S1)
-# and mutant (M1) numbers. Only the IDs this run's artifacts define are flagged,
-# so "S3" or "M1" in ordinary prose passes unless the run has such an item.
-ID_FORM = r"(?:CS|C|M|S)\d+"
+# The ID forms the run's artifacts use (lib/codes.py): condition (P1, PS1, and
+# CS1 in a run started before 5.3), finding (C1, S1) and mutant (M1) numbers.
+# Only the IDs this run's artifacts define are flagged, so "S3" or "M1" in
+# ordinary prose passes unless the run has such an item.
+ID_FORM = codes.pattern(("P", "PS", "CS", "C", "M", "S"))
 ID_DEF_RE = re.compile(rf"^\s*\|\s*({ID_FORM})\s*\||^#+\s*({ID_FORM})\b|"
                        rf"^\s*({ID_FORM})\.\s", re.MULTILINE)
 ID_SOURCES = ("PLAN.md", "acceptance/MANIFEST.md", "SPEC_EVAL.md", "CODE_REVIEW.md",
@@ -947,7 +948,7 @@ def run_ids(artifact_dir):
         except OSError:
             continue
         ids.update(next(g for g in m.groups() if g) for m in ID_DEF_RE.finditer(text))
-    for folder in ("acceptance/base-run", "evidence"):  # C1.txt, CS1.txt
+    for folder in ("acceptance/base-run", "evidence"):  # P1.txt, PS1.txt
         if (root / folder).is_dir():
             ids.update(f.stem for f in (root / folder).iterdir()
                        if f.suffix == ".txt" and re.fullmatch(ID_FORM, f.stem))

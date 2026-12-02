@@ -10,7 +10,7 @@ test files and never committed. It lives in <artifact-dir>/held-back/:
 
     HELD_BACK.md       the manifest (templates/HELD_BACK.md)
     checks/            the test files
-    base-run/C<n>.txt  each one's run on the untouched tree
+    base-run/<id>.txt  each one's run on the untouched tree
     runs/              the output of later runs (moved in from tmp/held-back/)
                        and, under records/, the `run` records that name a
                        held-back file (moved in from tmp/run/records/)
@@ -83,8 +83,8 @@ NONE = "none"
 UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
 # How the verifier names a held-back check it judges wrong, under SPEC_EVAL.md's
 # `## Defective acceptance checks`: by its condition, never by path or name.
-DEFECTIVE_RE = re.compile(r"held[- ]back\s+check\s+(?:for|of)\s+condition\s+(S?\d+)",
-                          re.IGNORECASE)
+DEFECTIVE_RE = re.compile(r"held[- ]back\s+check\s+(?:for|of)\s+condition\s+("
+                          + art.CONDITION_ID_PATTERN + ")", re.IGNORECASE)
 HELD_RESULTS = ("passed", "failed", "wrong", "not run")
 DECISIVE = ("passed", "failed")
 COMMITTED_RESULTS = ("passed", "failed")
@@ -450,7 +450,8 @@ def manifest_gaps(ad, state, conditions, rows, gap, base_result):
                        for r in rows} - {""}
     committed_files = {Path(art.check_path(r[CELL]) or "").name.lower()
                        for r in rows} - {""}
-    known = set((state.get("held_back") or {}).get("conditions") or [])
+    known = {art.condition_id(c) for c in (state.get("held_back") or {}).get("conditions")
+             or []}
     for cond in conditions:
         cid = cond["id"]
         mine = [r for r in held if r["id"] == cid]
@@ -492,10 +493,10 @@ def manifest_gaps(ad, state, conditions, rows, gap, base_result):
                 gap(cid, f"its held-back check's test name (`{name}`) is, holds or is "
                          f"part of a committed check's test name (`{clash}`): give it "
                          "a name of its own")
-            base = home / "base-run" / f"C{cid}.txt"
+            base = art.condition_path(home / "base-run", cid, ".txt")
             result = base_result(base, name) if base.is_file() else None
             if result is None:
-                gap(cid, f"{FOLDER}/base-run/C{cid}.txt has no Result for its "
+                gap(cid, f"{FOLDER}/base-run/{base.name} has no Result for its "
                          "held-back check")
             elif result.startswith("not re-run (repair)"):
                 if cid not in known:
@@ -751,7 +752,7 @@ def spec_eval_problems(text, ev, ad, state):
     problems = []
     by_id = {r["id"]: r for r in rows}
     verdicts = {r["#"].strip(): r["Verdict"].strip().lower() for r in ev["rows"]}
-    for cid in held.get("conditions") or []:
+    for cid in [art.condition_id(c) for c in held.get("conditions") or []]:
         row = by_id.get(cid)
         if row is None:
             problems.append(f"{head} has no row for condition {cid}, which has a "
@@ -768,7 +769,8 @@ def spec_eval_problems(text, ev, ad, state):
             problems.append(f"condition {cid}: its held-back check failed, so it is "
                             f"unmet or partial, not `{verdicts.get(cid)}` (a held-back "
                             "check you judge wrong reads `wrong: <why>` instead)")
-        if row["held"] == "wrong" and cid not in DEFECTIVE_RE.findall(ev["defective"]):
+        defective = {art.condition_id(c) for c in DEFECTIVE_RE.findall(ev["defective"])}
+        if row["held"] == "wrong" and cid not in defective:
             problems.append(f"condition {cid}: its held-back check reads `wrong`, so "
                             "list it under `## Defective acceptance checks` as "
                             f"`held-back check for condition {cid}: <why, in words>`")
@@ -844,7 +846,7 @@ def report_issues(ad, state, since, extra=()):
             issues.append(f"`## {SECTION}`: Committed checks reads `failed` for "
                           f"condition(s) {', '.join(wrong)}, but `verify prep`'s "
                           "acceptance run passed: write `passed`")
-    files = sorted((ad / "evidence").glob("C*.txt")) + [ad / "evidence" / "probe-plan.txt"]
+    files = art.condition_files(ad / "evidence") + [ad / "evidence" / "probe-plan.txt"]
     for path in [*files, *map(Path, extra)]:
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
@@ -873,7 +875,9 @@ def note_returned(state, ad, report):
             rows = None
     if rows:
         held["latest"] = counts(rows)
-        decided = held.setdefault("decided", {})
+        # A run started before 5.3 keyed them `2`, `S1`: read as P2, PS1.
+        decided = held["decided"] = {art.condition_id(k): v
+                                     for k, v in (held.get("decided") or {}).items()}
         prep = prep_passed(ad)
         for row in rows:
             if row["held"] in DECISIVE and row["id"] not in decided:

@@ -454,6 +454,42 @@ class CheckRepoTest(unittest.TestCase):
         tool.check_panel_lenses()
         self.assertEqual(tool.errors, [])
 
+    def check_codes(self, table, codes=None):
+        tool = load_tool()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "tables.md"
+            path.write_text("# Shared tables\n\n## Codes\n\n| Code | What it numbers | "
+                            "Defined in |\n|---|---|---|\n" + table + "\n## Next\n",
+                            encoding="utf-8")
+            tool.check_codes(path, codes=codes)
+        return tool.errors
+
+    def test_the_codes_table_matches_codes_py_and_each_prefix_is_unique(self):
+        tool = load_tool()
+        tool.check_codes()
+        self.assertEqual(tool.errors, [])
+        prefixes = [p for p, _, _ in tool.load_codes()]
+        self.assertEqual(len(prefixes), len(set(prefixes)))
+        self.assertIn("P", prefixes)
+        self.assertIn("PS", prefixes)
+
+    def test_a_codes_table_that_drifts_from_codes_py_fails(self):
+        codes = (("P", "a plan condition", "PLAN.md"), ("C", "a finding", "CODE_REVIEW.md"))
+        good = "| P1 | a plan condition | PLAN.md |\n| C1 | a finding | CODE_REVIEW.md |\n"
+        self.assertEqual(self.check_codes(good, codes), [])
+        for table in ("| P1 | a plan condition | PLAN.md |\n",
+                      "| C1 | a finding | CODE_REVIEW.md |\n| P1 | a plan condition | PLAN.md |\n",
+                      "| P1 | a condition | PLAN.md |\n| C1 | a finding | CODE_REVIEW.md |\n"):
+            errors = self.check_codes(table, codes)
+            self.assertEqual(len(errors), 1, (table, errors))
+            self.assertIn("_Codes_ table does not match", errors[0])
+
+    def test_a_code_prefix_given_twice_fails_naming_it(self):
+        codes = (("C", "a finding", "CODE_REVIEW.md"), ("C", "a condition", "PLAN.md"))
+        table = "| C1 | a finding | CODE_REVIEW.md |\n| C1 | a condition | PLAN.md |\n"
+        errors = self.check_codes(table, codes)
+        self.assertEqual(errors, ["scripts/lib/codes.py: the code prefix C is given twice"])
+
     def check_lenses(self, lines, slots=("R1", "R2", "R3")):
         tool = load_tool()
         with tempfile.TemporaryDirectory() as tmp:

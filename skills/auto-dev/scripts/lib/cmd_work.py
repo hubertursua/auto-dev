@@ -80,7 +80,7 @@ record <worker> <n>
     worktree (it leaves its checks there; `next` commits them), and in fault
     mode that MANIFEST.md has, for each condition of its scope, a check whose
     Base run starts `failed on the built code` (with that Result in its
-    base-run file) or a Not automatable row `<n> (Running)`: WRITTEN with at
+    base-run file) or a Not automatable row `<id> (Running)`: WRITTEN with at
     least one such check, UNREACHABLE with none and the worktree as it was.
     The verifier's SPEC_EVAL.md may list a fault under `## Faults the running
     system showed` only for an open condition whose Level is `running
@@ -95,7 +95,7 @@ record <worker> <n>
     run of the held-back files was made since its brief, none as failed when
     the newest such run did not pass, or one as failed when it passed; its
     Committed checks cells may not read failed when `verify prep`'s
-    acceptance run passed; and evidence/C<n>.txt, evidence/probe-plan.txt
+    acceptance run passed; and evidence/<id>.txt, evidence/probe-plan.txt
     and its spec-problems file name no held-back check. The held-back folder
     leaves the worktree once a tester's or a verifier's return is recorded
     (with the `run` records that name its files); a verifier's ok return
@@ -158,7 +158,7 @@ check-artifact <file>
     checks` section: a row per held-back check, each cell starting with one
     of its words, a failing one on a condition that is unmet or partial, one
     judged wrong listed under Defective acceptance checks as `held-back check
-    for condition <n>`, and no held-back check's file or test name anywhere
+    for condition <id>`, and no held-back check's file or test name anywhere
     in the report; a report without the section passes on every other run),
     held-back/HELD_BACK.md (its table, a failure as each Base run, and its
     `## Not written` section),
@@ -218,8 +218,8 @@ SPEC_JUDGES = ("verifier", "reviewer", "review-judge", "security-reviewer",
 # The planner's keys `next` acts on, compared word for word.
 PLANNER_VALUES = {"reading": {"none", "tester", "other"},
                   "entry_points_changed": {"none", "yes", "no"}}
-SPEC_PROBLEM_RE = re.compile(r"^\s*[-*]\s*(?:condition\s+(S?\d+)|missing)\s*:\s*(.*)$",
-                             re.IGNORECASE)
+SPEC_PROBLEM_RE = re.compile(r"^\s*[-*]\s*(?:condition\s+(" + art.CONDITION_ID_PATTERN
+                             + r")|missing)\s*:\s*(.*)$", re.IGNORECASE)
 DEVIATION_RE = re.compile(r"^\s*[-*]\s+\S")
 
 
@@ -415,7 +415,7 @@ def fault_issues(state, ad, nxt, n):
     scope names has a check this spawn wrote after the build (a row whose Base
     run starts `failed on the built code`, with that Result in its base-run
     file, and that was not there at its brief: an earlier pass's check for
-    the same condition doesn't count) or a Not automatable row `<n> (Running)`
+    the same condition doesn't count) or a Not automatable row `<id> (Running)`
     saying no test reaches the fault; WRITTEN means at least one such check,
     UNREACHABLE none."""
     from .cmd_checks import result_for
@@ -436,13 +436,13 @@ def fault_issues(state, ad, nxt, n):
                           f"starts `{art.BUILT_FAIL}` and no Not automatable row "
                           f"`{cid} {art.RUNNING_ROW}`: write the check for the fault, or "
                           "the row that says why no test reaches it")
-        path = ad / "acceptance" / "base-run" / f"C{cid}.txt"
+        path = art.condition_path(ad / "acceptance" / "base-run", cid, ".txt")
         results = art.base_run_results(path) if path.is_file() else {}
         for row in checks:
             name = row["Check (path :: test name)"].split("::", 1)[-1].strip().strip('"')
             result = result_for(results, name.strip())
             if result is None or not result.lower().startswith(art.BUILT_FAIL):
-                issues.append(f"`{name}`: base-run/C{cid}.txt has no Result for it that "
+                issues.append(f"`{name}`: base-run/{path.name} has no Result for it that "
                               f"starts `{art.BUILT_FAIL}`: add the group for its run on "
                               "the code as it is, where it must fail")
     if nxt == "WRITTEN" and not written:
@@ -1220,7 +1220,7 @@ def spec_problem_items(path):
     for line in text.splitlines():
         match = SPEC_PROBLEM_RE.match(line)
         if match:
-            cid = match.group(1).upper() if match.group(1) else "missing"
+            cid = art.condition_id(match.group(1)) if match.group(1) else "missing"
             items.append((cid, match.group(2).strip()))
     return items
 
@@ -1396,7 +1396,7 @@ def plan_result_issues(data, plan, nxt):
     elif said == "OVERSIZED":
         issues.append("a revision keeps the plan FITS: its size check says OVERSIZED. Set "
                       "it back to FITS and put the size concern in Assumptions")
-    if tier != "high" and any(c["id"].startswith("S") for c in art.spec_conditions(plan)):
+    if tier != "high" and any(art.is_security(c["id"]) for c in art.spec_conditions(plan)):
         issues.append("PLAN.md has Security/Compliance criteria but its `Risk:` is not high")
     return issues
 
@@ -1551,8 +1551,8 @@ def amended_issues(state, ad, issued):
 
 
 def row_id(cell):
-    """A MANIFEST.md row's condition id: `3 (Edge)` is 3's."""
-    return (cell.strip().split() or [""])[0].split("(")[0]
+    """A MANIFEST.md row's condition id: `P3 (Edge)` is P3's."""
+    return art.condition_id((cell.strip().split() or [""])[0].split("(")[0])
 
 
 def names_test(text, key):
@@ -2216,8 +2216,14 @@ def check_plan(path, text):
 
 def check_conditions(path):
     problems = []
-    for c in art.spec_conditions(path):
-        needed = ("example", "verify") if c["id"].startswith("S") else ("example", "edge", "verify")
+    conditions = art.spec_conditions(path)
+    ids = [c["id"] for c in conditions]
+    for cid in sorted({i for i in ids if ids.count(i) > 1}):
+        problems.append(f"condition {cid} is numbered twice: give each condition its own "
+                        "code (P1, P2, …; a criterion PS1, …)")
+    for c in conditions:
+        needed = ("example", "verify") if art.is_security(c["id"]) \
+            else ("example", "edge", "verify")
         for key in needed:
             if not c[key]:
                 label = {"verify": "Verify by"}.get(key, key.title())

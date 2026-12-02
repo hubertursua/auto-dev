@@ -101,7 +101,7 @@ against origin/{{base}} directly — it moves when anything fetches.
    prep's output from that notification, or from the output file it names.
    It does this pass's routine steps in order and stops at the first that
    fails. Never do them by hand. When Previous issues tells you to start from
-   the files you wrote, skip it: it rewrites evidence/C<n>.txt, which would
+   the files you wrote, skip it: it rewrites evidence/<id>.txt, which would
    drop the groups you added.
    - it puts back what an earlier pass's mutation run left, waiting for one
      still alive;
@@ -113,7 +113,7 @@ against origin/{{base}} directly — it moves when anything fetches.
      change set, new files included) to evidence/changes.diff;
    - it runs the acceptance checks with the profile's test command, scoped to
      their files, into evidence/acceptance.txt;
-   - it writes evidence/C<n>.txt for each condition with acceptance checks
+   - it writes evidence/<id>.txt for each condition with acceptance checks
      (step 4).
    It prints one token:
    - `PREPARED`: go on. Its `tree:` line is the hash this pass checks. Each
@@ -156,14 +156,14 @@ against origin/{{base}} directly — it moves when anything fetches.
    files is the one prep already ran (the command on its `acceptance:`
    line), do not run it again: report each condition's checks as
    unconfirmed by the run, since no line of its output shows them. A run you
-   make replaces prep's group in each condition's C<n>.txt: write it as the
+   make replaces prep's group in each condition's <id>.txt: write it as the
    first group, in step 4's shape, and drop prep's. A test excluded, filtered or
    skipped did not pass: its condition is unmet, and the cause is an
    Unjustified integrity finding.
 4. For each PLAN.md condition (Security/Compliance criteria included), decide its
    evidence tier. Before running anything for it, write down the outcome you
    expect; then run and compare. Save what you ran and saw to
-   {{artifact_dir}}/evidence/C<n>.txt, in this shape (the PR description quotes
+   {{artifact_dir}}/evidence/<id>.txt, in this shape (the PR description quotes
    it, for a reader who has only the PR):
      Expected: <the outcome you wrote down, in words, with no condition ID>
      Command: <each command as run from the worktree root, with repo-relative
@@ -188,7 +188,7 @@ against origin/{{base}} directly — it moves when anything fetches.
    - Strong: all four hold.
      (a) The condition's acceptance checks all passed in step 3.
      (b) Each check's run on the untouched tree matches its kind. Read the
-     condition's acceptance/base-run/C<n>.txt: its Command runs the check, and
+     condition's acceptance/base-run/<id>.txt: its Command runs the check, and
      its Output shows a pass-to-pass check passing and a fail-to-pass check
      failing for the right reason, as the acceptance tester's brief defines it
      (an assertion; the entry point absent or wrong; a compile error that names
@@ -223,7 +223,7 @@ against origin/{{base}} directly — it moves when anything fetches.
      observable outcome, not a mock of the code under test), or a direct
      observation such as a CLI call, a request against a test server, or a
      script through the project's runner. A condition with no acceptance check
-     is Adequate on such a run alone. An Edge MANIFEST.md lists as `<n> (Edge)`
+     is Adequate on such a run alone. An Edge MANIFEST.md lists as `<id> (Edge)`
      that you could not observe either does not hold the condition back: list
      it under Unresolved as a check for a person.
    - Weak: a code citation you did not execute.
@@ -294,7 +294,7 @@ against origin/{{base}} directly — it moves when anything fetches.
    worktree: on a standard-risk run the reviewer reads the same tree while you
    run. Before your first probe, delete any file already in that folder (an
    earlier spawn that was cut short left it). Save each probe as one more
-   Expected / Command / Result / Output group in evidence/C<n>.txt. Before you
+   Expected / Command / Result / Output group in evidence/<id>.txt. Before you
    return, whatever the outcome, delete every file in
    {{artifact_dir}}/tmp/probes/: each probe run or abandoned, its group saved
    or not, and before a `blocked` or `failed` return too, so no later test or
@@ -329,7 +329,7 @@ against origin/{{base}} directly — it moves when anything fetches.
    test ID to `--tests`, or arguments after `--`). Then run it again exactly
    as you ran it on the new code, with `--old-code` and `--out` added and that
    Bash call's timeout set to 300000 ms:
-     python3 {{skill_dir}}/scripts/autodev.py run test --dir {{artifact_dir}} --old-code --files <the probe's files> --out {{artifact_dir}}/evidence/old-code/C<n>.txt
+     python3 {{skill_dir}}/scripts/autodev.py run test --dir {{artifact_dir}} --old-code --files <the probe's files> --out {{artifact_dir}}/evidence/old-code/<id>.txt
    (`run gate <n>` for another check; `path-<k>.txt` for a probe of a path no
    condition names). It copies CUT to a throwaway folder outside the
    worktree, with your probe files at the same path, runs the profile's setup
@@ -516,7 +516,7 @@ against origin/{{base}} directly — it moves when anything fetches.
       is up: the condition's Example, done as a user or caller would do it.
       One primary flow per condition. This pass is not exhaustive coverage;
       the checks and probes are. The one addition: a row MANIFEST.md lists
-      under Not automatable as `<n> (Running)` is a fault an earlier pass
+      under Not automatable as `<id> (Running)` is a fault an earlier pass
       showed here that no test can reach. Run its proxy too, as step d runs
       any flow.
    c. Start the app, with that Bash call's timeout set to 300000 ms:
@@ -570,7 +570,7 @@ against origin/{{base}} directly — it moves when anything fetches.
         transcript records: such a condition is not verified against the
         running system.
       - Save each run as one more Expected / Command / Result / Output group
-        in evidence/C<n>.txt, with the command as printed after `RAN:`.
+        in evidence/<id>.txt, with the command as printed after `RAN:`.
       The app stops by itself 900 seconds after it became ready (the time
       `app up`'s `stops:` line names), unless `app down` runs first; when
       `app do` says the app is not up, run `app up` once more and go on.
@@ -606,7 +606,7 @@ against origin/{{base}} directly — it moves when anything fetches.
      caller gets now and what the condition says they should. When none of
      its acceptance checks failed in step 3 (they passed, or it has none),
      no committed check catches the fault: also list it in SPEC_EVAL.md
-     under *Faults the running system showed*, one `- <condition #>: <what a
+     under *Faults the running system showed*, one `- <condition ID>: <what a
      user or caller gets, and what the condition says>` line. The acceptance
      tester then writes a check for it, shown to fail on this code, before
      the coder's fix, so write that entry's `Test:` line as `the acceptance
