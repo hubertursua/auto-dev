@@ -1199,6 +1199,14 @@ class ReviewAndGateTest(RunCase):
             "  C1  null due date crashes sort", "  S2  session token not rotated",
             "  P2  The list sorts todos by due date with the earliest first"])
         self.assertIn("When you answer, you can name an item by its code (D2, P3).", summary)
+        # After the run's first gate, the hint goes; the key stays.
+        state = json.loads((self.dir / "state.json").read_text())
+        state["gates"].append({"gate": "post-plan", "choice": "proceed", "seq": 1})
+        (self.dir / "state.json").write_text(json.dumps(state))
+        later, _ = self.summary("ready")
+        self.assertNotIn("When you answer, you can name an item by its code (D2, P3).", later)
+        self.assertIn("  C1  null due date crashes sort", later)
+        self.assertNotIn("Task:", "\n".join(later))  # the task was shown at the earlier gates
         self.assertEqual(sorted(k for k in codes if k.startswith("N")), ["N1"])
         for code, item in codes.items():  # each code is listed with what it stands for
             self.assertIn(f"  {code}  {item}", summary)

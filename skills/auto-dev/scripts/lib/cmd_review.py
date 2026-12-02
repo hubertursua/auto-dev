@@ -464,6 +464,7 @@ def post_plan_summary(state, ad, args):
     scope and risk; the rest of PLAN.md is for the workers."""
     view = gate_view.View()
     view.known = gate_view.names(ad, state)
+    view.hint = gate_view.first_gate(state)
     conditions = art.spec_conditions(ad / "PLAN.md")
     view.defined = {c["id"] for c in conditions}  # listed with their words above
     facts = gate_view.plan_facts(ad)
@@ -792,8 +793,10 @@ def pr_summary(state, ad, args, reviewed=True):
                     and f not in left})
     view = gate_view.View()
     known = view.known = gate_view.names(ad, state)
-    view.header += [f"Task: {state['task'].get('text', '')}",
-                    f"Branch {state['branch']} → {state['repo']['base']}"]
+    view.hint = gate_view.first_gate(state)
+    if not reviewed:  # the open-the-PR gate: the first the user sees after the plan
+        view.header.append(f"Task: {state['task'].get('text', '')}")
+    view.header.append(f"Branch {state['branch']} → {state['repo']['base']}")
     view.checks.append(f"Files changed: {len(files)}" + (
         f" ({', '.join(files[:8])}{', …' if len(files) > 8 else ''})" if files else ""))
     view.checks.append("Quality gate: " + ("green — " if green else "")
@@ -807,7 +810,6 @@ def pr_summary(state, ad, args, reviewed=True):
         view.notes.append("Budget exhausted: no round is left for a fix; an open must-fix "
                           "finding ships listed in the PR body")
     view.checks += overrides.summary_lines(state)
-    view.details.append(f"the run's reports: {ad}")
     return view
 
 
@@ -886,8 +888,8 @@ def main_summary(state, ad, args):
     people = [x for x in (info.get("comments") or []) + (info.get("reviews") or [])
               if MARKER not in (x.get("body") or "")]
     decision = info.get("reviewDecision") or "none"
-    view.header += [f"Task: {state['task'].get('text', '')}",
-                    f"PR {info.get('url', '#' + pr)}, CI: {ci_text(state)}"]
+    view.hint = gate_view.first_gate(state)
+    view.header.append(f"PR {info.get('url', '#' + pr)}, CI: {ci_text(state)}")
     if people:
         view.decide(f"People on the PR: review decision {decision}; {len(people)} human "
                     "review(s)/comment(s) — read them before you merge")
