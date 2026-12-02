@@ -10763,6 +10763,19 @@ class SetupFlowTest(RunCase):
 
     # -------------------------------------------------------------- researching a profile
 
+    def test_the_profiler_is_told_where_the_user_s_own_claude_files_are(self):
+        # Their own CLAUDE.md and commit or PR skills, read as guidance.
+        own = self.temp / "claude-config"
+        own.mkdir()
+        self.env["CLAUDE_CONFIG_DIR"] = str(own)
+        self.assertEqual(self.brief(self.setup_next(expect=0), "profiler")["claude_dir"],
+                         str(own))
+
+    def test_with_no_claude_folder_the_profiler_reads_only_the_repo(self):
+        self.env["CLAUDE_CONFIG_DIR"] = str(self.temp / "no-such-folder")
+        self.assertEqual(self.brief(self.setup_next(expect=0), "profiler")["claude_dir"],
+                         "none")
+
     def test_with_no_profile_the_profiler_researches_then_the_user_is_asked(self):
         out = self.setup_next(expect=0)
         values = self.brief(out, "profiler")
