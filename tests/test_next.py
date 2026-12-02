@@ -902,9 +902,9 @@ class PlanTest(NextCase):
         (self.dir / "acceptance" / "AMBIGUOUS.md").write_text("- 2: a / b\n")
         self.answer(*jobs[0], "WRITTEN", checks="4", ambiguous="2")
         out, jobs = self.expect("planner", "REVISED", **{**PLANNED, "reading": "other"})
-        self.assertIn("conditions 2", self.sets(*jobs[0])["ambiguous"])
+        self.assertIn("conditions P2", self.sets(*jobs[0])["ambiguous"])
         out, jobs = self.expect("acceptance-tester")
-        self.assertTrue(self.sets(*jobs[0])["scope"].startswith("ONLY conditions 2"))
+        self.assertTrue(self.sets(*jobs[0])["scope"].startswith("ONLY conditions P2"))
         self.assertNotIn("BUDGET", out)  # the other reading costs no round
 
     def test_a_condition_still_ambiguous_after_the_planner_decided_stops(self):
@@ -916,7 +916,7 @@ class PlanTest(NextCase):
         _, jobs = self.expect("acceptance-tester")
         self.answer(*jobs[0], "WRITTEN", checks="1", ambiguous="2")  # still two ways
         out = self.next(4)  # free, but once: no planner/tester loop
-        self.assertIn("still finds condition(s) 2 reading two ways",
+        self.assertIn("still finds condition(s) P2 reading two ways",
                       " ".join(out["REPORT"]))
         self.assert_counted(22, "a condition still reads two ways after the planner's "
                             "decision", 3)

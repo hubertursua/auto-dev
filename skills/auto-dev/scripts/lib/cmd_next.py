@@ -1537,6 +1537,8 @@ def acceptance_step(c, after):
                      rule="the acceptance tester writes checks from the approved plan")
     ambiguous = str(tester["data"].get("ambiguous", "none")).strip()
     if ambiguous.lower() not in ("none", ""):
+        # Named by its code (P2) even when the tester wrote an earlier form (2).
+        ambiguous = ", ".join(art.condition_id(x) for x in ambiguous.split(",") if x.strip())
         planner = next((r for r in c.recs("planner", after=tester["seq"], mode="revise")
                         if r.get("sets", {}).get("ambiguous")), None)
         decided = [r for r in c.recs("planner", after=after, before=tester["seq"],
