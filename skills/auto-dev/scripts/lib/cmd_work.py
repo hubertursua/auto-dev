@@ -50,8 +50,9 @@ brief lookup --out <dir> --set worktree=<repo> --set question='<question>'
     brief goes to <dir> with no state.json: a lookup's answer goes to
     <dir>/lookup-<n>-answer.md and its symbol lookup is `grep -n`, and nothing is
     recorded (`record` needs a run; read the answer from the worker's reply).
-    Exit: 0 written; 1 refused (the missing slots are listed, or --retry names
-    a job `record` did not refuse).
+    Exit: 0 written; 1 refused (the missing slots are listed, a --set names a
+    part of the instructions (`part_…`), which only `brief` fills, or --retry
+    names a job `record` did not refuse).
 
 record <worker> <n>
     `next` does this itself, before it decides, for every issued brief whose
@@ -926,6 +927,12 @@ def write_brief(state, where, worker, mode, given, retry=None, note=None):
     if worker not in briefs.RESULTS:
         raise Fail(f"unknown worker {worker!r}; one of {', '.join(sorted(briefs.RESULTS))}",
                    CANNOT_RUN, "ERROR")
+    parts = sorted(s for s in given if s.startswith(instructions.PREFIX))
+    if parts:
+        # A part carries rules: which apply is the script's call, never a caller's.
+        raise Fail(f"{', '.join(parts)}: a part of a worker's instructions is never "
+                   "set by hand; `brief` fills it from the mode and the run's settings",
+                   FAILED, "REFUSED")
     worker_modes = briefs.modes(worker)
     if worker_modes and mode not in worker_modes:
         raise Fail(f"{worker} needs --mode, one of {', '.join(worker_modes)}",

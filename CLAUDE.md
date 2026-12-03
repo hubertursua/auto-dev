@@ -101,8 +101,10 @@ that a script can check, add it there.
   and `none` when it doesn't. The script decides, never the worker. Move a
   rule into a part word for word, and leave no copy behind; the
   `InstructionsOnDemandTest` in `tests/test_work.py` puts each spawn's
-  instructions together and compares them with the agent files as 5.3.0
-  shipped them (`tests/fixtures/agents-5.3/`). An experiment that is off by
+  instructions together and compares them, word for word, with the whole
+  instructions in `tests/fixtures/agents-whole/` (every part in its place).
+  A deliberate change to a rule edits that fixture the same way, in the same
+  PR. An experiment that is off by
   default (held-back checks) works the same way: a worker's instructions for
   it are in `skills/auto-dev/templates/held-back/` and reach it through a slot
   that reads `none` on every other run, so no brief mentions an experiment

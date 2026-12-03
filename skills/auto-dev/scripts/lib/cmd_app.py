@@ -13,8 +13,10 @@ Usage:
                       [--grace <seconds>] [--wait <seconds>] [--tail <lines>]
                       [--json] [-- <arg> ...]
 
-The verifier (agents/verifier.md) uses the running app through this command
-only. It runs the commands of the profile's `run_recipe` (references/profiles.md),
+The verifier (agents/verifier.md, step 9, whose pass is in
+templates/instructions/verifier/running-system.md) uses the running app
+through this command only. It runs the commands of the profile's `run_recipe`
+(references/profiles.md),
 from state.json, exactly as written and in the run's worktree; never a command
 it is given. A caller adds only arguments (after `--`), each passed as one
 quoted word, as `autodev.py run` does. A recipe is run only when the run

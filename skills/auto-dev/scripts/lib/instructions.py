@@ -25,6 +25,7 @@ from pathlib import Path
 
 DIR = Path(__file__).resolve().parents[2] / "templates" / "instructions"
 NONE = "none"
+PREFIX = "part_"  # every part slot starts so
 # A line that holds only a part's slot: where the part goes.
 LINE_RE = re.compile(r"^[ \t]*\{\{(part_[a-z_]+)\}\}[ \t]*$", re.MULTILINE)
 

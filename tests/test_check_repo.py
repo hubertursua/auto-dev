@@ -139,16 +139,34 @@ class CheckRepoTest(unittest.TestCase):
                                                    f"{{{{{slot}}}}} is not one `brief` fills "
                                                    "for verifier")
 
-    def test_a_part_whose_slot_line_is_gone_fails(self):
-        errors = self.part_errors({"agents/verifier.md": lambda t: t.replace(
+    def test_a_part_s_slot_must_stand_exactly_once_on_a_line_of_its_own(self):
+        def errors_for(edits):
+            return self.part_errors(edits)
+        gone = errors_for({"agents/verifier.md": lambda t: t.replace(
             "   {{part_running_system}}\n", "")})
-        self.assert_one_part_error(errors, "verifier/running-system.md: no line of "
-                                           "agents/verifier.md or its other parts holds only "
-                                           "{{part_running_system}}")
-        # The slot inside a sentence marks nothing either.
-        errors = self.part_errors({"instructions/verifier/mutation.md": lambda t: t.replace(
+        self.assert_one_part_error(gone, "verifier/ (running-system.md): "
+                                         "{{part_running_system}} must stand exactly once",
+                                   "it stands 0 time(s), 0 on a line of its own")
+        # Inside a sentence it marks nothing.
+        inline = errors_for({"instructions/verifier/mutation.md": lambda t: t.replace(
             "   {{part_mutation_recheck}}\n", "   Then {{part_mutation_recheck}}.\n")})
-        self.assert_one_part_error(errors, "verifier/mutation-recheck.md: no line")
+        self.assert_one_part_error(inline, "(mutation-recheck.md): "
+                                           "{{part_mutation_recheck}} must stand",
+                                   "it stands 1 time(s), 0 on a line of its own")
+        # Twice, on lines of their own or once more in a sentence: where it
+        # goes is no longer one place.
+        for extra in ("\n{{part_mode}}\n", "\nRead {{part_mode}} first.\n"):
+            with self.subTest(extra=extra):
+                twice = errors_for({"agents/acceptance-tester.md":
+                                    lambda t, e=extra: t + e})
+                self.assert_one_part_error(twice, "acceptance-tester/ (fault.md, "
+                                                  "repair.md): {{part_mode}} must stand",
+                                           "it stands 2 time(s)")
+        # A part never names its own slot: it would be placed inside itself.
+        own = errors_for({"instructions/verifier/old-code.md":
+                          lambda t: t + "   {{part_old_code}}\n"})
+        self.assert_one_part_error(own, "verifier/ (old-code.md): names its own slot "
+                                        "{{part_old_code}}")
 
     def test_the_agent_file_rules_apply_to_a_part(self):
         for line, said in (

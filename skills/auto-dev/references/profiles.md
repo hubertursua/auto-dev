@@ -213,7 +213,8 @@ Fields:
   profile names. The value is one line and holds no backtick.
 - **`run_recipe`** (optional) — how to run the repo's app, so the verifier
   can use the built thing the way a user or caller does
-  (`agents/verifier.md`, step 9). Absent by default, and auto-dev ships no
+  (`agents/verifier.md`, step 9, whose pass is in
+  `templates/instructions/verifier/running-system.md`). Absent by default, and auto-dev ships no
   value for any key: the profiler takes each command from the repo's own
   files, and you confirm it with the rest of the profile. Its keys:
   - `seed` — commands run in order before the app starts (build what `start`

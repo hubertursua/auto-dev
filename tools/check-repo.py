@@ -30,8 +30,9 @@ Checks:
 - every part file under templates/instructions/<worker>/ (the parts of a
   worker's instructions only some spawns need, which its brief carries) has an
   entry in scripts/lib/instructions.py PARTS and every entry has its file; a
-  part's {{slots}} are slots `brief` fills for that worker; a line holding
-  only the part's slot marks where it goes, in the agent file or another part;
+  part's {{slots}} are slots `brief` fills for that worker; its slot stands
+  exactly once, on a line of its own, in the agent file or another part (never
+  its own), to mark where it goes;
   and the agent files' rules above (no refused command form, no summary, no
   word of the held-back checks, no missing template) apply to it;
 - agents/code-reviewer.md gives each panel slot in scripts/lib/cmd_next.py
@@ -306,9 +307,10 @@ def load_instructions():
 
 def check_parts(parts_dir=PARTS_DIR, agents_dir=ROOT / "agents", table=None):
     """Every part file is in instructions.PARTS and every part it names exists;
-    a part's slots are slots `brief` knows for its worker; a line holding only
-    its slot marks where it goes, in the worker's agent file or another of its
-    parts; and the rules for agent files apply to it."""
+    a part's slots are slots `brief` knows for its worker; its slot stands
+    exactly once, on a line of its own, in the worker's agent file or another
+    of its parts (never its own), to mark where it goes; and the rules for agent
+    files apply to it."""
     briefs, instructions = load_briefs(), load_instructions()
     table = instructions.PARTS if table is None else table
     parts_dir, agents_dir = Path(parts_dir), Path(agents_dir)
@@ -336,13 +338,6 @@ def check_parts(parts_dir=PARTS_DIR, agents_dir=ROOT / "agents", table=None):
                 fail(f"{rel}: slot {{{{{slot}}}}} is not one `brief` fills for "
                      f"{part.worker} (AUTO, CALLER or OPTIONAL in scripts/lib/briefs.py, "
                      "or a part's slot in scripts/lib/instructions.py)")
-        agent = agents_dir / f"{part.worker}.md"
-        homes = [agent.read_text(encoding="utf-8")] if agent.is_file() else []
-        homes += [t for p, t in texts.items() if p.worker == part.worker and p != part]
-        if not any(slot == part.slot for home in homes
-                   for slot in instructions.LINE_RE.findall(home)):
-            fail(f"{rel}: no line of agents/{part.worker}.md or its other parts holds "
-                 f"only {{{{{part.slot}}}}}, so nothing marks where it goes")
         command_problems(rel, text, f"{part.worker}.md" in REPLY_READ)
         if HELD_BACK_WORDS.search(text):
             fail(f"{rel}: mentions held-back checks: with the experiment off no "
@@ -350,6 +345,26 @@ def check_parts(parts_dir=PARTS_DIR, agents_dir=ROOT / "agents", table=None):
         for name in sorted(set(TEMPLATE_REF.findall(text))):
             if not (SKILL_DIR / "templates" / name).exists():
                 fail(f"{rel}: names templates/{name}, which does not exist")
+    for worker, slot in sorted({(p.worker, p.slot) for p in texts}):
+        # Where the part goes: one line holding only its slot, in the agent
+        # file or in another of the worker's parts, and no other mention.
+        agent = agents_dir / f"{worker}.md"
+        homes = [agent.read_text(encoding="utf-8")] if agent.is_file() else []
+        homes += [t for p, t in texts.items() if p.worker == worker and p.slot != slot]
+        uses = sum(home.count(f"{{{{{slot}}}}}") for home in homes)
+        lines = sum(instructions.LINE_RE.findall(home).count(slot) for home in homes)
+        own = sum(t.count(f"{{{{{slot}}}}}") for p, t in texts.items()
+                  if p.worker == worker and p.slot == slot)
+        names = ", ".join(sorted(f"{p.name}.md" for p in texts
+                                 if p.worker == worker and p.slot == slot))
+        if uses != 1 or lines != 1:
+            fail(f"templates/instructions/{worker}/ ({names}): {{{{{slot}}}}} must "
+                 f"stand exactly once in agents/{worker}.md and its other parts, on a "
+                 f"line of its own, to mark where it goes; it stands {uses} time(s), "
+                 f"{lines} on a line of its own")
+        if own:
+            fail(f"templates/instructions/{worker}/ ({names}): names its own slot "
+                 f"{{{{{slot}}}}}, so `brief` would place it inside itself")
 
 
 # A panel reviewer's lens in agents/code-reviewer.md: `- **R1 — <lens>.** …`.
