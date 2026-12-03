@@ -476,7 +476,7 @@ continue` to pick up. Started inside a run's worktree, it continues that run;
 elsewhere, it asks when several runs are open. Nothing crosses a session
 boundary except `.auto-dev/` and the git tree, which also makes an interrupted
 run resumable: `autodev.py resume` finds it, and `next` picks up where it
-stopped. A run started on auto-dev 3.x or 4.x can't be resumed: `resume`
+stopped. A run started on auto-dev 3.x, 4.x or 5.x can't be resumed: `resume`
 names it, and you finish it on that version or remove its worktree and start
 again. A worker from an earlier session is gone, so after a checkpoint or a
 resume every follow-up job goes to a fresh spawn with its whole brief.

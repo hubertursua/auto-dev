@@ -11,7 +11,8 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA = 5  # 5.0: a 4.x run (schema 4) can't resume on it
+SCHEMA = 6  # 6.0: a 5.x run (schema 5) or a 4.x one (schema 4) can't resume on it
+OLD_SCHEMAS = {4: "4.x", 5: "5.x"}  # the release line an older schema belongs to
 STATE_FILE = "state.json"
 LEDGER = "WORK_LOG.md"
 
@@ -111,8 +112,9 @@ def load(artifact_dir):
                          "state object")
     if state.get("schema") != SCHEMA:
         raise StateError(f"{path} has schema {state.get('schema')!r}, expected {SCHEMA}"
-                         + (": a run started on auto-dev 4.x, which this version "
-                            "can't resume" if state.get("schema") == 4 else ""))
+                         + (f": a run started on auto-dev {OLD_SCHEMAS[state['schema']]}, "
+                            "which this version can't resume"
+                            if state.get("schema") in OLD_SCHEMAS else ""))
     return state
 
 

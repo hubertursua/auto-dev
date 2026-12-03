@@ -114,6 +114,8 @@ class FixtureFilesTest(unittest.TestCase):
 
     def test_each_state_fixture_has_its_generated_work_log(self):
         for path in FILES.rglob("state.json"):
+            if path.parent.name.startswith("old-version"):
+                continue  # an older release wrote it: its WORK_LOG.md is that release's
             state = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(state["schema"], st.SCHEMA, path)
             self.assertEqual((path.parent / st.LEDGER).read_text(encoding="utf-8"),
@@ -228,6 +230,38 @@ class OldVersionFixtureTest(FixtureRunCase):
         self.assertEqual((self.dir / "WORK_LOG.md").read_text(encoding="utf-8"), ledger)
         status = self.sh("git", "status", "--porcelain", cwd=self.worktree)
         self.assertEqual(status.strip(), "?? .auto-dev/")
+
+
+class OldVersion5xFixtureTest(FixtureRunCase):
+    """Eval 65: a worktree a 5.x run left in the Build stage (schema 5)."""
+
+    def test_the_5x_fixture_is_an_older_schema(self):
+        state = json.loads((FILES / "old-version-5x" / "state.json").read_text(encoding="utf-8"))
+        self.assertEqual(state["schema"], 5)
+        self.assertEqual(st.OLD_SCHEMAS[state["schema"]], "5.x")
+
+    def test_a_5x_run_is_old_version(self):
+        self.sh("git", "worktree", "add", "-q", "-b", "feat/allowed-set-guard",
+                str(self.worktree), cwd=self.repo)
+        self.dir.mkdir()
+        fixture = FILES / "old-version-5x"
+        files = {name: fill((fixture / name).read_text(encoding="utf-8"),
+                            self.worktree, self.repo)
+                 for name in ("state.json", "WORK_LOG.md")}
+        for name, text in files.items():
+            (self.dir / name).write_text(text, encoding="utf-8")
+        out = self.resume()
+        self.assertIn(f"OLD-VERSION: {self.worktree}", out)
+        self.assertIn("auto-dev 5.x; finish it on 5.3", out)
+        # Eval 65: nothing is written, and the 5.x run's files are left as they were.
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), sorted(files))
+        for name, text in files.items():
+            self.assertEqual((self.dir / name).read_text(encoding="utf-8"), text, name)
+        r = self.autodev("next", "--dir", self.dir)  # nor does `next` run it
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("a run started on auto-dev 5.x", r.stderr)
+        self.assertEqual((self.dir / "state.json").read_text(encoding="utf-8"),
+                         files["state.json"])
 
 
 class NoProposalEvalsTest(unittest.TestCase):

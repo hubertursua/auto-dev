@@ -202,7 +202,7 @@
     "name": "<repo-name>",
     "prefix": "feat"
   },
-  "schema": 5,
+  "schema": 6,
   "settings": {
     "checkpoint_events": null,
     "ci": "none",

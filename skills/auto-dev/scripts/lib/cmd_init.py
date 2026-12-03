@@ -248,7 +248,8 @@ def existing_run(worktree, args, adopted=False):
         raise Fail(f"slug {args.slug} is already used by another run ({other}); "
                    "pick another slug")
     if not adopted and worktree.exists():
-        raise Fail(f"{worktree} already exists and holds no 4.x run; pick another "
+        raise Fail(f"{worktree} already exists and holds no run this auto-dev can "
+                   "continue; pick another "
                    "slug, or remove it")
     return None
 
@@ -282,8 +283,8 @@ def adopt(repo, current, config, args, base, prefix):
     end up in the PR unchecked."""
     worktree = Path(repo)
     if (worktree / ".auto-dev").exists():
-        raise Fail(f"{worktree / '.auto-dev'} exists but holds no 4.x run; remove "
-                   "it, then run init again")
+        raise Fail(f"{worktree / '.auto-dev'} exists but holds no run this auto-dev "
+                   "can continue; remove it, then run init again")
     dirty = git(repo, "status", "--porcelain", "--untracked-files=all").strip()
     if dirty:
         raise Fail(f"{worktree} has uncommitted changes; commit or stash them, then "

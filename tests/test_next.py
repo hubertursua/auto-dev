@@ -1394,6 +1394,30 @@ class BuildTest(NextCase):
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("a run started on auto-dev 4.x", r.stderr)
 
+    def test_a_5x_run_is_refused(self):
+        self.plan_session()
+        state = self.state()
+        state["schema"] = 5  # a run started on 5.x
+        self.write_state(state)
+        r = self.autodev("resume", "--repo", self.repo)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(r.stdout.startswith(f"OLD-VERSION: {self.worktree}"), r.stdout)
+        self.assertIn("auto-dev 5.x; finish it on 5.3", r.stdout)
+        r = self.autodev("next", "--dir", self.dir)  # nor does `next` run it
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("a run started on auto-dev 5.x", r.stderr)
+
+    def test_a_5x_run_that_ended_is_finished_not_old(self):
+        self.plan_session()
+        state = self.state()
+        state["schema"] = 5
+        for phase in state["phases"].values():
+            phase["status"] = "done"
+        self.write_state(state)
+        r = self.autodev("resume", "--repo", self.worktree)  # started in its worktree
+        self.assertTrue(r.stdout.startswith(f"FINISHED: {self.worktree}"), r.stdout)
+        self.assertIn("ended on auto-dev 5.x", r.stdout)
+
     def test_explain_at_a_new_stage_writes_nothing(self):
         self.plan_session()
         self.build_session()

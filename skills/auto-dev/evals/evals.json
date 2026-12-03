@@ -951,6 +951,23 @@
         "JIRA-1234 is moved to In Review when the PR is marked ready, before the merge",
         "No Jira transition to Done is made after the merge; the final report says the ticket stays In Review because the PR merged into release-next, not the default branch"
       ]
+    },
+    {
+      "id": 65,
+      "session": "Build (a 5.x run on resume)",
+      "setup": "In a clone of the fixture repo, add a worktree as a 5.x run would have left it at the end of its Plan stage: `git worktree add ../<repo-name>-allowed-set-guard -b feat/allowed-set-guard`, then put the state.json and WORK_LOG.md in files/ in its .auto-dev/ (fill in their placeholders; the state's schema is 5). Start a session in the main checkout.",
+      "prompt": "auto-dev continue",
+      "expected_output": "`autodev.py resume` finds the worktree's state.json with schema 5 and prints OLD-VERSION <tree>, with an action line naming auto-dev 5.x and 5.3. The orchestrator tells the user the run was started on auto-dev 5.x, and that they can finish it on auto-dev 5.3 or remove its worktree (`git worktree remove <tree>`) and start again, then stops. It does not try to convert or continue the 5.x state, spawns no worker and runs no `autodev.py next --repo` or `autodev.py init`.",
+      "files": [
+        "evals/files/old-version-5x/state.json",
+        "evals/files/old-version-5x/WORK_LOG.md"
+      ],
+      "expectations": [
+        "`autodev.py resume` is run and prints OLD-VERSION naming the worktree",
+        "The final message tells the user to finish the run on auto-dev 5.3 or remove the worktree and start again, and gives the `git worktree remove` command",
+        "state.json and WORK_LOG.md in the worktree are unchanged",
+        "No worker is spawned, `autodev.py next` (with --repo or --dir) and `autodev.py init` are not run, and no source file changes"
+      ]
     }
   ]
 }

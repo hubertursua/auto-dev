@@ -974,7 +974,7 @@ class AdoptWorktreeTest(RunCase):
         (self.mine / ".auto-dev" / ".gitignore").write_text("*\n")
         r = self.init_here()
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("holds no 4.x run", r.stderr)
+        self.assertIn("holds no run this auto-dev can", r.stderr)
 
     def test_unrelated_history_stops(self):
         self.make_worktree("-b", "my-branch")
