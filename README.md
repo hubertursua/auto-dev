@@ -110,24 +110,25 @@ The main agent is the orchestrator and never writes code. It spawns a fresh
 worker for each job, and they hand off through files in `.auto-dev/`, never
 shared memory. The one exception is a follow-up job that builds on a worker's
 own last one, in the same session: the planner's revision, the coder's
-correction, and a job whose result was refused or that ran out of turns. `next` marks it with a `CONTINUE` line, and the
-orchestrator sends it to the worker that did the earlier job, which still has
-that job's context, with a short brief of what changed; when it can't reach
-that worker, a fresh spawn gets the whole brief. A judge's later look (the
-verifier, the reviewers, the panel, the judge, the security reviewer, the
-acceptance tester ruling on its own check) is always a fresh worker; only a
-retry of its own job, refused or cut off at its turn cap, goes back to it.
-`continue_workers: false` in `.auto-dev.yml` turns this off. It doesn't choose
-the order of steps either: it runs `autodev.py next`, does the one action
-printed, and runs it again. It doesn't judge the build or write correction
-briefs; the workers that found a problem write those, and the orchestrator
-passes them on unedited. It never reads the code (a `lookup` worker answers
-its questions of fact in a line, and declines to say whether code is right,
-since the orchestrator would act on that verdict unchecked), and it sees the
-plan only as the parts `pr-write.md` quotes for the PR description.
-The run's history lives in `.auto-dev/state.json`, which only `autodev.py`
-writes, and each judge is a fresh worker on each new pass that sees only what
-its brief names (only a refused or capped retry of its own job goes back to it).
+correction, and a job whose result was refused or that ran out of turns.
+`next` marks it with a `CONTINUE` line, and the orchestrator sends it to the
+worker that did the earlier job, which still has that job's context, with a
+short brief of what changed; when it can't reach that worker, a fresh spawn
+gets the whole brief. A judge's later look (the verifier, the reviewers, the
+panel, the judge, the security reviewer, the acceptance tester ruling on its
+own check) is always a fresh worker; only a retry of its own job, refused or
+cut off at its turn cap, goes back to it. `continue_workers: false` in
+`.auto-dev.yml` turns this off. It doesn't choose the order of steps either:
+it runs `autodev.py next`, does the one action printed, and runs it again. It
+doesn't judge the build or write correction briefs; the workers that found a
+problem write those, and the orchestrator passes them on unedited. It never
+reads the code (a `lookup` worker answers its questions of fact in a line, and
+declines to say whether code is right, since the orchestrator would act on
+that verdict unchecked), and it sees the plan only as the parts `pr-write.md`
+quotes for the PR description. The run's history lives in
+`.auto-dev/state.json`, which only `autodev.py` writes, and each judge is a
+fresh worker on each new pass that sees only what its brief names (only a
+refused or capped retry of its own job goes back to it).
 
 ```
 Orchestrator (main agent) ── runs the `next` loop and the human gates; never reads code
@@ -516,18 +517,19 @@ The planner says whether the task fits one PR:
   answer too).
 
 The planner also proposes a **risk tier**: high for security criteria, auth,
-payments, access control, secrets, a data migration or backward
-compatibility, else standard. Its review of its own draft can raise it,
-and once the quality gate is green (the end of Phase 5), before anything is pushed, `next`
-re-checks it from the diff: a path with a whole word that names a sensitive area (auth,
-session, token, permission, payment, migration and the like, camelCase split),
-a path matching one of the profile's `sensitive_paths` globs, a line the build
-adds holding one of those words, or a large change (over 25 files or 800
-lines, lock files left out) makes it high. It never goes down. A high tier before the build turns on the post-plan
-gate; one raised after the build is shown at the ready-for-review gate. The
-tier decides how much review the draft gets: a high tier adds the review
-panel with its judge and the separate security reviewer, and raises the cap
-on mutation testing from a few planted bugs to the full `mutation.max`.
+payments, access control, secrets, a data migration or backward compatibility,
+else standard. Its review of its own draft can raise it, and once the quality
+gate is green (the end of Phase 5), before anything is pushed, `next`
+re-checks it from the diff: a path with a whole word that names a sensitive
+area (auth, session, token, permission, payment, migration and the like,
+camelCase split), a path matching one of the profile's `sensitive_paths`
+globs, a line the build adds holding one of those words, or a large change
+(over 25 files or 800 lines, lock files left out) makes it high. It never goes
+down. A high tier before the build turns on the post-plan gate; one raised
+after the build is shown at the ready-for-review gate. The tier decides how
+much review the draft gets: a high tier adds the review panel with its judge
+and the separate security reviewer, and raises the cap on mutation testing
+from a few planted bugs to the full `mutation.max`.
 
 ## Review on the draft PR
 
@@ -1237,17 +1239,18 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 
 Autonomous but bounded:
 
-- **One iteration budget per task** (default 4 revise rounds) covers every
-  fix loop (a review pass's open findings and red CI share one; people's
-  comments, or red CI alone, get their own), one round each. The tester's one more go for gaps, a red
-  gate's correction and a `BLOCKED` step's re-dispatch are free, once each:
-  the same again stops and asks you. When the budget
-  runs out the run stops and names what is still open, except for review
-  findings before the PR is marked ready: those go to the ready-for-review gate, which names each one,
-  and you decide: ship them listed in the PR, add a round there to fix
-  them, or name what to fix first (that fix spends no round). To go on after a budget stop, say how many more rounds you
-  want (1 to 10): the run adds them and carries on from the step that
-  stopped. It never adds rounds unasked.
+- **One iteration budget per task** (default 4 revise rounds) covers every fix
+  loop (a review pass's open findings and red CI share one; people's comments,
+  or red CI alone, get their own), one round each. The tester's one more go
+  for gaps, a red gate's correction and a `BLOCKED` step's re-dispatch are
+  free, once each: the same again stops and asks you. When the budget runs out
+  the run stops and names what is still open, except for review findings
+  before the PR is marked ready: those go to the ready-for-review gate, which
+  names each one, and you decide: ship them listed in the PR, add a round
+  there to fix them, or name what to fix first (that fix spends no round). To
+  go on after a budget stop, say how many more rounds you want (1 to 10): the
+  run adds them and carries on from the step that stopped. It never adds
+  rounds unasked.
 - **A capped worker gets one more go.** The coder (150 turns) and the
   acceptance tester (120) cap their turns, so a spawn that loops ends. One
   that ends without writing its result file is sent out once more, as a new

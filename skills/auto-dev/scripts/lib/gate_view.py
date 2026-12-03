@@ -46,8 +46,8 @@ def bare(code):
 
 
 def tag(text, known):
-    """`text` as the user sees it: each code `known` holds (the run's conditions,
-    findings and blockers, a gate's D and N items) written with its `#`
+    """`text` as the user sees it: each code `known` holds (the run's conditions
+    and findings, a gate's D and N items) written with its `#`
     (`C1` → `#C1`). Text in backticks (a command, a path, a test name) is left
     as it is: a `#` there would change what it says."""
     parts = str(text).split("`")

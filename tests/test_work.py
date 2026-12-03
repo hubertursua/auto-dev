@@ -201,7 +201,7 @@ class BriefTest(WorkCase):
         self.cmd("brief", "planner", "--mode", "write")
         self.assertTrue((self.dir / "briefs" / "planner-2.md").exists())
 
-    def test_the_planner_reads_its_self_review_only_in_write_mode(self):
+    def test_the_planner_reads_its_self_review_once_its_draft_is_written(self):
         # The checklist is a file the write-mode section names, read once the
         # draft is written: neither the brief nor any other section carries it.
         r = self.cmd("brief", "planner", "--mode", "write")
@@ -219,15 +219,29 @@ class BriefTest(WorkCase):
                       "Checked where it is seen", "Only what the condition states",
                       "Risk", "Size and order"):
             self.assertIn(f"**{check}.**", body)
-        self.assertNotIn("Re-read the task", path.read_text())
         agent = (ROOT / "agents" / "planner.md").read_text()
         named = "{{skill_dir}}/templates/plan-self-review.md"
         sections = re.split(r"^## ", agent, flags=re.MULTILINE)
         holding = [sec.split("\n", 1)[0] for sec in sections if named in sec]
-        self.assertEqual(holding, ["Mode: write"])
+        self.assertEqual(holding, ["Mode: write", "Mode: revise"])
         write = next(sec for sec in sections if sec.startswith("Mode: write"))
         self.assertIn("Once PLAN.md is written, and not before", write)
         self.assertNotIn("critic", agent.lower())
+        self.assertIn("Edit", agent.split("---")[1].split("tools:")[1].splitlines()[0])
+        # In revise mode only the revision that writes a kept OVERSIZED plan's
+        # steps reviews the plan: the one `next` sends with FITS_DIRECTION.
+        revise = next(sec for sec in sections if sec.startswith("Mode: revise"))
+        self.assertIn("When it has you write the plan's steps (an OVERSIZED plan kept as "
+                      "one PR),\nreview the whole plan once they are written", revise)
+        sys.path.insert(0, str(SCRIPTS))
+        try:
+            from lib import cmd_next
+        finally:
+            sys.path.remove(str(SCRIPTS))
+        self.assertIn("the user kept this as one PR", cmd_next.FITS_DIRECTION)
+        self.assertIn("write the steps", cmd_next.FITS_DIRECTION)
+        self.assertIn("An OVERSIZED plan\nthat stops at its size check has no steps: skip "
+                      "checks 3 and 4", body)
 
     def tester_brief(self):
         r = self.cmd("brief", "acceptance-tester", "--mode", "write", "--set",

@@ -260,9 +260,10 @@ wrong about something? If yes, fix the README.
   draft in the same job), the acceptance tester and the coder, then the
   verifier and the reviewer. A plan revision the user asks for at the
   post-plan gate adds the revision (4 and 6). `LeanTest` in
-  `tests/test_next.py` walks both paths and pins the counts. A PR that adds a spawn to that path raises the
-  numbers in the test on purpose, says so in its Summary, and updates the
-  README's *Size check*; never add a step to the happy path without it.
+  `tests/test_next.py` walks both paths and pins the counts. A PR that adds a
+  spawn to that path raises the numbers in the test on purpose, says so in its
+  Summary, and updates the README's *Size check*; never add a step to the
+  happy path without it.
 
 ## Branches, commits and PRs
 

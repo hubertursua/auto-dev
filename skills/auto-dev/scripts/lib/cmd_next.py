@@ -1019,8 +1019,8 @@ def setup_before_run(args):
 
 def add_key(c, result):
     """End what the user is shown (REPORT, and a SUMMARY a gate did not key
-    already) with the key to the codes it uses: what each condition, finding
-    or blocker is (lib/gate_view.py), so the user never looks a code up."""
+    already) with the key to the codes it uses: what each condition or finding
+    is (lib/gate_view.py), so the user never looks a code up."""
     gv = cmd_review.gate_view
     known = None
     for field in ("REPORT", "SUMMARY"):

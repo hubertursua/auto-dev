@@ -6,15 +6,18 @@ who has to build from it and check it against the ticket and the code; what
 you meant while writing it doesn't count, only what PLAN.md says.
 
 Work through these six checks in order. When one finds a problem, fix it in
-PLAN.md there and then, keeping the template: the plan you return is the plan
-the run builds. This is one pass. Don't write a review, a list of problems or
-a count anywhere; nothing reads one.
+PLAN.md there and then (edit it in place), keeping the template: the plan you
+return is the plan the run builds. This is one pass. Don't write a review, a
+list of problems or a count anywhere; nothing reads one. An OVERSIZED plan
+that stops at its size check has no steps: skip checks 3 and 4, and don't add
+steps it shouldn't have.
 
 1. **The ask, whole and no more.** Map every requirement in the ticket to a
    condition. Add a condition for a requirement that has none, and remove a
    condition the ticket doesn't ask for (scope creep). An assumption a person
    would plausibly answer the other way stays in Assumptions, written so the
-   user sees the choice you made and can reverse it at the gate.
+   user sees the choice you made: at the post-plan gate when it is on, else in
+   the PR's Assumptions to check.
 2. **Conditions a test can decide.** Each condition has an Example with real
    inputs and the exact expected outcome, and an Edge. Rewrite a condition two
    implementations could both pass while one of them is wrong, and an outcome

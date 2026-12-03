@@ -248,8 +248,11 @@ inventory rows it touches, since line numbers move.
     decide; grounded in the code; covered both ways, checked where it is seen
     and only what the condition states; risk, raised to high when warranted and
     never lowered; size and order), rewritten as things the planner checks and
-    fixes in its own plan. It fixes each problem once, in PLAN.md: no review
-    file, no blocker list, no counts in its result. The `plan-critic` worker
+    fixes in its own plan. It fixes each problem once, in PLAN.md (the planner
+    gets the `Edit` tool for it; PLAN.md stays the only file it may change): no
+    review file, no blocker list, no counts in its result. A revision that
+    writes a kept OVERSIZED plan's steps runs the same review, and an
+    OVERSIZED plan that stops at its size check skips the step checks. The `plan-critic` worker
     goes, with `PLAN_REVIEW.md`, `plan-review/`, the round its revision spent,
     the open blockers that forced the post-plan gate on, and the `B` code. The
     post-plan gate on a high-risk plan (or `gates.post_plan`) stays, as does

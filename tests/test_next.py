@@ -771,6 +771,42 @@ class PlanTest(NextCase):
         self.assertEqual([b["worker"] for b in self.state()["briefs"]],
                          ["planner", "acceptance-tester"])
 
+    def test_the_post_plan_gate_keys_its_codes_and_expands_them_for_the_planner(self):
+        self.assertIn("## Assumptions\n- none", PLAN)
+        (self.dir / "PLAN.md").write_text(PLAN.replace(
+            "## Assumptions\n- none", "## Assumptions\n- Due dates are stored in UTC, "
+            "since the ticket names no time zone"))
+        self.expect("planner", "FITS", **PLANNED)  # high risk: the gate is asked
+        out = self.next(5)
+        state = self.state()
+        # What the summary's codes stand for is saved, for `gate --reason`.
+        self.assertEqual(state["gate_codes"]["gate"], "post-plan")
+        self.assertEqual(state["gate_codes"]["codes"]["D1"],
+                         "Assumption the plan made for you: Due dates are stored in UTC, "
+                         "since the ticket names no time zone")
+        self.assertIn("P1", state["gate_codes"]["shown"])
+        self.assertIn("#D1", " ".join(out["SUMMARY"]))
+        # Asking again is no event of the run, and --explain saves nothing.
+        events = state.get("events")
+        self.next(5)
+        self.assertEqual(self.state().get("events"), events)
+        state["gate_codes"] = {"gate": "post-plan", "codes": {}, "shown": []}
+        self.write_state(state)
+        r = self.autodev("next", "--dir", self.dir, "--explain")
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+        self.assertEqual(self.state()["gate_codes"]["codes"], {})
+        self.next(5)  # asked for real: saved again
+        r = self.autodev("gate", "post-plan", "revise", "--reason",
+                         "#D1: store them in local time", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, jobs = self.expect("planner")
+        self.assertEqual(self.mode(*jobs[0]), "revise")
+        # The planner gets the user's words as typed, and what D1 was.
+        self.assertEqual(self.sets(*jobs[0])["direction"],
+                         "#D1: store them in local time\nCodes in the user's words: "
+                         "#D1 = Assumption the plan made for you: Due dates are stored "
+                         "in UTC, since the ticket names no time zone")
+
     def test_a_tier_the_planner_s_review_raised_turns_the_gate_on(self):
         self.standard_plan(risk="high")  # no security criteria: its review raised it
         out = self.next(5)
@@ -7457,6 +7493,39 @@ class CiTest(NextCase):
         self.assertIn("Red checks: test — https://ci/1", report)
         self.assertNotIn("hold", report)
 
+    def test_rounds_count_what_was_spent_left_and_added(self):
+        # A run with no round left: red CI stops it (#11), the user adds two
+        # rounds, and `next` spends one on the CI correction. metrics.json
+        # counts the earlier spend, the stop, the raise and the new spend.
+        state = self.state()
+        state["settings"]["ci"] = "github"
+        state["budget"].update(total=1, remaining=0, spends=[
+            {"id": "fix-0", "what": "an earlier correction", "at": state["created"],
+             "seq": 1}])
+        self.write_state(state)
+        checks = [{"name": "test", "state": "FAILURE", "bucket": "fail",
+                   "link": "https://ci/1"}]
+        self.reviewed_pr(extra=[{"args": ["pr", "checks"], "stdout": json.dumps(checks)}])
+        self.next(0)
+        self.autodev("ci-watch", "--dir", self.dir, "--max-wait", "0")
+        _, jobs = self.expect("triager")
+        (self.dir / "triage" / "ci-1.md").write_text("# Required changes\n1. x\n")
+        self.answer(*jobs[0], "CODE", blockers="0", acceptance_checks="0",
+                    triage_file=str(self.dir / "triage" / "ci-1.md"), checks_file="none")
+        self.next(4)  # no round left for the CI correction
+        out = self.next(4)  # the same stop, reported again
+        self.raise_from_report(out, 2)
+        out, _ = self.expect("coder")
+        self.assertIn("spent `ci-1`", out["BUDGET"])
+        r = self.lib("metrics", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        data = json.loads((self.dir / "metrics.json").read_text())
+        rounds = data["rounds"]
+        self.assertEqual({k: rounds[k] for k in ("total", "spent", "remaining", "raised")},
+                         {"total": 3, "spent": 2, "remaining": 1, "raised": 2})
+        self.assertEqual([x["id"] for x in rounds["spends"]], ["fix-0", "ci-1"])
+        self.assertEqual(data["stops"]["by_number"], {"11": 1})
+
     def test_rounds_added_after_the_commit_fix_ci_not_findings_shipped_past(self):
         state = self.state()
         state["settings"]["ci"] = "github"
@@ -12643,23 +12712,6 @@ class MetricsTest(OverrideCase):
         later["agent"] = "a1"
         self.assertIs(metrics_lib.continued([line, later], "planner-1", [later]), True)
         self.assertIsNone(metrics_lib.continued([line, later], None, [later]))
-
-    def test_rounds_count_what_was_spent_left_and_added(self):
-        state = self.state()
-        state["budget"].update(total=3, remaining=1, spends=[
-            {"id": "fix-0", "what": "an earlier correction", "at": state["created"],
-             "seq": 1},
-            {"id": "pass-1", "what": "review pass 1's correction", "at": state["created"],
-             "seq": 2}], raises=[{"by": 2, "at": state["created"]}])
-        self.write_state(state)
-        self.expect("planner", "FITS", **PLANNED)
-        self.stopped_at_the_post_plan_gate()
-        data = self.metrics()
-        self.assertEqual(data["rounds"], {
-            "total": 3, "spent": 2, "remaining": 1, "raised": 2,
-            "spends": [{"id": "fix-0", "what": "an earlier correction"},
-                       {"id": "pass-1", "what": "review pass 1's correction"}]})
-        self.assertEqual(data["stops"]["by_number"], {"19": 1})
 
     def test_a_run_that_spent_nothing_still_has_every_rounds_key(self):
         self.stopped_after_three_spawns()

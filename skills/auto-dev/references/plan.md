@@ -104,5 +104,3 @@ conditions_. The ones that need care:
   found and its suggested split lines, all in the `REPORT` (copied from
   PLAN.md's Size check), then ask its `QUESTION`: the user may sign it off, or
   tell the fixer how to narrow it. Nothing else.
-- **No round left for the plan's revision (#11):** the user can add rounds
-  (`SKILL.md`, _The loop_).
