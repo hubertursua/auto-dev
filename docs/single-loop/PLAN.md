@@ -244,7 +244,10 @@ to the estimate.
    `auto-dev:` worker's own transcript, so the agents these skills spawn are in
    no `metrics.json` (about a quarter of the panel's input tokens in 4.21).
 5. **Could a plugin hook carry the command-form rule** (prompt notes), so 11
-   agent files don't?
+   agent files don't? Answered 2026-12-03: no, leave it. About 130
+   tokens a spawn is small next to a worker's context, and the paragraph
+   prevents the refused command where a hook would only catch it after a
+   wasted turn. Revisit only if runs show workers often hitting refusals.
 6. **Is the orchestrator's own lookup used?** None ran in the six 4.21 runs.
 
 ## Left as it is, and why
