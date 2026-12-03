@@ -31,6 +31,24 @@ again at any point: it waits for a worker with no result, and points to the
 run once it exists. Its files live in a private folder under the temp folder
 until then. --explain needs a run.
 
+Once setup is done, before the planner, it has the orchestrator run the
+quality gate once on the untouched code (`quality-gate --base`: every check
+whole, the test check too) and asks the user about each check red there, one
+question per check (exit 5, `gate base fix|signoff|stop --report <REPORT>`):
+fix it in this run (the planner's and the coder's briefs name it), sign it off
+as already red (it doesn't block the gate while every line of its output is
+one the base run's had, lib/base_gate.py; a correction for new failures names
+the new lines; the PR body names it, and a CI stop names the sign-off), or
+stop. A check that failed there only on the run's own files under .auto-dev/
+is the coder's to fix, unasked. A check whose command could not run at all
+goes to the profiler first, briefed with its output and the run's profile
+file; the user confirms its fix, shown as a diff, as at setup (`gate profile
+save|run-only|change|keep|stop`), which becomes the run's profile (setup runs
+again when it changed), and the checks it changed run again. The base run is
+recorded once per gate, and a green one cached per commit: a resume doesn't
+run it again unless the gate changed, and once the planner is briefed it
+never runs again.
+
 Reads state.json (the workers' recorded results, the briefs issued, the
 gates, the marks and the Phase 6 fields) and the artifacts, and
 prints the one thing to do now. Run it, do exactly that, run every AFTER
@@ -276,6 +294,7 @@ from pathlib import Path
 
 from . import (
     appeared,
+    base_gate,
     briefs,
     cmd_checks,
     cmd_gate,
@@ -1571,6 +1590,9 @@ def checkpoint(c):
 # ---------------------------------------------------------------- Phase 2
 
 def phase2(c):
+    base = base_gate_step(c)  # before the plan: the gate on the untouched code
+    if base is not None:
+        return base
     start = c.start(2)
     plan = c.last("planner", after=start, mode="write")
     if plan is None:
@@ -1589,6 +1611,388 @@ def phase2(c):
             return gate
     c.finish(2, f"FITS, risk: {'high' if c.state.get('high_risk') else 'standard'}")
     return None
+
+
+# ---------------------------------------------------------------- the gate on the untouched code
+#
+# Before the plan, the profile is tested once: every check of the gate run
+# whole (the test check too, even when CI is watched) on the code as setup
+# left it (`quality-gate --base`, state.json's base_gate). Green: the plan
+# starts, nothing asked. A check red there is the user's call, before anything
+# is built: fix it in this run (the planner and the coder's build get it, as a
+# deviation), sign it off as already red on the base branch (it doesn't block
+# the quality gate while it fails only the way it did there, and the PR body
+# names it; CI that runs it stays red), or stop. A check that failed there only
+# on the run's own files under .auto-dev/ is the coder's to fix, unasked. A
+# check whose command can't run at all goes to the profiler first, and the
+# user confirms the profile it fixes, as at setup. A green result is cached
+# per commit beside the saved profile (lib/base_gate.py).
+
+BASE_RULE = ("the profile's quality gate has not run on the untouched code: `next` runs "
+             "every check once, whole, before the plan (no worker)")
+BASE_ASK_RULE = ("a quality-gate check is red on the untouched code: the user decides "
+                 "before the plan")
+PROFILE_RULE = ("a quality-gate check's command could not run on the untouched code: the "
+                "profiler fixes the profile, and the user confirms it")
+PROFILE_ASK_RULE = "the profiler fixed the profile: the user confirms it, as at setup"
+BASE_OPTIONS = {
+    "fix": ("Fix it in this run",
+            "The coder fixes it as part of this run's build and lists it as a deviation."),
+    "signoff": ("Sign it off as already red",
+                ("It is red before this change: it doesn't block the quality gate while it "
+                 "fails only the way it does now, and the PR names it. New failures in it "
+                 "are red as usual. CI that runs this check stays red, and comes to you "
+                 "when CI is checked.")),
+    "stop": ("Stop", "The run stops here; the worktree stays."),
+}
+PROFILE_OPTIONS = {
+    "save": ("Use it and save it for this repo",
+             "Save the fixed profile as this repo's profile; the gate runs again on it."),
+    "run-only": ("Use it for this run only",
+                 "The run uses the fixed profile; nothing is saved. The gate runs again."),
+    "change": ("Change something (tell me what)",
+               "The profiler redoes its fix as you say, and you are asked again."),
+    "keep": ("Keep the profile as it is",
+             "Nothing changes; you are asked about the check as a red check."),
+    "stop": ("Stop", "The run stops here; the worktree stays."),
+}
+MAX_QUESTIONS = 4  # AskUserQuestion's limit: more red checks are asked in turns
+PROFILE_TRIES = 2  # profiler drafts that fail validation before the check is asked as red
+
+
+def base_gate_step(c):
+    """The gate on the untouched code, before the plan: None once it is green,
+    or each check red there has the user's answer. Never once the planner was
+    briefed: the plan has started on what the base run found."""
+    if any(b["worker"] == "planner" for b in c.state.get("briefs") or []):
+        return None
+    base = c.state.get("base_gate")
+    key = cmd_gate.gate_key(c.state)
+    if not base or base.get("gate") != key:
+        hit = None if base else base_gate.cached_green(c.state, c.wt, key)
+        if hit is not None:
+            c.would("take the cached green result of the gate on this commit", BASE_RULE)
+            c.state["base_gate"] = {
+                "seq": c.seq(), "tree": hit[1].get("tree"), "result": "GREEN",
+                "failing": [], "broken": {}, "gate": key,
+                "setup": base_gate.setup_key(c.state), "cached": str(hit[0]),
+                "at": st.now()}
+            st.add_note(c.state, "quality gate on the untouched code GREEN: this commit, "
+                        f"gate and setup were green before (cached in {hit[0]}); not run "
+                        "again")
+            c.dirty = True
+            return None
+        return ask_base_gate(c, key)
+    if base["result"] == "GREEN":
+        return None
+    fixing = profile_fix_step(c, base)
+    if fixing is not None:
+        return fixing
+    answers = overrides.base_answers(c.state)
+    unanswered = [r for r in base.get("failing") or [] if r not in answers]
+    if unanswered:
+        return base_question(c, base, unanswered[:MAX_QUESTIONS])
+    return None
+
+
+def ask_base_gate(c, key):
+    """Ask the orchestrator to run the gate on the untouched code; a stop once
+    it was asked GATE_ASKS times for this gate and no run was recorded."""
+    asked = c.state.get("base_gate_asked") or {}
+    if asked.get(key, 0) >= GATE_ASKS:
+        return stop([(f"The quality gate on the untouched code was asked for {GATE_ASKS} "
+                     "times and no run was recorded: it never finished (the whole gate may "
+                     "take longer than a command may run). Tell the user; a check's own "
+                     f"output is under {c.ad}/tmp/run/. Once it can finish (run it in the "
+                     "background, or the profile's slow check made faster), `auto-dev "
+                     "continue` asks for it again.")],
+                    "the quality gate on the untouched code never finished",
+                    retry={"base": True}, no_signoff="nothing says how the gate does there",
+                    number=9)
+    if not c.readonly:
+        c.state.setdefault("base_gate_asked", {})[key] = asked.get(key, 0) + 1
+        c.dirty = True
+    run_it = c.cmd("quality-gate", "--base")
+    return action(f"run the quality gate on the untouched code: `{run_it}`. "
+                  "It runs every check of the profile's gate once, whole (the test check "
+                  "too), before anything is planned or built, and records which are red "
+                  "there. Run it with the Bash tool's timeout at 600000 ms; if the gate can "
+                  "take longer than that, run it in the background and wait for it to "
+                  "finish. Then run AFTER whatever it exits", BASE_RULE,
+                  AFTER=[c.cmd("next")])
+
+
+def base_check_lines(c, base, reports):
+    """Each check's lines for a question about it: its number and command, its
+    report and the last lines of its output on the untouched code."""
+    gate = c.state["settings"].get("gate") or []
+    numbers = {str(check.get("report")): n for n, check in enumerate(gate, 1)}
+    out = []
+    for report in reports:
+        command = (base.get("commands") or {}).get(report, "?")
+        why = (base.get("broken") or {}).get(report)
+        path = c.ad / cmd_gate.BASE_DIR / report
+        own = (base.get("scratch_lines") or {}).get(report)
+        out.append(f"Check {numbers.get(report, '?')}, `{command}`: red on the untouched code"
+                   + (f" (the command could not run: {why})" if why else "")
+                   + (f"; {own} of its output lines name the run's own files under "
+                      ".auto-dev/, which the coder fixes in any case with an ignore-file "
+                      "line, the rest are the code's" if own else "")
+                   + f". Report: {path}")
+        try:
+            tail = art.find_section(path.read_text(encoding="utf-8"), "Output tail") or ""
+        except OSError:
+            tail = ""
+        lines = [ln for ln in tail.splitlines() if ln.strip() and not ln.startswith("```")
+                 and not ln.startswith("**Suppressions")][-10:]
+        out += [f"    {ln}" for ln in lines]
+    return out
+
+
+def base_question(c, base, reports):
+    """One question per check red on the untouched code (up to MAX_QUESTIONS at a
+    time), each with the three answers."""
+    summary = [("Before planning, the run checked the profile's quality gate on the "
+                "untouched code (the base branch as setup left it). These checks are red "
+                "there, before any change:")]
+    summary += base_check_lines(c, base, reports)
+    fixes = [f for f in c.state.get("profile_fixes") or []
+             if set(f.get("reports") or []) & set(reports) and f.get("status") == "failed"]
+    if fixes:
+        summary.append("The profiler could not fix the profile for a check whose command "
+                       "can't run; it is asked about as a red check.")
+    questions, answers = [], []
+    for report in reports:
+        # A command that can't run is no code's to fix: sign it off, or stop.
+        keys = [k for k in BASE_OPTIONS if k != "fix" or report not in (
+            base.get("broken") or {})]
+        questions.append({
+            "question": (f"{report} is red on the untouched code, before this run changed "
+                         "anything (above). How should the run treat it?"),
+            "header": report[:12], "multiSelect": False,
+            "options": [{"label": BASE_OPTIONS[k][0], "description": BASE_OPTIONS[k][1]}
+                        for k in keys]})
+        for choice in keys:
+            label = BASE_OPTIONS[choice][0]
+            answers.append((f"{report}: {label}" if len(reports) > 1 else label,
+                            c.cmd("gate", "base", choice, "--report", report)))
+    result = ask(c, "the red-on-the-base question", summary, questions, answers,
+                 BASE_ASK_RULE, key="base")
+    if len(reports) > 1:
+        result["ACTION"] += (". Each question is one check: run the AFTER line labeled "
+                             "with that check and the user's answer to it")
+    return result
+
+
+def profile_source(c):
+    """The run's profile as a file the profiler starts from: the saved file
+    the run was made from (whole, the checks left out of this run included,
+    so a fix saved over it keeps them), or the draft kept for this run. None
+    when the gate comes from the repo's own .auto-dev.yml, or the run records
+    no such file: then the profiler can't fix it. Reads only."""
+    from . import cmd_init, cmd_setup
+    override = Path(c.state["repo"]["main_checkout"]) / ".auto-dev.yml"
+    try:
+        if override.is_file() and "gate" in (cmd_init.load_yaml(override) or {}):
+            return None
+    except Exception:  # an unreadable .auto-dev.yml: init refused it already
+        return None
+    origin = cmd_setup.read_origin(c.ad) or {}
+    found = (origin.get("path") if origin.get("kind") == "saved" else
+             c.ad / cmd_init.RUN_PROFILE if origin.get("kind") == "draft" else None)
+    return Path(found) if found and Path(found).is_file() else None
+
+
+def profile_fix_step(c, base):
+    """A check whose command could not run on the untouched code: the profiler
+    fixes the profile, the user confirms it, and it is applied (the base run
+    then runs again). None when no check needs it, or once each such check
+    went through it (or can't): it is then asked about as a red check."""
+    fixes = c.state.get("profile_fixes") or []
+    fix = next((f for f in fixes if f.get("status") == "open"), None)
+    key = cmd_gate.gate_key(c.state)
+    if fix is None:
+        # A check went through a fix for the gate as it is now; a gate changed
+        # since (by anything but that fix) is asked about afresh.
+        done = {r for f in fixes if f.get("gate") == key for r in f.get("reports") or []}
+        todo = sorted(r for r in base.get("broken") or {} if r not in done)
+        if not todo or profile_source(c) is None:
+            return None
+        c.would("spawn the profiler to fix the check that could not run", PROFILE_RULE)
+        fix = {"seq": c.seq(), "base": base["seq"], "reports": todo, "status": "open",
+               "gate": key}
+        c.state.setdefault("profile_fixes", []).append(fix)
+        c.dirty = True
+        return profile_spawn(c, base, fix)
+    rec = c.last("profiler", after=fix["seq"])
+    if rec is None:  # failed once (not_ok stops the second): briefed again
+        return profile_spawn(c, base, fix)
+    draft = (brief_entry(c, "profiler", rec["n"]) or {}).get("sets", {}).get("draft_path")
+    from . import cmd_setup
+    code, lines = cmd_setup.validate(draft, profile=True) if draft else (1, ["no draft"])
+    if code != 0:
+        # The drafts since the fix started, or since the user's latest change.
+        changed = [g for g in c.state["gates"] if g["gate"] == "profile"
+                   and g.get("fix") == fix["seq"] and g["choice"] == "change"]
+        tried = len(c.recs("profiler", after=changed[-1]["seq"] if changed else fix["seq"]))
+        if tried >= PROFILE_TRIES:
+            c.would("ask about the check as a red check", "the profiler's draft is invalid")
+            fix["status"] = "failed"
+            fix["gate"] = key
+            st.add_note(c.state, "the profiler's fix to the profile is not a valid profile "
+                        f"twice running: {', '.join(fix['reports'])} asked about as red")
+            c.dirty = True
+            return None
+        return profile_spawn(c, base, fix, issue=(
+            f"Your draft at {draft} is not a valid saved profile. `validate-config.py "
+            "--profile` says:\n" + "\n".join(lines) + "\nFix each error and write the "
+            "whole profile again."))
+    answer = c.gate("profile", after=rec["seq"])
+    if answer is None or answer.get("fix") != fix["seq"] or \
+            answer["choice"] not in ("save", "run-only", "change", "keep"):
+        # A Stop stops the run; it is never an answer that accepts the fix.
+        return profile_question(c, base, fix, rec, draft)
+    choice = answer["choice"]
+    if choice == "change":
+        return profile_spawn(c, base, fix, request=(
+            f"The user reviewed your fix at {draft} and asked for this change: "
+            f"{answer.get('reason', '')}\nStart from that draft, make this change and "
+            "nothing else, and write the result to your draft_path."))
+    c.would("apply the user's answer to the profiler's fix", PROFILE_ASK_RULE)
+    c.dirty = True
+    if choice == "keep":
+        fix["status"] = "kept"
+        fix["gate"] = key
+        st.add_note(c.state, "the user kept the profile as it is: "
+                    f"{', '.join(fix['reports'])} asked about as red")
+        return None
+    return apply_profile(c, fix, draft, choice)
+
+
+def profile_spawn(c, base, fix, request=None, issue=None):
+    """The profiler, briefed to fix the profile for the checks that could not
+    run, with their output, from the run's own profile file."""
+    folder = c.ad / "profile-fix"
+    n = cmd_work.next_number(c.ad / "briefs", "profiler")
+    source = profile_source(c)
+    if not c.readonly:
+        folder.mkdir(parents=True, exist_ok=True)
+    told = [("These quality-gate checks of the run's profile could not run on the untouched "
+             "code: the command itself failed, not the code it checks.")]
+    told += base_check_lines(c, base, fix["reports"])
+    from . import cmd_setup
+    left_out = [d.get("command") for d in (cmd_setup.read_origin(c.ad) or {}).get(
+        "dropped") or []]
+    if left_out:
+        told.append("This run leaves out these checks of that profile; leave them in it "
+                    "as they are: " + ", ".join(f"`{x}`" for x in left_out))
+    told.append(f"The run's profile is {source}. Start from it and fix only what keeps "
+                "these checks from running (the check's command, or the setup step its "
+                "tool needs); change nothing else, and write the whole profile to your "
+                "draft_path. Say what you changed, and why, under QUESTIONS.")
+    sets = {"repo": str(c.wt), "base": c.state["repo"]["base"],
+            "draft_path": str(folder / f"draft-{n}.yml"),
+            "answer_file": str(folder / f"profiler-{n}-answer.md"),
+            "previous_issues": "\n\n".join(t for t in ("\n".join(told), request, issue) if t)}
+    return spawn(c, "profiler", sets=sets, rule=PROFILE_RULE)
+
+
+def profile_question(c, base, fix, rec, draft):
+    from . import cmd_setup
+    summary = [("Before planning, these quality-gate checks could not run on the "
+                "untouched code: the command itself is wrong, not the code it checks.")]
+    summary += base_check_lines(c, base, fix["reports"])
+    answer_path = c.ad / "profile-fix" / f"profiler-{rec['n']}-answer.md"
+    report = cmd_setup.read_text(answer_path)
+    if report is None:
+        summary.append("The profiler's report is in its reply: show the user its "
+                       "QUESTIONS and EVIDENCE sections.")
+    else:
+        sections = cmd_setup.report_sections(report)
+        for name in ("QUESTIONS", "NOT INSTALLED", "EVIDENCE"):
+            summary += sections.get(name, [])
+    source = profile_source(c)
+    diff = base_gate.profile_diff(source, draft) if source else []
+    if diff:
+        summary.append(f"The profiler's fix, as a diff against the run's profile {source}:")
+        summary += [f"    {ln}" for ln in diff]
+    else:
+        summary.append(f"The profile with the profiler's fix ({draft}), the same as the "
+                       "run's profile:" if source else
+                       f"The profile with the profiler's fix ({draft}):")
+        summary += [f"    {ln}" for ln in (cmd_setup.read_text(draft) or "").splitlines()]
+    save_path = cmd_setup.profile_path(c.state["repo"]["main_checkout"]).get("save_path")
+    keys = [k for k in PROFILE_OPTIONS if k != "save" or save_path]
+    if save_path:
+        summary.append(f"Save path: {save_path}")
+    question = {"question": ("The profiler fixed the profile so these checks can run "
+                             "(above). Use it?"),
+                "header": "Profile", "multiSelect": False,
+                "options": [{"label": PROFILE_OPTIONS[k][0],
+                             "description": PROFILE_OPTIONS[k][1]} for k in keys]}
+    answers = [(PROFILE_OPTIONS[k][0],
+                c.cmd("gate", "profile", k, *(("--reason", "<what the user wants changed>")
+                                              if k == "change" else ())))
+               for k in keys]
+    return ask(c, "the profile question", summary, [question], answers, PROFILE_ASK_RULE,
+               key="profile")
+
+
+def apply_profile(c, fix, draft, choice):
+    """The user confirmed the profiler's fix: it becomes the run's profile (and
+    the repo's saved one, for `save`), as setup would make it; the checks the
+    user left out of this run at setup stay out. The gate on the untouched
+    code runs again, and setup too when it changed."""
+    from . import cmd_init, cmd_setup
+    origin = cmd_setup.read_origin(c.ad) or {}
+    dropped = {d.get("command") for d in origin.get("dropped") or []} \
+        if origin.get("kind") == "saved" else set()
+    saved = None
+    if choice == "save":
+        try:
+            saved, error = cmd_setup.save_profile(c.state["repo"]["main_checkout"], draft)
+        except Fail as exc:
+            saved, error = None, str(exc)
+        if error:
+            st.add_note(c.state, f"the fixed profile could not be saved ({error}): the run "
+                        "uses it for this run only")
+            saved = None
+        else:
+            origin = {**origin, "kind": "saved", "path": saved}
+    if saved is None:
+        data = cmd_init.load_yaml(draft)
+        if dropped and isinstance(data.get("gate"), list):
+            data["gate"] = [ch for ch in data["gate"]
+                            if not (isinstance(ch, dict) and ch.get("command") in dropped)]
+        cmd_setup.dump_yaml(data, c.ad / cmd_init.RUN_PROFILE)
+        origin = {k: v for k, v in origin.items() if k not in ("path", "dropped", "kept")}
+        origin["kind"] = "draft"
+    (c.ad / cmd_init.ORIGIN_FILE).write_text(json.dumps(origin, indent=2) + "\n",
+                                             encoding="utf-8")
+    # The profile the run reads now: the saved file less its dropped checks,
+    # or the copy for this run.
+    source = cmd_setup.retry_profile(c.ad, c.state)
+    setup_before = list(c.state["settings"].get("setup") or [])
+    cmd_init.refresh_setup(c.ad, c.state, str(source))
+    fix["status"] = "applied"
+    fix["gate"] = cmd_gate.gate_key(c.state)  # the check went through a fix for this gate
+    # The base run runs again only for the checks whose entry or setup changed
+    # (quality-gate --base keeps the rest); nothing changed: nothing runs.
+    st.add_note(c.state, "the user confirmed the profiler's fix to the profile ("
+                + (f"saved to {saved}" if saved else "this run only")
+                + f") for {', '.join(fix['reports'])}: the checks it changed run again "
+                "on the untouched code")
+    rerun = list(c.state["settings"].get("setup") or []) != setup_before
+    if rerun:  # its setup changed: it runs again first (`next` waits on it)
+        c.state["init"]["setup"] = "pending"
+        st.set_phase(c.state, 1, "in-progress", "")
+        st.save(c.dir, c.state)  # the runner reads the new setup from state.json
+        cmd_init.start_setup(c.ad, c.state)
+    return action("the run's profile now has the user's confirmed fix"
+                  + ("; its setup runs again" if rerun else "")
+                  + ": run AFTER, which runs again the checks of the gate on the "
+                  "untouched code that it changed",
+                  PROFILE_ASK_RULE, AFTER=[c.cmd("next")])
 
 
 def jira_step(c, key, step):
@@ -2142,10 +2546,8 @@ def gate_step(c, start):
     signed off)."""
     now = cmd_review.print_tree(c.wt)
     key = cmd_gate.gate_key(c.state)
-    signed = overrides.signed_reports(c.state)
     last = (gate_runs(c, 0) or [None])[-1]
-    if last and last["tree"] == now and last.get("gate") == key and (
-            last["result"] == "GREEN" or set(last.get("failing") or ["?"]) <= signed):
+    if last and last["tree"] == now and last.get("gate") == key and passed(c, last):
         return DONE_MARK  # the code and the gate are what a green run checked
     runs = gate_runs(c, start)
     if not runs or runs[-1]["tree"] != now or runs[-1].get("gate") != key or \
@@ -2153,8 +2555,9 @@ def gate_step(c, start):
         return ask_gate(c, now)
     latest = runs[-1]
     failing = latest.get("failing") or []
-    if latest["result"] == "GREEN" or (failing and set(failing) <= signed):
+    if passed(c, latest):
         return DONE_MARK
+    signed = overrides.accepted_reports(c.state, latest)
     reports = ", ".join(f"{c.ad}/lint/{r}" for r in failing)
     reds = [g for g in runs if g["result"] == "RED"]
     corr = gate_correction(c, start)
@@ -2176,13 +2579,40 @@ def gate_step(c, start):
     return spawn(c, "coder", "correction", {
         "corrections_file": f"the failing quality-gate checks: {to_fix} (each report's "
                             f"output tail says what fails; the whole output is under "
-                            f"{c.ad}/tmp/run/)"},
+                            f"{c.ad}/tmp/run/)" + base_new_text(c, latest)},
         rule=f"the quality gate is red: the coder makes it green (no round; up to "
              f"{GATE_FIXES} corrections, the second only when the first changed what "
              "fails; then a stop)")
 
 
 GATE_FIXES = 2  # coder corrections for a red quality gate before the run stops
+
+
+def base_new_text(c, run):
+    """For a correction: each check the user signed off as red on the base
+    branch that now fails in new ways, with the lines its base run didn't
+    have. Those are the coder's to fix; the base's old failures stay."""
+    signed = overrides.base_signed(c.state)
+    found = {r: lines for r, lines in (run.get("base_new") or {}).items() if r in signed}
+    if not found:
+        return ""
+    parts = []
+    for report, lines in found.items():
+        parts.append(f"{report} was red on the base branch, and the user signed that off: "
+                     "fix only these lines its run on the untouched code didn't have, and "
+                     "leave its old failures as they are: "
+                     + " | ".join(line.strip()[:200] for line in lines))
+    return ". " + ". ".join(parts)
+
+
+def passed(c, run):
+    """Whether gate run `run` counts as green: it is, or it fails only on checks
+    the user signed off (at a red-gate stop, or as red on the base branch while
+    they fail the same way there)."""
+    failing = set(run.get("failing") or [])
+    if run["result"] == "GREEN":
+        return True
+    return bool(failing) and failing <= overrides.accepted_reports(c.state, run)
 
 
 def gate_correction(c, start):
@@ -3661,6 +4091,19 @@ def ci_watch(c, rule, sha=None):
                   "while CI is still pending", rule, AFTER=[c.cmd("next")])
 
 
+def base_ci_note(c):
+    """For red CI: the checks the user signed off as red on the base branch,
+    which CI that runs them keeps red; "" when there are none."""
+    signed = sorted(overrides.base_signed(c.state))
+    if not signed:
+        return ""
+    commands = (c.state.get("base_gate") or {}).get("commands") or {}
+    named = ", ".join(f"`{commands.get(r, r)}`" for r in signed)
+    return (f" Before the plan the user signed off {named} as red on the base branch "
+            "before this change: CI that runs them stays red on this PR too, which no "
+            "correction of this change fixes. The user decides how to go on.")
+
+
 def ci_step(c, sha):
     if c.state["settings"].get("ci", "none") == "none":
         return None
@@ -3675,8 +4118,9 @@ def ci_step(c, sha):
         return None  # green or a conflict: the main gate says which
     triage = c.last("triager", after=ci["seq"], mode="ci")
     if triage is None:
-        return spawn(c, "triager", "ci", {"failing": "\n".join(ci.get("failing", []))
-                                          or "see `gh pr checks`"},
+        return spawn(c, "triager", "ci", {"failing": ("\n".join(ci.get("failing", []))
+                                                      or "see `gh pr checks`")
+                                          + base_ci_note(c)},
                      rule="CI is red: the triager reads the logs (you don't)")
     kind = triage["next"]
     red = "; ".join(ci.get("failing", [])) or "see `gh pr checks`"
@@ -3684,7 +4128,8 @@ def ci_step(c, sha):
         if closed_correction(c, f"ci-{triage['n']}"):  # it changed nothing
             return stop([("CI is red because of the code, and the correction changed "
                          f"nothing. Tell the user the red checks ({red}) and what the "
-                         f"triager found ({triage_file(c, triage)}); never merge over it.")],
+                         f"triager found ({triage_file(c, triage)}); never merge over it."
+                         + base_ci_note(c))],
                         "a CI correction changed nothing",
                         retry={"reopen": f"ci-{triage['n']}"},
                         no_signoff="never merge over red CI", number=None)
@@ -3695,7 +4140,7 @@ def ci_step(c, sha):
         return stop([("CI failed on a secret or credential problem. Tell the user the "
                      f"red checks ({red}) and what the triager said "
                      f"({triage_file(c, triage)}). Once the secret is fixed and CI re-run, "
-                     "`auto-dev continue` watches it again.")],
+                     "`auto-dev continue` watches it again." + base_ci_note(c))],
                     "the triager returned SECRET", retry={"lift": True},
                     no_signoff="never merge over red CI", number=15)
     # INFRA, FLAKY or UNKNOWN: not the coder's to fix. Stop here, before Jira
@@ -3703,7 +4148,7 @@ def ci_step(c, sha):
     return stop([(f"CI is red, and the triager classed it {kind}: not something the code "
                  f"can fix. Tell the user the red checks ({red}) and what the triager "
                  f"found ({triage_file(c, triage)}). The run stops here; once CI is fixed "
-                 "or re-run, `auto-dev continue` watches it again.")],
+                 "or re-run, `auto-dev continue` watches it again." + base_ci_note(c))],
                 f"the triager returned {kind}", retry={"lift": True},
                 no_signoff="never merge over red CI", number=15)
 
@@ -3729,8 +4174,7 @@ def whole_gate_step(c, status):
                         show_rule=True)
     latest = later[-1]
     failing = latest.get("failing") or []
-    if latest["result"] == "GREEN" or (failing and set(failing) <= overrides.signed_reports(
-            c.state)):
+    if passed(c, latest):
         return None
     reports = ", ".join(f"{c.ad}/lint/{r}" for r in failing)
     if any(k.get("entry") == "gate" and k.get("seq", 0) > owed.get("seq", 0)
@@ -3740,11 +4184,12 @@ def whole_gate_step(c, status):
                      f"the user which checks fail: {reports}.")],
                     "the quality gate run whole is red", retry={"gate": True},
                     signoff={"reports": failing}, kind="red-gate", number=9)
-    signed = overrides.signed_reports(c.state)
+    signed = overrides.accepted_reports(c.state, latest)
     to_fix = ", ".join(f"{c.ad}/lint/{r}" for r in failing if r not in signed)
     return start_correction(c, "gate", f"the failing quality-gate checks, run whole: "
                             f"{to_fix} (each report's output tail says what fails; the "
-                            f"whole output is under {c.ad}/tmp/run/)", None,
+                            f"whole output is under {c.ad}/tmp/run/)"
+                            + base_new_text(c, latest), None,
                             f"CI can't be watched ({status}) and the quality gate, run "
                             "whole, is red: the coder makes it green (no round; up to "
                             f"{GATE_FIXES} corrections in all, then a stop)", red=latest)
@@ -3847,7 +4292,8 @@ def main_step(c, sha):
         ci = p6.get("ci") or {}
         if ci.get("status") == "red":
             return stop(["CI is red on the PR; never merge over it. Tell the user each "
-                         "red check: " + "; ".join(ci.get("failing", []))],
+                         "red check: " + "; ".join(ci.get("failing", [])) + "."
+                         + base_ci_note(c)],
                         "red CI at the main gate", retry={"lift": True},
                         no_signoff="never merge over red CI", number=17)
         return action(f"merge: run `{c.cmd('merge-pr', '--pr', p6.get('pr'), '--sha', sha)}`",

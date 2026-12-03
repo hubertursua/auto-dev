@@ -513,12 +513,15 @@ def pr_summary(state, ad, args, reviewed=True):
     fresh_or_fail(wt, ad, "results are stale; re-run them first, never ask this gate "
                   "on them:", *(() if reviewed else ("--phase", "5")))
     missing, gate_entries, green = [], [], True
+    base_signed = overrides.base_same(state)
     for check in state["settings"].get("gate", []):
         name = check.get("report", "")
         found = art.lint_report(ad / "lint" / name)
         if found["status"] not in ("pass", "skipped"):
             missing.append(name)
-            gate_entries.append(f"{name} failing, signed off by the user")
+            gate_entries.append(f"{name} failing, {overrides.base_label(state)} by the user"
+                                if name in base_signed else
+                                f"{name} failing, signed off by the user")
             green = False
         elif found["status"] == "skipped":
             gate_entries.append(f"{name} skipped (CI runs it)")
@@ -526,7 +529,7 @@ def pr_summary(state, ad, args, reviewed=True):
             gate_entries.append(f"{name} pass (the change's tests; CI runs the whole check)")
         else:
             gate_entries.append(f"{name} pass")
-    if missing and not set(missing) <= overrides.signed_reports(state):
+    if missing and not set(missing) <= overrides.signed_reports(state) | base_signed:
         raise Fail(f"quality gate not green ({', '.join(missing)} missing or failing): "
                    "that is Phase 5's stop-and-report, not this gate", FAILED,
                    "PRECONDITION")

@@ -36,7 +36,7 @@ AUTO = {"worktree", "artifact_dir", "skill_dir", "base", "branch", "task", "tick
         "binding_rules", "test_command", "test_runs", "test_notes", "mutation_cap",
         "gate_commands", "acceptance_paths", "survivors", "result_file",
         "symbol_lookup", "property_testing", "run_recipe", "old_code_runs",
-        "pass",
+        "pass", "base_red",
         "tree", "cut", "pr",
         "triage_file", "checks_file",
         "answer_file", "blocked_file", "deviations_file", "spec_problem_file",

@@ -38,7 +38,12 @@ Fix each issue it lists. When it says `record` refused your return, it also
 says when to start from the files you wrote then rather than redo the job.
 When it carries the user's change to an earlier draft (the user saw your draft
 and asked for something different), start from the draft it names, make that
-change and nothing else, and write the whole result to {{draft_path}}.
+change and nothing else, and write the whole result to {{draft_path}}. When it
+carries quality-gate checks that could not run on the run's untouched code,
+with their output, the run already exists: start from the profile it names,
+fix only what kept those checks from running (the check's command, or the
+setup step its tool needs), and write the whole profile to {{draft_path}};
+the user confirms it before the run uses it.
 
 ## Your task
 

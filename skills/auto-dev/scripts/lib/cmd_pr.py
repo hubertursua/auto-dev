@@ -1688,6 +1688,7 @@ def scoped_commands(ad, state):
 
 
 def quality_gate(body, ad, state):
+    base_signed = overrides.base_same(state)
     for check in state["settings"].get("gate", []):
         path = ad / "lint" / check.get("report", "")
         text = path.read_text(encoding="utf-8") if path.is_file() else ""
@@ -1698,6 +1699,8 @@ def quality_gate(body, ad, state):
             body.text(f"- `{command}`: not run before the push; CI runs it")
             continue
         status = "passed" if found["status"] == "pass" else "failed"
+        if status == "failed" and check.get("report") in base_signed:
+            status = f"failed ({overrides.base_label(state)})"
         ran = command
         if found["scope"].startswith(art.SCOPED_PREFIX) and found["command"]:
             ran = found["command"]  # its scoped form, on the change's tests

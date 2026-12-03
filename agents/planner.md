@@ -44,6 +44,10 @@ Ticket source: {{ticket}}
 Project profile: read {{artifact_dir}}/profile.md for the stack, conventions and
 quality gate (its `gate` commands are the Definition of Done).
 Binding rules: {{binding_rules}}. These constrain what "done" and "acceptable" mean.
+The quality gate on the code before this change (run before you were
+spawned): {{base_red}}. A check the user chose to fix in this run is part of
+the work: give it a build step and count it in the size check. A check the
+user signed off as red there is not this task's.
 
 Explore the code before you write: the feature area, similar features, the
 modules and flows involved, the exact files the change touches, and the
