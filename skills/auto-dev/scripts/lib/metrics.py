@@ -45,7 +45,8 @@ it wasn't offered or no line tells. `spawns.continued` counts them.
 Tokens come from the plugin's SubagentStop hook (scripts/spawn-tokens.py),
 which appends one line per stopped auto-dev worker to the run's tokens file,
 beside its metrics copy (tokens_path): the worker's job and the cumulative
-usage in its transcript. Each line counts toward the latest attempt of that
+usage in its transcript and in those of the agents it spawned (a skill's own
+subagents, such as /code-review's). Each line counts toward the latest attempt of that
 job sent out no later than the line (and none after the job's last attempt
 ended); a line for an agent seen before counts only what it added since. An
 attempt with no line has `tokens` null, never an estimate: without the plugin

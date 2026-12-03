@@ -1390,6 +1390,49 @@ class SpawnTokensTest(unittest.TestCase):
         self.assertNotIn(str(self.tmp), lines[0])
         self.assertNotIn("secret", lines[0])
 
+    def test_it_adds_the_agents_the_worker_spawned_at_any_depth(self):
+        # A panelist's /code-review skill spawns an agent (c1), which spawns
+        # another (g1). Claude Code writes them beside the worker's transcript,
+        # each with a meta file naming its parent. An unrelated agent (x1), an
+        # auto-dev worker (w2, which records its own line) and what w2 spawned
+        # (w3) don't count; a loop back to the worker counts nothing twice.
+        prompt = f"Your brief is at {self.ad}/briefs/code-reviewer-4.md. Read it first."
+        path = self.transcript(prompt, ("m1", self.usage(1, 2, 3, 4)))
+
+        def agent(name, parent, agent_type, *usages):
+            (self.tmp / f"agent-{name}.meta.json").write_text(json.dumps(
+                {"agentType": agent_type, "parentAgentId": parent}))
+            if name == "a1":
+                return  # the worker: its transcript is already written
+            lines = [{"type": "assistant", "message": {"id": f"{name}-{i}", "usage": u}}
+                     for i, u in enumerate(usages)]
+            (self.tmp / f"agent-{name}.jsonl").write_text(
+                "\n".join(json.dumps(x) for x in lines) + "\n")
+        agent("a1", "g1", "auto-dev:auto-dev-code-reviewer")  # its own meta: a loop
+        agent("c1", "a1", "general-purpose", self.usage(10, 20, 30, 40),
+              self.usage(1, 1, 1, 1))
+        agent("g1", "c1", "Explore", self.usage(100, 200, 300, 400))
+        agent("x1", "zz", "general-purpose", self.usage(9999, 9999, 9999, 9999))
+        agent("w2", "a1", "auto-dev:auto-dev-lookup", self.usage(7777, 7777, 7777, 7777))
+        agent("w3", "w2", "general-purpose", self.usage(5555, 5555, 5555, 5555))
+        (self.tmp / "agent-bad.meta.json").write_text("{not json")
+        r = self.stop(path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        line = json.loads(self.out.read_text().splitlines()[0])
+        self.assertEqual(line["nested"], {"agents": 2, "usage": {
+            "input": 111, "output": 221, "cache_read": 331, "cache_write": 441}})
+        self.assertEqual(line["usage"], {"input": 112, "output": 223, "cache_read": 334,
+                                         "cache_write": 445})
+
+    def test_a_worker_that_spawned_nothing_has_no_nested_usage(self):
+        prompt = f"Your brief is at {self.ad}/briefs/coder-1.md. Read it first."
+        path = self.transcript(prompt, ("m1", self.usage(1, 2, 3, 4)))
+        self.assertEqual(self.stop(path).returncode, 0)
+        line = json.loads(self.out.read_text().splitlines()[0])
+        self.assertEqual(line["nested"]["agents"], 0)
+        self.assertEqual(line["usage"], {"input": 1, "output": 2, "cache_read": 3,
+                                         "cache_write": 4})
+
     def test_a_continued_worker_s_line_names_its_latest_job(self):
         # `next` sent coder #3, a follow-up, to the agent that did coder #2: its
         # transcript holds both prompts, and the line is the later job's.
