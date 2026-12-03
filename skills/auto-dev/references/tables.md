@@ -78,7 +78,7 @@ it (_Overriding a stop_, below).
 | 6 | a worker did not return ok twice running: it stopped on purpose, failed, or one of each (lifted by `auto-dev continue`) | `next` records a second result that is not ok |
 | 7 | a worker was spawned three times and never left a result `next` accepts; or a worker with a turn cap (`maxTurns`: the coder 250 turns, the acceptance tester 120) ended without writing its result file twice: after the first miss `next` sends it out once more, as a new brief that tells it to keep its edits and finish (lifted by `auto-dev continue`, which gives it that one more go again) | `next` |
 | 8 | the planner judged the conditions impossible to meet | planner returns `SPEC_IMPOSSIBLE` |
-| 9 | the quality gate is still red after the coder's corrections for it (up to two; the second only when the first changed what fails), on the Build stage's gate or on the gate run whole after CI can't be watched, or a check rewrites the code on every run, or `next` asked for the gate 3 times on the same code and no run was recorded (it never finished: run it in the background). _I fixed it myself_ runs the gate again; a sign-off (not for a gate that never finished) counts the failing checks green for the rest of the run | `autodev.py quality-gate` exit 1, then `next` |
+| 9 | the quality gate is still red after the coder's corrections for it (up to two; the second only when the first changed what fails), on the Build stage's gate or on the gate run whole after CI can't be watched, or a check rewrites the code on every run, or `next` asked for the gate 3 times on the same code and no run was recorded (it never finished: run it in the background), the gate on the untouched code before the plan included. _I fixed it myself_ runs the gate again; a sign-off (not for a gate that never finished) counts the failing checks green for the rest of the run | `autodev.py quality-gate` exit 1, then `next` |
 | 10 | the mutation step of the coder's verification may have left a planted change in the source (in the Build stage or any correction) | coder returns `MUTATION_LEFT_CHANGES` |
 | 11 | the budget ran out (a review pass's correction before the PR is marked ready goes to the ready-for-review gate instead, which offers "Add a round and fix it"). Lifted when the user adds rounds (`budget raise`, above) | `next` |
 | 12 | a report is stale again right after its own re-run (lifted by `auto-dev continue`) | `check-fresh`, inside `next` |
@@ -192,6 +192,14 @@ what they said, then run `next`.
 | | Hold | `gate main hold --reason "<why>"` | the run is held at the main gate |
 | | Stop | `gate main stop --reason "<why>"` | the run stops; the PR stays open |
 | Worktree (after the final report) | Remove it / Keep it | `gate cleanup proceed` / `keep` | the worktree (and `.auto-dev/`) is removed or kept |
+| Red on the base (Phase 1, before the plan; one question per gate check red on the untouched code) | Fix it in this run | `gate base fix --report <REPORT>` | the coder's build fixes it and lists it as a deviation; until then the gate holds it red as usual |
+| | Sign it off as already red | `gate base signoff --report <REPORT>` | it never blocks the gate while it fails the same way as on the base branch (the same output, numbers aside); the PR's quality-gate section names it. Red as usual when it fails differently |
+| | Stop | `gate base stop --report <REPORT>` | the run stops |
+| Profile fix (Phase 1, before the plan; the profiler fixed the profile for a gate check whose command could not run on the untouched code) | Use it and save it for this repo (only with a save path) | `gate profile save` | the fix is saved as the repo's profile and the run uses it; setup runs again if it changed, then the gate on the untouched code |
+| | Use it for this run only | `gate profile run-only` | the run uses it (`.auto-dev/profile.yml`); nothing is saved; then as above |
+| | Change something (tell me what) | `gate profile change --reason "<the user's words>"` | the profiler redoes its fix as the user said; asked again |
+| | Keep the profile as it is | `gate profile keep` | nothing changes; the check is asked about as red on the base |
+| | Stop | `gate profile stop` | the run stops |
 
 The ready-for-review gate lists each pre-existing code finding (on code the
 change didn't touch) with no question: it never blocks, and this PR never fixes

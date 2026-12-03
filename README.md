@@ -92,7 +92,7 @@ orchestrator runs:
 
 | Phase | Worker | Output |
 |-------|--------|--------|
-| 1 Setup | orchestrator (`next --repo`), lookup (a saved profile), profiler (first run on a repo) | resolve ticket; `autodev.py next --repo` loads the saved profile or has one researched and confirmed with you, then makes the isolated worktree + branch (or uses the worktree you started in) and `.auto-dev/` |
+| 1 Setup | orchestrator (`next --repo`; then a script, no worker), lookup (a saved profile), profiler (first run on a repo, or a gate command that can't run) | resolve ticket; `autodev.py next --repo` loads the saved profile or has one researched and confirmed with you, then makes the isolated worktree + branch (or uses the worktree you started in) and `.auto-dev/`; then `autodev.py quality-gate --base` runs the whole gate once on the untouched code → `base-gate/` (a check red there is yours to call before the plan: fix it in this run, sign it off as already red, or stop; a check whose command can't run goes back to the profiler) |
 | 2 Plan | planner | `PLAN.md` — the ask, testable conditions, assumptions, security criteria, the **size check** (too big for one PR → back to you), the **risk tier** and the build steps; the planner then reviews its own draft against the ticket and the code and fixes what it finds; then the post-plan gate when it is on (high risk, or the config). |
 | 3 Tests | acceptance tester | `acceptance/` — a check per condition of the approved plan, proven to fail on the old code and **committed before the build** |
 | 4 Build | coder | code + tests from the plan, making the committed checks pass, and the profile's quality gate run to green; then the coder verifies its own work (the checks, its probes, a few on the old code, planted bugs, and with a run recipe one pass in the running app) → `SPEC_EVAL.md`, the evidence per condition. |
@@ -141,7 +141,8 @@ refused or capped retry of its own job goes back to it).
 ```
 Orchestrator (main agent) ── runs the `next` loop and the human gates; never reads code
 │
-├─ Phase 1  Setup ......... ticket, then `next --repo`: profile (saved, or profiler + your OK), worktree
+├─ Phase 1  Setup ......... ticket, then `next --repo`: profile (saved, or profiler + your OK), worktree;
+│                             the whole gate run once on the untouched code (a script)
 ├─ Phase 2  Planner ....... PLAN.md — conditions, SIZE CHECK, risk tier, steps; then reviews
 │                             its own draft against the ticket and the code and fixes it
 │                             [optional post-plan gate]
@@ -666,11 +667,16 @@ that acts on your answer gets your words as you typed them, with the same kind
 of key below them (`skills/auto-dev/scripts/lib/gate_view.py`; the
 codes are in `skills/auto-dev/references/tables.md`, *Codes*).
 
-Four more pauses fire only when their situation arises: the **profile
+Six more pauses fire only when their situation arises: the **profile
 question** (a repo with no valid saved profile and no `.auto-dev.yml`
 that declares one; `next --repo` asks it), the **gate-check question** (a
 saved profile whose lookup finds a gate check's tool not adopted: keep it,
-leave it out of this run, or stop, before the run exists), the **Jira In Progress confirmation** (only with a ticket, once
+leave it out of this run, or stop, before the run exists), the
+**red-on-the-base question** (a gate check red on the untouched code before
+the plan: fix it in this run, sign it off as already red, or stop), the
+**profile-fix question** (the profiler's fix for a gate check whose command
+couldn't run there: save it, use it for this run only, change something, keep
+the profile, or stop), the **Jira In Progress confirmation** (only with a ticket, once
 the size check says the task fits, and skipped when the ticket is already in
 progress; you can also answer that it is), and the
 **worktree cleanup offer** (after the final report; never for a worktree you
@@ -835,6 +841,25 @@ worker to spawn or the question to ask) gets one in this order:
 
 `.auto-dev.yml` is applied on top in every case. The schema is in
 `skills/auto-dev/references/profiles.md`.
+
+**The profile is tested once, before the plan.** Once the worktree is set
+up, `next` has the orchestrator run every check of the gate once, whole (the
+test check too, even when CI is watched), on the untouched code
+(`autodev.py quality-gate --base`, a script, no worker). All green: the plan
+starts and nothing is asked. A check red there is shown to you before
+anything is planned, with its output: **fix it in this run** (the coder's
+build fixes it and lists it as a deviation, so the PR grows past its task
+only when you say so), **sign it off as already red** (it never blocks the
+run while it fails the same way as on the base branch, numbers in its output
+aside, and the PR's quality-gate section names it; one that fails
+differently is red as usual), or **stop**. A check whose command can't run at
+all (not found, a usage error) goes back to the `profiler` first, with its
+output, to fix the profile; you confirm the fixed profile as at setup (save
+it, use it for this run only, change something, or keep the profile as it
+is), and the gate runs again on it. A gate from the repo's own `.auto-dev.yml`
+is the repo's to fix, so such a check is asked about as a red check. The base
+run is recorded in the run's state: a resumed run doesn't run it again
+unless the gate changed.
 
 Workers run the profile's checks through `autodev.py run gate|test`, which runs
 the command exactly as the profile lists it, in the run's worktree, and saves
@@ -1091,7 +1116,7 @@ library, except where they read YAML:
 
 | Script | What it does |
 | ------ | ------------ |
-| `autodev.py` | the one entry point: keeps the run's state in `.auto-dev/state.json`, and `autodev.py next` prints the orchestrator's next action (from Phase 1's setup, with `--repo`, on; `autodev.py setup-answer` records the answer to the profile question or the gate-check question). `autodev.py quality-gate` runs the profile's quality gate before the push (a lone test check only on the change's tests when CI is watched). `autodev.py run gate\|test` runs one of the profile's checks for a worker, and with `--old-code` runs it on the commit the worktree was cut from, in a throwaway copy (`lib/old_code.py`). `autodev.py verify prep` and `autodev.py mutants run` do the routine steps of the coder's verification and its mutation run. `autodev.py app up\|do\|down\|run` starts the repo's app as the profile's run recipe says, runs one of the recipe's exercise commands against it for the coder, and always stops it, writing what ran to `.auto-dev/evidence/running/transcript.jsonl` (`lib/cmd_app.py`, `lib/app_run.py`; POSIX only). `autodev.py --help` lists every subcommand |
+| `autodev.py` | the one entry point: keeps the run's state in `.auto-dev/state.json`, and `autodev.py next` prints the orchestrator's next action (from Phase 1's setup, with `--repo`, on; `autodev.py setup-answer` records the answer to the profile question or the gate-check question). `autodev.py quality-gate` runs the profile's quality gate before the push (a lone test check only on the change's tests when CI is watched), and with `--base` once before the plan, every check whole on the untouched code. `autodev.py run gate\|test` runs one of the profile's checks for a worker, and with `--old-code` runs it on the commit the worktree was cut from, in a throwaway copy (`lib/old_code.py`). `autodev.py verify prep` and `autodev.py mutants run` do the routine steps of the coder's verification and its mutation run. `autodev.py app up\|do\|down\|run` starts the repo's app as the profile's run recipe says, runs one of the recipe's exercise commands against it for the coder, and always stops it, writing what ran to `.auto-dev/evidence/running/transcript.jsonl` (`lib/cmd_app.py`, `lib/app_run.py`; POSIX only). `autodev.py --help` lists every subcommand |
 | `validate-config.py` | checks `.auto-dev.yml`, or a saved profile with `--profile` (setup runs it) |
 | `profile-path.py` | prints the saved profile's path for a repo and whether it exists (setup runs it) |
 | `exclude-artifacts.py` | makes `.auto-dev/` ignore itself and checks it with git |
@@ -1109,7 +1134,7 @@ so a new release is picked up without editing the plugin.
 
 | Worker                                   | Agent type                       | Model · effort    | Turn cap |
 | ---------------------------------------- | -------------------------------- | ----------------- | -------- |
-| Profiler (first run on a repo)           | `auto-dev:profiler`              | `sonnet` · high   | —        |
+| Profiler (first run on a repo; a gate command that can't run on the untouched code) | `auto-dev:profiler` | `sonnet` · high | — |
 | Planner (also reconsiders the approach after three review passes with must-fix findings) | `auto-dev:planner` | `opus` · high | — |
 | Acceptance tester                        | `auto-dev:acceptance-tester`     | `sonnet` · high   | 120      |
 | Coder (the build, all corrections, each verified by the coder itself) | `auto-dev:coder` | `opus` · medium | 250 |
@@ -1192,7 +1217,7 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | Path | Written by | Holds |
 | ---- | ---------- | ----- |
 | `profile.md` | Phase 1 | the resolved stack, where the profile came from, commands, branches, CI and Jira settings, and how the repo writes a commit and a PR |
-| `state.json` | `autodev.py` only | the run's state: phases, size check, gates, budget and every round spent, each quality-gate run (`gate_runs`), and what the codes the last gate showed stood for (`gate_codes`) |
+| `state.json` | `autodev.py` only | the run's state: phases, size check, gates, budget and every round spent, the gate's run on the untouched code (`base_gate`) and each quality-gate run (`gate_runs`), and what the codes the last gate showed stood for (`gate_codes`) |
 | `WORK_LOG.md` | generated from `state.json` | the same, for people to read |
 | `setup.log`, `setup.json` | `autodev.py init` | the setup commands' output and result |
 | `profile-origin.json`, `profile.yml`, `profile-retry.yml` | Phase 1 (`next`) | where the run's profile came from (the saved file and the checks left out of this run or kept at the gate-check question, a draft kept for this run only in `profile.yml`, or `.auto-dev.yml`), so a failed setup is retried from it, and for a saved profile each lookup setup made (its result and seconds, for `metrics.json`); `profile-retry.yml` is the profile a retry re-read |
@@ -1204,6 +1229,8 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `PLAN.md` | Phase 2 | the plan: the conditions (the testable contract), size check, risk tier and build steps |
 | `acceptance/` | Phase 3 (the tester; its repairs in Phases 4–6) | the checks' `MANIFEST.md` (the checks themselves are ordinary test files in the worktree, committed before the build), their runs on the old code (`base-run/`), and `AMBIGUOUS.md`, a condition the tester found reads two ways |
 | `blocked/` | Phases 4–6, coder | build steps the coder stopped on, for the planner |
+| `base-gate/` | `autodev.py quality-gate --base` (Phase 1, before the plan) | one report per quality-gate check, run whole on the untouched code; a file a check rewrote there, as it left it, before it was put back (`rewritten-<n>/`) |
+| `profile-fix/` | the profiler (Phase 1, before the plan) | its fix to the run's profile for a gate check whose command could not run on the untouched code (`draft-<n>.yml`) and its report (`profiler-<n>-answer.md`), for you to confirm |
 | `lint/` | `autodev.py quality-gate` (Phases 5–6) | one report per quality-gate check |
 | `SPEC_EVAL.md`, `evidence/` | Phases 4–6, the coder, at the end of every build, correction and verification | the coder's evidence: its verdicts, with the level each condition was checked at and the behavior changes no condition asked for, and what it ran: `verify prep`'s audit, change set, acceptance run, its exit code and starting tree (`evidence/integrity.txt`, `changes.diff`, `acceptance.txt`, `prep.json`, `tree-start.txt`) and one evidence file per condition (`evidence/<id>.txt`, such as `evidence/P1.txt`); its probes' runs on the old code (`evidence/old-code/`); the mutants it chose (`evidence/mutation-set.json`) and runs this time (`mutants.json`); and the files `autodev.py mutants` writes and keeps across verifications (`mutation-*`, `mutate.*`). The reviewer judges it |
 | `evidence/running/` | `autodev.py app` (for the coder's running-system pass) | the running-system pass, written by the script (`check-artifact` cross-checks it against the recipe and the session's files before it accepts a `running system` level): `transcript.jsonl` (one JSON line per command the recipe ran and per `app do`: the command, its exit code, the time, the tree hash and its last output lines; an `app do` line also names the condition, the expectation written before it ran and any file it left), each command's whole output (`s<k>/`), a folder per condition for files such as a screenshot (`<id>/`, such as `P1/`), the session's state (`session.json`), and a tracked file that changed while the app was up, as it was left, before `app down` put it back (`tree/s<k>/`). The PR description's "against the running application" lines are generated from these files, which `next` and `pr publish` check before anything is published; nothing here is committed or uploaded |

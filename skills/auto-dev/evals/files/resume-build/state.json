@@ -1,5 +1,18 @@
 {
   "artifact_dir": "<abs-path-to-worktree>/.auto-dev",
+  "base_gate": {
+    "at": "2026-10-20T02:04:34+00:00",
+    "broken": {},
+    "commands": {
+      "TEST.md": "true"
+    },
+    "failing": [],
+    "gate": "132ae93bd59751fc",
+    "outputs": {},
+    "result": "GREEN",
+    "seq": 4,
+    "tree": "fbd4b670c17fad277d0e5740eea4cdc7ad1a769c"
+  },
   "branch": "feat/allowed-set-guard",
   "briefs": [
     {
@@ -11,7 +24,7 @@
       "mode": "write",
       "n": 1,
       "retry": null,
-      "seq": 4,
+      "seq": 5,
       "sets": {},
       "tree": {
         "files": {},
@@ -28,7 +41,7 @@
       "mode": "write",
       "n": 1,
       "retry": null,
-      "seq": 7,
+      "seq": 8,
       "sets": {
         "scope": "ALL CONDITIONS"
       },
@@ -45,7 +58,7 @@
     "total": 4
   },
   "created": "2026-10-20T02:04:32+00:00",
-  "events": 10,
+  "events": 11,
   "gate_codes": {
     "codes": {},
     "gate": "post-plan",
@@ -62,7 +75,7 @@
       "choice": "proceed",
       "gate": "post-plan",
       "reason": "",
-      "seq": 6
+      "seq": 7
     }
   ],
   "high_risk": true,
@@ -83,7 +96,7 @@
       "mode": "write",
       "n": 1,
       "next": "FITS",
-      "seq": 5,
+      "seq": 6,
       "sets": {},
       "status": "ok",
       "worker": "planner"
@@ -99,7 +112,7 @@
       "mode": "write",
       "n": 1,
       "next": "WRITTEN",
-      "seq": 8,
+      "seq": 9,
       "sets": {
         "scope": "ALL CONDITIONS"
       },
@@ -108,6 +121,10 @@
     }
   ],
   "notes": [
+    {
+      "at": "2026-10-20T02:04:34+00:00",
+      "text": "quality gate on the untouched code GREEN"
+    },
     {
       "at": "2026-10-20T02:04:34+00:00",
       "text": "high risk, post-plan gate on: the plan says the risk is high"
@@ -137,12 +154,12 @@
     },
     "2": {
       "notes": "FITS, risk: high",
-      "started_seq": 4,
+      "started_seq": 5,
       "status": "done"
     },
     "3": {
       "notes": "",
-      "started_seq": 7,
+      "started_seq": 8,
       "status": "done"
     },
     "4": {

@@ -7,7 +7,7 @@ Usage (each takes `--dir <artifact-dir>`, default `./.auto-dev`, and `--json`):
     autodev.py budget show
     autodev.py budget spend --id <round-id> [--what TEXT]
     autodev.py budget raise --by <n>
-    autodev.py gate <gate> <choice> [--reason TEXT]
+    autodev.py gate <gate> <choice> [--reason TEXT] [--report <REPORT> ...]
     autodev.py mark <step> [--value TEXT]
 
 `show` prints the task, the restated ask (an `ask:` line, when there is one), the
@@ -39,16 +39,26 @@ the ready-for-review gate for a pre-existing security finding, `triage-Others` f
 grouped rest: --value separate or ignore; it is also noted in WORK_LOG.md).
 
 `gate` records a gate decision. Gates: post-plan, pr (open the PR, only with
-`gates.open_pr`), ready (ready for review), main, profile, jira, cleanup.
-Choices: proceed, hold, stop, revise (post-plan only), fix (ready only: the
-user named what to fix before the PR leaves draft, in --reason, which it
+`gates.open_pr`), ready (ready for review), main, base, profile, jira,
+cleanup. Choices: proceed, hold, stop, revise (post-plan only), fix (ready:
+the user named what to fix before the PR leaves draft, in --reason, which it
 needs; the fixer does that, then the quality gate, a commit and a review pass
 run, and the gate is asked again; no round is spent), leave (jira
 only: start work but leave Jira alone), already (jira only: the ticket is in
 progress already, so start work without moving it now; later milestones move
-it as after proceed), keep (cleanup only: keep the worktree). `hold` marks the
+it as after proceed), keep (cleanup: keep the worktree). `hold` marks the
 gate's phase held (resuming re-fires the gate); `stop` marks it stopped (the
 run ends).
+
+`base` answers the question about the checks red on the untouched code
+(`quality-gate --base`, before the plan), for each --report it names (every
+red check without one): fix (the coder fixes it in this run), signoff (it is
+already red on the base branch: it never blocks the gate while it fails the
+same way, and the PR body names it) or stop. `profile` answers the question
+about the profiler's fix to a check whose command could not run there: save
+(use it and save it as the repo's profile), run-only (use it for this run
+only), change (the profiler redoes it as --reason says, which it needs), keep
+(the profile stays; the check is asked about as a red check) or stop.
 
 Exit codes:
     0  done (and for `budget spend`, a round was spent or was already spent)
@@ -71,13 +81,14 @@ from .output import FAILED, Fail, emit
 EXIT_EXHAUSTED = 3
 MAX_RAISE = 10
 
-GATE_PHASE = {"post-plan": 3, "pr": 6, "ready": 6, "main": 6, "profile": 1, "jira": 2,
-              "cleanup": 6}
+GATE_PHASE = {"post-plan": 3, "pr": 6, "ready": 6, "main": 6, "base": 1, "profile": 1,
+              "jira": 2, "cleanup": 6}
 GATE_CHOICES = {"post-plan": {"proceed", "revise", "stop"},
                 "pr": {"proceed", "hold", "stop"},
                 "ready": {"proceed", "hold", "stop", "fix"},
                 "main": {"proceed", "hold", "stop"},
-                "profile": {"proceed", "stop"},
+                "base": {"fix", "signoff", "stop"},
+                "profile": {"save", "run-only", "change", "keep", "stop"},
                 "jira": {"proceed", "already", "leave", "stop"},
                 "cleanup": {"proceed", "keep"}}
 MARKS = ("jira-in-progress", "jira-in-review", "jira-done", "pushed", "pr-ready",
@@ -106,6 +117,9 @@ def add_arguments(parser, name):
         parser.add_argument("gate", choices=sorted(GATE_PHASE))
         parser.add_argument("choice")
         parser.add_argument("--reason", default="")
+        parser.add_argument("--report", action="append", default=[],
+                            help="base only: a check red on the untouched code this "
+                                 "answer is for (repeatable; default: every one)")
 
 
 def load(args):
@@ -260,10 +274,17 @@ def gate(args):
                                gate_view.gate_names(Path(args.dir), state, args.gate))
     if key:
         entry["key"] = key
-    if choice == "fix" and not reason.strip():
+    if args.report and args.gate != "base":
+        raise Fail("--report is for `gate base` only", FAILED, "ERROR")
+    if args.gate == "base":
+        entry.update(base_entry(state, args.report))
+    if args.gate == "profile":
+        entry.update(profile_entry(state, choice, reason))
+    if args.gate == "ready" and choice == "fix" and not reason.strip():
         raise Fail("gate ready fix needs --reason: what the user wants fixed",
                    FAILED, "ERROR")
-    if choice == "fix" and st.phase(state, GATE_PHASE[args.gate])["status"] == "stopped":
+    if args.gate == "ready" and choice == "fix" and \
+            st.phase(state, GATE_PHASE[args.gate])["status"] == "stopped":
         raise Fail("the run was stopped at this gate: a fix needs a run that goes on",
                    FAILED, "ERROR")
     if args.gate == "ready" and choice != "fix":
@@ -286,6 +307,15 @@ def gate(args):
     elif choice == "revise":
         after = ("spawn the planner in revise mode with the user's direction, "
                  "then ask this gate again (no round is spent)")
+    elif args.gate == "base":
+        after = ("run `next`: " + ("the coder fixes it in this run's build" if choice == "fix"
+                                   else "it no longer blocks the gate while it fails the "
+                                        "same way"))
+    elif args.gate == "profile":
+        after = {"save": "run `next`: the profile is saved and the run uses it",
+                 "run-only": "run `next`: the run uses the profile",
+                 "change": "run `next`: the profiler redoes its fix as the user said",
+                 "keep": "run `next`: the check is asked about as a red check"}[choice]
     elif choice == "fix":
         overrides.gate_fix(state, reason, entry["seq"], key)
         if st.phase(state, number)["status"] == "held":  # the fix goes on from a hold
@@ -302,3 +332,32 @@ def gate(args):
     st.save(args.dir, state)
     emit(args.json, "GATE", f"{args.gate}: {choice}", after=after)
     return 0
+
+
+def base_entry(state, reports):
+    """What a `gate base` answer is for: the base run (its seq) and the red
+    checks it names. Refused when there is no red check to answer."""
+    base = state.get("base_gate") or {}
+    failing = base.get("failing") or []
+    if not failing:
+        raise Fail("no check is red on the untouched code: `gate base` answers the "
+                   "question `next` asks about one", FAILED, "ERROR")
+    unknown = [r for r in reports if r not in failing]
+    if unknown:
+        raise Fail(f"{', '.join(unknown)}: not red on the untouched code (red there: "
+                   f"{', '.join(failing)})", FAILED, "ERROR")
+    return {"base": base.get("seq"), "reports": list(dict.fromkeys(reports)) or failing}
+
+
+def profile_entry(state, choice, reason):
+    """What a `gate profile` answer is for: the open profiler fix. Refused when
+    none waits for an answer, and for `change` with no --reason."""
+    fix = next((f for f in state.get("profile_fixes") or [] if f.get("status") == "open"),
+               None)
+    if fix is None:
+        raise Fail("no profiler fix waits for an answer: `gate profile` answers the "
+                   "question `next` asks about one", FAILED, "ERROR")
+    if choice == "change" and not reason.strip():
+        raise Fail("gate profile change needs --reason: what the user wants changed",
+                   FAILED, "ERROR")
+    return {"fix": fix.get("seq")}

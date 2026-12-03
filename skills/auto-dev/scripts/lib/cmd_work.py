@@ -466,8 +466,24 @@ def auto_values(worker, n, state, ad, mode):
         "deviations_file": str(ad / "deviations" / f"coder-{n}.md"),
         "spec_problem_file": str(ad / "spec-problems" / f"{worker}-{n}.md"),
         "fix_report": str(ad / overrides.FIX_DIR / f"fixer-{n}.md"),
+        "base_red": base_red(state, ad),
     }
     return values
+
+
+def base_red(state, ad):
+    """The base_red slot: each check red on the untouched code (`quality-gate
+    --base`) the user answered, with their answer, or `none`."""
+    answers = overrides.base_answers(state)
+    commands = (state.get("base_gate") or {}).get("commands") or {}
+    lines = []
+    for report, choice in answers.items():
+        what = {"fix": "the user chose to fix it in this run",
+                "signoff": "the user signed it off as red on the base branch"}.get(choice)
+        if what:
+            lines.append(f"- `{commands.get(report, report)}` (its run there: "
+                         f"{ad}/base-gate/{report}): {what}")
+    return "\n".join(lines) if lines else "none"
 
 
 # After every `run` line a brief gives: the Bash tool's default 120 s would cut

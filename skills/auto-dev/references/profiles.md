@@ -11,6 +11,8 @@ any clone or worktree of the same repo find it.
 ## Contents
 
 - **Profile schema** — the keys a profile holds and what each means.
+- **Testing the profile before the plan** — the gate run once on the
+  untouched code, and what happens to a check red there.
 - **Saved profiles** — where they live and how a run finds them.
 - **Permissions** — what the user allows so a run saves the profile and runs
   without prompts, and the guidance to show them.
@@ -362,6 +364,47 @@ Fields:
   acceptance results, quality gate, reviews, overrides, assumptions to check
   and the commit they were checked at) is in it, and it ends with the
   `Generated with [Claude Code](https://claude.com/claude-code)` line.
+
+## Testing the profile before the plan
+
+Once the run's worktree is set up, the first `next --dir` has the orchestrator
+run `autodev.py quality-gate --base`: every check of the gate once, whole
+(the test check too, even when CI is watched), on the untouched code. It is a
+script, no worker. Its reports go to `.auto-dev/base-gate/`, and the run to
+`state.json`'s `base_gate`, apart from the change's own gate runs. A resumed
+run doesn't run it again unless the gate changed (a different command, a
+check added or dropped); once the planner has started, it never runs again.
+
+- **All green:** the plan starts; nothing is asked.
+- **A check red there** is asked about before the plan, one question per
+  check with its output (`gate base <answer> --report <REPORT>`):
+  - _Fix it in this run_: the coder's brief names the check (its `base_red`
+    line); the coder fixes it as part of the build and records a `- new
+    step:` deviation naming it, which the ready-for-review gate shows. Until
+    it is fixed, the gate holds it red as usual.
+  - _Sign it off as already red_: the check never blocks the gate while it
+    fails the same way as on the base branch: its output's last lines, with
+    every number taken out, are the same. One that fails differently is red
+    as usual. The PR's quality-gate section names it as red on the base
+    branch before this change, signed off.
+  - _Stop_: the run stops (stop 19).
+- **A check whose command can't run at all** (exit 126 or 127, or a short
+  output, 10 lines at most, that says the command itself is wrong: not found,
+  an unknown option, a usage line) goes to the `profiler` first, with its
+  output and the run's profile file (the saved file whole, the checks this run
+  left out included, so a fix saved over it keeps them), to fix only what keeps it from running (the command, or the setup
+  step its tool needs). Its fix is confirmed with the user as at setup:
+  _Use it and save it for this repo_ (only when the repo has a save path),
+  _Use it for this run only_, _Change something_ (the profiler redoes it as
+  the user says), _Keep the profile as it is_, or _Stop_ (`gate profile
+  <answer>`). A fix the user accepts becomes the run's profile (and the saved
+  file, on save; `profile-origin.json` names it), less the checks the user
+  left out of this run at setup, `profile.md` is written
+  again, setup runs again when the fix changed it, and the gate runs again on
+  the untouched code. A check still broken after that, or kept as it was, or
+  whose fix the profiler couldn't make valid twice running, is asked about as
+  a red check. When the repo's `.auto-dev.yml` sets `gate`, the check is the
+  repo's to fix and goes straight to the red-check question.
 
 ## Saved profiles
 

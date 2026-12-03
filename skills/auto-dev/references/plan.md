@@ -2,7 +2,8 @@
 
 Phase 1 is the ticket (step 1) and a loop on `next --repo` (step 2), which
 finds or researches the repo's profile, creates the run and sets it up. From
-step 3 on, `next --dir` drives in the run's worktree. `autodev.py` means `python3
+step 3 on, `next --dir` drives in the run's worktree, starting with the gate
+run once on the untouched code. `autodev.py` means `python3
 <skill-dir>/scripts/autodev.py`; `<repo>` is the absolute path of the checkout
 you started in: the main checkout, or a worktree the user made for this task.
 
@@ -84,6 +85,17 @@ finds the security directives by itself: do neither by hand.
 Follow **The loop** in `SKILL.md` until `next` exits 3, 4 or 6. `next` names
 each worker to spawn and each question to ask. The steps that are yours:
 
+- **The gate on the untouched code, before the plan.** The first `next` in
+  the worktree says to run `autodev.py quality-gate --base`: it runs every
+  check of the profile's gate once, whole, on the code as setup left it. Run
+  it as the `ACTION` says, then `next`. All green: the planner comes next.
+  A check red there is a question (exit 5), one per check, with three answers
+  (fix it in this run, sign it off as already red, stop): run the `AFTER`
+  line labeled with that check and the user's answer to it. A check whose
+  command could not run at all goes to the `profiler` first; its fix comes
+  back as the profile question (exit 5): show the `SUMMARY`, ask, and run the
+  `AFTER` line for the answer (`change` with the user's words). Never edit the
+  profile or a gate command yourself.
 - **With a ticket, the Jira question (exit 5).** Read the ticket's status
   first (`references/gates-and-jira.md`, _Asking first_): if it is in progress
   already, don't ask, and run the `Already …` line. On `Move it`, a later exit 0

@@ -126,7 +126,12 @@ didn't cause are not yours to fix: a check that fails the same way on the code
 before your change (fixing the base isn't this task), and a test outside the
 task's scope that fails only some of the time (a flaky test). Leave them as
 they are and say which check and why in one line above the result block; the
-run asks the user. You write no gate reports: once you return, the run
+run asks the user. Before the plan, the run ran the gate on the code before
+your change and the user decided about each check red there: {{base_red}}.
+A check the user chose to fix in this run is yours: fix it as part of the
+build, and record a `- new step:` deviation naming the check. A check the
+user signed off as red on the base branch stays as it is: it doesn't block the
+gate while it fails the same way. You write no gate reports: once you return, the run
 confirms the gate itself (`autodev.py quality-gate`) before anything is
 pushed. A red gate there comes back to you as a correction, up to twice.
 

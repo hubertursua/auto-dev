@@ -7262,3 +7262,93 @@ class SetupAnswerTest(RunCase):
         written = [p for p in self.profiles.rglob("*") if p.is_file()] \
             if self.profiles.exists() else []
         self.assertEqual(written, [])
+
+
+class BaseGateTest(RunCase):
+    """`autodev.py quality-gate --base`: every check once, whole, on the
+    untouched code before the plan, recorded as state.json's base_gate."""
+
+    def setUp(self):
+        super().setUp()
+        self.assertEqual(self.init().returncode, 0)
+
+    def set_gate(self, *checks, ci=None):
+        state = self.state()
+        state["settings"]["gate"] = list(checks)
+        if ci:
+            state["settings"]["ci"] = ci
+        self.write_state(state)
+
+    def base(self, expect):
+        r = self.autodev("quality-gate", "--base", "--dir", self.dir)
+        self.assertEqual(r.returncode, expect, r.stdout + r.stderr)
+        return r, self.state()["base_gate"]
+
+    def test_green_records_the_base_run_apart_from_the_gate_runs(self):
+        r, base = self.base(0)
+        self.assertTrue(r.stdout.startswith("GREEN: every check passed on the untouched "
+                                            "code"), r.stdout)
+        self.assertEqual((base["result"], base["failing"], base["broken"]), ("GREEN", [], {}))
+        sys.path.insert(0, str(SCRIPTS))
+        from lib.cmd_gate import gate_key
+        self.assertEqual(base["gate"], gate_key(self.state()))
+        self.assertNotIn("gate_runs", self.state())  # the change loop reads none of it
+        self.assertFalse(list((self.dir / "lint").glob("*.md")))  # no change's report
+        report = (self.dir / "base-gate" / "TEST.md").read_text()
+        self.assertTrue(report.startswith("# TEST — pass"), report)
+        self.assertIn("untouched code", report)
+
+    def test_the_test_check_runs_whole_even_when_ci_is_watched(self):
+        self.set_gate({"kind": "lint", "command": "echo lint ok", "report": "LINT.md"},
+                      {"kind": "test", "command": "echo whole suite; false",
+                       "files": "echo only <files>", "report": "TEST.md"},
+                      ci="github-actions")
+        r, base = self.base(1)
+        self.assertTrue(r.stdout.startswith("RED: 1 of 2 checks failed on the untouched "
+                                            "code"), r.stdout)
+        self.assertEqual(base["failing"], ["TEST.md"])
+        self.assertEqual(base["broken"], {})  # it ran: the code failed it
+        self.assertIn("TEST.md", base["outputs"])
+        self.assertIn("whole suite", (self.dir / "base-gate" / "TEST.md").read_text())
+        self.assertEqual(base["commands"]["TEST.md"], "echo whole suite; false")
+
+    def test_a_command_that_cannot_run_is_broken(self):
+        py = shlex.quote(sys.executable)
+        self.set_gate({"kind": "lint", "command": "no-such-tool-for-auto-dev --check",
+                       "report": "LINT.md"},
+                      {"kind": "format", "command": f"{py} -c 'print(\"usage: fmt [-h] "
+                                                    f"PATH\"); raise SystemExit(2)'",
+                       "report": "FORMAT.md"},
+                      {"kind": "test", "command": "echo 1 failed; false",
+                       "report": "TEST.md"})
+        r, base = self.base(1)
+        self.assertEqual(sorted(base["broken"]), ["FORMAT.md", "LINT.md"])
+        self.assertTrue(base["broken"]["LINT.md"].startswith("exit 127"), base["broken"])
+        self.assertIn("usage:", base["broken"]["FORMAT.md"])
+        self.assertIn("the command could not run: exit 127", r.stdout)
+        self.assertEqual(sorted(base["failing"]), ["FORMAT.md", "LINT.md", "TEST.md"])
+
+    def test_a_usage_line_in_a_long_output_is_the_code_s_failure(self):
+        lines = "; ".join(f"echo 'test {i} ok'" for i in range(12))
+        self.set_gate({"kind": "test", "report": "TEST.md",
+                       "command": f"echo 'usage: cli [-h]'; {lines}; false"})
+        _, base = self.base(1)
+        self.assertEqual(base["broken"], {})  # a test's own output, not a broken command
+
+    def test_a_check_that_rewrites_the_untouched_code_fails_and_is_put_back(self):
+        self.set_gate({"kind": "format", "command": "echo '// reformatted' >> app.ts",
+                       "report": "FORMAT.md"},
+                      {"kind": "test", "command": "true", "report": "TEST.md"})
+        _, base = self.base(1)
+        self.assertEqual(base["failing"], ["FORMAT.md"])
+        self.assertEqual((self.worktree / "app.ts").read_text(), "export const one = 1;\n")
+        self.assertEqual(self.sh("git", "status", "--porcelain", cwd=self.worktree), "")
+        self.assertIn("they were put back",
+                      (self.dir / "base-gate" / "FORMAT.md").read_text())
+
+    def test_a_new_base_run_replaces_the_last(self):
+        self.set_gate({"kind": "test", "command": "false", "report": "TEST.md"})
+        self.base(1)
+        self.set_gate({"kind": "test", "command": "true", "report": "TEST.md"})
+        _, base = self.base(0)
+        self.assertEqual(base["result"], "GREEN")

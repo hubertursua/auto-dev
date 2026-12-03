@@ -3,7 +3,7 @@ worktree (a lone test check only on the change's tests when CI is watched)
 and write its reports.
 
 Usage:
-    autodev.py quality-gate --dir <artifact-dir> [--timeout <seconds>] [--json]
+    autodev.py quality-gate --dir <artifact-dir> [--base] [--timeout <seconds>] [--json]
 
 The coder runs the quality gate to green before it returns; `next` confirms it
 before anything is pushed by having the orchestrator run this, so no worker is
@@ -56,11 +56,32 @@ report, the command, and for a scoped or skipped check why):
 With --json, `result`, `message`, `tree`, `failing` and `checks` (each with
 `status`, `report`, `command` and `scope`: `whole`, `files` or `skipped`).
 
+With --base, it runs once before the plan, on the untouched code (the
+worktree as setup left it, before the run changes anything): every check
+whole, the test check too, whether or not CI is watched. It writes its
+reports to <artifact-dir>/base-gate/ instead of lint/, saves each check's
+output as tmp/run/base-gate-<n>-<k>.txt, and records the run in state.json's
+`base_gate` (the tree, GREEN or RED, the failing reports, the gate's digest,
+each failing check's output digest as above, and `broken`: the checks whose
+command could not run at all, with why), never in `gate_runs`: `next` reads it
+to ask the user about each check red there, and to send a check whose command
+is broken to the profiler. A command counts as broken when it exits 126 or
+127, or its whole output is 10 lines at most and says the command itself is
+wrong (`command not found`, an unknown option or command, a usage line).
+Once the planner has been briefed, --base is refused: the plan started on
+what the last base run found. A check that rewrites
+the untouched code fails there, and what it wrote is put back. The first line
+names the untouched code:
+    GREEN: every check passed on the untouched code (tree <hash>)
+    RED: <k> of <n> checks failed on the untouched code (tree <hash>)
+      fail: <report> — `<command>` (the command could not run: <why>)
+
 Exit codes:
     0  GREEN
     1  RED: the failing reports are listed
     2  could not run (no state, no gate, no worktree, a command that could not
-       start)
+       start; with --base, the plan started already, or a check that rewrote
+       the code and could not be put back)
 """
 
 import hashlib
@@ -68,7 +89,7 @@ import json
 import re
 from pathlib import Path
 
-from . import cmd_run
+from . import cmd_run, tree_guard
 from . import state as st
 from .cmd_review import print_tree
 from .output import CANNOT_RUN, FAILED, OK, Fail
@@ -81,6 +102,16 @@ FENCE = "````"
 UNWATCHED_CI = ("none", "gitlab")
 UNWATCHED_STATUS = ("unavailable", "timeout")
 SCOPED_NOTE = " (the change's tests; CI runs the whole check)"
+# --base: where its reports go, and what tells a command that can't run at all
+# (the shell's "not found" and "not executable" codes, or a tool refusing its
+# own arguments) from one that ran and found the code at fault.
+BASE_DIR = "base-gate"
+BROKEN_CODES = (126, 127)
+BROKEN_RE = re.compile(
+    r"command not found|is not recognized as an internal or external command"
+    r"|:\s*not found\s*$|\bunknown (?:command|option|flag|argument)s?\b"
+    r"|\bunrecognized (?:option|argument|command)s?\b|\bno such (?:option|command)\b"
+    r"|^\s*usage:", re.IGNORECASE | re.MULTILINE)
 
 
 def gate_key(state):
@@ -98,8 +129,28 @@ def output_digest(tail):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
+BROKEN_LINES = 10  # the words above count only in an output this short
+
+
+def broken_why(code, tail):
+    """Why a failing check's command could not run at all, or None when it ran
+    and failed on the code. Its words count only in a short output: a test
+    suite's own output may print a usage line or an unknown option."""
+    if code in BROKEN_CODES:
+        return f"exit {code}"
+    if len(tail) > BROKEN_LINES:
+        return None
+    for line in tail:
+        if BROKEN_RE.search(line):
+            return f"exit {code}: {line.strip()[:160]}"
+    return None
+
+
 def add_arguments(parser):
     parser.add_argument("--dir", required=True, help="the run's .auto-dev/")
+    parser.add_argument("--base", action="store_true",
+                        help="run every check once, whole, on the untouched code, "
+                             "before the plan (state.json's base_gate)")
     parser.add_argument("--timeout", type=float,
                         help="stop each check after this many seconds (it fails)")
 
@@ -174,33 +225,35 @@ def scope_text(mode, detail):
     return "whole"
 
 
+def run_one(ad, worktree, n, check, mode, detail, timeout, label="gate"):
+    """(report, command, status, tail, mode, detail, exit code) for one run of
+    check <n>: status `pass`, `fail` or `skipped`."""
+    report = str(check["report"])
+    if mode == "skip":
+        command = cmd_run.command_for(n, check, worktree, None)
+        return (report, command, "skipped", ["(not run: CI runs this check)"], mode,
+                detail, None)
+    command = cmd_run.command_for(n, check, worktree, detail if mode == "files" else None)
+    path = cmd_run.output_file(ad, None, f"{label}-{n}")
+    code, seconds = cmd_run.execute(command, worktree, path, timeout)
+    if code is not None and mode == "whole":
+        cmd_run.save_timing(ad, command, seconds, "quality-gate")
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    tail = lines[-TAIL:]
+    if code is None:
+        tail = tail + [f"(stopped after {timeout:g}s)"]
+    return (report, command, "pass" if code == 0 else "fail", tail, mode, detail, code)
+
+
 def run_all(ad, worktree, gate, timeout, plan):
     """[(report, command, status, tail, mode, detail)] for one run of every
     check: status `pass`, `fail` or `skipped`."""
-    results = []
-    for n, (check, (mode, detail)) in enumerate(zip(gate, plan), 1):
-        report = str(check["report"])
-        if mode == "skip":
-            command = cmd_run.command_for(n, check, worktree, None)
-            results.append((report, command, "skipped", ["(not run: CI runs this check)"],
-                            mode, detail))
-            continue
-        command = cmd_run.command_for(n, check, worktree,
-                                      detail if mode == "files" else None)
-        path = cmd_run.output_file(ad, None, f"gate-{n}")
-        code, seconds = cmd_run.execute(command, worktree, path, timeout)
-        if code is not None and mode == "whole":
-            cmd_run.save_timing(ad, command, seconds, "quality-gate")
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-        tail = lines[-TAIL:]
-        if code is None:
-            tail = tail + [f"(stopped after {timeout:g}s)"]
-        results.append((report, command, "pass" if code == 0 else "fail", tail, mode,
-                        detail))
-    return results
+    return [run_one(ad, worktree, n, check, mode, detail, timeout)[:6]
+            for n, (check, (mode, detail)) in enumerate(zip(gate, plan), 1)]
 
 
-def report_text(report, command, status, tail, tree, scope):
+def report_text(report, command, status, tail, tree, scope,
+                fixed="- none: run by `autodev.py quality-gate`, which changes no file"):
     name = Path(report).stem.upper()
     return "\n".join([
         f"# {name} — {status}", "",
@@ -210,7 +263,7 @@ def report_text(report, command, status, tail, tree, scope):
         f"- **Runs:** {0 if status == 'skipped' else 1}",
         f"- **Tree:** {tree}", "",
         "## Fixed to get here",
-        "- none: run by `autodev.py quality-gate`, which changes no file", "",
+        fixed, "",
         "## Output tail (final run)",
         FENCE, *tail, FENCE, "",
         "**Suppressions:** none", ""])
@@ -230,6 +283,8 @@ def main(args):
         raise Fail("the profile has no quality gate", CANNOT_RUN, "ERROR")
     if args.timeout is not None and args.timeout <= 0:
         raise Fail("--timeout must be more than 0", CANNOT_RUN, "ERROR")
+    if getattr(args, "base", False):
+        return base_main(args, ad, state, worktree, gate)
     watched = ci_watched(state)
     before = first_tree = print_tree(str(worktree))
     plan = plan_checks(ad, state, worktree, gate)
@@ -293,4 +348,82 @@ def main(args):
             note = (SCOPED_NOTE if mode == "files" else
                     f" ({detail}; CI runs it)" if mode == "skip" else "")
             print(f"  {status}: {ad / 'lint' / report} — `{command}`{note}")
+    return FAILED if failing else OK
+
+
+# ---------------------------------------------------------------- --base
+
+BASE_SCOPE = "whole, on the untouched code (before the run changed anything)"
+
+
+def base_main(args, ad, state, worktree, gate):
+    """Every check once, whole, on the untouched code: the reports go to
+    base-gate/, the run to state.json's base_gate."""
+    if any(b.get("worker") == "planner" for b in state.get("briefs") or []):
+        raise Fail("the plan has started: the gate on the untouched code runs only "
+                   "before it (its answers stand for the rest of the run)", CANNOT_RUN,
+                   "ERROR")
+    tree = print_tree(str(worktree))
+    before = tree_guard.snapshot(worktree, ad)
+    results, broken = [], {}
+    folder = ad / BASE_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    for n, check in enumerate(gate, 1):
+        report, command, status, tail, _, _, code = run_one(
+            ad, worktree, n, check, "whole", None, args.timeout, label="base-gate")
+        if print_tree(str(worktree)) != tree:  # it rewrote the untouched code
+            paths = tree_guard.changed(before, tree_guard.snapshot(worktree, ad))
+            left = tree_guard.put_back(worktree, before, paths,
+                                       folder / f"rewritten-{n}")
+            if left:
+                raise Fail(f"`{command}` rewrote {', '.join(left)} on the untouched code "
+                           "and they could not be put back; restore them by hand",
+                           CANNOT_RUN, "ERROR")
+            status = "fail"
+            tail = tail + [(f"(it rewrote {len(paths)} file(s) of the untouched code; "
+                            "they were put back)")]
+        elif status == "fail":
+            why = broken_why(code, tail)
+            if why:
+                broken[report] = why
+        results.append((report, command, status, tail))
+    for old in folder.glob("*.md"):  # a check the gate no longer has: its report goes
+        if old.name not in {r[0] for r in results}:
+            old.unlink()
+    for report, command, status, tail in results:
+        (folder / report).write_text(report_text(
+            report, command, status, tail, tree, BASE_SCOPE,
+            fixed="- none: run by `autodev.py quality-gate --base`, before the run changed "
+                  "anything"), encoding="utf-8")
+    failing = [r for r, _, status, _ in results if status == "fail"]
+    result = "RED" if failing else "GREEN"
+    state["base_gate"] = {
+        "seq": st.seq(state), "tree": tree, "result": result, "failing": failing,
+        "broken": broken, "gate": gate_key(state),
+        "commands": {r: c for r, c, _, _ in results},
+        "outputs": {r: output_digest(t) for r, _, status, t in results if status == "fail"},
+        "at": st.now()}
+    state.pop("base_gate_asked", None)
+    st.add_note(state, f"quality gate on the untouched code {result}"
+                + (f": {', '.join(failing)} fail" if failing else "")
+                + (f" ({', '.join(sorted(broken))} could not run)" if broken else ""))
+    st.save(ad, state)
+    if failing:
+        message = (f"{len(failing)} of {len(results)} checks failed on the untouched code "
+                   f"(tree {tree})")
+    else:
+        message = f"every check passed on the untouched code (tree {tree})"
+    if args.json:
+        print(json.dumps({"result": result, "message": message, "tree": tree,
+                          "failing": failing, "broken": broken,
+                          "checks": [{"status": s_, "report": r, "command": c,
+                                      "scope": "whole"}
+                                     for r, c, s_, _ in results]},
+                         indent=2, sort_keys=True))
+    else:
+        print(f"{result}: {message}")
+        for report, command, status, _ in results:
+            note = (f" (the command could not run: {broken[report]})"
+                    if report in broken else "")
+            print(f"  {status}: {folder / report} — `{command}`{note}")
     return FAILED if failing else OK

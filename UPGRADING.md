@@ -101,6 +101,19 @@ longer used).
   check its scoped ones, and the test lines end with the whole test check.
   `autodev.py run` no longer prints a `warning:` for a whole run (nor a
   `warning` key in `--json`). `autodev.py quality-gate` is unchanged.
+- **The profile is tested before the plan.** Once the worktree is set up,
+  `next` has the orchestrator run `autodev.py quality-gate --base`: every gate
+  check once, whole, on the untouched code (reports in `.auto-dev/base-gate/`,
+  the run in `state.json`'s `base_gate`). A check red there is asked about
+  before the plan, one question per check: fix it in this run (the coder's
+  brief names it in its new `base_red` line, and the coder records it as a
+  deviation), sign it off as already red (it doesn't block the gate while it
+  fails the same way, and the PR's quality-gate section names it), or stop
+  (`autodev.py gate base fix|signoff|stop --report <REPORT>`). A check whose
+  command can't run goes to the profiler first, and the user confirms its fix
+  (`autodev.py gate profile save|run-only|change|keep|stop`; the unused
+  `proceed` answer of `gate profile` is gone). The step adds no worker on the
+  happy path.
 - **No fault mode, no held-back checks.** The acceptance tester's `fault` mode
   (`UNREACHABLE`, base runs reading `failed on the built code`, `MANIFEST.md`'s
   `<id> (Running)` rows and `SPEC_EVAL.md`'s `## Faults the running system

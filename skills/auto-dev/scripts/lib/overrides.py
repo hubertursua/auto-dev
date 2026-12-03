@@ -234,6 +234,8 @@ def apply_retry(state, retry, seq):
         for run in state.get("gate_runs") or []:
             run.setdefault("aside", seq)
         state.pop("gate_asked", None)
+    if retry.get("base"):  # the gate on the untouched code is asked for again
+        state.pop("base_gate_asked", None)
     if retry.get("oversized"):
         reopen_plan(state)
 
@@ -289,6 +291,53 @@ def signed_reports(state):
     return {r for o in state.get("overrides") or []
             if o["choice"] == "signoff" and o["stop"].get("kind") == "red-gate"
             for r in (o["stop"].get("signoff") or {}).get("reports") or []}
+
+
+def base_answers(state):
+    """{report: fix | signoff | stop}: the user's answer for each check red on
+    the untouched code (state.json's base_gate, `autodev.py quality-gate
+    --base`), from `gate base`; the latest answer for a check counts. Answers
+    given for an earlier base run (another gate) don't count."""
+    base = state.get("base_gate") or {}
+    out = {}
+    for g in state.get("gates") or []:
+        if g.get("gate") == "base" and g.get("base") == base.get("seq"):
+            for report in g.get("reports") or base.get("failing") or []:
+                out[report] = g["choice"]
+    return out
+
+
+def base_signed(state):
+    """{report: its output digest on the untouched code} for each check the
+    user signed off as already red on the base branch."""
+    outputs = (state.get("base_gate") or {}).get("outputs") or {}
+    return {r: outputs.get(r) for r, choice in base_answers(state).items()
+            if choice == "signoff"}
+
+
+def base_fixes(state):
+    """The checks red on the untouched code that the user chose to fix in this
+    run: the coder's build gets them (its brief's base_red line)."""
+    return sorted(r for r, choice in base_answers(state).items() if choice == "fix")
+
+
+def accepted_reports(state, run):
+    """The failing reports of gate run `run` that don't block it: signed off at
+    a red-gate stop, or signed off as red on the base branch and failing the
+    same way as there (the same output digest, numbers left out). One that
+    fails differently is red as usual."""
+    return set(signed_reports(state)) | base_same(state, run)
+
+
+def base_same(state, run):
+    """The checks signed off as red on the base branch that gate run `run`
+    (the latest one when None) fails the same way as there."""
+    if run is None:
+        runs = [g for g in state.get("gate_runs") or [] if not g.get("aside")]
+        run = runs[-1] if runs else {}
+    outputs = run.get("outputs") or {}
+    return {r for r, digest in base_signed(state).items()
+            if digest and outputs.get(r) == digest}
 
 
 # ---------------------------------------------------------------- the fixer's watch

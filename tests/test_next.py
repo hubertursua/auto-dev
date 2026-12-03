@@ -82,9 +82,17 @@ DEFAULT_KEYS = {"coder": {"deviations": "0"},
 
 
 class NextCase(RunCase):
+    # The gate on the untouched code is green before the plan (the profile's
+    # one check is `true`): set up as `quality-gate --base` leaves it, so a
+    # test starts at the planner. A test of that step sets this false.
+    base_green = True
+
     def setUp(self):
         super().setUp()
         self.assertEqual(self.init().returncode, 0)
+        if self.base_green:
+            r = self.autodev("quality-gate", "--base", "--dir", self.dir)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         acc = self.dir / "acceptance"
         for rel, text in (("PLAN.md", PLAN), ("acceptance/MANIFEST.md", MANIFEST)):
             (self.dir / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -3292,6 +3300,319 @@ class ShipTest(NextCase):
         self.assertEqual(self.state()["phase6"]["verified_sha"], earlier)
         self.assertIn("commit: run", out["ACTION"], shown)
         self.assertFalse([ln for ln in out.get("AFTER", []) if "git push" in ln], shown)
+
+
+# The gate's second check in BaseGateFlowTest: red on the untouched code, with
+# the same output on every run until lint-out.txt says otherwise.
+BASE_LINT = {"kind": "lint", "report": "LINT.md",
+             "command": "cat lint-out.txt 2>/dev/null || echo 'src/old.ts: 3 problems'; false"}
+FIXED_PROFILE = """\
+stack: typescript
+setup: ["echo ready > setup-ran.txt"]
+gate:
+  - { kind: lint, command: "true", report: "LINT.md" }
+  - { kind: test, command: "true", report: "TEST.md" }
+worktree_files: [".env"]
+"""
+
+
+class BaseGateFlowTest(NextCase):
+    """Before the plan, `next` has the orchestrator run the whole gate once on
+    the untouched code (`quality-gate --base`): green goes on to the plan,
+    each red check is the user's call (fix it in this run, sign it off as red
+    on the base branch, or stop), and a check whose command can't run goes to
+    the profiler first."""
+
+    base_green = False
+    to_body = ShipTest.to_body
+
+    def setUp(self):
+        super().setUp()
+        self.env["AUTO_DEV_PROFILES_DIR"] = str(self.tmp / "profiles")  # never the user's
+
+    def add_check(self, check=None):
+        state = self.state()
+        state["settings"]["gate"].insert(0, dict(check or BASE_LINT))
+        self.write_state(state)
+
+    def base_run(self, expect=0):
+        out = self.next(0)
+        self.assertIn("quality-gate --base", out["ACTION"], json.dumps(out, indent=2))
+        self.assertNotIn("QUESTION", out)
+        r = self.autodev("quality-gate", "--base", "--dir", self.dir)
+        self.assertEqual(r.returncode, expect, r.stdout + r.stderr)
+        self.assertEqual(out["AFTER"], [self.next_cmd()])
+        return r
+
+    def answer_base(self, out, label):
+        self.after(out, label)
+
+    def red_question(self):
+        self.add_check()
+        self.base_run(1)
+        out = self.next(5)
+        self.assertIn("LINT.md", " ".join(out["SUMMARY"]))
+        return out
+
+    def test_a_green_base_run_goes_on_to_the_plan_without_a_question(self):
+        self.base_run(0)
+        self.assertEqual(self.state()["base_gate"]["result"], "GREEN")
+        self.expect("planner")
+
+    def test_a_red_check_is_asked_with_three_answers(self):
+        out = self.red_question()
+        question = json.loads(out["QUESTION"])["questions"]
+        self.assertEqual(len(question), 1)
+        self.assertEqual([o["label"] for o in question[0]["options"]],
+                         ["Fix it in this run", "Sign it off as already red", "Stop"])
+        self.assertIn("src/old.ts: 3 problems", " ".join(out["SUMMARY"]))
+        self.assertIn(f"{self.dir}/base-gate/LINT.md", " ".join(out["SUMMARY"]))
+        for line, choice in zip(out["AFTER"], ("fix", "signoff", "stop")):
+            self.assertIn(f"gate base {choice} --report LINT.md", line)
+        self.assertNotIn("planner", json.dumps(self.state().get("briefs") or []))
+
+    def test_each_red_check_gets_its_own_question(self):
+        self.add_check()
+        self.add_check({**BASE_LINT, "kind": "format", "report": "FORMAT.md"})
+        self.base_run(1)
+        out = self.next(5)
+        self.assertEqual(len(json.loads(out["QUESTION"])["questions"]), 2)
+        self.answer_base(out, "LINT.md: Fix it in this run")
+        out = self.next(5)  # FORMAT.md still waits for an answer
+        self.assertEqual(len(json.loads(out["QUESTION"])["questions"]), 1)
+        self.assertIn("FORMAT.md", out["QUESTION"])
+        self.answer_base(out, "Sign it off as already red")
+        self.expect("planner")
+
+    def test_stop_ends_the_run(self):
+        self.answer_base(self.red_question(), "Stop")
+        out = self.next(4)
+        self.assertEqual(self.state()["phases"]["1"]["status"], "stopped")
+        self.assertIn("stopped", " ".join(out["REPORT"]))
+
+    def test_fix_it_in_this_run_reaches_the_coder_s_brief_and_the_gate_holds_it_red(self):
+        self.answer_base(self.red_question(), "Fix it in this run")
+        self.plan_session()
+        _, jobs = self.expect("coder")
+        brief = (self.dir / "briefs" / f"coder-{jobs[0][1]}.md").read_text()
+        self.assertIn(f"`{BASE_LINT['command']}` (its run there: {self.dir}/base-gate/LINT.md)"
+                      ": the user chose to fix it in this run", brief)
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
+        (self.worktree / "due.ts").write_text("export const due = 1;\n")
+        self.assertIn("quality-gate", self.next(0)["ACTION"])
+        r = self.autodev("quality-gate", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout)  # not fixed: red as usual
+        _, jobs = self.expect("coder")
+        self.assertEqual(self.mode(*jobs[0]), "correction")
+        self.assertIn("lint/LINT.md", self.sets(*jobs[0])["corrections_file"])
+
+    def built_with_sign_off(self, lint_out=None):
+        """Signed off at the base question, then built; the coder's build
+        leaves lint-out.txt holding `lint_out` (the check's output) when given."""
+        self.answer_base(self.red_question(), "Sign it off as already red")
+        self.plan_session()
+        _, jobs = self.expect("coder")
+        brief = (self.dir / "briefs" / f"coder-{jobs[0][1]}.md").read_text()
+        self.assertIn("the user signed it off as red on the base branch", brief)
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
+        (self.worktree / "due.ts").write_text("export const due = 1;\n")
+        if lint_out:
+            (self.worktree / "lint-out.txt").write_text(lint_out)
+        self.assertIn("quality-gate", self.next(0)["ACTION"])
+
+    def test_a_signed_off_check_failing_the_same_way_doesnt_block_and_the_pr_names_it(self):
+        self.built_with_sign_off()
+        r = self.autodev("quality-gate", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout)  # red, the same way as on the base
+        self.enter_stage("ship")
+        _, _, _, body = self.to_body(started=True)
+        self.assertIn(f"`{BASE_LINT['command']}`: failed (red on the base branch before "
+                      "this change, signed off)", body.read_text())
+
+    def test_a_signed_off_check_failing_differently_is_red(self):
+        self.built_with_sign_off("src/due.ts: 1 problem\n")
+        r = self.autodev("quality-gate", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        _, jobs = self.expect("coder")
+        self.assertEqual(self.mode(*jobs[0]), "correction")
+        self.assertIn("lint/LINT.md", self.sets(*jobs[0])["corrections_file"])
+
+    def test_the_numbers_in_its_output_dont_make_it_fail_differently(self):
+        # The base run said 3 problems; now it says 7, in the same words.
+        self.built_with_sign_off("src/old.ts: 7 problems\n")
+        r = self.autodev("quality-gate", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.enter_stage("ship")
+
+    def test_a_resume_does_not_run_an_unchanged_base_run_again(self):
+        self.base_run(0)
+        self.resume()
+        self.expect("planner")
+
+    def test_a_changed_gate_before_the_plan_runs_it_again(self):
+        self.base_run(0)
+        self.add_check({"kind": "lint", "command": "true", "report": "LINT.md"})
+        self.resume()
+        self.base_run(0)
+        self.expect("planner")
+
+    def test_the_base_run_never_runs_again_once_the_plan_started(self):
+        self.base_run(0)
+        self.expect("planner")
+        self.add_check({"kind": "lint", "command": "true", "report": "LINT.md"})
+        out = self.next(0)
+        self.assertNotIn("quality-gate --base", out.get("ACTION", ""))
+
+    def test_a_base_run_that_never_finishes_stops_after_three_asks(self):
+        for _ in range(3):
+            self.assertIn("quality-gate --base", self.next(0)["ACTION"])
+        out = self.next(4)
+        self.assertIn("no run was recorded", " ".join(out["REPORT"]))
+        r = self.autodev("override", "retry", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.base_run(0)
+
+    def test_gate_base_refuses_an_answer_with_nothing_red(self):
+        self.base_run(0)
+        r = self.autodev("gate", "base", "fix", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("no check is red", r.stdout + r.stderr)
+
+    # -------------------------------------------------------------- a broken command
+
+    def broken(self):
+        """A run whose profile came from a confirmed draft, with a check whose
+        tool isn't there: the base run finds it can't run."""
+        shutil.copyfile(self.profile, self.dir / "profile.yml")
+        (self.dir / "profile-origin.json").write_text(json.dumps({"kind": "draft"}))
+        self.add_check({"kind": "lint", "command": "no-such-lint-for-auto-dev --check",
+                        "report": "LINT.md"})
+        self.base_run(1)
+        self.assertEqual(sorted(self.state()["base_gate"]["broken"]), ["LINT.md"])
+
+    def profiler_fixes(self, draft=FIXED_PROFILE):
+        out = self.next(0)
+        self.assertEqual(out.get("AGENT"), ["auto-dev:profiler"], json.dumps(out, indent=2))
+        n = self.spawned(out)[0][1]
+        brief = (self.dir / "briefs" / f"profiler-{n}.md").read_text()
+        values = dict(ln.split(": ", 1) for ln in brief.splitlines()[1:]
+                      if ": " in ln and not ln.startswith(" "))
+        Path(values["draft_path"]).write_text(draft)
+        Path(values["answer_file"]).write_text(
+            "PROFILE\n...\nEVIDENCE\n- true: package.json:9\nQUESTIONS — the lint tool "
+            "is not installed; the check now runs `true`\n")
+        self.answer("profiler", n, "CONFIRM", draft=values["draft_path"], questions="1")
+        return n, brief
+
+    def test_a_broken_command_goes_to_the_profiler_and_the_user_confirms_its_fix(self):
+        self.broken()
+        _, brief = self.profiler_fixes()
+        self.assertIn("could not run on the untouched code", brief)
+        self.assertIn("no-such-lint-for-auto-dev --check", brief)
+        self.assertIn(f"The run's profile is {self.dir / 'profile.yml'}", brief)
+        out = self.next(5)
+        labels = [o["label"] for o in json.loads(out["QUESTION"])["questions"][0]["options"]]
+        self.assertEqual(labels, ["Use it for this run only", "Change something (tell me what)",
+                                  "Keep the profile as it is", "Stop"])  # no save path
+        self.assertIn("the lint tool is not installed", " ".join(out["SUMMARY"]))
+        self.answer_base(out, "Use it for this run only")
+        out = self.next(0)
+        self.assertIn("confirmed fix", out["ACTION"])
+        self.assertEqual(self.state()["settings"]["gate"][0]["command"], "true")
+        self.assertIn("`true`", (self.dir / "profile.md").read_text())
+        kept = (self.dir / "profile.yml").read_text()  # the run's profile is the fix
+        self.assertNotIn("no-such-lint-for-auto-dev", kept)
+        self.assertIn("LINT.md", kept)
+        self.base_run(0)  # the gate changed: it runs again, green now
+        self.expect("planner")
+
+    def test_a_change_to_the_profiler_s_fix_goes_back_to_it(self):
+        self.broken()
+        self.profiler_fixes()
+        out = self.next(5)
+        line = next(ln for ln in out["AFTER"] if ln.startswith('"Change something'))
+        self.assertIn("gate profile change --reason", line)
+        r = self.autodev("gate", "profile", "change", "--reason", "use npx eslint",
+                         "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, brief = self.profiler_fixes()
+        self.assertIn("asked for this change: use npx eslint", brief)
+        self.assertIn("Use it for this run only", self.next(5)["QUESTION"])  # asked again
+
+    def test_keeping_the_profile_asks_about_the_check_as_red(self):
+        self.broken()
+        self.profiler_fixes()
+        self.answer_base(self.next(5), "Keep the profile as it is")
+        out = self.next(5)
+        self.assertIn("the command could not run: exit 127", " ".join(out["SUMMARY"]))
+        self.assertIn("gate base fix --report LINT.md", " ".join(out["AFTER"]))
+
+    def test_saving_the_fix_keeps_the_checks_left_out_of_this_run(self):
+        gitconfig = self.tmp / "gitconfig"  # origin looks like GitHub: a save path
+        gitconfig.write_text(f'[url "file://localhost{self.tmp / "origin.git"}"]\n'
+                             "\tinsteadOf = https://github.com/acme/app.git\n")
+        self.env["GIT_CONFIG_GLOBAL"] = str(gitconfig)
+        self.sh("git", "remote", "set-url", "origin", "https://github.com/acme/app.git",
+                cwd=self.repo)
+        r = subprocess.run([sys.executable, str(SCRIPTS / "profile-path.py"), str(self.repo)],
+                           capture_output=True, text=True, env=self.env, check=False)
+        saved = Path(r.stdout.splitlines()[0].split(": ", 1)[1])
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        e2e = '  - { kind: test, command: "e2e-for-auto-dev", report: "E2E.md" }\n'
+        broken = FIXED_PROFILE.replace('command: "true", report: "LINT.md"',
+                                       'command: "no-such-lint-for-auto-dev", '
+                                       'report: "LINT.md"')
+        saved.write_text(broken.replace("worktree_files", e2e + "worktree_files"))
+        (self.dir / "profile-origin.json").write_text(json.dumps(
+            {"kind": "saved", "path": str(saved),
+             "dropped": [{"n": 3, "command": "e2e-for-auto-dev"}]}))
+        self.add_check({"kind": "lint", "command": "no-such-lint-for-auto-dev",
+                        "report": "LINT.md"})
+        self.base_run(1)
+        _, brief = self.profiler_fixes(
+            FIXED_PROFILE.replace("worktree_files", e2e + "worktree_files"))
+        self.assertIn(f"The run's profile is {saved}", brief)
+        self.assertIn("leaves out these checks", brief)
+        out = self.next(5)
+        self.assertIn(f"Save path: {saved}", out["SUMMARY"])
+        self.answer_base(out, "Use it and save it for this repo")
+        self.assertIn("confirmed fix", self.next(0)["ACTION"])
+        text = saved.read_text()
+        self.assertIn("e2e-for-auto-dev", text)  # the saved file keeps it
+        self.assertNotIn("no-such-lint-for-auto-dev", text)
+        self.assertEqual([ch["command"] for ch in self.state()["settings"]["gate"]],
+                         ["true", "true"])  # the run still leaves it out
+        self.base_run(0)
+        self.expect("planner")
+
+    def test_a_fix_that_changes_setup_runs_setup_again_first(self):
+        self.broken()
+        self.profiler_fixes(FIXED_PROFILE.replace("echo ready", "echo again"))
+        self.answer_base(self.next(5), "Use it for this run only")
+        self.assertIn("its setup runs again", self.next(0)["ACTION"])
+        self.assertEqual(self.state()["settings"]["setup"], ["echo again > setup-ran.txt"])
+        out = self.next(0)
+        if "quality-gate --base" not in out["ACTION"]:  # setup still running: it waits
+            out = self.next(0)
+        self.assertIn("quality-gate --base", out["ACTION"], json.dumps(out, indent=2))
+        self.assertEqual(self.state()["phases"]["1"]["status"], "done")
+        self.assertEqual((self.worktree / "setup-ran.txt").read_text().strip(), "again")
+
+    def test_the_base_run_is_refused_once_the_plan_started(self):
+        self.base_run(0)
+        self.expect("planner")
+        r = self.autodev("quality-gate", "--base", "--dir", self.dir)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("the plan has started", r.stdout + r.stderr)
+
+    def test_a_gate_from_the_repo_s_own_config_skips_the_profiler(self):
+        (self.repo / ".auto-dev.yml").write_text(
+            "gate:\n  - { kind: test, command: \"true\", report: \"TEST.md\" }\n")
+        self.broken()
+        out = self.next(5)  # no profiler: the gate is the repo's to fix
+        self.assertIn("gate base", " ".join(out["AFTER"]))
+        self.assertFalse([b for b in self.state().get("briefs") or []
+                          if b["worker"] == "profiler"])
 
 
 class HandCommitTest(NextCase):
@@ -9522,6 +9843,11 @@ class QuoteTest(RunCase):
         r = self.autodev("resume", "--repo", self.repo)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         out = json.loads(self.autodev("next", "--dir", self.dir, "--json").stdout)
+        base = re.search(r"`([^`]*quality-gate[^`]*)`", out["ACTION"]).group(1)
+        r = subprocess.run(base, shell=True, capture_output=True, text=True,
+                           env=self.env, cwd=self.tmp, check=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)  # the gate on the base
+        out = json.loads(self.autodev("next", "--dir", self.dir, "--json").stdout)
         self.assertTrue(Path(out["BRIEF"][0]).is_file(), out)
         # `next` records the result under the path with a space.
         (self.dir / "returns" / "planner-1.json").write_text(json.dumps(
@@ -10572,8 +10898,31 @@ class SetupFlowTest(RunCase):
         self.assertIn(str(ad.parent), out.get("ACTION", ""), shown)
 
     def to_the_planner(self):
-        for _ in range(3):
-            out = self.next_dir(0)
+        """`next --dir` until it spawns the planner: it waits on setup, then has
+        the gate run on the untouched code (green here) before the plan."""
+        for _ in range(5):
+            out = self.next_dir()
+            if out.get("exit") == 5 and "red-on-the-base" in out.get("ACTION", ""):
+                # A check of the test's gate isn't there (`npx eslint .`): signed
+                # off as red on the base.
+                for line in out["AFTER"]:
+                    if "Sign it off" in line.split(" → ")[0]:
+                        r = subprocess.run(line.split(" → ", 1)[1], shell=True,
+                                           capture_output=True, text=True, env=self.env,
+                                           check=False)
+                        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                continue
+            self.assertEqual(out.get("exit"), 0, json.dumps(out, indent=2))
+            if "quality-gate --base" in out.get("ACTION", ""):
+                r = self.autodev("quality-gate", "--base", "--dir", self.dir)
+                self.assertIn(r.returncode, (0, 1), r.stdout + r.stderr)
+                state = self.state()
+                broken = sorted(state["base_gate"]["broken"])
+                if broken:  # no npx on this machine: as if the user kept the profile
+                    state["profile_fixes"] = [{"seq": 0, "reports": broken,
+                                               "status": "kept"}]
+                    self.write_state(state)
+                continue
             if out.get("AGENT"):
                 self.assertEqual(out["AGENT"], ["auto-dev:planner"], json.dumps(out, indent=2))
                 return out
