@@ -431,7 +431,12 @@ weakening them. Verification is built around that:
   [*Safety*](#safety)).
 
 The verifier's and tester's full rules are in `agents/verifier.md` and
-`agents/acceptance-tester.md`.
+`agents/acceptance-tester.md`, except the parts only some spawns need: the
+tester's repair and fault modes, and the verifier's runs on the old code,
+mutation run and running-system pass. Those are in
+`skills/auto-dev/templates/instructions/`, and a worker's brief carries each
+one in full when its spawn needs it (`none` when it doesn't: a pass with no
+run recipe never reads the running-system pass).
 
 ## One session, with checkpoints
 
@@ -1300,7 +1305,8 @@ add rounds.
 
 ```
 .claude-plugin/         plugin.json (name, version) and marketplace.json
-agents/                 one agent type per worker: tools, model, effort, and its whole brief
+agents/                 one agent type per worker: tools, model, effort, and the
+                        instructions every spawn of it needs
 hooks/hooks.json        the plugin's hook: each worker's tokens, for metrics.json
 skills/auto-dev/
   SKILL.md              the orchestrator's spine: the rules and the `next` loop
@@ -1309,6 +1315,9 @@ skills/auto-dev/
   templates/            the artifact templates and the review rubric workers read by path
     held-back/          the workers' instructions for the held-back experiment, which
                         reach a brief only when it is on
+    instructions/       the parts of a worker's instructions only some spawns need
+                        (a mode, a step a setting turns off), which its brief
+                        carries when they apply
   scripts/              the Python helpers listed under Dependencies
     lib/                shared code for autodev.py, check-tests.py and
                         validate-config.py (not run directly)

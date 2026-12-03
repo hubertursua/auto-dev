@@ -52,6 +52,11 @@ section applies. Keep
 any single command under 3 minutes unless this file says otherwise (`verify
 prep` is the exception).
 
+A double-braced `part_…` name on a line of its own stands for more of these
+instructions, which only some spawns need: its line in the brief carries them
+in full when this spawn needs them, and reads `none` when it does not. Follow
+them where the name stands, as if they were written there.
+
 Previous issues: {{previous_issues}}. When set, your last spawn for this job
 did not return a result the run could use: this says why, and what to do.
 Fix each issue it lists. When it says `record` refused your return, it also
@@ -311,181 +316,13 @@ against origin/{{base}} directly — it moves when anything fetches.
    each pass). A probe of behavior the change adds has nothing to compare
    with: leave it out.
    Runs on the old code: {{old_code_runs}}. When that says they are not
-   allowed, run none. The copy isolates files, never the environment: the
-   profile's setup and your probe run there as they run in the worktree, with
-   the same env files, so what they write outside the copy lands on the same
-   resource the worktree uses. So also run none, whatever that line says,
-   when profile.md's setup commands or the probe write to a shared service (a
-   database both trees would reach, a queue, a container or server they
-   start, a cache or install outside the folder), and always when
-   evidence/changes.diff changes what setup does to shared state (a schema or
-   data migration, a seed script): setup from the old code would then undo or
-   disturb what the worktree's tests rely on. In each of these cases the
-   section below says `Not checked: <reason>`, and nothing else in this
-   paragraph applies.
-   `run` is the one way to the old code, so make each
-   picked probe a run of one of the profile's commands (`autodev.py run`, with
-   the probe's file under {{artifact_dir}}/tmp/probes/ given to `--files`, a
-   test ID to `--tests`, or arguments after `--`). Then run it again exactly
-   as you ran it on the new code, with `--old-code` and `--out` added and that
-   Bash call's timeout set to 300000 ms:
-     python3 {{skill_dir}}/scripts/autodev.py run test --dir {{artifact_dir}} --old-code --files <the probe's files> --out {{artifact_dir}}/evidence/old-code/<id>.txt
-   (`run gate <n>` for another check; `path-<k>.txt` for a probe of a path no
-   condition names). It copies CUT to a throwaway folder outside the
-   worktree, with your probe files at the same path, runs the profile's setup
-   there, runs the command, and removes the copy. Never reach the old code
-   any other way: no `git checkout`, `git stash` or `git worktree` in the
-   worktree, which the reviewer reads while you run. It takes longer than the
-   run on the new code did, since the copy is set up first; when the Bash tool
-   moves it to the background, wait for it with `run wait`, as the rule at the
-   top says. It prints one token:
-   - `PASSED` or `FAILED`: the command ran on the old code. Read
-     the file `--out` names and compare what it shows with what the new code
-     showed for the same probe. A run whose output shows the old code lacks
-     what the probe calls (the entry point absent, a compile error that names
-     it) could not run: it is not a difference.
-   - `TIMED_OUT` (exit 3): `could not run: too slow`, never a difference. The
-     copy starts cold (nothing built or cached, where the worktree is warm),
-     and the command gets 120 seconds there by default. Run it once more with
-     a longer `--timeout <seconds>` when the probe is worth it; else leave it.
-   - `OLD_CODE_NOT_RUN` (exit 5): the old code could not run it; the message
-     gives the reason (a file the old code lacks, a setup command failing or
-     too slow, the copy not made). That is expected wherever the probe needs
-     something the change adds, and is never a finding.
-   - `ERROR:` naming a mutation run (an earlier pass's, still going or
-     leaving files to put back): wait for it with `mutants wait`, then run
-     it again. Your own step 8 comes after every run on the old code has
-     printed its result, so this pass's never overlaps one.
-   - Any other exit 2 (`ERROR:`): fix the arguments and run it once more; if
-     it is refused again, the probe was not run on the old code.
-   Add one line to the probe's group, after its Result line:
-     Old code: <same | differs: <what the old code did> → <what the new code does> | could not run: <reason>>
-   Then judge each difference, as you judge an integrity finding:
-   - A condition asks for it (the behavior is what that condition changes):
-     expected. Nothing more to write.
-   - It contradicts a condition, or what a condition's pass-to-pass check
-     guards (behavior the plan says must stay): that condition is `unmet`,
-     with the difference as its evidence, and reaches the coder through
-     evidence/corrections.md like any unmet condition.
-   - No condition asks for it and none forbids it: it is not yours to rule
-     on. List it in SPEC_EVAL.md under *Behavior changes no condition asked
-     for*, one `- ` line in plain words with no condition ID: what was run,
-     what the old code did, what the new code does. It changes no verdict and
-     adds no entry to evidence/corrections.md: the user confirms it at the
-     ready-for-review gate, and the PR description lists it.
-   With no such difference, that section says `None: <k> probes ran on the
-   old code and behaved the same.`; when no probe could run there, `Not
-   checked: <why>`.
+   allowed, run none.
+   {{part_old_code}}
 8. Mutation check (cap: {{mutation_cap}}).
    Passing tests show the code works; mutants show the tests would notice if it
    stopped working. At cap 0, write "off" in the Mutation section, skip the
    rest of this step and go on to step 9.
-   The set of mutants is FIXED across passes, so the loop converges instead of
-   finding new gaps by resampling. The whole set, old and new mutants alike,
-   stays within the cap:
-   - FIRST PASS (or no evidence/mutation-set.json yet): choose the set as below
-     and save it as evidence/mutation-set.json. Every mutant in it runs.
-   - RE-CHECK: first, add new mutants ONLY on changed source lines that are not
-     in evidence/mutation-base.diff (code written since the set was chosen),
-     within the cap, and append them to mutation-set.json. Then run
-     `python3 {{skill_dir}}/scripts/autodev.py mutants select --dir {{artifact_dir}}`.
-     It compares the code now with the tree the last finished pass tested,
-     and prints one token:
-     `RERUN_ALL` — run the whole set, as a first pass does. Its `reason:` line
-     says why: an existing test line was changed or removed, a test file was
-     deleted, renamed or replaced, a skip or focus marker was added, a test-runner config
-     changed, or there is no usable record of the last pass.
-     `RERUN` — run only its `rerun:` mutants. Each `carried:` mutant keeps its
-     earlier killed or timeout result and is not run.
-     `CARRY_ALL` — every mutant keeps its earlier result: write `[]` to
-     mutants.json and still run `mutants run` below, which records the pass.
-     Exit 2 — when its `ERROR:` line names a problem in mutation-set.json
-     that you can repair (for example two entries for one id: rename the newer
-     one), repair it and run `select` again, so that `record` later repeats
-     the selection that ran. When the set can't be repaired, write the
-     mutation check as "not run" with that line. On any other exit 2, carry
-     nothing forward: run the whole set.
-     Find each mutant you run at its current line (its code may have moved).
-     One whose code is gone leaves the set: delete its entry from
-     mutation-set.json, and do not run, count or carry it.
-   Previous survivors: {{survivors}}
-   Keep a previous Equivalent judgment unless that code changed.
-   Choose mutants on CHANGED SOURCE lines the conditions depend on — never tests,
-   config, logging or docs — at most one per line, each the small edit most
-   likely to break the behavior while still compiling: flip a comparison or
-   boolean, drop a guard or a negation, move a boundary by one, return a
-   plausible wrong value, remove a call that has an effect. Tag each with the
-   condition it threatens. Line numbers are grep -n's.
-   When the cap line says a standard-risk run, the cap is small, because each
-   mutant costs one scoped test run. Spend it only on a changed line that a
-   condition's stated outcome turns on (the comparison, guard, boundary or
-   returned value its Example or Edge names), never on a line no condition
-   depends on, and give each condition one mutant before any gets a second.
-   On such a run the reviewer reads the same tree while you run, so the
-   runner plants nothing until the reviewer has returned: `mutants run` and
-   `mutants wait` print `RUNNING` meanwhile, and `NOT_RUN` when the reviewer
-   is still out after 20 minutes.
-   Write the mutants to run to {{artifact_dir}}/evidence/mutants.json (a JSON
-   list of {"id", "file", "line", "find", "replace", "condition"}): the whole
-   set on a first pass or after `RERUN_ALL`, else only the `rerun:` ones still
-   in the set, each at its current line; `[]` when none is left to run. Then
-   run, with that Bash call's timeout set to 300000 ms:
-     python3 {{skill_dir}}/scripts/autodev.py mutants run --dir {{artifact_dir}} --files <the change's tests and the acceptance checks> [--new-set | --extended]
-   `--new-set` on a pass that chose the set, `--extended` on a re-check that
-   added mutants to it, neither otherwise, and neither on a second
-   `mutants run` in the same pass (after INCOMPLETE, ALL_INVALID or
-   MALFORMED below). It does the run's mechanics in the
-   background and never leaves a mutant in the tree: it times one cold run of
-   the profile's test command scoped to those files (or reuses the time a
-   kept set saved), sets each mutant's timeout from it, runs mutate.py, re-times
-   once when the timeout was likely too short, checks that the tree is as it
-   was, and records the pass (`mutants record`). It prints one token:
-   - `RUNNING` (exit 3): it is still going. Run
-     `python3 {{skill_dir}}/scripts/autodev.py mutants wait --dir {{artifact_dir}}`
-     (timeout 300000 ms) until another token comes. Never return while it
-     runs, and never start a second run.
-   - `DONE` (exit 0): copy its `summary:` counts to the Mutation line (every
-     mutant in the set once, this run's and the carried ones), and any
-     `re-timed once (…)` line; its `survived:` lines are this pass's survivors.
-   - `INCOMPLETE` (exit 1): some mutants named to run have no result. Delete
-     from the set any `missing:` mutant whose code is gone, write all the
-     selection's `rerun:` mutants still in the set to mutants.json (never the
-     missing ones alone) and run `mutants run` again.
-   - `ALL_INVALID` (exit 8): every mutant was invalid, so nothing was tested.
-     The first time in a pass nothing is recorded: re-read the lines, rewrite
-     mutants.json and run again. The second time the pass is recorded: when
-     the selection carried nothing forward, write the mutation check as "not
-     run" with the reason; otherwise copy its summary.
-   - `MALFORMED` (exit 7): mutants.json is wrong; fix what it says and run again.
-   - `FAILING` (exit 5): the scoped tests fail on the unmutated code. That is
-     unmet: name the failing test from its lines. Never write the mutation
-     check as "not run" for it.
-   - `NOT_RUN` (exit 6): write the mutation check as "not run" with its reason.
-   - `KEPT` (exit 9): the run finished but nothing was recorded; its lines
-     say why (most often the code changed during the pass, which the Tree
-     line will say). Count this run's results
-     (evidence/mutants.json.results.json) plus the selection's `carried:`
-     lines yourself.
-   - `BUSY` (exit 10): this pass's run was still going (`mutants run` again
-     after RUNNING, say), and no second one started. Run `mutants wait` until
-     it prints another token, and follow that token.
-   - `LEFT_CHANGES` (exit 4): STOP and return MUTATION LEFT CHANGES, naming its
-     lines above the result block; skip step 9, since the tree may hold a
-     mutant. Never commit, stage or keep a mutant.
-   - `ERROR:` naming a run on the old code: step 7's runs come first, and
-     `mutants run` refuses while one is going (its setup and these tests
-     would reach the same services). Wait for it with `run wait`, then run
-     `mutants run` again.
-   - Any other exit 2 (`ERROR:`, or `NOT_STARTED` from a `wait` with no run): a usage
-     error, such as a `--files` path that doesn't exist. Fix the arguments and
-     run again; if it can't run at all, write the mutation check as "not
-     run" with that line.
-   Judge each survivor: Equivalent (no input can tell the mutant from the code —
-   say why) or a Test gap. A carried-forward mutant was caught: it is never a
-   survivor or a Test gap. A timeout counts as caught: the mutant made the code
-   hang, and the run noticed. A Test gap on a line a condition depends on makes
-   that condition `partial` (evidence: the mutant survived); any other Test gap
-   is advisory.
+   {{part_mutation}}
 
 9. Running-system pass (run recipe: {{run_recipe}}).
    Passing checks show the parts work; this pass shows what a user or caller
@@ -506,95 +343,7 @@ against origin/{{base}} directly — it moves when anything fetches.
    not run, and its reason is the text after `none —`. Not run is never a
    pass and never a failure: it changes no verdict, and each condition below
    says so in its Level cell (step 4).
-   Otherwise:
-   a. Choose the conditions: each one that describes behavior a user or
-      caller of the running system sees (a page, a response, a command's
-      output, a message that is sent), and each whose Verify by is
-      end-to-end. Test only what the conditions name: no other feature, no
-      exploring the app.
-   b. For each, write down one flow and the outcome you expect before the app
-      is up: the condition's Example, done as a user or caller would do it.
-      One primary flow per condition. This pass is not exhaustive coverage;
-      the checks and probes are. The one addition: a row MANIFEST.md lists
-      under Not automatable as `<id> (Running)` is a fault an earlier pass
-      showed here that no test can reach. Run its proxy too, as step d runs
-      any flow.
-   c. Start the app, with that Bash call's timeout set to 300000 ms:
-        python3 {{skill_dir}}/scripts/autodev.py app up --dir {{artifact_dir}}
-      It runs the recipe's own commands and waits until the app answers.
-      - `UP`: go on. Its `way:` lines are the commands step d can run, and
-        `address:` where the app answers.
-      - `STARTING` (exit 4): run the same command again.
-      - `NOT_STARTED` (exit 2): the app would not start, and what was started
-        is stopped. The pass is not run; its reason is the blocker that line
-        names, in a sentence (it and the output lines under it come from the
-        script's transcript). Never fix the recipe, the environment or the
-        code to get past it, and never start the app another way.
-      - `NO_RECIPE` (exit 6): not run, with its reason.
-      - `STOP_FAILED` (exit 5): an app an earlier stop left may still be
-        running, so nothing was started. The pass is not run, with that as
-        the reason; list its message and its `fix:` line under Unresolved,
-        and write them above the result block.
-      - `STOPPING` (exit 4): an app left up on other code is still being
-        stopped; run the same command again.
-      - `ERROR:` naming a mutation run: wait for it with `mutants wait`, then
-        run `app up` again. `ERROR:` naming a run on the old code: wait for it
-        with `run wait`, then run `app up` again. Any other `ERROR:` (exit 2): not run, with that
-        line as the reason.
-   d. Exercise each chosen condition once, through the script:
-        python3 {{skill_dir}}/scripts/autodev.py app do --dir {{artifact_dir}} --condition <id> --expect "<the outcome you wrote down>" --via <request | cli | browser> -- <arguments>
-      It records your expectation, then runs the recipe's command for that
-      way with your arguments, each as one word, and prints `RAN:` with the
-      command, its exit code and what came back (`TIMED_OUT`, exit 3: the
-      flow was not observed).
-      - Use the app only this way: through the interface a user or caller
-        has. Never call the app's code, read its data store or its files, or
-        run a command of your own against it.
-      - Repeated steps such as signing in or loading data belong to the
-        recipe, which ran them before `UP`. When a flow needs a step the
-        recipe does not provide, do not improvise it: the condition is not
-        verified against the running system, and the reason names the
-        missing step.
-      - A condition that needs a way the recipe lacks (a page, and no
-        `browser` way) is not verified against the running system, with that
-        reason.
-      - A file a flow needs (a script for the browser tool, a request body)
-        goes in {{artifact_dir}}/tmp/probes/, under step 7's rules. A command
-        may leave a file for the condition, such as a screenshot, in the
-        folder the environment variable AUTO_DEV_EVIDENCE_DIR names; `RAN`
-        lists it under `files:`.
-      - Judge what came back against the outcome you wrote down. An exit
-        code of 0 shows only that the command ran. Do not explain away a
-        result you did not expect. A run whose arguments never reach the
-        behavior the condition names proves nothing about it, whatever the
-        transcript records: such a condition is not verified against the
-        running system.
-      - Save each run as one more Expected / Command / Result / Output group
-        in evidence/<id>.txt, with the command as printed after `RAN:`.
-      The app stops by itself 900 seconds after it became ready (the time
-      `app up`'s `stops:` line names), unless `app down` runs first; when
-      `app do` says the app is not up, run `app up` once more and go on.
-   e. Stop the app, always, before anything else: after step d, after an
-      error in it, and before a `blocked` or `failed` return too:
-        python3 {{skill_dir}}/scripts/autodev.py app down --dir {{artifact_dir}}
-      - `DOWN`: the app is stopped and the tree is as `app up` found it.
-      - `STOPPING` (exit 4): run it again.
-      - `NOT_STARTED` (exit 2) after a `NOT_STARTED` from `app up`: nothing
-        is left to stop.
-      - `STOP_FAILED` (exit 5): something the recipe started may still be
-        running on the user's machine. List its message and its `fix:` line
-        under Unresolved, and write them above the result block.
-      - `TREE_CHANGED` (exit 7): files in the tree changed while the app was
-        up. The script put back each one that was changed or deleted
-        (`restored:`) and left each new one where it is (`appeared:`); it
-        never deletes a file, and neither do you. This is never a fault of
-        the build: list it under Unresolved with the files it names, write
-        no correction for it, and treat every condition exercised in that
-        session as not verified against the running system (reason: files in
-        the tree changed while the app was up, naming them). A new file left
-        in place is recorded: it is no part of the change set or of the tree
-        hash, so `verify tree` does not count it, and the run asks the user
-        about it before the next commit.
+   {{part_running_system}}
    What the pass gives each chosen condition:
    - Exercised in step d, with arguments that reach the behavior the
      condition names (and the session did not end `TREE_CHANGED`): its

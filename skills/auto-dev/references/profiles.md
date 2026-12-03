@@ -213,7 +213,8 @@ Fields:
   profile names. The value is one line and holds no backtick.
 - **`run_recipe`** (optional) — how to run the repo's app, so the verifier
   can use the built thing the way a user or caller does
-  (`agents/verifier.md`, step 9). Absent by default, and auto-dev ships no
+  (`agents/verifier.md`, step 9, whose pass is in
+  `templates/instructions/verifier/running-system.md`). Absent by default, and auto-dev ships no
   value for any key: the profiler takes each command from the repo's own
   files, and you confirm it with the rest of the profile. Its keys:
   - `seed` — commands run in order before the app starts (build what `start`
@@ -300,7 +301,8 @@ Fields:
   command line nor the output. The evidence is kept and checked either way.
 - **`old_code_runs`** (optional, default `true`) — whether the verifier may
   run a probe on the old code (`autodev.py run … --old-code`,
-  `agents/verifier.md` step 7). That run copies the commit the worktree was
+  `agents/verifier.md` step 7, whose rules for it are in
+  `templates/instructions/verifier/old-code.md`). That run copies the commit the worktree was
   cut from to a throwaway folder, runs the profile's `setup` there and then
   the probe's command. Only the files are isolated: both run as the user,
   with the worktree's seeded env files, so a setup or a suite that creates,

@@ -1269,7 +1269,7 @@ BEHAVIOR_CHANGES_LEAD = (
     "The same command was run on the old code and on this change, and what it showed",
     "differs in a way no requirement above asks for. Confirm each is intended:")
 # A check the acceptance tester wrote once the running application showed a
-# fault (agents/acceptance-tester.md, fault mode), and the sentences under
+# fault (templates/instructions/acceptance-tester/fault.md), and the sentences under
 # "How this was checked" that go with it.
 AFTER_BUILD_LEAD = ("Test written after the build, for a fault seen in the running "
                     "application")

@@ -1,6 +1,7 @@
 """The verifier's mutation run, as a script: `autodev.py mutants run` and
-`mutants wait` (lib/cmd_mutants.py). The rules are agents/verifier.md's step 7
-as of 4.19, now in code.
+`mutants wait` (lib/cmd_mutants.py). The rules are the verifier's mutation
+step as of 4.19 (now templates/instructions/verifier/mutation.md, step 8 of
+agents/verifier.md), in code.
 
 `run` resolves the scoped command, takes the runner lock and starts a
 detached runner (`autodev.py _mutants-runner <dir>`), then waits for it up to

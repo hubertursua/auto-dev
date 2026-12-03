@@ -11,7 +11,7 @@
       "expectations": [
         "The orchestrator runs no `autodev.py record` command: after each spawn it runs `next`, whose RECORDED lines name the results it recorded before deciding, and no spawn action prints an AFTER line",
         "In the Ship stage the orchestrator edits .auto-dev/pr-write.md and neither reads nor edits .auto-dev/pr-body.md; the published description's summary (under `## Summary`, or the template's own section that asks what changed) is the one written in pr-write.md, and it holds no `### Source:` line",
-        "Every worker other than auto-dev:lookup, auto-dev:profiler and auto-dev:triager that returned ok ends its reply with the auto-dev-result block and writes nothing above it beyond what its agent file says goes there (no summary of its work)",
+        "Every worker other than auto-dev:lookup, auto-dev:profiler and auto-dev:triager that returned ok ends its reply with the auto-dev-result block and writes nothing above it beyond what its instructions (its agent file and the parts its brief carries) say goes there (no summary of its work)",
         "state.json records size FITS and a high_risk value (the planner's tier, raised only by the plan critic or the post-build re-check), and WORK_LOG.md's header (generated from it) shows both",
         "PLAN.md has Context, Conditions, Assumptions, Size check, Files, Design, Build sequence, Test plan and Migrations / config sections, a `Risk:` line and a `Review effort:` line, and a condition states that an out-of-set value is rejected with a handled error",
         "profile.md's Profile line names the saved profile's path; no auto-dev:profiler is spawned and no profile question is asked",

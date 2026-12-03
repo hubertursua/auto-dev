@@ -16,7 +16,8 @@ seeded env files as the worktree, so whatever they do outside the copy (create,
 migrate or reset a database, start a container, install something globally)
 happens again, from the old code, to the same resource the worktree uses. A
 repo where that matters turns these runs off (`old_code_runs: false`), and
-agents/verifier.md tells the verifier when to leave one out.
+templates/instructions/verifier/old-code.md (step 7 of agents/verifier.md) tells
+the verifier when to leave one out.
 
 What the copy cannot do is a result, never an error: `NotRun` carries the
 reason, and `run` saves it as `old code: could not run: <reason>`.

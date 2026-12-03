@@ -3,7 +3,8 @@
 changed source line, run the tests, record whether they caught it, and put the
 file back exactly as it was.
 
-Run by the verifier (agents/verifier.md, the mutation step): up to the run's
+Run by the verifier (templates/instructions/verifier/mutation.md, the
+mutation step of agents/verifier.md): up to the run's
 cap, which is small on a standard-risk run. The
 verifier chooses the mutants; this script only applies,
 runs and restores them, so the source is never left changed. A mutant the tests
