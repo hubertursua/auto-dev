@@ -467,7 +467,10 @@ class NextCase(RunCase):
         self.assertFalse((self.dir / "briefs" / "planner-2.md").exists())
 
     def brief_files(self):
-        return sorted(p.name for p in (self.dir / "briefs").iterdir())
+        """The whole briefs, one per spawn: a continued job's short brief
+        (`<worker>-<n>.continue.md`) is not one."""
+        return sorted(p.name for p in (self.dir / "briefs").iterdir()
+                      if re.fullmatch(r"[a-z-]+-\d+\.md", p.name))
 
     def stopped_after_three_spawns(self):
         """planner #1 spawned, then `next --reissue` three times: the third stops."""
@@ -5160,6 +5163,180 @@ class LeanTest(NextCase):
 
     def test_one_plan_revision_still_spawns_six_by_the_push_and_eight_by_ready(self):
         self.assertEqual(self.briefs_at_push_and_ready("REVISE"), (6, 8))
+
+
+class ContinueTest(NextCase):
+    """A follow-up job that builds on a worker's own last one is offered to that
+    worker (a CONTINUE line), with a short brief beside the whole one; a judge's
+    later look, a job from an earlier session and a run that turned it off get
+    a fresh spawn only."""
+    to_body = ShipTest.to_body
+    draft_pr = ShipTest.draft_pr
+    refresh_body = ShipTest.refresh_body
+    published = ShipTest.published
+    plan_text = STANDARD_PLAN
+    spec_eval = LeanTest.spec_eval
+    plan_session = LeanTest.plan_session
+    ship_ready = LeanTest.ship_ready
+    solo = LeanTest.solo
+    reviewer_answer = LeanTest.reviewer_answer
+    open_rows = LeanTest.open_rows
+
+    def setUp(self):
+        super().setUp()
+        (self.dir / "PLAN.md").write_text(STANDARD_PLAN)
+        (self.dir / "acceptance" / "MANIFEST.md").write_text(STANDARD_MANIFEST)
+
+    def entry(self, worker, n):
+        return next(b for b in self.state()["briefs"]
+                    if b["worker"] == worker and b["n"] == n)
+
+    def to_revision(self):
+        """The planner writes the plan and the critic asks for a revision."""
+        (self.dir / "PLAN.md").write_text(STANDARD_PLAN)
+        self.expect("planner", "FITS", **{**PLANNED, "risk": "standard"})
+        self.critic("REVISE", risk="standard")
+
+    def assert_fresh(self, out):
+        self.assertNotIn("CONTINUE", out, json.dumps(out, indent=2))
+        for brief in out.get("BRIEF", []):
+            stem = Path(brief).stem
+            self.assertFalse((self.dir / "briefs" / f"{stem}.continue.md").exists())
+            self.assertNotIn("continues", self.entry(*self.spawned({"BRIEF": [brief]})[0]))
+        for prompt in out.get("PROMPT", []):
+            self.assertTrue(prompt.endswith(". Read it first."), prompt)
+
+    def test_the_revision_goes_to_the_planner_and_the_re_check_to_the_critic(self):
+        self.to_revision()
+        out, jobs = self.expect("planner")
+        self.assertEqual(out["CONTINUE"], ["planner-1"])
+        self.assertIn("send the PROMPT to the worker that did planner-1", out["ACTION"])
+        self.assertIn("when you can't reach it, spawn auto-dev:planner", out["ACTION"])
+        (w, n), = jobs
+        since = self.dir / "briefs" / f"planner-{n}.continue.md"
+        text = since.read_text()
+        self.assertTrue(text.startswith(f"# Brief — planner #{n}, continuing your job "
+                                        "planner #1\n"), text)
+        self.assertIn(f"The whole brief is {self.dir}/briefs/planner-{n}.md.", text)
+        self.assertIn("mode: revise\n", text)
+        self.assertIn(f"review_file: {self.dir}/plan-review/1.md\n", text)
+        self.assertIn(f"result_file: {self.dir}/returns/planner-{n}.json\n", text)
+        self.assertNotIn("worktree:", text)  # a line that did not change is left out
+        prompt = out["PROMPT"][0]
+        self.assertTrue(prompt.startswith(f"Your brief is at {out['BRIEF'][0]}. "), prompt)
+        self.assertIn("If you did planner #1 earlier in this conversation, read only "
+                      f"{since} instead", prompt)
+        self.assertEqual(self.entry(w, n)["continues"], "planner-1")
+        self.answer(w, n, "REVISED", **{**PLANNED, "risk": "standard"})
+        out, jobs = self.critic(risk="standard", mode="recheck")
+        self.assertEqual(out["CONTINUE"], ["plan-critic-1"])
+        self.assertIn("earlier:", (self.dir / "briefs" /
+                                   f"plan-critic-{jobs[0][1]}.continue.md").read_text())
+        out, _ = self.expect("acceptance-tester", "WRITTEN", checks="3", ambiguous="none")
+        self.assert_fresh(out)  # a first job, not a follow-up
+
+    def test_a_continued_job_and_its_fresh_spawn_record_the_same_way(self):
+        # The orchestrator could not reach the planner and spawned a fresh one:
+        # it read the whole brief, and its result is recorded as any other.
+        self.to_revision()
+        _, jobs = self.expect("planner", "REVISED", **{**PLANNED, "risk": "standard"})
+        self.critic(risk="standard", mode="recheck")
+        recorded = self.state()["log"]
+        self.assertEqual([(e["worker"], e["n"], e["next"]) for e in recorded
+                          if e["worker"] == "planner"],
+                         [("planner", 1, "FITS"), ("planner", jobs[0][1], "REVISED")])
+
+    def test_the_text_output_puts_continue_under_its_agent(self):
+        self.to_revision()
+        r = self.autodev("next", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        lines = r.stdout.splitlines()
+        at = lines.index("AGENT: auto-dev:planner")
+        self.assertEqual(lines[at + 1], "CONTINUE: planner-1")
+        self.assertTrue(lines[at + 2].startswith("BRIEF: "), lines)
+
+    def test_explain_shows_the_continue_line_and_writes_nothing(self):
+        self.to_revision()
+        r = self.autodev("record", "plan-critic", "1", "--dir", self.dir)  # as `next` would
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = self.autodev("next", "--explain", "--dir", self.dir, "--json")
+        out = json.loads(r.stdout)
+        self.assertEqual(out["CONTINUE"], ["planner-1"])
+        self.assertFalse(list((self.dir / "briefs").glob("*.continue.md")))
+
+    def test_a_resume_since_the_job_means_a_fresh_spawn(self):
+        self.to_revision()
+        self.resume()  # a new session: the planner that wrote the plan is gone
+        out = self.next(0)
+        while "read references/" in out["ACTION"]:
+            out = self.next(0)
+        self.assertEqual([w for w, _ in self.spawned(out)], ["planner"])
+        self.assert_fresh(out)
+
+    def test_a_checkpoint_since_the_job_means_a_fresh_spawn(self):
+        self.to_revision()
+        state = self.state()
+        state["checkpoint_seq"] = state["events"] + 1
+        self.write_state(state)
+        out, _ = self.expect("planner")
+        self.assert_fresh(out)
+
+    def test_continue_workers_false_turns_it_off(self):
+        state = self.state()
+        state["settings"]["continue_workers"] = False
+        self.write_state(state)
+        self.to_revision()
+        out, _ = self.expect("planner", "REVISED", **{**PLANNED, "risk": "standard"})
+        self.assert_fresh(out)
+        out, _ = self.critic(risk="standard", mode="recheck")
+        self.assert_fresh(out)
+
+    def test_a_refused_result_goes_back_to_its_worker(self):
+        (self.dir / "PLAN.md").write_text(STANDARD_PLAN)
+        _, jobs = self.expect("planner")
+        self.answer(*jobs[0], "FITS", reading="none", entry_points_changed="no")
+        out = self.next(0, refused_ok=True)  # no `risk`: refused, and briefed again
+        self.assertEqual(self.spawned(out), [("planner", 2)])
+        self.assertEqual(out["CONTINUE"], ["planner-1"])
+        text = (self.dir / "briefs" / "planner-2.continue.md").read_text()
+        self.assertIn("previous_issues: `record` refused your last return", text)
+
+    def test_a_correction_goes_to_the_coder_and_the_next_pass_is_fresh(self):
+        self.draft_pr()
+        self.solo(verifier="CORRECT", finding=True)
+        out, jobs = self.expect("coder")
+        self.assertEqual(out["CONTINUE"], ["coder-1"])
+        text = (self.dir / "briefs" / f"coder-{jobs[0][1]}.continue.md").read_text()
+        self.assertIn("mode: correction\n", text)
+        self.assertIn("corrections_file: ", text)
+        (self.worktree / "sort.ts").write_text("export const sort = 1;\n")
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
+        self.quality_gate()
+        self.solo()  # pass 2: the verifier and the reviewer judge it fresh
+        offered = sorted(b["worker"] for b in self.state()["briefs"] if b.get("continues"))
+        self.assertEqual(offered, ["coder"])
+        self.assertEqual(sorted(p.name for p in (self.dir / "briefs").glob("*.continue.md")),
+                         [f"coder-{jobs[0][1]}.continue.md"])
+
+    def test_a_capped_worker_s_re_spawn_goes_back_to_it(self):
+        self.draft_pr()
+        self.solo(verifier="CORRECT")
+        _, jobs = self.expect("coder")  # it ends with no result file
+        out = self.next(0, reissue=True)
+        self.assertEqual(self.spawned(out), [("coder", jobs[0][1] + 1)])
+        self.assertEqual(out["CONTINUE"], [f"coder-{jobs[0][1]}"])
+
+    def test_no_judge_is_ever_a_follow_up(self):
+        sys.path.insert(0, str(SCRIPTS))
+        try:
+            cmd_next = import_module("lib.cmd_next")
+        finally:
+            sys.path.remove(str(SCRIPTS))
+        judges = {"verifier", "reviewer", "code-reviewer", "review-judge",
+                  "security-reviewer", "triager", "fixer", "lookup"}
+        self.assertFalse({w for w, _ in cmd_next.FOLLOW_UPS} & judges)
+        self.assertNotIn(("acceptance-tester", "repair"), cmd_next.FOLLOW_UPS)
+        self.assertNotIn(("acceptance-tester", "fault"), cmd_next.FOLLOW_UPS)
 
 
 class PublishTest(NextCase):
@@ -12310,12 +12487,17 @@ class MetricsTest(OverrideCase):
     def test_every_format_2_key_is_there_and_tokens_are_null_unmeasured(self):
         self.stopped_after_three_spawns()
         data = self.metrics()
-        self.assertEqual(set(data["spawns"]), {"total", "by_worker", "list", "seconds"})
+        self.assertEqual(set(data["spawns"]),
+                         {"total", "by_worker", "list", "seconds", "continued"})
         self.assertEqual(set(data["spawns"]["seconds"]), {"total", "by_worker"})
+        self.assertEqual(data["spawns"]["continued"],
+                         {"offered": 0, "continued": 0, "fresh": 0})
         for attempt in data["spawns"]["list"]:
             self.assertEqual(set(attempt), {"worker", "mode", "brief", "attempt",
-                                            "started", "seconds", "outcome", "tokens"})
+                                            "started", "seconds", "outcome", "tokens",
+                                            "continues", "continued"})
             self.assertIsNone(attempt["tokens"])  # no hook ran: never an estimate
+            self.assertIsNone(attempt["continued"])
         self.assertEqual(data["tokens"], {"measured": 0, "unmeasured": 3, "total": None,
                                           "by_worker": None})
         self.assertEqual(data["gates"], {"total": 0, "seconds": 0, "list": []})
@@ -12438,6 +12620,49 @@ class MetricsTest(OverrideCase):
                          [(1, 1, "refused"), (2, 2, "accepted")])
         ended = self.state()["briefs"][0]["ended"]
         self.assertEqual((ended["outcome"], ended["token"]), ("refused", "MALFORMED"))
+
+    def test_a_follow_up_names_its_agent_and_counts_as_a_spawn_continued_or_fresh(self):
+        sys.path.insert(0, str(SCRIPTS))
+        try:
+            from lib import metrics as metrics_lib
+        finally:
+            sys.path.remove(str(SCRIPTS))
+        path = self.metrics_dir / "app" / "feat-due-dates.tokens.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        usage = {"input": 1, "output": 2, "cache_read": 30, "cache_write": 4}
+
+        def stopped(job, agent, used=usage):
+            # The plugin's hook, as the worker stops: the job its latest prompt named.
+            key = metrics_lib.run_key(self.state()["artifact_dir"])
+            with open(path, "a") as fh:
+                fh.write(json.dumps({"run": key, "job": job, "session": "s",
+                                     "agent": agent, "at": time.time(),
+                                     "usage": used}) + "\n")
+
+        self.expect("planner", "FITS", **PLANNED)
+        stopped("planner-1", "a1")
+        self.critic("REVISE", blockers=1)
+        stopped("plan-critic-1", "c1")
+        out, _ = self.expect("planner", "REVISED", **PLANNED)
+        self.assertEqual(out["CONTINUE"], ["planner-1 (agent a1)"])
+        # It went to the same agent: its transcript's total so far.
+        stopped("planner-2", "a1", {k: v * 2 for k, v in usage.items()})
+        out, _ = self.critic("APPROVE", mode="recheck")
+        self.assertEqual(out["CONTINUE"], ["plan-critic-1 (agent c1)"])
+        stopped("plan-critic-2", "c9")  # the critic couldn't be reached: a fresh spawn
+        self.stopped_at_the_post_plan_gate()
+        data = self.metrics()
+        listed = {(a["worker"], a["brief"]): a for a in data["spawns"]["list"]}
+        self.assertEqual((listed["planner", 2]["continues"],
+                          listed["planner", 2]["continued"]), ("planner-1", True))
+        self.assertEqual(listed["planner", 2]["tokens"], {**usage, "total": 37})
+        self.assertEqual((listed["plan-critic", 2]["continues"],
+                          listed["plan-critic", 2]["continued"]), ("plan-critic-1", False))
+        self.assertEqual((listed["planner", 1]["continues"],
+                          listed["planner", 1]["continued"]), (None, None))
+        self.assertEqual(data["spawns"]["continued"],
+                         {"offered": 2, "continued": 1, "fresh": 1})
+        self.assertEqual(data["spawns"]["by_worker"], {"planner": 2, "plan-critic": 2})
 
     def test_rounds_count_what_was_spent_left_and_added(self):
         state = self.state()

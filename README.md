@@ -106,7 +106,16 @@ again (see [*Human gates & integrations*](#human-gates--integrations)).
 
 The main agent is the orchestrator and never writes code. It spawns a fresh
 worker for each job, and they hand off through files in `.auto-dev/`, never
-shared memory. It doesn't choose the order of steps either: it runs
+shared memory. The one exception is a follow-up job that builds on a worker's
+own last one, in the same session: the planner's revision, the plan critic's
+re-check of it, the coder's correction, and a job whose result was refused or
+that ran out of turns. `next` marks it with a `CONTINUE` line, and the
+orchestrator sends it to the worker that did the earlier job, which still has
+that job's context, with a short brief of what changed; when it can't reach
+that worker, a fresh spawn gets the whole brief. A judge's later look (the
+verifier, the reviewers, the panel, the judge, the security reviewer, the
+acceptance tester ruling on its own check) is always a fresh worker.
+`continue_workers: false` in `.auto-dev.yml` turns this off. It doesn't choose the order of steps either: it runs
 `autodev.py next`, does the one action printed, and runs it again. It doesn't
 judge the build or write correction briefs; the workers that found a problem
 write those, and the orchestrator passes them on unedited. It never reads the
@@ -468,7 +477,8 @@ boundary except `.auto-dev/` and the git tree, which also makes an interrupted
 run resumable: `autodev.py resume` finds it, and `next` picks up where it
 stopped. A run started on auto-dev 3.x or 4.x can't be resumed: `resume`
 names it, and you finish it on that version or remove its worktree and start
-again.
+again. A worker from an earlier session is gone, so after a checkpoint or a
+resume every follow-up job goes to a fresh spawn with its whole brief.
 
 ## Size check: one PR, or back to you
 
@@ -481,7 +491,8 @@ The planner says whether the task fits one PR:
   holds the standard-risk happy path to its **spawn budget**: at most 5 worker
   spawns to the first push and 7 to ready-for-review. Today it takes 4 and 6;
   one plan revision makes it 6 and 8, since the critic's re-check is a spawn
-  too. The running-system pass, the runs on the old code, mutation and the
+  too. A follow-up sent to the worker that did the job before it (the
+  revision, the re-check, a correction) counts as a spawn like a fresh one. The running-system pass, the runs on the old code, mutation and the
   held-back experiment add no spawn: they are part of the verifier's pass. A
   fault the running app showed that no check caught adds one, the acceptance
   tester's fault mode, before the coder's correction. The profiler runs only when the repo has
@@ -1049,6 +1060,7 @@ The keys most runs touch:
 | `pr_guidance` | files with the written rules for commits and PRs, read before writing them (the repo's first, then your own; here only paths inside the repo, your own go in your saved profile) |
 | `pr_review.inline_comments` | post the open and advisory review findings on the PR, once the reviews settle |
 | `checkpoint_events` | events one session records before it checkpoints (default 80) |
+| `continue_workers` | whether a follow-up job goes to the worker that did the job before it, in the same session (default `true`; `false` sends every job to a fresh spawn; see *Agent hierarchy*) |
 | `jira.states` | the board's state names for In Progress, In Review and Done |
 
 It can also set any profile key (`setup`, `gate`, `test_notes`, …) to override
@@ -1196,11 +1208,11 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `WORK_LOG.md` | generated from `state.json` | the same, for people to read |
 | `setup.log`, `setup.json` | `autodev.py init` | the setup commands' output and result |
 | `profile-origin.json`, `profile.yml`, `profile-retry.yml` | Phase 1 (`next`) | where the run's profile came from (the saved file and the checks left out of this run or kept at the gate-check question, a draft kept for this run only in `profile.yml`, or `.auto-dev.yml`), so a failed setup is retried from it; `profile-retry.yml` is the profile a retry re-read |
-| `briefs/`, `returns/` | `autodev.py`, each worker | each worker's brief, and the result it returned |
+| `briefs/`, `returns/` | `autodev.py`, each worker | each worker's brief, and the result it returned; beside the brief of a follow-up job `next` offers to the worker that did the job before it, the short brief of what changed (`<worker>-<n>.continue.md`) |
 | `tmp/` | workers; `autodev.py run` (`tmp/run/`); the run recipe's commands (`tmp/app/`) | long command output, what the run recipe's commands keep between them (`tmp/app/`, which they get as `$AUTO_DEV_RUN_DIR`), and the change's diff the reviewers hand `/security-review` (`security-review-cut.diff`); `tmp/run/records/` holds each `run`'s record and result, which `run wait` reads; `tmp/run/timings.json` holds how long each check's whole run took, measured by the quality gate and `verify prep`, for `run`'s default timeout |
 | `HANDOFF.md` | a checkpoint, or the user asking to stop | the brief for the next session |
 | `app-appeared.json` | `autodev.py app down` (Phase 6, for the verifier) | each new file the running app left in the worktree, with its session: kept out of the change set and the tree hash, and refused by `commit` (the run stops and asks you) until it is deleted, listed in the repository's local exclude file (unstaged first if it is in the index), or named for the change: by the fixer's Changed list, which is how your answer at the stop keeps it. A worker's own run rewriting it takes nothing in (`lib/appeared.py`) |
-| `metrics.json` | `autodev.py next`, each time it completes or stops the run | the run's numbers for tuning auto-dev: spawns per worker, and each spawn's seconds and tokens (input, output, cache read and cache write); how long each gate waited for you, kept apart from the workers' time; rounds spent, left and added; stops by their number; refused results; review findings kept and dropped; events and the build's diff size; and on a run that holds checks back the experiment's numbers (`held_back`). A spawn's seconds run from one `next` call to the next, so they include the orchestrator's own turn. Tokens come from the plugin's hook (`skills/auto-dev/scripts/spawn-tokens.py`), which writes them to `<branch>.tokens.jsonl` beside the copy below; without the plugin install they are `null`, never estimated. Counts and times only, no code or task text. `next` writes the same file to `~/.config/auto-dev/metrics/<repo>/<branch>.json` (or `$AUTO_DEV_METRICS_DIR`, or `$XDG_CONFIG_HOME/auto-dev/metrics`), so it outlives the worktree. `tools/compare-metrics.py` sets two or more of these files side by side, per worker, with the difference (format and keys: `skills/auto-dev/scripts/lib/metrics.py`) |
+| `metrics.json` | `autodev.py next`, each time it completes or stops the run | the run's numbers for tuning auto-dev: spawns per worker, and each spawn's seconds and tokens (input, output, cache read and cache write), and whether a follow-up offered to the worker that did the job before it went there or to a fresh spawn; how long each gate waited for you, kept apart from the workers' time; rounds spent, left and added; stops by their number; refused results; review findings kept and dropped; events and the build's diff size; and on a run that holds checks back the experiment's numbers (`held_back`). A spawn's seconds run from one `next` call to the next, so they include the orchestrator's own turn. Tokens come from the plugin's hook (`skills/auto-dev/scripts/spawn-tokens.py`), which writes them to `<branch>.tokens.jsonl` beside the copy below; without the plugin install they are `null`, never estimated. Counts and times only, no code or task text. `next` writes the same file to `~/.config/auto-dev/metrics/<repo>/<branch>.json` (or `$AUTO_DEV_METRICS_DIR`, or `$XDG_CONFIG_HOME/auto-dev/metrics`), so it outlives the worktree. `tools/compare-metrics.py` sets two or more of these files side by side, per worker, with the difference (format and keys: `skills/auto-dev/scripts/lib/metrics.py`) |
 | `PLAN.md` | Phase 2 | the plan: the conditions (the testable contract), size check, risk tier and build steps |
 | `plan-review/` | Phase 2 | the plan critic's review (`<n>.md`): verdict, risk tier, blockers with evidence |
 | `acceptance/` | Phase 3 (the tester; its repairs in Phases 4–6) | the checks' `MANIFEST.md` (the checks themselves are ordinary test files in the worktree, committed before the build), their runs on the old code (`base-run/`; a check written after the build for a fault seen in the running app adds its run on the built code there), and `AMBIGUOUS.md`, a condition the tester found reads two ways |
@@ -1237,8 +1249,9 @@ Autonomous but bounded:
 - **A capped worker gets one more go.** The coder (150 turns) and the
   acceptance tester (120) cap their turns, so a spawn that loops ends. One
   that ends without writing its result file is sent out once more, as a new
-  brief that tells it to keep the edits its earlier spawn made and finish; a
-  second miss stops the run and asks you. Any other worker that returns no
+  brief that tells it to keep the edits its earlier spawn made and finish
+  (in the same session, to that same worker, whose turn count starts again
+  on the new job); a second miss stops the run and asks you. Any other worker that returns no
   result is sent the same brief again, up to three spawns.
 - **No worker changes the contract.** The conditions, the checks and the
   plan's intent change only through you, once the plan critic's one round is

@@ -101,6 +101,20 @@ marked as not verified against the running system. A description generated
 for an open PR is published before the run goes on: one `pr publish` refused,
 or never ran on, is asked for again.
 
+A follow-up job that builds on a worker's own last one may go to that worker
+rather than a fresh one (`continue_workers`, on unless .auto-dev.yml sets it
+false): the planner's revision, the plan critic's re-check of it, the coder's
+correction, a job `record` refused and a capped worker's re-spawn. It is
+offered only when the earlier job was sent out in this session (a checkpoint
+or `resume` since then means its worker is gone), and never for a judge's
+later look: the verifier, the reviewers, the panel, the judge, the security
+reviewer and the acceptance tester's repair and fault modes are always fresh.
+`next` writes the whole brief as usual and, beside it,
+briefs/<worker>-<n>.continue.md, the lines that changed since that job's
+brief; the PROMPT names both, so the same step works whether the job goes to
+that worker or to a fresh spawn. Either way it is one spawn: a brief in
+state.json, counted like any other.
+
 One iteration budget of rounds covers the run: the planner's one revision for
 the plan critic's blockers, and each fix loop (the correction after a review
 pass, red CI folded into it, a PR comment's, or red CI's alone) spend one.
@@ -125,6 +139,13 @@ Output lines (only the ones that apply):
     AGENT:    an agent to spawn (several AGENT lines: spawn them all in one
               message, in parallel); its BRIEF, PROMPT and (for a code
               reviewer) EFFORT follow it
+    CONTINUE: after an AGENT whose job is a follow-up the worker that did an
+              earlier job of this session may take, that job,
+              `<worker>-<n>`, with ` (agent <id>)` when the plugin's hook
+              recorded its agent id: send the PROMPT to that worker; when it
+              can't be reached, spawn the AGENT with the same PROMPT. In
+              --json, a list parallel to AGENT, "" for an agent with none,
+              and left out when no agent has one
     BRIEF:    the brief file written for it
     PROMPT:   the one-line prompt to give the Agent tool (no `model` parameter)
     EFFORT:   for a code reviewer only, after its PROMPT: the Agent tool's
@@ -511,7 +532,7 @@ def spawn(c, worker, mode=None, sets=None, rule="", budget=None):
 
 def spawn_many(c, jobs, rule, budget=None):
     """Spawn each (worker, mode, sets[, agent]) job in one message."""
-    agents, briefs_, prompts, efforts = [], [], [], []
+    agents, briefs_, prompts, efforts, continues = [], [], [], [], []
     for job in jobs:
         worker, mode, sets = job[:3]
         job_agent = job[3] if len(job) > 3 else None
@@ -525,18 +546,90 @@ def spawn_many(c, jobs, rule, budget=None):
             path, _ = cmd_work.write_brief(c.state, c.ad, worker, mode, dict(sets))
             c.dirty = True
             n = int(path.stem.rsplit("-", 1)[1])
+        entry = {"worker": worker, "n": n} if c.readonly else c.state["briefs"][-1]
+        earlier = earlier_job(c, worker) if (worker, mode) in FOLLOW_UPS else None
+        token, prompt = follow_up(c, entry, earlier, path)
         agents.append(job_agent or f"auto-dev:{worker}")
         briefs_.append(str(path))
-        prompts.append(cmd_work.prompt_for(path))
+        prompts.append(prompt)
         efforts.append(effort_for(c, worker))
-    return spawn_lines(agents, briefs_, prompts, rule, budget, efforts)
+        continues.append(token)
+    return spawn_lines(agents, briefs_, prompts, rule, budget, efforts, continues)
 
 
-def spawn_lines(agents, briefs_, prompts, rule, budget=None, efforts=None):
+# The follow-up jobs `next` offers to the worker that did the job they build on
+# (`continue_workers`, on unless .auto-dev.yml turns it off), as (worker, mode).
+# A judge's later look is never one: the verifier's later passes, the
+# reviewers, the panel, the judge, the security reviewer and the acceptance
+# tester's repair and fault modes always go to a fresh spawn. pending_briefs
+# offers the rest: a job `record` refused, and a capped worker's re-spawn.
+FOLLOW_UPS = {("planner", "revise"), ("plan-critic", "recheck"), ("coder", "correction")}
+
+
+def session_start(c):
+    """The event this session started at: a checkpoint or `resume` since a
+    worker returned means it is gone, with the session that spawned it."""
+    return max(c.state.get("session_seq", 0), c.state.get("checkpoint_seq", 0))
+
+
+def earlier_job(c, worker):
+    """The brief entry of `worker`'s newest recorded job, or None."""
+    done = [e for e in c.log if e["worker"] == worker]
+    return brief_entry(c, worker, done[-1]["n"]) if done else None
+
+
+def may_continue(c, earlier):
+    """Whether a follow-up may go to the worker that did brief entry
+    `earlier`: the run allows it and that job was last sent out in this
+    session."""
+    if earlier is None or c.state["settings"].get("continue_workers", True) is False:
+        return False
+    return issued(earlier)[1] >= session_start(c)
+
+
+def agent_of(c, job_):
+    """The agent id the plugin's hook recorded for job `job_` (the tokens
+    file, lib/metrics.py), or "" when it recorded none."""
+    found = [line.get("agent") for line in metrics.token_lines(c.state)
+             if line["job"] == job_ and isinstance(line.get("agent"), str)]
+    return found[-1] if found else ""
+
+
+def follow_up(c, entry, earlier, path):
+    """(the CONTINUE value, the PROMPT) for brief entry `entry` at `path`: when
+    the job may go to the worker that did brief entry `earlier`, its job and
+    agent id with a prompt that serves that worker and a fresh spawn alike
+    (cmd_work.prompt_for), and its short brief written beside the whole one;
+    otherwise "" and the usual prompt."""
+    if not may_continue(c, earlier):
+        return "", cmd_work.prompt_for(path)
+    if c.readonly:
+        since = cmd_work.since_path(c.ad, entry["worker"], entry["n"])
+    else:
+        since = cmd_work.write_since(c.ad, entry, earlier)
+        if since is None:
+            return "", cmd_work.prompt_for(path)
+        c.dirty = True
+    job_ = cmd_work.job(earlier["worker"], earlier["n"])
+    agent = agent_of(c, job_)
+    return (f"{job_} (agent {agent})" if agent else job_,
+            cmd_work.prompt_for(path, since, earlier))
+
+
+def spawn_lines(agents, briefs_, prompts, rule, budget=None, efforts=None,
+                continues=None):
     """efforts, when any is set, parallels agents ("" for an agent spawned at its
-    own effort). No AFTER line: the next `next` records what they return."""
+    own effort); so does continues ("" for an agent that only goes to a fresh
+    spawn). No AFTER line: the next `next` records what they return."""
     efforts = efforts if efforts and any(efforts) else None
-    if len(agents) == 1:
+    continues = continues if continues and any(continues) else None
+    if len(agents) == 1 and continues:
+        what = (f"send the PROMPT to the worker that did {continues[0].split()[0]} "
+                "(the CONTINUE line; SKILL.md, _The loop_), or, when you can't reach "
+                f"it, spawn {agents[0]} with the PROMPT, in the foreground (the Agent "
+                "tool's `run_in_background: false`); once it returned, run `next` "
+                "(it records its result)")
+    elif len(agents) == 1:
         what = (f"spawn {agents[0]} with the PROMPT, in the foreground (the Agent "
                 "tool's `run_in_background: false`); once it returned, run `next` "
                 "(it records its result)")
@@ -544,10 +637,13 @@ def spawn_lines(agents, briefs_, prompts, rule, budget=None, efforts=None):
         what = (f"spawn these {len(agents)} agents in one message, in parallel, each "
                 "with its PROMPT; once every agent returned, run `next` (it records "
                 "their results)")
+        if continues:
+            what += (" (an agent with a CONTINUE line: send its PROMPT to the worker "
+                     "that line names instead, when you can reach it)")
     if efforts:
         what += ", passing its EFFORT as the Agent tool's `effort` parameter"
-    return action(what, rule, AGENT=agents, BRIEF=briefs_, PROMPT=prompts,
-                  EFFORT=efforts, BUDGET=budget)
+    return action(what, rule, AGENT=agents, CONTINUE=continues, BRIEF=briefs_,
+                  PROMPT=prompts, EFFORT=efforts, BUDGET=budget)
 
 
 def plan_effort(c):
@@ -957,15 +1053,18 @@ def show(result, args):
         value = result.get(key)
         if not value:
             continue
-        if key == "AGENT":  # interleave each agent with its brief, prompt and effort
+        if key == "AGENT":  # interleave each agent with its own lines
             efforts = result.get("EFFORT") or []
+            continues = result.get("CONTINUE") or []
             for i, agent in enumerate(value):
-                lines += [f"AGENT: {agent}", f"BRIEF: {result['BRIEF'][i]}",
-                          f"PROMPT: {result['PROMPT'][i]}"]
+                lines.append(f"AGENT: {agent}")
+                if i < len(continues) and continues[i]:
+                    lines.append(f"CONTINUE: {continues[i]}")
+                lines += [f"BRIEF: {result['BRIEF'][i]}", f"PROMPT: {result['PROMPT'][i]}"]
                 if i < len(efforts) and efforts[i]:
                     lines.append(f"EFFORT: {efforts[i]}")
             continue
-        if key in ("BRIEF", "PROMPT", "EFFORT") and result.get("AGENT"):
+        if key in ("CONTINUE", "BRIEF", "PROMPT", "EFFORT") and result.get("AGENT"):
             continue
         lines.append(action_lines({key: value}))
     print("\n".join(lines))
@@ -1293,6 +1392,7 @@ def pending_briefs(c):
         if out:
             return wait_for(c, out)
     refused = c.state.get("refused", {})
+    replaced = list(open_)  # the brief each one sent out now replaces, or itself
     for i, b in enumerate(open_):
         tries = b.get("emitted", 1) + 1
         cap = None if cmd_work.job(b["worker"], b["n"]) in refused else \
@@ -1340,11 +1440,15 @@ def pending_briefs(c):
         c.dirty = True
     agents = [f"auto-dev:{b['worker']}" for b in open_]
     paths = [c.ad / "briefs" / f"{b['worker']}-{b['n']}.md" for b in open_]
-    return spawn_lines(agents, [str(p) for p in paths],
-                       [cmd_work.prompt_for(p) for p in paths],
+    # A refused job's and a capped worker's new brief may go to the worker
+    # that did the job it replaces; a brief sent out again as it is, never.
+    offers = [follow_up(c, b, old if b is not old else None, p)
+              for b, old, p in zip(open_, replaced, paths)]
+    return spawn_lines(agents, [str(p) for p in paths], [p for _, p in offers],
                        "a brief was issued and its result is not recorded yet: "
                        "spawn it again",
-                       efforts=[effort_for(c, b["worker"]) for b in open_])
+                       efforts=[effort_for(c, b["worker"]) for b in open_],
+                       continues=[t for t, _ in offers])
 
 
 def not_ok(c):

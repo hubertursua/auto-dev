@@ -596,6 +596,7 @@ ci: circleci                  # github-actions | circleci | gitlab | none
 ci_timeout_minutes: 30        # bound on CI watching; then the gates show CI as not monitored
 iteration_budget: 4           # revise rounds per task
 checkpoint_events: 80         # events one session writes before `next` checkpoints it
+continue_workers: true        # false: every follow-up job goes to a fresh worker, never to the one that did the job before it
 worktree_files: [".env"]      # gitignored files to seed the run's worktree with
 symbol_lookup:                # code-index commands instead of grep; <symbol> is the name
   definition: "<index-tool> definition <symbol>"
@@ -631,7 +632,7 @@ jira:
 Resolution order (last wins): **saved or researched profile → `.auto-dev.yml`**.
 The fully-resolved values are written to `.auto-dev/profile.md`.
 
-`iteration_budget`, `ci_timeout_minutes`, `checkpoint_events`, `security_docs`,
+`iteration_budget`, `ci_timeout_minutes`, `checkpoint_events`, `continue_workers`, `security_docs`,
 `pr_review`, `gates.post_plan`, `gates.open_pr`, `mutation.max` and `mutation.standard_max` are not stack settings, but they resolve the
 same way and land in the same `profile.md`: the budget is in
 `references/tables.md`; the verifier reads the mutation cap. A high-risk run
@@ -639,4 +640,7 @@ gets `mutation.max`; a standard-risk run gets `mutation.standard_max`, kept
 small because each mutant is one scoped test run (3 mutants and the timed run
 that sizes them are four scoped runs), and its mutants go only on lines a
 condition's outcome turns on. Turn mutation off only for a repo whose suite
-cannot run a scoped subset in seconds.
+cannot run a scoped subset in seconds. `continue_workers` (default `true`)
+lets `next` send a follow-up job to the worker that did the job before it, in
+the same session (its `CONTINUE` line, `SKILL.md`'s _The loop_); `false`
+sends every job to a fresh spawn.

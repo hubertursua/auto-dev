@@ -103,6 +103,8 @@ TOP_LEVEL = {
     "ci_timeout_minutes": (int, "bound on CI watching"),
     "iteration_budget": (int, "revise rounds per task"),
     "checkpoint_events": (int, "events one session writes before `next` checkpoints it"),
+    "continue_workers": (bool, ("whether a follow-up job goes to the worker that did "
+                                "the job before it (on by default)")),
     "security_docs": (list, "paths to the security directives"),
     "pr_review": (dict, "inline_comments"),
     "gates": (dict, "post_plan, open_pr"),

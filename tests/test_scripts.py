@@ -791,6 +791,23 @@ class ValidateConfigTest(unittest.TestCase):
             self.assertEqual(r.returncode, 1, bad)
             self.assertIn("checkpoint_events", r.stderr)
 
+    def test_continue_workers(self):
+        for good in ("true", "false"):
+            self.assertEqual(self.validate(f"continue_workers: {good}\n").returncode, 0)
+        r = self.validate("continue_workers: sometimes\n")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("continue_workers", r.stderr)
+        r = self.validate("continue_worker: false\n")  # a typo is named
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("continue_workers", r.stderr + r.stdout)
+        # Repo policy, like the budget: not a key a saved profile holds.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "profile.yml"
+            path.write_text("setup: []\ngate: []\ncontinue_workers: false\n")
+            r = run("validate-config.py", "--profile", path)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("continue_workers", r.stderr)
+
     def test_mutation_max_out_of_range(self):
         r = self.validate("mutation:\n  max: 500\n")
         self.assertEqual(r.returncode, 1)
@@ -1372,6 +1389,28 @@ class SpawnTokensTest(unittest.TestCase):
         # Counts only: no prompt text, path or code.
         self.assertNotIn(str(self.tmp), lines[0])
         self.assertNotIn("secret", lines[0])
+
+    def test_a_continued_worker_s_line_names_its_latest_job(self):
+        # `next` sent coder #3, a follow-up, to the agent that did coder #2: its
+        # transcript holds both prompts, and the line is the later job's.
+        path = self.transcript(f"Your brief is at {self.ad}/briefs/coder-2.md. Read it first.",
+                               ("m1", self.usage(1, 1, 1, 1)))
+        lines = [json.loads(x) for x in path.read_text().splitlines()]
+        lines.insert(2, {"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "t1",
+             "content": f"Your brief is at {self.ad}/briefs/lookup-9.md."}]}})
+        lines.append({"type": "user", "message": {"role": "user", "content": (
+            "The coordinator sent a message while you were working:\n"
+            f"Your brief is at {self.ad}/briefs/coder-3.md. If you did coder #2 earlier "
+            f"in this conversation, read only {self.ad}/briefs/coder-3.continue.md "
+            "instead.")}})
+        lines.append({"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "t2",
+             "content": f"Your brief is at {self.ad}/briefs/lookup-8.md."}]}})
+        path.write_text("\n".join(json.dumps(x) for x in lines) + "\n")
+        self.assertEqual(self.stop(path).returncode, 0)
+        line = json.loads(self.out.read_text().splitlines()[0])
+        self.assertEqual(line["job"], "coder-3")  # never a tool's result
 
     def test_a_second_stop_appends_a_line(self):
         prompt = f"Your brief is at {self.ad}/briefs/plan-critic-1.md. Read it first."

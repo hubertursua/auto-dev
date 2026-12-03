@@ -4,8 +4,10 @@
 The plugin's `hooks/hooks.json` runs this on Claude Code's SubagentStop event
 for every `auto-dev:` agent type. It reads the hook's JSON on stdin
 (`agent_transcript_path`, `agent_id`, `agent_type`, `session_id`), finds the
-brief the worker was spawned with in the first message of its transcript
-(`Your brief is at <artifact-dir>/briefs/<worker>-<n>.md`), sums the usage of
+brief of the worker's latest job in the last message of its transcript that
+names one (`Your brief is at <artifact-dir>/briefs/<worker>-<n>.md`: the
+first message, or the one that sent a continued worker its follow-up job, as
+`autodev.py next`'s CONTINUE line has it), sums the usage of
 every model request in that transcript (input, output, cache read, cache
 write; each request counted once, by its message id) and appends one JSON line
 to the run's tokens file, beside the run's metrics copy
@@ -46,20 +48,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 BRIEF = re.compile(r"Your brief is at (.+?)/briefs/([a-z][a-z-]*-\d+)\.md\b")
 
 
-def first_prompt(lines):
-    """The text of the transcript's first user message, or ""."""
+def latest_brief(lines):
+    """The BRIEF match in the last user message that names a brief (a tool's
+    result is never one), or None. A continued worker's transcript holds its
+    first job's message and then each later one's."""
+    found = None
     for line in lines:
         message = line.get("message") or {}
         if line.get("type") != "user" or message.get("role") != "user":
             continue
         content = message.get("content")
-        if isinstance(content, str):
-            return content
         if isinstance(content, list):
-            return " ".join(part.get("text", "") for part in content
-                            if isinstance(part, dict) and part.get("type") == "text")
-        return ""
-    return ""
+            content = " ".join(part.get("text", "") for part in content
+                               if isinstance(part, dict) and part.get("type") == "text")
+        if isinstance(content, str):
+            found = BRIEF.search(content) or found
+    return found
 
 
 def usage_of(lines):
@@ -103,9 +107,9 @@ def record(hook):
     if not path:
         return "the hook input has no agent_transcript_path"
     lines = read_lines(os.path.expanduser(path))
-    found = BRIEF.search(first_prompt(lines))
+    found = latest_brief(lines)
     if not found:
-        return "no auto-dev brief in the transcript's first message"
+        return "no auto-dev brief in the transcript's messages"
     from lib import metrics
     from lib import state as st
     artifact_dir = found.group(1)

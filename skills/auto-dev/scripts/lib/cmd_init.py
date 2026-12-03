@@ -427,6 +427,8 @@ def create_run(repo, worktree, branch, config, args, base, prefix, seed_from=Non
         "publish_app_output": config.get("publish_app_output", True) is not False,
         # An experiment, off unless set to true (lib/held_back.py).
         held_back.SETTING: config.get(held_back.SETTING) is True,
+        # false: every follow-up job goes to a fresh spawn (6.0; cmd_next FOLLOW_UPS).
+        "continue_workers": config.get("continue_workers", True) is not False,
         # Globs the risk re-check treats as sensitive (5.1); [] when none.
         "sensitive_paths": list(config.get("sensitive_paths") or []),
         # How to run the app (5.2): the recipe, `none` (turned off), or None.

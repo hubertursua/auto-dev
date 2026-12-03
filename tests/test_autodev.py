@@ -198,6 +198,15 @@ class InitTest(RunCase):
         self.assertEqual(self.init().returncode, 0)
         self.assertEqual(self.state()["settings"]["checkpoint_events"], 40)
 
+    def test_continue_workers_is_on_unless_the_override_turns_it_off(self):
+        self.assertEqual(self.init().returncode, 0)
+        self.assertIs(self.state()["settings"]["continue_workers"], True)
+
+    def test_continue_workers_false_comes_from_the_override(self):
+        (self.repo / ".auto-dev.yml").write_text("continue_workers: false\n")
+        self.assertEqual(self.init().returncode, 0)
+        self.assertIs(self.state()["settings"]["continue_workers"], False)
+
     def test_signed_out_gh_stops(self):
         self.script_gh([{"args": ["auth", "status"], "stderr": "not logged in",
                          "exit": 1}])

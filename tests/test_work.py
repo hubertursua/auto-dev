@@ -158,6 +158,41 @@ class BriefTest(WorkCase):
         state["settings"]["ci"] = "github-actions"
         self.write_state(state)
 
+    def test_a_follow_up_s_short_brief_lists_what_changed_beside_the_whole_one(self):
+        # `next` offers a follow-up to the worker that did the job before it:
+        # the whole brief is written as for any spawn (a fresh one reads it),
+        # and the short one beside it holds only the lines that changed.
+        sys.path.insert(0, str(SCRIPTS))
+        try:
+            from lib import briefs, cmd_work
+        finally:
+            sys.path.remove(str(SCRIPTS))
+        self.job("planner", "write")
+        review = self.dir / "plan-review" / "1.md"
+        self.job("planner", "revise", review_file=review)
+        whole = self.dir / "briefs" / "planner-2.md"
+        before = whole.read_text()
+        state = self.state()
+        first, second = state["briefs"]
+        since = cmd_work.write_since(self.dir, second, first)
+        self.assertEqual(since, self.dir / "briefs" / "planner-2.continue.md")
+        self.assertEqual(second["continues"], "planner-1")
+        self.assertEqual(whole.read_text(), before)  # the fresh spawn's brief, unchanged
+        # render's inverse: the whole brief reads back as written.
+        self.assertEqual(briefs.parse(before), self.brief_values(whole))
+        short = briefs.parse(since.read_text())
+        self.assertEqual(short, {"mode": "revise", "review_file": str(review),
+                                 "result_file": str(self.dir / "returns" / "planner-2.json")})
+        self.assertIn(f"The whole brief is {whole}.", since.read_text())
+        prompt = cmd_work.prompt_for(whole, since, first)
+        self.assertTrue(prompt.startswith(f"Your brief is at {whole}. If you did planner "
+                                          "#1 earlier in this conversation, read only "
+                                          f"{since} instead"), prompt)
+        # No brief file to compare with: no short brief, a fresh spawn only.
+        (self.dir / "briefs" / "planner-1.md").unlink()
+        self.assertIsNone(cmd_work.write_since(self.dir, {"worker": "planner", "n": 2},
+                                               first))
+
     def test_planner_brief_fills_its_slots_from_state(self):
         r = self.cmd("brief", "planner", "--mode", "write")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
