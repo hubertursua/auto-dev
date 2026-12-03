@@ -27,7 +27,10 @@ state.json (a 3.x run), and prints one decision on the first line:
     OLD-VERSION <tree>  the run was started on auto-dev 3.x, 4.x or 5.x, which
                      this version does not resume: finish it on that version
                      (3.9, 4.27 or 5.3), or remove its worktree and start
-                     again. A 4.x or 5.x run that already ended is FINISHED
+                     again. A 4.x or 5.x run that already ended is FINISHED;
+                     for a 5.x one, its `action:` line says a stop is
+                     overridden only on 5.3, and a removal it left undone is
+                     the user's to do
 
 Pass --task whenever the user states the task (its Jira key or what it does);
 omit it on a bare `auto-dev continue` or a loose name like "the dark-mode run".
@@ -227,8 +230,13 @@ def main(args):
 def decide_one(item, args):
     kind, tree, fields, state = item
     if kind == "old" and fields.get("ended"):  # nothing left to finish on that version
+        extra = {}
+        if fields["version"] == "5.x":
+            extra["action"] = ("to override a stop of this run, finish it on auto-dev 5.3; "
+                               "if you chose to remove its worktree and it is still there, "
+                               "remove it yourself (`git worktree remove <tree>`)")
         emit(args.json, "FINISHED", tree, run=f"ended on auto-dev {fields['version']}",
-             task=fields.get("Task", ""))
+             task=fields.get("Task", ""), **extra)
         return 0
     if kind == "old":
         version = fields["version"]

@@ -1417,6 +1417,8 @@ class BuildTest(NextCase):
         r = self.autodev("resume", "--repo", self.worktree)  # started in its worktree
         self.assertTrue(r.stdout.startswith(f"FINISHED: {self.worktree}"), r.stdout)
         self.assertIn("ended on auto-dev 5.x", r.stdout)
+        self.assertIn("to override a stop of this run, finish it on auto-dev 5.3", r.stdout)
+        self.assertIn("git worktree remove", r.stdout)
 
     def test_explain_at_a_new_stage_writes_nothing(self):
         self.plan_session()

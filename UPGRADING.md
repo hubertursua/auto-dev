@@ -16,8 +16,9 @@ still does.
 - **A run in flight on 5.x does not resume.** The run state is schema 6.
   `autodev.py resume` reports a 5.x run (schema 5) as `OLD-VERSION` and names
   5.3: finish it on auto-dev 5.3, or remove its worktree (`git worktree remove
-  <tree>`) and start again. A 5.x run that already ended is `FINISHED`, as a
-  4.x one is.
+  <tree>`) and start again. A 5.x run that already ended or stopped is
+  `FINISHED`, as a 4.x one is: to override its stop, finish it on 5.3, and if
+  you chose to remove its worktree and it is still there, remove it yourself.
 - **One security reviewer.** The agent type `security-reviewer-sensitive` is
   gone. A high-risk run always spawns `auto-dev:security-reviewer`; when the
   plan has security criteria, its brief tells it to weight the sensitive paths
