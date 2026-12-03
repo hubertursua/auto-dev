@@ -43,6 +43,13 @@ planning artifacts can never be committed:
 echo ".auto-dev/" >> .gitignore
 ```
 
+A tool in your quality gate that walks the whole tree and doesn't read
+`.gitignore` (some formatters and linters) sees the run's files too. Keeping
+your tools off `.auto-dev/` is the repo's job: list it in that tool's own
+ignore file. If a run finds a check failing only on those files, the coder
+adds that one line itself, and the PR shows it as a change made beyond the
+plan.
+
 To keep a run from stopping on permission prompts, add the rules in
 [*Permissions for unattended runs*](#permissions-for-unattended-runs): the
 profile folder, the plugin's files and scripts, the run's worktree and your
@@ -89,7 +96,7 @@ orchestrator runs:
 | 2 Plan | planner + plan critic | `PLAN.md` — the ask, testable conditions, assumptions, security criteria, the **size check** (too big for one PR → back to you), the **risk tier** and the build steps; a fresh critic checks it against the ticket and the code, and the planner revises once; then the post-plan gate when it is on (high risk, blockers left open, or the config) |
 | 3 Tests | acceptance tester | `acceptance/` — a check per condition of the approved plan, proven to fail on the old code and **committed before the build** |
 | 4 Build | coder | code + tests from the plan, making the committed checks pass, and the profile's quality gate run to green |
-| 5 Gate | orchestrator (a script, no worker) | `autodev.py quality-gate` confirms the quality gate → `lint/` (red: one coder correction, then you decide); the risk tier re-checked from the diff |
+| 5 Gate | orchestrator (a script, no worker) | `autodev.py quality-gate` confirms the quality gate → `lint/` (red: up to two coder corrections, then you decide); the risk tier re-checked from the diff |
 | 6 Ship | orchestrator, verifier + reviewer (high risk: 3 code reviewers + judge, security reviewer), triager; the acceptance tester for a fault the running app showed | commit + **draft PR** first (CI starts there), then the verifier and the review on it alongside CI → `SPEC_EVAL.md`, `CODE_REVIEW.md`, `SECURITY_REVIEW.md`. The verifier runs the checks, its own probes (a few on the old code too, for changes nobody asked for) and a few planted bugs, then, when the profile has a run recipe, starts the app and uses it once per user-visible condition. A fault the running app showed that no check caught first gets a committed check from the acceptance tester; one correction takes what they left open and red CI (each committed on top), then the ready-for-review gate, the PR marked ready, the merge into the base branch + Jira Done (In Review stays when the base isn't the default branch), pausing at each gate |
 
 Workers never negotiate the contract between themselves. A coder that finds
@@ -234,7 +241,8 @@ weakening them. Verification is built around that:
   leaves it to CI when it has no scoped form or the change has no test file:
   CI is the one full run of the test suite. When the gate has two or more test
   checks, or CI isn't watched, it runs every check whole. A red gate goes back
-  to the coder once (no round); red again, the run stops and asks you.
+  to the coder (no round), a second time only when the first correction
+  changed what fails; still red, the run stops and asks you.
 - **An independent verifier that runs things.** Once the build is pushed as a
   draft PR, a fresh verifier, spawned with the review while CI runs,
   **runs** the checks, judging against PLAN.md's conditions, not its
@@ -748,7 +756,8 @@ run on the change, and the gate is asked again. What each option does is in
   CI that can't be watched (none, GitLab, or a watch that timed out or found
   no checks), the quality gate runs the whole test suite before the push; when
   that is only learned after the push, `next` runs the gate again, every check
-  whole, before the ready-for-review gate, and a red run stops. When
+  whole, before the ready-for-review gate; a red run goes to the coder as on
+the Build stage's gate, and stops when it is still red after that. When
   a review pass leaves findings open, CI settles first, and red CI that the
   code caused is fixed in the same correction, on the same round. CI is
   watched on the pushed commit, even when an unpushed tests commit sits on top
@@ -1243,9 +1252,9 @@ Autonomous but bounded:
 - **One iteration budget per task** (default 4 revise rounds) covers the
   planner's one revision for the critic and every fix loop (a review pass's
   open findings and red CI share one; people's comments, or red CI alone,
-  get their own), one round each. The tester's one more go for gaps, a red
-  gate's correction and a `BLOCKED` step's re-dispatch are free, once each:
-  the same again stops and asks you. When the budget
+  get their own), one round each. The tester's one more go for gaps and a
+  `BLOCKED` step's re-dispatch are free, once each, and a red gate's
+  corrections (up to two) are free: past that the run stops and asks you. When the budget
   runs out the run stops and names what is still open, except for review
   findings before the PR is marked ready: those go to the ready-for-review gate, which names each one,
   and you decide: ship them listed in the PR, add a round there to fix

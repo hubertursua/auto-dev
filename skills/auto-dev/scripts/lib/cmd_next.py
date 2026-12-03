@@ -121,8 +121,9 @@ One iteration budget of rounds covers the run: the planner's one revision for
 the plan critic's blockers, and each fix loop (the correction after a review
 pass, red CI folded into it, a PR comment's, or red CI's alone) spend one.
 Everything else is free but bounded: the tester goes once more for gaps, a
-red quality gate gets one coder correction, a BLOCKED step one planner
-decision; the same again is a stop. With
+red quality gate up to two coder corrections (the second only when the
+first changed what fails), a BLOCKED step one planner decision; more is a
+stop. With
 none left, `next` stops, except a correction in Phase 6 before the PR is marked
 ready: what is open goes to the ready-for-review gate instead, which then
 offers "Add a round and fix it" (`budget raise --by 1`): the next `next` spends
@@ -2106,8 +2107,9 @@ def build_diff(c):
 # pipeline) runs its workers (the acceptance tester first when a check is
 # questioned, then the coder; the planner when the coder stops a step), then
 # the quality gate, which `next` has the orchestrator run as a script
-# (`autodev.py quality-gate`), never a worker. A red gate gets one coder
-# correction (no round); red again after it, the run stops and the user decides.
+# (`autodev.py quality-gate`), never a worker. A red gate gets up to two coder
+# corrections (no round), the second only when the first changed what fails;
+# red after them, the run stops and the user decides.
 
 DONE_MARK = object()
 
@@ -2167,11 +2169,19 @@ def gate_step(c, start):
     if latest["result"] == "GREEN" or (failing and set(failing) <= signed):
         return DONE_MARK
     reports = ", ".join(f"{c.ad}/lint/{r}" for r in failing)
-    earlier = [g for g in runs[:-1] if g["result"] == "RED"]
-    if earlier and c.last("coder", after=earlier[-1]["seq"]) is not None:
-        return stop([("The quality gate is still red after the coder's correction for "
-                     f"it; never ship a red build. Tell the user which checks fail: "
-                     f"{reports}.")], "the quality gate is red after its correction",
+    reds = [g for g in runs if g["result"] == "RED"]
+    corr = gate_correction(c, start)
+    # A BLOCKED coder and its re-dispatch after the planner are one fix.
+    fixes = len([r for r in c.recs("coder", after=reds[0]["seq"]) if r["next"] != "BLOCKED"]
+                ) + (1 if corr else 0)
+    before = reds[-2] if len(reds) > 1 else (corr or {}).get("red")
+    if fixes >= GATE_FIXES or (fixes and same_failure(before, latest)):
+        why = ("it changed nothing in what fails" if fixes < GATE_FIXES else
+               f"its {GATE_FIXES} corrections")
+        return stop([(f"The quality gate is still red after the coder's correction for "
+                     f"it ({why}); never ship a red build. Tell the user which checks "
+                     f"fail: {reports}, and what the coder said about them in its "
+                     "result.")], "the quality gate is red after its correction",
                     retry={"gate": True},
                     signoff={"reports": failing}, kind="red-gate", number=9)
     # A report the user signed off counts as green for the rest of the run.
@@ -2180,8 +2190,28 @@ def gate_step(c, start):
         "corrections_file": f"the failing quality-gate checks: {to_fix} (each report's "
                             f"output tail says what fails; the whole output is under "
                             f"{c.ad}/tmp/run/)"},
-        rule="the quality gate is red: the coder makes it green (no round; red again "
-             "after it is a stop)")
+        rule=f"the quality gate is red: the coder makes it green (no round; up to "
+             f"{GATE_FIXES} corrections, the second only when the first changed what "
+             "fails; then a stop)")
+
+
+GATE_FIXES = 2  # coder corrections for a red quality gate before the run stops
+
+
+def gate_correction(c, start):
+    """The Phase 6 correction that began at `start` for a red whole gate
+    (whole_gate_step), or None: its coder counts as the first gate fix."""
+    return next((k for k in c.p6.get("corrections") or []
+                 if k.get("entry") == "gate" and k.get("seq") == start), None)
+
+
+def same_failure(before, after):
+    """Whether two red gate runs fail the same checks with the same output
+    (a run from before 6.0 records no outputs: never the same)."""
+    if not before or not after:
+        return False
+    return (set(before.get("failing") or []) == set(after.get("failing") or [])
+            and bool(before.get("outputs")) and before.get("outputs") == after.get("outputs"))
 
 
 GATE_ASKS = 3  # the gate asked for this many times on one tree, with no run recorded
@@ -2682,7 +2712,7 @@ def marked_ready(c):
 
 
 def start_correction(c, entry, file, spend_id, rule, checks=None, why="", since=None,
-                     also=None, fault=None):
+                     also=None, fault=None, red=None):
     """A Phase 6 correction: the coder gets `file` (when given); `checks` (scope,
     report) sends acceptance checks to the tester's repair mode first, and
     `fault` (scope, report) a fault the running system showed to its fault
@@ -2719,6 +2749,8 @@ def start_correction(c, entry, file, spend_id, rule, checks=None, why="", since=
         corr["also"] = also
     if fault:
         corr["fault"] = fault
+    if red:  # a red whole gate's: the run it corrects, to tell progress by
+        corr["red"] = {k: red.get(k) for k in ("seq", "failing", "outputs")}
     c.p6["corrections"].append(corr)
     c.dirty = True
     return open_correction(c)  # its first step: a worker, or the gate
@@ -3942,10 +3974,21 @@ def whole_gate_step(c, status):
             c.state)):
         return None
     reports = ", ".join(f"{c.ad}/lint/{r}" for r in failing)
-    return stop([("CI can't be watched and the quality gate, run whole, is red: never ship "
-                 f"a red build. Tell the user which checks fail: {reports}.")],
-                "the quality gate run whole is red", retry={"gate": True},
-                signoff={"reports": failing}, kind="red-gate", number=9)
+    if any(k.get("entry") == "gate" and k.get("seq", 0) > owed.get("seq", 0)
+           and not k.get("aside") for k in c.p6.get("corrections") or []):
+        return stop([("CI can't be watched and the quality gate, run whole, is still red "
+                     "after the coder's corrections for it: never ship a red build. Tell "
+                     f"the user which checks fail: {reports}.")],
+                    "the quality gate run whole is red", retry={"gate": True},
+                    signoff={"reports": failing}, kind="red-gate", number=9)
+    signed = overrides.signed_reports(c.state)
+    to_fix = ", ".join(f"{c.ad}/lint/{r}" for r in failing if r not in signed)
+    return start_correction(c, "gate", f"the failing quality-gate checks, run whole: "
+                            f"{to_fix} (each report's output tail says what fails; the "
+                            f"whole output is under {c.ad}/tmp/run/)", None,
+                            f"CI can't be watched ({status}) and the quality gate, run "
+                            "whole, is red: the coder makes it green (no round; up to "
+                            f"{GATE_FIXES} corrections in all, then a stop)", red=latest)
 
 
 def triage_file(c, triage, key="triage_file"):

@@ -322,12 +322,13 @@ class NextCase(RunCase):
 
     def quality_gate(self, red=False):
         """`next` asks for the quality gate (a script, no worker): run it, with
-        the profile's check failing when `red`."""
+        the profile's check failing when `red` (a command that fails, when a
+        string: its output tells one red run from another)."""
         out = self.next(0)
         self.assertIn("quality-gate", out["ACTION"], json.dumps(out, indent=2))
         if red:
             state = self.state()
-            state["settings"]["gate"][0]["command"] = "false"
+            state["settings"]["gate"][0]["command"] = red if isinstance(red, str) else "false"
             self.write_state(state)
         r = self.autodev("quality-gate", "--dir", self.dir)
         self.assertEqual(r.returncode, 1 if red else 0, r.stdout + r.stderr)
@@ -1479,6 +1480,23 @@ class BuildTest(NextCase):
                           if b["worker"] not in ("planner", "plan-critic",
                                                  "acceptance-tester", "coder")])
 
+    def test_a_red_gate_gets_a_second_correction_when_the_first_changed_what_fails(self):
+        self.plan_session()
+        self.resume()
+        self.expect("coder", "BUILT", blocked="0", test_changes="none")
+        (self.worktree / "due.ts").write_text("export const due = 1;\n")
+        self.quality_gate(red="echo one unused import; false")
+        out, jobs = self.expect("coder", "BUILT", blocked="0", test_changes="none")
+        self.assertNotIn("BUDGET", out)
+        self.quality_gate(red="echo one type error; false")  # progress: another output
+        out, jobs = self.expect("coder", "BUILT", blocked="0", test_changes="none")
+        self.assertEqual(self.mode(*jobs[0]), "correction")
+        self.assertNotIn("BUDGET", out)  # the second is free too
+        self.quality_gate(red="echo two type errors; false")
+        out = self.next(4)  # two corrections, still red: the user decides
+        self.assertIn("its 2 corrections", " ".join(out["REPORT"]))
+        self.assert_counted(9, "the quality gate is red after its correction", 5)
+
     def test_a_red_gate_goes_to_the_coder_once_then_stops(self):
         self.plan_session()
         self.resume()
@@ -1492,8 +1510,9 @@ class BuildTest(NextCase):
         self.assertNotIn("BUDGET", out)  # free: red again after it is a stop
         self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
         self.quality_gate(red=True)
-        out = self.next(4)  # red again after its correction: the user decides
+        out = self.next(4)  # red the same way after its correction: no second one
         self.assertIn("still red after the coder's correction", " ".join(out["REPORT"]))
+        self.assertIn("it changed nothing in what fails", " ".join(out["REPORT"]))
         self.assertEqual(self.state()["stop"]["kind"], "red-gate")
         r = self.autodev("override", "retry", "--text", "I fixed the check", "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -7844,22 +7863,59 @@ class CiTest(NextCase):
         out = self.next(5)
         self.assertIn("ready gate", out["QUESTION"])
 
-    def test_a_red_whole_rerun_after_unwatchable_ci_stops_and_names_the_failing_check(self):
+    def test_a_red_whole_rerun_after_unwatchable_ci_goes_to_the_coder_then_stops(self):
         self.unwatchable_after_a_gate_that_left_a_check_to_ci()
         state = self.state()
         state["phase6"]["ci"]["status"] = "timeout"  # a watch that timed out does the same
         self.write_state(state)
         self.quality_gate(red=True)
+        out, jobs = self.expect("coder")  # a correction, as on the Build stage's gate
+        self.assertEqual(self.mode(*jobs[0]), "correction")
+        self.assertIn("lint/TEST.md", self.sets(*jobs[0])["corrections_file"])
+        self.assertNotIn("BUDGET", out)  # no round
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
+        self.quality_gate(red=True)  # red the same way: no second correction
         out = self.next(4)
         self.assertIn("TEST.md", " ".join(out["REPORT"]), json.dumps(out, indent=2))
+        self.assertIn("it changed nothing in what fails", " ".join(out["REPORT"]))
         self.assertNotIn("ready gate", out.get("QUESTION", ""))
-        r = self.autodev("override", "retry", "--text", "I fixed the check", "--dir", self.dir)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.quality_gate(red=True)  # a retry runs the gate again
-        out = self.next(4)
-        self.assertIn("TEST.md", " ".join(out["REPORT"]), json.dumps(out, indent=2))
         self.sign_off(out)  # a sign-off accepts the failing report
         self.assertIn("ready gate", self.next(5)["QUESTION"])
+
+    def test_a_red_whole_rerun_gets_two_corrections_in_all(self):
+        self.unwatchable_after_a_gate_that_left_a_check_to_ci()
+        self.quality_gate(red=True)
+        for k, red in enumerate(("echo a type error; false",  # progress: a second one
+                                 "echo two type errors; false"), 2):
+            _, jobs = self.expect("coder")
+            (self.worktree / "due.ts").write_text(f"export const due = {k};\n")
+            self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
+            self.quality_gate(red=red)
+        out = self.next(4)
+        self.assertIn("its 2 corrections", " ".join(out["REPORT"]), json.dumps(out, indent=2))
+
+    def test_corrections_that_change_no_code_never_read_as_a_gate_that_never_finished(self):
+        # The coder may leave a check alone (red on the base, flaky): the tree
+        # stays the same, and every run on it was recorded.
+        self.unwatchable_after_a_gate_that_left_a_check_to_ci()
+        self.quality_gate(red="echo run one; false")
+        for red in ("echo run two; false", "echo run three; false"):
+            self.expect("coder", "BUILT", blocked="0", test_changes="none")
+            self.quality_gate(red=red)
+        out = self.next(4)
+        report = " ".join(out["REPORT"])
+        self.assertIn("its 2 corrections", report, json.dumps(out, indent=2))
+        self.assertNotIn("no run was recorded", report)
+
+    def test_a_red_whole_rerun_s_correction_is_re_checked_before_its_commit(self):
+        self.unwatchable_after_a_gate_that_left_a_check_to_ci()
+        self.quality_gate(red=True)
+        _, jobs = self.expect("coder")
+        (self.worktree / "due.ts").write_text("export const due = 2;\n")
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
+        self.quality_gate()
+        self.expect("verifier")  # a review pass on the correction, before its commit
+        self.assertEqual(self.state()["phase6"]["passes"][-1]["scope"], "after-commit")
 
     def test_a_gate_run_that_owes_no_whole_run_goes_to_the_ready_gate(self):
         self.unwatchable_after_a_gate_that_left_a_check_to_ci()
@@ -13961,7 +14017,7 @@ class CiFullRunDocsTest(unittest.TestCase):
         rows = [ln for ln in self.read("skills/auto-dev/references/tables.md").splitlines()
                 if ln.startswith("| 9 |")]
         self.assertEqual(len(rows), 1, "references/tables.md: no single row for stop 9")
-        self.assert_says(rows[0], "run whole after CI can't be watched, is red",
+        self.assert_says(rows[0], "on the gate run whole after CI can't be watched",
                          "references/tables.md stop 9")
         self.assert_says(rows[0], "_I fixed it myself_ runs the gate again",
                          "references/tables.md stop 9")

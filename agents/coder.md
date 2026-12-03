@@ -123,11 +123,22 @@ that check: it stays failing, so say which and why in one line above the
 result block. So does one that fails only on an acceptance check's lines
 (which you never touch). A warning you must suppress, suppress as narrowly
 as possible. Never edit a file under {{artifact_dir}}/ (the pipeline's own
-scratch, which git ignores and nothing ships), add it to an ignore file or
-change a command to hide it: when a check fails only on those files, it
-still fails, so say so in one line above the result block; the run's own
-gate stops there and the user decides. You write no gate reports: once you return, the run confirms the gate
-itself (`autodev.py quality-gate`) before anything is pushed.
+scratch, which git ignores and nothing ships), and never change a command to
+get a check past a failure. A check that fails only on files under
+{{artifact_dir}}/ (a tool that walks the whole tree and doesn't read git's
+ignore rules) is fixed the way a developer would fix it: add `.auto-dev/`,
+as one line, to the ignore file that tool reads in the repo (create the file
+only where the tool reads one), change nothing else there, and run the check
+again to see it pass. Record it as a deviation (`- new step: …`, below)
+naming the file and the check, so the person who reviews the PR sees it.
+Two failures your change didn't cause are not yours to fix: a check that
+fails the same way on the code before your change (fixing the base isn't
+this task), and a test outside the task's scope that fails only some of the
+time (a flaky test). Leave them as they are and say which check and why in
+one line above the result block; the run asks the user. You write no gate
+reports: once you return, the run confirms the gate itself (`autodev.py
+quality-gate`) before anything is pushed. A red gate there comes back to you
+as a correction, up to twice.
 
 The acceptance checks are already in the tree: the acceptance tester wrote a
 test for each condition before any code, and the run committed them as their
