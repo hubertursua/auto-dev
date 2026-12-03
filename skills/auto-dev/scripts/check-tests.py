@@ -3,10 +3,10 @@
 deleted, skipped, focused, weakened or tampered with, and new tests that assert
 nothing.
 
-Run by the verifier (Phase 6) on every pass (agents/verifier.md). Read-only: it
-never stages, edits or restores anything. Each
-finding is a claim for the verifier to judge against PLAN.md — a deleted test
-can be right when the spec removes that behavior — except ACCEPTANCE_*, which
+Run by `autodev.py verify prep`, in the coder's verification (agents/coder.md).
+Read-only: it never stages, edits or restores anything. Each finding is a claim
+for the coder to judge against PLAN.md, and for the reviewer to check — a
+deleted test can be right when the spec removes that behavior — except ACCEPTANCE_*, which
 is never justified.
 
 Usage:
@@ -43,7 +43,7 @@ Findings (one per line on stdout, tab-separated: KIND, location, detail):
                          (runner configs, test helpers, and manifests such as
                          pyproject.toml, package.json, mix.exs, Cargo.toml): it
                          can exclude or skip tests without touching a test file;
-                         the verifier judges whether this change does
+                         the coder judges whether this change does
 
 Test files are recognized by name (`*_test.*`, `test_*.py`, `*.test.*`,
 `*.spec.*`, `*_spec.rb`, `*Test.java` …) or by a code file sitting under a

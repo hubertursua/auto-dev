@@ -1,22 +1,21 @@
-"""autodev.py verify prep|tree — the verifier's routine steps, as one command each.
+"""autodev.py verify prep|tree — the coder's routine verification steps, as one
+command each.
 
 Usage:
     autodev.py verify prep --dir <artifact-dir>
-                           [--wait <seconds>] [--json]
+                           [--wait <seconds>] [--tree-only] [--json]
     autodev.py verify tree --dir <artifact-dir> [--json]
 
-The verifier (agents/verifier.md; Phase 6, on the draft PR) runs `prep` first
-on every pass and `tree` once its runs are done. Both write only under <artifact-dir>/ and to the
-worktree's index (intent-to-add, as the verifier's own diff would).
+The coder (agents/coder.md, _Verify your work_; before it returns a build or a
+correction) runs `prep` first and `tree` once its runs are done. Both write
+only under <artifact-dir>/ and to the worktree's index (intent-to-add, as the
+coder's own diff would).
 
 prep
     In order, stopping at the first that fails:
     0. An earlier pass's runs on the old code (evidence/old-code/) are
        deleted, and so is a copy of the old code a killed `run --old-code`
-       left in the system's temporary folder. On a run that holds checks
-       back (`held_back_checks: true`, an experiment), their folder is put
-       back at <artifact-dir>/held-back/ from where the pipeline keeps it
-       out of the worktree (lib/held_back.py).
+       left in the system's temporary folder.
     1. An earlier pass's mutation run still going (`mutants run`'s runner, or
        mutate.py) is waited for, up to --wait seconds (default 170, no longer
        than `mutants wait`; a run still alive then is STILL_RUNNING); then a
@@ -48,7 +47,7 @@ prep
        Expected, Command and Result lines and the lines of the run's output
        that name the condition's checks (its last 30 lines when none does). A
        line that names several checks goes to the longest name it holds.
-       The verifier adds a group for each run of its own after it.
+       The coder adds a group for each run of its own after it.
     Prints one token, then `key: value` lines:
       PREPARED: <what ran> — then `tree:`, `integrity:`, `changes:`,
                  `acceptance:`, a `warning:` line when the run finished and no
@@ -59,14 +58,18 @@ prep
                  when PLAN.md asks for a higher one: what SPEC_EVAL.md's
                  Level column starts from), one `unnamed:` line per check
                  MANIFEST.md lists that no line of the run's output names,
-                 and, only on a run that holds checks back, `held_back:`
-                 (their folder, or why they can't be run)
       MUTATION_LEFT_CHANGES: `mutate.py --restore` could not put a file back
                  — its output follows
       STILL_RUNNING: an earlier mutation run is still alive after --wait
                  seconds; run prep again
       RUN_AGAIN: the acceptance run ran out of time that the wait for an
                  earlier mutation run took; run prep again
+    --tree-only, for a verification of code whose other evidence stands (the
+    mutation cap rose with the code unchanged): steps 1 to 4 only. The
+    earlier acceptance run, its evidence/<id>.txt files and the runs on the
+    old code are kept, and PREPARED says `acceptance: kept`. Refused (exit 2)
+    when the code is not the tree SPEC_EVAL.md's Tree line names: changed
+    code is verified from a whole prep.
 tree
     Compares the tree hash now with evidence/tree-start.txt.
       TREE: <hash> — the code is as it was when prep ran: write this hash on
@@ -86,13 +89,14 @@ Exit codes:
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from . import appeared, cmd_run, cmd_work, held_back, mutation_run, old_code
+from . import appeared, cmd_run, cmd_work, mutation_run, old_code
 from . import artifacts as art
 from . import state as st
 from .output import CANNOT_RUN, FAILED, OK, Fail, emit
@@ -101,7 +105,7 @@ STILL_RUNNING, LEFT_CHANGES = 3, 4
 SCRIPTS = Path(__file__).resolve().parent.parent
 WAIT = mutation_run.WAIT  # no longer than `mutants wait`
 POLL = 5
-# The verifier runs prep in one Bash call of at most 600 s: the acceptance run
+# The coder runs prep in one Bash call of at most 600 s: the acceptance run
 # gets what the wait left of BUDGET, and never less than MIN_RUN.
 BUDGET, MIN_RUN = 570, 60
 TAIL = 30
@@ -116,6 +120,9 @@ def add_arguments(parser):
     parser.add_argument("--budget", type=int, default=BUDGET, help=argparse.SUPPRESS)
     parser.add_argument("--wait", type=int, default=WAIT,
                         help=f"prep: seconds to wait for a live mutation run (default {WAIT})")
+    parser.add_argument("--tree-only", action="store_true",
+                        help="prep: note the tree and the change set only, keeping the "
+                             "earlier acceptance run's evidence (the code is unchanged)")
 
 
 def main(args):
@@ -295,19 +302,21 @@ def prep(args):
     wt = Path(state["worktree"])
     evidence = ad / "evidence"
     evidence.mkdir(parents=True, exist_ok=True)
-    for name in PREP_FILES:  # an earlier pass's, never read as this one's
+    tree_only = bool(getattr(args, "tree_only", False))
+    if tree_only:
+        found = re.search(r"([0-9a-f]{64}|[0-9a-f]{40})", art.header_line(
+            art.read(ad / "SPEC_EVAL.md"), "Tree:") or "") \
+            if (ad / "SPEC_EVAL.md").exists() else None
+        if not found or found.group(1) != cmd_work.print_tree(str(wt)):
+            raise Fail("--tree-only keeps the earlier evidence, so the code must be the "
+                       "tree SPEC_EVAL.md's Tree line names, and it is not: run `verify "
+                       "prep` without it", CANNOT_RUN, "ERROR")
+    for name in (("integrity.txt", "tree-start.txt", "changes.diff") if tree_only
+                 else PREP_FILES):  # an earlier pass's, never read as this one's
         (evidence / name).unlink(missing_ok=True)
-    if not (evidence / "old-code").is_symlink():
+    if not tree_only and not (evidence / "old-code").is_symlink():
         shutil.rmtree(evidence / "old-code", ignore_errors=True)
     old_code.sweep(ad)
-    held = None
-    if held_back.enabled(state) and (state.get("held_back") or {}).get("written"):
-        # An experiment: the verifier runs the held-back checks first.
-        error = held_back.restore(ad, state)
-        held = (f"could not be put back ({error}): report each as not run" if error
-                else str(held_back.folder(ad)) if held_back.complete(held_back.folder(ad))
-                or (held_back.folder(ad) / held_back.MANIFEST).is_file()
-                else "lost: report each as not run")
     started = time.monotonic()
     left = restore(ad, wt, args.wait)
     if left:
@@ -319,6 +328,13 @@ def prep(args):
     tree_hash = cmd_work.print_tree(str(wt))
     (evidence / "tree-start.txt").write_text(tree_hash + "\n", encoding="utf-8")
     diff_lines, diff_files = change_set(ad, wt, cut)
+    if tree_only:
+        emit(args.json, "PREPARED", f"audit exit {audit_code}, acceptance run kept",
+             tree=tree_hash, cut=cut,
+             integrity=f"{evidence / 'integrity.txt'} (check-tests.py exit {audit_code})",
+             changes=f"{evidence / 'changes.diff'} ({diff_lines} lines, {diff_files} files)",
+             acceptance="kept: the earlier run's evidence stands (--tree-only)")
+        return OK
     rows, _na = art.manifest(ad / "acceptance" / "MANIFEST.md")
     names = check_names(rows)
     waited = time.monotonic() - started
@@ -330,8 +346,8 @@ def prep(args):
              f"by {int(waited)}s spent on an earlier mutation run; run `verify prep` "
              "again")
         return STILL_RUNNING
-    # The acceptance run's result, for a script that checks the verifier's
-    # report against it (lib/held_back.py); null when the run was stopped.
+    # The acceptance run's result, for a script that reads it; null when the
+    # run was stopped.
     (evidence / "prep.json").write_text(json.dumps({"acceptance_exit": code}) + "\n",
                                         encoding="utf-8")
     conditions = art.spec_conditions(ad / "PLAN.md")
@@ -355,8 +371,7 @@ def prep(args):
                      + ("" if scoped else " (the whole suite: the test check has no "
                                           "scoped form)")),
          warning=warning, evidence=", ".join(written) or "none",
-         level=check_levels(conditions, rows), unnamed=unnamed,
-         **({"held_back": held} if held else {}))
+         level=check_levels(conditions, rows), unnamed=unnamed)
     return OK
 
 

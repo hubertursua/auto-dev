@@ -90,7 +90,7 @@ from collections import Counter
 from pathlib import Path
 
 from . import artifacts as art
-from . import cmd_run, held_back, overrides
+from . import cmd_run, overrides
 from . import state as st
 from .cmd_ship import (  # shared with the ship steps
     ARTIFACTS,
@@ -144,14 +144,14 @@ H_PERSON, H_CHANGES, H_STRENGTH = ("#### Checks for a person", "#### Changes to 
 H_OVERRIDES, H_ASSUMPTIONS = "### Overrides by the user", "### Assumptions to check"
 NOT_REVIEWED = [("Not reviewed yet. This draft opened as soon as the build passed its "
                  "checks, so CI runs"),
-                ("while the verifier and the review run; this section is "
-                 "updated when they finish.")]
+                ("while the review runs; this section is updated when it "
+                 "finishes.")]
 COMMENT_HEAD = "Command output for commit"
 # The last line of every body and comment the pipeline posts: the triager
 # skips a comment that carries it.
 MARKER = "<!-- auto-dev -->"
 # Around what a description quotes word for word (test names, commands, their
-# output, and what the workers wrote: the verifier's Expected line, plain words
+# output, and what the workers wrote: the coder's Expected line, plain words
 # and reasons, each check for a person, the reviews' reasons and open findings):
 # what the lint skips inside a region generate() wrote is listed at QUOTED_RE
 # in cmd_ship.
@@ -297,7 +297,7 @@ def generate(state, ad, sha, reviewed=True, ready=True):
     wt = state["worktree"]
     url = repo_url(wt)
     conditions = art.spec_conditions(ad / "PLAN.md")
-    # The draft opens before the verifier runs: its acceptance section says so.
+    # A description with no SPEC_EVAL.md yet: its acceptance section says so.
     ev = art.spec_eval(ad / "SPEC_EVAL.md") if reviewed or \
         (ad / "SPEC_EVAL.md").exists() else None
     verdicts = {r["#"].strip(): r for r in (ev or {}).get("rows", [])}
@@ -1015,7 +1015,7 @@ def repaired(check):
 
 def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows, ev, old,
              cut, running=None):
-    """The acceptance section once the verifier has run: each condition's
+    """The acceptance section once the coder has verified: each condition's
     verdict, the checks written before the code, what was seen in the running
     application (`running`, from running_evidence), and the tests' changes."""
     checked = [r for r in rows if r["#"].strip() in verdicts]
@@ -1046,9 +1046,6 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
             "Verdict", "").strip().lower() != "manual"}
         if any(repaired(r) for r in rows if r["#"].strip() in shown):
             body.text(CORRECTED_LATER)
-        if any(art.after_build(r) for r in rows if r["#"].strip() in shown):
-            for line in ADDED_LATER:
-                body.text(line)
         if fixed_checks(state):
             body.text(CHANGED_FOR_USER)
         body.text(f"Checked at commit {sha}: every result below was produced on this code.")
@@ -1089,7 +1086,7 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
     quoted_lines(body, test_changes(ev, url, sha, cut, wt))
     body.text("")
     body.text(H_STRENGTH)
-    quoted_lines(body, test_strength(ev, state) + held_back.pr_lines(state))
+    quoted_lines(body, test_strength(ev, state))
     body.text("")
     if ev["behavior_changes"]:
         body.text(BEHAVIOR_CHANGES_HEADING)
@@ -1153,7 +1150,7 @@ def acceptance_summary(state, conditions, verdicts, ev, person, unseen):
 
 
 def not_verified(body, conditions, rows, url, sha, wt):
-    """The draft's acceptance section: the verifier runs on the draft, so each
+    """The acceptance section with no SPEC_EVAL.md yet: each
     condition is listed unchecked, with the tests committed for it."""
     body.text(f"- **Requirements:** {plural(len(conditions), 'requirement')}, not verified "
               "yet; the details list the tests written for each")
@@ -1161,7 +1158,7 @@ def not_verified(body, conditions, rows, url, sha, wt):
     body.text(DETAILS_OUTER.format(what="the tests written for each requirement"))
     body.text("")
     body.text(f"{NOT_VERIFIED_YET} were written and committed before")
-    body.text("the code; the verifier runs them on this draft while CI runs, and this "
+    body.text("the code; the results of running them are not written yet, and this "
               "section is")
     body.text(f"updated with its results. Checked at commit {sha}: the quality gate "
               "below ran on this code.")
@@ -1173,29 +1170,23 @@ def not_verified(body, conditions, rows, url, sha, wt):
             cell = check["Check (path :: test name)"]
             path = art.check_path(cell) or ""
             name = cell.split("::", 1)[-1].strip().strip('"')
-            body.text(f"  {test_lead(check)}: [`{path}` › {name}]"
+            body.text(f"  Test written before the code: [`{path}` › {name}]"
                       f"({link(url, sha, path, test_line(wt, path, name))})")
         body.unquote(start)
     body.text("")
     for heading in (H_PERSON, H_CHANGES, H_STRENGTH):
         body.text(heading)
-        body.text("Not checked yet: the verifier's results fill this in.")
+        body.text("Not checked yet: the coder's results fill this in.")
         body.text("")
     body.text(DETAILS_OUTER_CLOSE)
     body.text("")
-
-
-def test_lead(check):
-    """How a test line starts: a check written once the running application
-    showed a fault never reads as written before the code."""
-    return AFTER_BUILD_LEAD if art.after_build(check) else "Test written before the code"
 
 
 def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha, running=None,
                     waived=False, show_output=True):
     checks = [r for r in rows if r["#"].strip() == cond["id"]]
     plain = (row or {}).get("In plain words", "").strip() if row else ""
-    # The verifier's own words (`In plain words`) go inside the quoted region:
+    # The coder's own words (`In plain words`) go inside the quoted region:
     # they may name a condition ID, and the lint would refuse them there.
     if verdict == "met":
         body.text(f"- [x] **{cond['text']}**")
@@ -1218,14 +1209,12 @@ def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha, running=No
         base = check.get("Base run", "").strip()
         if repaired(check):
             old = CORRECTED
-        elif art.after_build(check):
-            old = base  # `failed on the built code: <reason>`, as MANIFEST.md has it
         elif check.get("Kind", "").strip() == "pass-to-pass":
             old = "old code: passed: it guards behavior that must not change"
         else:
             old = f"old code: {base}"
         now = "passes" if verdict == "met" else "see below"
-        body.text(f"  {test_lead(check)}: [`{path}` › {name}]"
+        body.text(f"  Test written before the code: [`{path}` › {name}]"
                   f"({link(url, sha, path, line)}) — {old} · now: {now}")
     runs = []
     if base_run and base_run[0].get("Command") and not base_run[0]["Command"].startswith(
@@ -1235,11 +1224,6 @@ def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha, running=No
         output = [ln for ln in base_run[0].get("Output", []) if any(n in ln for n in names)]
         runs.append((f"On the old code, ran `{base_run[0]['Command']}`:",
                      output or base_run[0].get("Output", [])[-TAIL:]))
-    for later in base_run[1:]:
-        # A check written after the build: its run on the code as built then.
-        if art.BUILT_FAIL in later.get("Result", "") and later.get("Command"):
-            runs.append((f"On the code as built, ran `{later['Command']}` before the fix:",
-                         later.get("Output", [])[-TAIL:]))
     runs_now = parse_runs(art.condition_path(ad / "evidence", cond["id"], ".txt"))
     for i, evidence in enumerate(runs_now):
         lead = "Now, ran" if i == 0 else "Also ran"
@@ -1257,26 +1241,17 @@ def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha, running=No
 
 NOT_RUNNING_LEAD = "**Not verified against the running system.**"
 # The list beside the checks for a person: each condition marked so, with the
-# verifier's reason. The condition's own line says the level and points here.
+# coder's reason. The condition's own line says the level and points here.
 NOT_RUNNING_HEADING = "#### Not verified against the running system"
 NOT_RUNNING_INTRO = (
     "Nobody started the built application and used it for these requirements: what is",
     "said about them above rests on tests, or on nothing where it says so. Each says why:")
 NOT_RUNNING_POINTER = "(why is in the list under that heading below)"
-# Shown only when the verifier's probes on the old code found one.
+# Shown only when the coder's probes on the old code found one.
 BEHAVIOR_CHANGES_HEADING = "#### Behavior changes to confirm"
 BEHAVIOR_CHANGES_LEAD = (
     "The same command was run on the old code and on this change, and what it showed",
     "differs in a way no requirement above asks for. Confirm each is intended:")
-# A check the acceptance tester wrote once the running application showed a
-# fault (templates/instructions/acceptance-tester/fault.md), and the sentences under
-# "How this was checked" that go with it.
-AFTER_BUILD_LEAD = ("Test written after the build, for a fault seen in the running "
-                    "application")
-ADDED_LATER = (
-    "A test marked as written after the build was added when the running application",
-    "showed a fault the earlier tests missed: it was run on the code as built, where it",
-    "failed, and committed on its own before the fix.")
 # What a condition's block shows of its runs against the running application.
 RUNNING_SHOWN = 3     # the latest runs on this code, per condition
 RUNNING_WIDTH = 400   # characters of one output line
@@ -1299,8 +1274,8 @@ WAIVED_WHY = ("the evidence recorded for that run was missing, changed or for ot
 def level_found(cond, row, waived=False):
     """(the line that states the level condition `cond` was checked at, the
     reason it counts as not verified against the running system or None),
-    from the verifier's Level cell. The level is stated for every condition,
-    and nothing is filled in for the verifier: a cell that says the level was
+    from the coder's Level cell. The level is stated for every condition,
+    and nothing is filled in for the coder: a cell that says the level was
     not reached reads as not verified, and so does a cell that names no level.
     A report from before the column existed says the level was not recorded.
     `waived`: the cell says the running app was used, and the user published
@@ -1339,30 +1314,31 @@ def unverified(state, ad):
     """The conditions SPEC_EVAL.md says were exercised in the running app that
     the user chose to publish without that evidence: a sign-off at the
     evidence stop (cmd_next.evidence_stop), for the report on the tree it was
-    given for and the verifier result it was given on. A report written since
-    (another tree, or a later verifier result on the same one) is held to its
+    given for and the coder result it was given on. A report written since
+    (another tree, or a later coder result on the same one) is held to its
     evidence again."""
     tree = report_tree(ad)
-    latest = latest_verifier(state)
+    latest = latest_coder(state)
     waived = set()
     for o in (state or {}).get("overrides") or []:
         signoff = (o.get("stop") or {}).get("signoff") or {}
         if o.get("choice") == "signoff" and o["stop"].get("kind") == "evidence" and tree \
-                and signoff.get("tree") == tree and signoff.get("verifier", latest) == latest:
+                and signoff.get("tree") == tree and signoff.get("coder", latest) == latest:
             waived |= {art.condition_id(str(cid)) for cid in signoff.get("unverified") or []}
     return waived
 
 
-def latest_verifier(state):
-    """The seq of the latest verifier result the run reads (0: none)."""
+def latest_coder(state):
+    """The seq of the latest coder result the run reads (0: none): the coder
+    writes SPEC_EVAL.md."""
     return max([e.get("seq", 0) for e in (state or {}).get("log") or []
-                if e.get("worker") == "verifier" and not e.get("aside")
+                if e.get("worker") == "coder" and not e.get("aside")
                 and e.get("status") == "ok"] + [0])
 
 
 def not_running_list(conditions, verdicts, waived=()):
     """One item per condition a tool checked that the report marks as not
-    verified against the running system: its title, and the verifier's reason
+    verified against the running system: its title, and the coder's reason
     (its own words, so quoted). Each fact is said once: the level under the
     condition, the reason here."""
     lines = []
@@ -1595,7 +1571,7 @@ def parse_runs(path):
 
 
 def person_checks(manual, na_rows, ev, conditions):
-    """The checks a person makes. What the verifier and the acceptance tester
+    """The checks a person makes. What the coder and the acceptance tester
     wrote (the steps, why no check can drive it, the proxy run instead) is
     quoted: it may name a condition ID or a .auto-dev/ path. The checkbox stays
     outside the region, so ticking it on GitHub doesn't unquote the rest."""
@@ -1627,7 +1603,7 @@ def person_checks(manual, na_rows, ev, conditions):
 
 
 def quoted_lines(body, lines):
-    """Lines that carry the verifier's own words (its reasons, which may name a
+    """Lines that carry the coder's own words (its reasons, which may name a
     condition or finding ID), inside a quoted region. The marker gets its own
     line: on the heading above, it would hide the heading from the lint."""
     if not lines:
@@ -1661,8 +1637,8 @@ def test_strength(ev, state):
     if not st.mutation_cap(state) or "off" in line.split(":")[0]:
         return ["Not run: the check was off."]
     if line.lower().startswith("not run"):
-        # The verifier's own reason (the reviewer still out, a cold run too
-        # slow), unless it names something the description may not.
+        # The coder's own reason (a cold run too slow), unless it names
+        # something the description may not.
         reason = re.split(r"[:—]", line, maxsplit=1)[-1].strip(" .") if \
             re.search(r"[:—]", line) else ""
         if reason and not re.search(r"\.auto-dev/|`|\b[CMS]\d+\b", reason):

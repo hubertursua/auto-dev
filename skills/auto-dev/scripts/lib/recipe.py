@@ -1,5 +1,5 @@
 """The run recipe: the profile's optional `run_recipe` block, which says how
-to run the repo's app so the verifier can use it (references/profiles.md).
+to run the repo's app so the coder can use it (references/profiles.md).
 
     run_recipe:
       seed: [<command>, ...]     optional: run in order before the app starts
@@ -15,7 +15,7 @@ to run the repo's app so the verifier can use it (references/profiles.md).
         browser: <command>       drives it with a browser-automation tool
 
 `validate-config.py` checks the block with `problems`; `autodev.py app` runs
-only what `usable` returns, and `brief` tells the verifier with `brief_text`.
+only what `usable` returns, and `brief` tells the coder with `brief_text`.
 The repo ships no value for any key: a profile names what its repo uses.
 """
 
@@ -173,7 +173,7 @@ def profile_line(config):
 
 
 def brief_text(state, artifact_dir):
-    """The verifier's run_recipe slot: `none — <why>`, or what the recipe
+    """The coder's run_recipe slot: `none — <why>`, or what the recipe
     starts and each way it gives to use the app."""
     value, why = usable(state, artifact_dir)
     if value is None:

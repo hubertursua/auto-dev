@@ -1,4 +1,4 @@
-"""Tests for `autodev.py app`, run as a subprocess the way the verifier runs it.
+"""Tests for `autodev.py app`, run as a subprocess the way the coder runs it.
 
 Run: python3 -m unittest tests.test_app -v   (from the repo root)
 

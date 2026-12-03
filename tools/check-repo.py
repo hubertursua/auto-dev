@@ -22,11 +22,6 @@ Checks:
   or (outside profiler, lookup and triager, whose reply is read) to end with a
   prose summary (`Return: …`, `Say what you changed`), which nothing reads: a
   worker's reply is its result block;
-- no agent file mentions the held-back checks experiment (it is off by
-  default, and its instructions reach a worker only through a brief slot that
-  reads `none` otherwise), agents/coder.md and agents/fixer.md never use the
-  tester's and verifier's `{{run_notes}}` slot, and every worker that has such
-  a slot has its instructions in templates/held-back/;
 - every part file under templates/instructions/<worker>/ (the parts of a
   worker's instructions only some spawns need, which its brief carries) has an
   entry in scripts/lib/instructions.py PARTS and every entry has its file; a
@@ -34,7 +29,7 @@ Checks:
   exactly once, on a line of its own, in the agent file or another part (never
   its own), to mark where it goes;
   and the agent files' rules above (no refused command form, no summary, no
-  word of the held-back checks, no missing template) apply to it;
+  missing template) apply to it;
 - every template a script parses exists in templates/;
 - every file a command in hooks/hooks.json names under ${CLAUDE_PLUGIN_ROOT}
   exists, and each hook it runs exits 0 whatever happens (it says so in its
@@ -262,38 +257,6 @@ def check_briefs(agents_dir=ROOT / "agents"):
 
 
 
-# The held-back checks experiment (scripts/lib/held_back.py): which slot may
-# carry its instructions to which worker, and the words no agent file uses.
-HELD_BACK_SLOTS = {"run_notes": ("acceptance-tester", "verifier"),
-                   "extra_rules": ("coder", "fixer", "reviewer")}
-HELD_BACK_WORDS = re.compile(r"held[- _]back|hold\w*\s+(?:some\s+)?checks?\s+back",
-                             re.IGNORECASE)
-HELD_BACK_NOTES = {"acceptance-tester": "tester", "verifier": "verifier",
-                   "coder": "coder", "fixer": "coder", "reviewer": "reviewer"}
-
-
-def check_held_back(agents_dir=ROOT / "agents", notes_dir=None):
-    notes_dir = notes_dir or SKILL_DIR / "templates" / "held-back"
-    briefs = load_briefs()
-    for path in sorted(Path(agents_dir).glob("*.md")):
-        text, worker = path.read_text(encoding="utf-8"), path.stem
-        rel = f"agents/{path.name}"
-        if HELD_BACK_WORDS.search(text):
-            fail(f"{rel}: mentions held-back checks: with the experiment off no "
-                 "worker hears of it; put the instructions in "
-                 "templates/held-back/ and reach them through a slot")
-        used = set(briefs.SLOT_RE.findall(text))
-        for slot, workers in HELD_BACK_SLOTS.items():
-            if slot in used and worker not in workers:
-                fail(f"{rel}: uses {{{{{slot}}}}}, which carries the held-back checks' "
-                     f"instructions for {' and '.join(workers)} only")
-        if used & set(HELD_BACK_SLOTS):
-            note = Path(notes_dir) / f"{HELD_BACK_NOTES.get(worker, worker)}.md"
-            if not note.is_file():
-                fail(f"{rel}: has a slot for the held-back checks' instructions, but "
-                     f"templates/held-back/{note.name} does not exist")
-
-
 # The parts of a worker's instructions that only some spawns need
 # (scripts/lib/instructions.py): templates/instructions/<worker>/<part>.md.
 PARTS_DIR = SKILL_DIR / "templates" / "instructions"
@@ -339,9 +302,6 @@ def check_parts(parts_dir=PARTS_DIR, agents_dir=ROOT / "agents", table=None):
                      f"{part.worker} (AUTO, CALLER or OPTIONAL in scripts/lib/briefs.py, "
                      "or a part's slot in scripts/lib/instructions.py)")
         command_problems(rel, text, f"{part.worker}.md" in REPLY_READ)
-        if HELD_BACK_WORDS.search(text):
-            fail(f"{rel}: mentions held-back checks: with the experiment off no "
-                 "worker hears of it; put the instructions in templates/held-back/")
         for name in sorted(set(TEMPLATE_REF.findall(text))):
             if not (SKILL_DIR / "templates" / name).exists():
                 fail(f"{rel}: names templates/{name}, which does not exist")
@@ -562,7 +522,6 @@ def main():
     check_agent_commands()
     check_paths()
     check_briefs()
-    check_held_back()
     check_parts()
     check_codes()
     check_eval_paths()

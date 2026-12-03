@@ -14,7 +14,14 @@ this stage's loop needs it.
 ## 2. Run the loop
 
 Follow **The loop** in `SKILL.md` until `next` exits 3, 4 or 6. `next` names
-each worker to spawn. The steps that are yours:
+each worker to spawn. The coder builds from the plan, runs the quality gate to
+green, and then verifies its own work in the same job: it runs the acceptance
+checks, its own probes, the mutation check and, with a run recipe, one pass
+against the running app, and writes `SPEC_EVAL.md`. When the risk re-check
+raises the tier after the build, `next` spawns the coder once more in verify
+mode, to extend its mutation check to the high-risk cap (the code is
+unchanged, so its other evidence stands); spawn it as named. The
+steps that are yours:
 
 - **The quality gate.** `next` asks **you** to run it as a script, with no
   worker: `autodev.py quality-gate --dir <artifact-dir>`, with the Bash tool's
@@ -45,4 +52,7 @@ Every stop is exit 4 with its reason in `REPORT`
   run recorded is #9 too, with no sign-off offered;
 - the coder stopped a step and the planner found the conditions can't be met
   as written (#8), or the coder stopped a step again after the planner's
-  decision (#22).
+  decision (#22);
+- the mutation step of the coder's verification may have left a planted
+  change in the source (#10): tell the user not to build on the tree until
+  they've checked the paths the coder named.

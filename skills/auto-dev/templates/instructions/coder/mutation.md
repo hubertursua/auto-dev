@@ -1,8 +1,8 @@
-<!-- auto-dev: part of the verifier's instructions: step 8's mutation run. `autodev.py brief` puts everything below this comment into the brief's `part_mutation` line when the run's mutation cap is above 0; otherwise that line is `none`. Moved word for word from the agent file, whose double-braced `part_mutation` line marks where it goes. -->
-   The set of mutants is FIXED across passes, so the loop converges instead of
+<!-- auto-dev: part of the coder's instructions (_Verify your work_): step 8's mutation run. `autodev.py brief` puts everything below this comment into the brief's `part_mutation` line when the run's mutation cap is above 0; otherwise that line is `none`. Moved from the verifier's instructions when the coder took over its work (6.0), word for word where the rule still applies; the coder's agent file's double-braced `part_mutation` line marks where it goes. -->
+   The set of mutants is FIXED across your jobs, so the loop converges instead of
    finding new gaps by resampling. The whole set, old and new mutants alike,
    stays within the cap:
-   - FIRST PASS (or no evidence/mutation-set.json yet): choose the set as below
+   - FIRST PASS (no evidence/mutation-set.json yet): choose the set as below
      and save it as evidence/mutation-set.json. Every mutant in it runs.
    {{part_mutation_recheck}}
    Previous survivors: {{survivors}}
@@ -18,10 +18,6 @@
    condition's stated outcome turns on (the comparison, guard, boundary or
    returned value its Example or Edge names), never on a line no condition
    depends on, and give each condition one mutant before any gets a second.
-   Whatever the risk tier, the reviewer reads the same tree while you
-   run, so the runner plants nothing until it has returned: `mutants run` and
-   `mutants wait` print `RUNNING` meanwhile, and `NOT_RUN` when the reviewer
-   is still out after 20 minutes.
    Write the mutants to run to {{artifact_dir}}/evidence/mutants.json (a JSON
    list of {"id", "file", "line", "find", "replace", "condition"}): the whole
    set on a first pass or after `RERUN_ALL`, else only the `rerun:` ones still
@@ -54,13 +50,13 @@
      the selection carried nothing forward, write the mutation check as "not
      run" with the reason; otherwise copy its summary.
    - `MALFORMED` (exit 7): mutants.json is wrong; fix what it says and run again.
-   - `FAILING` (exit 5): the scoped tests fail on the unmutated code. That is
-     unmet: name the failing test from its lines. Never write the mutation
-     check as "not run" for it.
+   - `FAILING` (exit 5): the scoped tests fail on the unmutated code: fix
+     what fails and start again at step 1. Never write the mutation check as
+     "not run" for it.
    - `NOT_RUN` (exit 6): write the mutation check as "not run" with its reason.
    - `KEPT` (exit 9): the run finished but nothing was recorded; its lines
-     say why (most often the code changed during the pass, which the Tree
-     line will say). Count this run's results
+     say why (most often the code changed during the run: start again at
+     step 1). Otherwise count this run's results
      (evidence/mutants.json.results.json) plus the selection's `carried:`
      lines yourself.
    - `BUSY` (exit 10): this pass's run was still going (`mutants run` again
@@ -80,6 +76,8 @@
    Judge each survivor: Equivalent (no input can tell the mutant from the code —
    say why) or a Test gap. A carried-forward mutant was caught: it is never a
    survivor or a Test gap. A timeout counts as caught: the mutant made the code
-   hang, and the run noticed. A Test gap on a line a condition depends on makes
-   that condition `partial` (evidence: the mutant survived); any other Test gap
-   is advisory.
+   hang, and the run noticed. A Test gap on a line a condition depends on is
+   yours to close: add a test of your own that fails on the mutant's change,
+   and start again at step 1 (the kept set re-runs only what changed). One you
+   leave open makes that condition `partial` (evidence: the mutant survived);
+   any other Test gap is advisory.

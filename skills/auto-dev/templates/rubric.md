@@ -60,12 +60,15 @@ without code.
 
 ### Code review findings
 
-**Category.** Only three categories can ever be must-fix:
+**Category.** Only four categories can ever be must-fix:
 
 - **Correctness:** wrong output, a crash, data loss, a race, or a broken edge
   case or error path.
 - **Tests:** a changed behavior with no test, a test that cannot fail, or a test
   that misses the case the change is about.
+- **Evidence** (`evidence`): SPEC_EVAL.md, the coder's evidence, says a
+  condition holds and what it cites doesn't show it (_The coder's evidence_,
+  below). It goes to the coder, who produces the evidence or fixes the code.
 - **Acceptance check** (`acceptance-check`): an acceptance check asserts
   the wrong thing, or can't fail when its condition is unmet. It goes to the
   acceptance tester's repair mode, never the coder.
@@ -121,6 +124,45 @@ confirm, and adds a reachable case it finds while tracing.
 | **advisory** | **Low** | An advisory category |
 | **noise** | — | It does not hold: the path fails, the code already handles it, or /code-review misread the code. The reason is recorded |
 | **pre-existing** | — | On code this change didn't touch, and not a security issue. Listed for the user; never must-fix |
+
+### The coder's evidence
+
+The coder verified its own change and wrote SPEC_EVAL.md: a verdict, an
+evidence tier and a level per PLAN.md condition, with what it ran under
+`evidence/`. It is a claim by the change's author, to check like the code.
+Read each row against PLAN.md's condition, the diff, the acceptance checks
+MANIFEST.md names and the files the row cites, and re-run a check or two whose
+result decides a verdict; never the whole verification. An `evidence`
+finding's trigger path names the condition, the row's claim and what the
+files or your run show instead. Raise one when:
+
+- a check or run the row cites doesn't test what the condition states: a wrong
+  implementation would pass it too (it checks that a call succeeds, not the
+  result the condition gives; it runs another case than the Example or Edge);
+- the tier is above what ran: Strong without each of its parts (the checks
+  passing, their base runs matching their kind, the Example and Edge both
+  covered, no check below Verify by), Adequate resting on a run no file under
+  `evidence/` records, or a Level above the lowest of the condition's checks;
+- a mutant survived on a line a condition depends on and the row is `met`, or
+  the Mutation table judges a survivor Equivalent with no reason a reader can
+  check;
+- a row's Level is `running system` and `evidence/running/transcript.jsonl`
+  holds no `app do` run for that condition, or one whose output contradicts
+  the row;
+- an integrity finding is judged Justified with no condition that changes the
+  behavior, or a test the change weakened isn't listed at all;
+- your re-run of a check gives another result than the row says.
+
+An integrity finding SPEC_EVAL.md's Test integrity section leaves judged
+Unjustified (a test deleted, skipped or weakened with no condition that asks
+for it) is a **tests** must-fix finding on that test, whatever the coder
+wrote: the test is restored or strengthened. A row SPEC_EVAL.md itself leaves
+`unmet` or `partial` is not an evidence finding: the code fails the condition,
+which is a **correctness** finding on that code (unless only a defective check holds it back: then it is an
+**acceptance-check** finding, when you agree the check is wrong). Evidence
+that is honest about what it couldn't show (a level marked not verified
+against the running system, with its reason; a `manual` condition with what a
+person must check) is no finding.
 
 ### Security findings
 

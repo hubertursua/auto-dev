@@ -109,10 +109,10 @@ that a script can check, add it there.
   instructions in `tests/fixtures/agents-whole/` (every part in its place).
   A deliberate change to a rule edits that fixture the same way, in the same
   PR. An experiment that is off by
-  default (held-back checks) works the same way: a worker's instructions for
-  it are in `skills/auto-dev/templates/held-back/` and reach it through a slot
-  that reads `none` on every other run, so no brief mentions an experiment
-  that is off. Artifact templates and
+  default works the same way: a worker's instructions for it live in a
+  template folder of the experiment's own and reach it through a slot that
+  reads `none` on every other run, so no brief mentions an experiment that is
+  off. Artifact templates and
   the rubric live once, in `skills/auto-dev/templates/`. Say each rule in one place and link to it,
   rather than repeating it (a repeated rule drifts).
 - After editing a rule, grep for other places that state it
@@ -130,8 +130,8 @@ that a script can check, add it there.
   eval: deleting one needs a token that can delete any repo the user can reach.
 - **The measured set** shows whether a change makes a run cheaper or faster
   without making it worse: evals 5 (small, standard risk), 2 (standard risk;
-  may take a correction), 1 (high risk) and 60 (eval 1's task again, with
-  held-back checks off, set to cross a checkpoint), so the set holds two runs
+  may take a correction), 1 (high risk) and 60 (eval 1's task again, set to
+  cross a checkpoint), so the set holds two runs
   of the same high-risk task. Give eval 60 the checkpoint at setup: `python3
   tools/eval-run.py setup … --eval 60 --yml <file>`, where the file holds
   `checkpoint_events: 25`, and continue each checkpoint in a fresh session. No
@@ -197,7 +197,7 @@ against this list and edit each README section it touches:
 | If the PR changes…                                         | Update in README.md |
 | ---------------------------------------------------------- | ------------------- |
 | a phase, its order, or which worker runs it                | *Agent hierarchy* diagram, *What it does* table |
-| how the build is verified (spec format, acceptance checks, verifier, audit, mutation) | *How the build is verified* |
+| how the build is verified (spec format, acceptance checks, the coder's evidence, audit, mutation) | *How the build is verified* |
 | the size check or the number of worker roles               | *Size check* |
 | stages, the checkpoint or the context budget              | *One session, with checkpoints* |
 | the reviewer, its effort, security review or rubric        | *Review on the draft PR* |
@@ -253,10 +253,10 @@ wrong about something? If yes, fix the README.
   template a script parses or an agent names exists.
 - **The spawn budget.** A default-lane happy path (standard risk, every
   worker ok the first time) takes at most 5 worker spawns to the first push
-  and 7 to ready-for-review; today 3 and 5: the planner (which reviews its own
-  draft in the same job), the acceptance tester and the coder, then the
-  verifier and the reviewer. A plan revision the user asks for at the
-  post-plan gate adds the revision (4 and 6). `LeanTest` in
+  and 7 to ready-for-review; today 3 and 4: the planner (which reviews its own
+  draft in the same job), the acceptance tester and the coder (which verifies
+  its own work in the same job), then the reviewer. A plan revision the user
+  asks for at the post-plan gate adds the revision (4 and 5). `LeanTest` in
   `tests/test_next.py` walks both paths and pins the counts. A high-risk
   happy path takes the same spawns (one reviewer, at a deeper effort), and
   `ShipTest` pins it too. A PR that adds a

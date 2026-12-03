@@ -40,28 +40,33 @@ are yours, besides steps 3–9 below:
   a round, it also offers `Add a round and fix it`: for that answer run its
   `AFTER` line (it adds the round), then `next`, which starts the correction.
 
-- **The review.** One reviewer reviews each pass, at every risk level, beside
-  the verifier: spawn it with its `EFFORT` line (rule 3 in `SKILL.md`). A
-  later pass reviews only the correction. When three review passes in a row
-  have each found must-fix issues, `next` spawns the planner (revise mode)
-  before the coder in the next correction, to reconsider the approach; the
-  coder then corrects against the revised plan, in the same round.
-- **A fault the running application showed.** When the verifier saw a fault
-  there that no committed check caught, `next` spawns the acceptance tester
-  (fault mode) before the coder, in the correction's one round, and commits
-  the check it writes as a tests commit of its own. You only spawn what `next`
-  names: never brief the coder first, and never write or edit a check.
+- **The review.** One reviewer reviews each pass, at every risk level: the
+  code, its security and the coder's evidence (`SPEC_EVAL.md`, which the coder
+  wrote when it verified its own work). Spawn it with its `EFFORT` line (rule 3
+  in `SKILL.md`). A later pass reviews only the correction. When three review
+  passes in a row have each found must-fix issues, `next` spawns the planner
+  (revise mode) before the coder in the next correction, to reconsider the
+  approach; the coder then corrects against the revised plan, in the same
+  round.
+- **The coder verifies again.** Each correction ends with the coder's own
+  verification. When another worker changed the code since (the acceptance
+  tester's repair, the fixer), commits came in from outside the run, or
+  PLAN.md's conditions changed (a fix, or your user's own edit at a stop),
+  `next` spawns the coder in verify mode, at no round. When a correction
+  answered an `evidence` finding with new evidence and no code change, the
+  review judges the new evidence in a pass of its own. You only spawn what
+  `next` names.
 - **Evidence from the running application.** The description shows what
-  `autodev.py app` recorded for each requirement exercised in the running
-  app, and `next` checks that evidence before it generates the description.
-  When it is missing, changed or for other code, `next` stops (exit 4)
-  and names each problem: tell the user, and never edit a file under
-  `.auto-dev/evidence/running/`. A retry has the verifier run again; when the
-  evidence fails again after it, the stop also offers a sign-off, which
-  publishes the description with those requirements marked as not verified
-  against the running system. A description `next` generated is always
-  published before the run goes on: after a refused `pr publish` and a retry,
-  `next` asks for the publish again.
+  `autodev.py app` recorded for each requirement exercised in the running app,
+  and `next` checks that evidence before it generates the description. When it
+  is missing, changed or for other code, `next` stops (exit 4) and names each
+  problem: tell the user, and never edit a file under
+  `.auto-dev/evidence/running/`. A retry has the coder verify again (verify
+  mode, no round), which observes the app anew; when the evidence fails again
+  after it, the stop also offers a sign-off, which publishes the description
+  with those requirements marked as not verified against the running system. A
+  description `next` generated is always published before the run goes on:
+  after a refused `pr publish` and a retry, `next` asks for the publish again.
 
 ## 3. Commit
 
@@ -159,7 +164,7 @@ IDs (`P1`), no finding IDs, no words like "held-out" or "fail-to-pass", and no
 evidence tiers. Everywhere: no `.auto-dev/` paths, no path from this machine,
 nothing that looks like a secret. What the description quotes word for word
 (test names, commands and their output, and what the workers wrote: the
-verifier's plain words and reasons, each check for a person, and the reviews'
+coder's plain words and reasons, each check for a person, and the reviews'
 reasons and open findings, between the `<!-- auto-dev:quoted -->` markers),
 and each condition title and gate command it copies, is exempt from the ID,
 `.auto-dev/` path, term and tier checks; it is not in
@@ -169,7 +174,7 @@ its exit code and output, with any credential in them replaced by
 `<redacted>`, or neither the command nor the output when the profile sets
 `publish_app_output: false`, and any screenshot named with its size and hash) and the
 list under _Not verified against the running system_: the script writes them
-from the verifier's report and `autodev.py app`'s transcript. Change nothing else in `pr-write.md`:
+from the coder's report and `autodev.py app`'s transcript. Change nothing else in `pr-write.md`:
 the follow-ups the user sent to a separate PR at the ready-for-review gate are
 listed in the description once `next` publishes it again.
 On a refresh `pr publish` replaces only the evidence block: everything around
@@ -276,34 +281,34 @@ Every stop is exit 4 with its reason in `REPORT`
   `SECRET`):** tell the user the class and the check. Once the cause is fixed
   and CI re-run, _I fixed it myself_ (or `auto-dev continue`) watches it
   again.
-- **The mutation step may have left a change in the source (#10):** tell
-  the user not to build on the tree until they've checked the
-  paths named.
+- **The mutation step of the coder's verification may have left a change in the
+  source (#10):** tell the user not to build on the tree until they've checked
+  the paths named.
 - **A worker found a criterion wrong or missing (#20), or the acceptance
-  tester ruled a check right that the verifier or the review called wrong
+  tester ruled a check right that the review or a PR comment called wrong
   (#21):** tell the user each item the `REPORT` names, and ask how to go on.
 - **The budget ran out after the commit (#11):** tell the user each open
   finding or red check the `REPORT` names, and that they can go on with more
   rounds if they say how many (`references/tables.md`, _The iteration
   budget_).
 - **Someone pushed to the PR branch (#16):** `next` notices it before a CI
-  watch, a push or a gate, as well as at the main gate. Tell the user what
-  the `REPORT` says: to ship those commits, they bring them into the worktree
-  with the `git merge --ff-only` command it names (or, when the run's own
-  unpushed commit and theirs diverged, the `git merge` and the push it names)
-  and say `auto-dev continue`. When the run's correction is still uncommitted,
-  the `REPORT` has them set it aside first (`git add -A` and `git stash push
-  --include-untracked`) and bring it back after (`git stash pop`, resolving
-  any conflict). `next` then re-checks them (quality gate, verifier, a review
-  pass on what they changed), `commit` verifies the new head, or commits the
-  re-check's edits on top, and the run goes on from there: the push, CI on
-  the new head and the gate it was at. A head pushed from the worktree itself
-  needs no stop: `next` re-checks it the same way. When no one pushed but the
-  user rebased or amended the branch in the worktree without pushing it, the
-  PR branch is still at the commit the run pushed and a plain push would be
-  refused: the `REPORT` says so and asks the user to push the rewritten branch
-  themselves with the `git push --force-with-lease` command it names and say
-  `auto-dev continue`. Never force-push it yourself, and never merge the old
-  commits back in.
+  watch, a push or a gate, as well as at the main gate. Tell the user what the
+  `REPORT` says: to ship those commits, they bring them into the worktree with
+  the `git merge --ff-only` command it names (or, when the run's own unpushed
+  commit and theirs diverged, the `git merge` and the push it names) and say
+  `auto-dev continue`. When the run's correction is still uncommitted, the
+  `REPORT` has them set it aside first (`git add -A` and `git stash push
+  --include-untracked`) and bring it back after (`git stash pop`, resolving any
+  conflict). `next` then re-checks them (the coder's verification, the quality
+  gate, a review pass on what they changed), `commit` verifies the new head, or
+  commits the re-check's edits on top, and the run goes on from there: the
+  push, CI on the new head and the gate it was at. A head pushed from the
+  worktree itself needs no stop: `next` re-checks it the same way. When no one
+  pushed but the user rebased or amended the branch in the worktree without
+  pushing it, the PR branch is still at the commit the run pushed and a plain
+  push would be refused: the `REPORT` says so and asks the user to push the
+  rewritten branch themselves with the `git push --force-with-lease` command it
+  names and say `auto-dev continue`. Never force-push it yourself, and never
+  merge the old commits back in.
 - **GitHub refused or queued the merge (#18):** say what blocks it; Jira stays
   where it is.

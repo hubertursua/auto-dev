@@ -12,13 +12,8 @@ brief lookup --out <dir> --set worktree=<repo> --set question='<question>'
     text, verbatim, when `init --ticket-text-file` stored it), the profile's
     test command and gate, the profile's property-based testing library (for
     the acceptance tester; `none`, with what to do, when the profile names
-    none), the run's further instructions (`run_notes` for the acceptance
-    tester and the verifier, `extra_rules` for the coder, the fixer and the
-    reviewer: `none`, except on a run that holds checks back,
-    where they carry that worker's instructions from templates/held-back/,
-    for the verifier with the checks' conditions and the one `run test` line
-    that runs them), the acceptance checks' files and
-    test names, the
+    none), each gate check's `run` lines (whole, and a test check's scoped
+    forms), the acceptance checks' files and test names, the
     last survivors, the next review pass, the result file) and takes the rest
     from --set. The reviewer's `tree` is the tree its pass started on, so the
     caller passes it (`--set tree=<hash noted as the pass started>`); its
@@ -31,7 +26,7 @@ brief lookup --out <dir> --set worktree=<repo> --set question='<question>'
     overrides), and job N is marked replaced, so `next` never re-spawns it
     too. Without --retry it is `none`. It refuses when a slot the worker needs has no value.
     A brief for a worker that judges against PLAN.md and may report it wrong
-    (the verifier, the reviewer, the triager)
+    (the reviewer, the triager)
     keeps PLAN.md's digest on its state entry (a --retry keeps the first
     brief's): `record` refuses a return that changed PLAN.md.
     A brief for a worker that never changes the repo (the planner, the
@@ -39,13 +34,6 @@ brief lookup --out <dir> --set worktree=<repo> --set question='<question>'
     keeps the worktree's HEAD and the content of every file `git status` lists
     outside the artifact dir on its state entry, for `record`. A retry takes
     its own, and so does a brief `next` sends out again.
-    On a run that holds checks back (`held_back_checks: true`, an experiment;
-    lib/held_back.py), a verifier's or an acceptance tester's brief first puts
-    the held-back folder back at <artifact-dir>/held-back/, and a coder's or a
-    fixer's first moves it out of the worktree and records the brief in
-    state.json (`held_back.briefed`). When the folder can't be moved, the
-    brief is not written (exit 2, saying what to allow): a coder or a fixer is
-    never briefed with the held-back checks in the worktree.
     Prints the agent type to spawn and the one-line prompt to give it.
     With --out (the profiler always; a lookup before the run exists), the
     brief goes to <dir> with no state.json: a lookup's answer goes to
@@ -74,46 +62,28 @@ record <worker> <n>
     failed; `next`, when given, is one the worker may return; with status ok,
     every key of the worker's `auto-dev-result` block is present. Then, for an
     ok return, it re-derives the same decision from the artifacts the worker
-    wrote: the verifier's `next` against `eval-status`, and its required
-    changes (one entry at least for CORRECT); the reviewer's `next` and
+    wrote: the coder's BUILT needs SPEC_EVAL.md, its evidence, with a row
+    for every condition PLAN.md has, a valid verdict in each, and a Tree line
+    that is the code as it is at `record` (the evidence is for the code it
+    returned), and passing check-artifact; the reviewer's `next` and
     must-fix counts against CODE_REVIEW.md (which must be this pass's, as its
     `Latest pass:` line says) and SECURITY_REVIEW.md; the
     triager's class and counts
     against its triage files (blockers in `triage_file`, acceptance check
     comments in `checks_file`); the lookup's answer at lookups/<n>.md; for
     the acceptance tester, that each file MANIFEST.md names is in the
-    worktree (it leaves its checks there; `next` commits them), and in fault
-    mode that MANIFEST.md has, for each condition of its scope, a check whose
-    Base run starts `failed on the built code` (with that Result in its
-    base-run file) or a Not automatable row `<id> (Running)`: WRITTEN with at
-    least one such check, UNREACHABLE with none and the worktree as it was.
-    The verifier's SPEC_EVAL.md may list a fault under `## Faults the running
-    system showed` only for an open condition whose Level is `running
-    system`. A coder's
+    worktree (it leaves its checks there; `next` commits them). A coder's
     return is refused when it changed or removed a line of the committed
     acceptance checks (lib/protected.py) that was whole at its brief.
-    A required-changes file that reaches the coder unedited (the verifier's,
-    the reviewer's, the triager's) must follow its template, and on a run that
-    holds checks back it names no held-back check's file or test name. On
-    such a run a verifier's return is also held to what a script can see: its
-    Held-back checks rows may not report a check as passed or failed when no
-    run of the held-back files was made since its brief, none as failed when
-    the newest such run did not pass, or one as failed when it passed; its
-    Committed checks cells may not read failed when `verify prep`'s
-    acceptance run passed; and evidence/<id>.txt, evidence/probe-plan.txt
-    and its spec-problems file name no held-back check. The held-back folder
-    leaves the worktree once a tester's or a verifier's return is recorded
-    (with the `run` records that name its files); a verifier's ok return
-    also keeps, per condition, the first result its held-back check gave
-    (`held_back.decided`, never overwritten; `held_back.first` sums them)
-    and the pass's counts (`held_back.latest`).
+    A required-changes file that reaches the coder unedited (the reviewer's,
+    the triager's) must follow its template.
     The planner's result must agree with PLAN.md (its size check and its
     `Risk:` tier, which is high when it has Security/Compliance criteria).
     Every other file the return says the worker wrote must pass
     check-artifact: SPEC_EVAL.md, CODE_REVIEW.md and SECURITY_REVIEW.md. Each
     must exist.
     Spec problems (spec-problems/<worker>-<n>.md, counted by the result's
-    `spec_problems` key): only the verifier, the reviewer and the triager in
+    `spec_problems` key): only the reviewer and the triager in
     human mode may report one;
     the count must match the file's `- condition <id>: <why>` and `- missing:
     <why>` lines, and each id must be a condition or criterion PLAN.md has.
@@ -157,18 +127,8 @@ check-artifact <file>
     tree changing; no other row saying the
     running system was verified; and, when the run has a run recipe, no
     condition met at Strong whose cell says it was not verified against the
-    running system; and, on a run that holds checks back, its `## Held-back
-    checks` section: a row per held-back check, each cell starting with one
-    of its words, a failing one on a condition that is unmet or partial, one
-    judged wrong listed under Defective acceptance checks as `held-back check
-    for condition <id>`, and no held-back check's file or test name anywhere
-    in the report; a report without the section passes on every other run),
-    held-back/HELD_BACK.md (its table, a failure as each Base run, and its
-    `## Not written` section),
-    CODE_REVIEW.md, SECURITY_REVIEW.md (neither names a held-back check on a
-    run that holds checks back), lint/<CHECK>.md, a required-changes file (corrections.md,
-    triage/*.md; on a run that holds checks back it may not name a held-back
-    check's file or test name), a spec-problems file
+    running system), CODE_REVIEW.md, SECURITY_REVIEW.md, lint/<CHECK>.md, a
+    required-changes file (corrections.md, triage/*.md), a spec-problems file
     (spec-problems/<worker>-<n>.md, held to the run's PLAN.md), the coder's
     deviations (deviations/coder-<n>.md), or a returns/*.json file.
     Exit: 0 it follows the template; 1 problems (each printed).
@@ -177,7 +137,6 @@ All exit 2 when they could not run — never a pass.
 """
 
 import copy
-import difflib
 import hashlib
 import json
 import os
@@ -190,9 +149,7 @@ from pathlib import Path
 from . import (
     appeared,
     briefs,
-    cmd_gate,
     cmd_run,
-    held_back,
     instructions,
     overrides,
     protected,
@@ -215,7 +172,7 @@ STEP_HEADINGS = ("## Files", "## Design", "## Build sequence", "## Test plan",
 VERDICTS = {"met", "partial", "unmet", "manual"}
 # The workers that judge against PLAN.md and may report a criterion wrong or
 # missing (spec-problems/<worker>-<n>.md); they never edit PLAN.md.
-SPEC_JUDGES = ("verifier", "reviewer", "triager")
+SPEC_JUDGES = ("reviewer", "triager")
 # The planner's keys `next` acts on, compared word for word.
 PLANNER_VALUES = {"reading": {"none", "tester", "other"},
                   "entry_points_changed": {"none", "yes", "no"}}
@@ -277,17 +234,7 @@ def tester_tree_issues(state, ad, nxt, n):
     issues = []
     issued = next((b for b in state.get("briefs", [])
                    if b["worker"] == "acceptance-tester" and b["n"] == n), {})
-    if issued.get("mode") == "fault":
-        # It adds a check to the built code and repairs none: every line of a
-        # file it names as holding a check is still there, as it was at its
-        # brief, whether that file held checks then or not.
-        if "check_blobs" not in issued or "tester_tree" not in issued:
-            raise Fail(f"acceptance-tester #{n}'s brief keeps no copy of the files as "
-                       "they were (it was written by an earlier version), so nothing "
-                       "says which lines it may not change: brief it again", CANNOT_RUN,
-                       "ERROR")
-        issues += kept_line_issues(wt, fault_before(wt, issued, checks))
-    elif nxt == "WRITTEN":
+    if nxt == "WRITTEN":
         for rel in checks:
             try:
                 tree_guard.git(wt, "cat-file", "-e", f"HEAD:{rel}")
@@ -314,89 +261,9 @@ def tester_tree_issues(state, ad, nxt, n):
     return issues
 
 
-def fault_before(wt, issued, named):
-    """{path: (blob or None, mode or None)}: each check file as it was when a
-    fault-mode tester was briefed. A file that held checks then is in the
-    brief's `check_blobs`. Any other file MANIFEST.md names now (`named`) is
-    read from the brief's tree snapshot: as the snapshot has it when it was
-    changed then (the coder's uncommitted lines), else as HEAD had it. None:
-    it was not there. A path that was a link or a folder reads as
-    (LINKED, None): it is never a check file."""
-    snap = issued.get("tester_tree") or {}
-    files, head = snap.get("files") or {}, snap.get("head")
-    before = {}
-    for rel in sorted(set(issued.get("check_blobs") or {}) | set(named)):
-        state_then = files.get(rel, tree_guard.CLEAN)
-        blob, mode = (issued.get("check_blobs") or {}).get(rel), None
-        if state_then is None:
-            blob = None
-        elif state_then == tree_guard.CLEAN:
-            listed = subprocess.run(["git", "-C", str(wt), "ls-tree", str(head), "--", rel],
-                                    capture_output=True, text=True, check=False).stdout
-            parts = listed.split()
-            if len(parts) >= 3 and parts[1] == "blob" and parts[0] != "120000":
-                blob, mode = blob or parts[2], int(parts[0][-3:], 8)
-            elif parts:
-                blob = LINKED
-        elif state_then.startswith("link ") or state_then == tree_guard.SUBMODULE:
-            blob = LINKED
-        else:
-            sha, _, octal = state_then.partition(" ")
-            blob, mode = blob or sha, int(octal, 8) if octal else None
-        before[rel] = (blob, mode)
-    return before
-
-
-LINKED = "not a regular file"
-
-
-def kept_line_issues(wt, before):
-    """Fault mode only adds: each file MANIFEST.md names or that held checks,
-    as it was at the brief (`before`, from fault_before) against the file
-    now. A line changed or removed, a file that is gone, one replaced by a
-    symbolic link, and a changed executable bit are refused; a file that was
-    not there is all new, and must be a regular file."""
-    issues = []
-    for rel, (blob, mode) in sorted(before.items()):
-        path = Path(wt) / rel
-        if path.is_symlink() or (path.exists() and not path.is_file()) or blob == LINKED:
-            if path.is_symlink() or blob == LINKED or blob:
-                issues.append(f"{rel}: a check file is a regular file, never a symbolic "
-                              "link or a folder; put it back as it was")
-            continue
-        if not blob:
-            continue
-        if path.is_file() and mode is not None and \
-                bool(path.lstat().st_mode & 0o111) != bool(mode & 0o111):
-            issues.append(f"{rel}: you changed whether the file is executable; put its "
-                          "mode back")
-        try:
-            old = tree_guard.git(wt, "cat-file", "blob", blob).decode(
-                "utf-8", "surrogateescape").splitlines()
-        except Fail as exc:
-            raise Fail(f"cannot read {rel} as it was at the brief: {exc}", CANNOT_RUN,
-                       "ERROR") from None
-        path = Path(wt) / rel
-        if not path.is_file():
-            issues.append(f"{rel}: you removed a file that was there at your brief; "
-                          "put it back as it was")
-            continue
-        new = path.read_text(encoding="utf-8", errors="surrogateescape").splitlines()
-        hit = sorted({i + 1 for tag, i1, i2, _, _ in
-                      difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
-                      if tag in ("replace", "delete") for i in range(i1, i2)})
-        if hit:
-            issues.append(f"{rel}: you changed or removed line(s) "
-                          + ", ".join(map(str, hit[:20])) + " that were there at your "
-                          "brief (a committed check, or the coder's test): in fault mode "
-                          "you only add your check; put those lines back as they were")
-    return issues
-
-
 def tester_untouched_issues(state, ad, n):
-    """A tester that ruled its checks right as written (STANDS), found no test
-    that reaches a fault (UNREACHABLE), or stopped without a result, changed
-    nothing in the worktree since its brief."""
+    """A tester that ruled its checks right as written (STANDS), or stopped
+    without a result, changed nothing in the worktree since its brief."""
     issued = next((b for b in state.get("briefs", [])
                    if b["worker"] == "acceptance-tester" and b["n"] == n), {})
     before = issued.get("tester_tree")
@@ -407,53 +274,8 @@ def tester_untouched_issues(state, ad, n):
     if not changed:
         return []
     return ["you changed " + ", ".join(changed) + " but returned no repair: a check you "
-            "rule right as written (STANDS), a fault no test reaches (UNREACHABLE), or a "
-            "return that isn't ok, leaves the worktree as it was. Put each back"]
-
-
-def fault_issues(state, ad, nxt, n):
-    """A fault-mode tester's return against MANIFEST.md: each condition its
-    scope names has a check this spawn wrote after the build (a row whose Base
-    run starts `failed on the built code`, with that Result in its base-run
-    file, and that was not there at its brief: an earlier pass's check for
-    the same condition doesn't count) or a Not automatable row `<id> (Running)`
-    saying no test reaches the fault; WRITTEN means at least one such check,
-    UNREACHABLE none."""
-    from .cmd_checks import result_for
-    issued = next((b for b in state.get("briefs", [])
-                   if b["worker"] == "acceptance-tester" and b["n"] == n), {})
-    ids = art.only_ids((issued.get("sets") or {}).get("scope", ""))
-    rows, na_rows = art.manifest(ad / "acceptance" / "MANIFEST.md")
-    na_ids = {" ".join(r.get("#", "").split()).lower() for r in na_rows}
-    issues, written = [], 0
-    earlier = {tuple(pair) for pair in issued.get("built_checks") or []}
-    for cid in ids:
-        checks = [r for r in rows if r["#"].strip() == cid and art.after_build(r)
-                  and (cid, " ".join(r["Check (path :: test name)"].split()))
-                  not in earlier]
-        written += len(checks)
-        if not checks and f"{cid} {art.RUNNING_ROW}".lower() not in na_ids:
-            issues.append(f"condition {cid}: MANIFEST.md has no new check whose Base run "
-                          f"starts `{art.BUILT_FAIL}` and no Not automatable row "
-                          f"`{cid} {art.RUNNING_ROW}`: write the check for the fault, or "
-                          "the row that says why no test reaches it")
-        path = art.condition_path(ad / "acceptance" / "base-run", cid, ".txt")
-        results = art.base_run_results(path) if path.is_file() else {}
-        for row in checks:
-            name = row["Check (path :: test name)"].split("::", 1)[-1].strip().strip('"')
-            result = result_for(results, name.strip())
-            if result is None or not result.lower().startswith(art.BUILT_FAIL):
-                issues.append(f"`{name}`: base-run/{path.name} has no Result for it that "
-                              f"starts `{art.BUILT_FAIL}`: add the group for its run on "
-                              "the code as it is, where it must fail")
-    if nxt == "WRITTEN" and not written:
-        issues.append(f"next is WRITTEN, but MANIFEST.md has no new check whose Base "
-                      f"run starts `{art.BUILT_FAIL}` for the conditions in your scope: "
-                      "return UNREACHABLE when you wrote none")
-    if nxt == "UNREACHABLE" and written:
-        issues.append("next is UNREACHABLE, but MANIFEST.md lists a check written for "
-                      "the fault: return WRITTEN")
-    return issues + held_back.fault_issues(state, ad)
+            "rule right as written (STANDS), or a return that isn't ok, leaves the "
+            "worktree as it was. Put each back"]
 
 
 def check_files(ad):
@@ -464,17 +286,6 @@ def check_files(ad):
     except art.ArtifactError:
         return []
     return sorted(test_names(rows))
-
-
-def built_checks(ad):
-    """[[condition, check cell]] of MANIFEST.md's rows for checks written after
-    the build; [] when it can't be read."""
-    try:
-        rows, _ = art.manifest(Path(ad) / "acceptance" / "MANIFEST.md")
-    except art.ArtifactError:
-        return []
-    return [[r["#"].strip(), " ".join(r["Check (path :: test name)"].split())]
-            for r in rows if art.after_build(r)]
 
 
 def check_snapshot(state, ad):
@@ -603,9 +414,9 @@ def issues_text(issues):
 
 
 def mutation_cap_text(state):
-    """The verifier's `mutation_cap` line: the run's cap (lib/state.py) and, on
-    a standard-risk run, the tier, which the verifier's mutation step
-    (templates/instructions/verifier/mutation.md)
+    """The coder's `mutation_cap` line: the run's cap (lib/state.py) and, on
+    a standard-risk run, the tier, which the coder's mutation step
+    (templates/instructions/coder/mutation.md)
     reads to keep its few mutants to the lines a condition depends on."""
     cap, high = st.mutation_cap(state), state.get("high_risk")
     if cap:
@@ -616,7 +427,7 @@ def mutation_cap_text(state):
 
 
 def old_code_runs_text(state):
-    """The verifier's `old_code_runs` line: whether its probes step may run
+    """The coder's `old_code_runs` line: whether its probes step may run
     a probe on the old code (lib/old_code.py)."""
     from . import old_code
     if old_code.enabled(state):
@@ -626,17 +437,12 @@ def old_code_runs_text(state):
 
 
 def auto_values(worker, n, state, ad, mode):
-    """Every AUTO slot's value for this run (some depend on the worker). In a
-    coder correction, each test check the quality gate's latest run lists as
-    failing (and the user didn't sign off) gets its run line in the gate list."""
+    """Every AUTO slot's value for this run (some depend on the worker)."""
     s = state["settings"]
     found = cmd_run.test_check(s.get("gate", []))
     # As the gate runs it: a command's <args> is for `run … -- <arg>`.
     test = cmd_run.with_args(str(found[1].get("command") or ""), ()) if found else ""
-    failing = (failing_test_checks(s.get("gate", []), state)
-               if worker == "coder" and mode == "correction" else None)
-    watched = cmd_gate.ci_watched(state)
-    gate = gate_lines(s.get("gate", []), ad, worker, failing, watched)
+    gate = gate_lines(s.get("gate", []), ad)
     phase6 = state.get("phase6", {})
     values = {
         "worktree": state["worktree"], "artifact_dir": str(ad), "skill_dir": str(SKILL_DIR),
@@ -648,15 +454,8 @@ def auto_values(worker, n, state, ad, mode):
         "test_command": test or "none", "test_notes": s.get("test_notes") or "none",
         "mutation_cap": mutation_cap_text(state),
         "old_code_runs": old_code_runs_text(state),
-        # `none` on every run but one that holds checks back (lib/held_back.py).
-        "run_notes": (held_back.verifier_text(
-            ad, state, SCRIPTS / "autodev.py",
-            ad / "spec-problems" / f"{worker}-{n}.md") if worker == "verifier"
-            else held_back.tester_text(state, ad, SKILL_DIR, mode)),
-        "extra_rules": held_back.extra_rules(state, worker, ad),
         "gate_commands": gate or "none",
-        "test_runs": (test_runs(found[1], ad, worker, s.get("gate", []), watched)
-                      if found else "none"),
+        "test_runs": test_runs(found[1], ad) if found else "none",
         "result_file": str(ad / "returns" / f"{worker}-{n}.json"),
         "pr": str(phase6.get("pr") or "none"),
         "pass": str(phase6.get("review_pass") or 1),
@@ -677,118 +476,31 @@ def auto_values(worker, n, state, ad, mode):
 BASH = " with that Bash call's timeout set to 300000 ms"
 
 
-def whole_runner(gate, watched=True):
-    """Who runs the gate's test checks whole, for the coder's brief: (who, what
-    it does with a check the coder doesn't run, why). CI when the gate has one
-    `kind: test` check and CI is watched (the quality gate scopes it to the
-    change), else the quality gate, which runs every check whole when the gate
-    has two or more test checks or CI isn't watched (cmd_gate.plan_checks)."""
-    if sum(c.get("kind") == "test" for c in gate) > 1:
-        why = "with two or more test checks it runs each one whole"
-    elif not watched:
-        why = "CI isn't watched, so it runs the test check whole"
-    else:
-        return "CI", "left to CI", "CI is the one full run of the test suite"
-    return "the quality gate", "the quality gate runs it whole", why
-
-
-def failing_test_checks(gate, state):
-    """The numbers of the `kind: test` checks the quality gate's latest run (the
-    newest one no retry set aside, as `next` reads it) lists as failing, less
-    the reports the user signed off (counted green for the rest of the run).
-    Only the gate's own result counts: no correction text is read, so a check
-    red in CI or in the verifier's or a reviewer's corrections gets no extra
-    line."""
-    runs = [g for g in state.get("gate_runs") or [] if not g.get("aside")]
-    failing = set(runs[-1].get("failing") or []) if runs else set()
-    failing -= overrides.signed_reports(state)
-    return {i for i, c in enumerate(gate, 1)
-            if c.get("kind") == "test" and c.get("report") in failing}
-
-
-FAILING_HEAD = ("(a test check the quality gate's latest run found failing: run it only "
-                "with the line below, to check your fix)")
-
-
-def gate_lines(gate, ad, worker, failing=None, watched=True):
+def gate_lines(gate, ad):
     """The gate_commands slot: each check with the `run:` line that runs it
-    whole; for the coder, the test check `run test` uses only scoped (no line
-    for one with no scoped form) and every other test check with no line, since
-    CI (one test check, CI watched) or the quality gate (two or more, or CI not
-    watched) runs them whole. In a
-    correction, a test check in `failing` (one the quality gate's latest run
-    lists as failing, minus any the user signed off) gets its `--files` line
-    when it has a `files` form, else its whole line."""
-    found = cmd_run.test_check(gate)
-    chosen = found[0] if found else None
-    who, whole, _why = whole_runner(gate, watched)
-    failing = failing or set()
+    whole, and a test check with its scoped lines too (`--files`, `--tests`),
+    so a worker runs any check at any scope."""
     entries = []
     for i, c in enumerate(gate, 1):
         invocation = f"run gate {i}"
         shown = cmd_run.with_args(str(c.get("command") or ""), ())  # as the gate runs it
-        if worker != "coder" or c.get("kind") != "test":
-            entries.append(f"{i}. `{shown}`\n"
-                           f"   run: `{cmd_run.run_line(ad, invocation)}`{BASH}")
-            continue
-        if i in failing and not cmd_run.has_form(c, "files"):
-            # No file form: its whole line, and (for the check `run test`
-            # uses) its test-ID line too.
-            lines = [cmd_run.run_line(ad, invocation)]
-            if i == chosen:
-                lines += [line for line, _ in cmd_run.scoped_runs(ad, c, invocation,
-                                                                    ("tests",))]
-            entries.append("\n".join([f"{i}. `{shown}` {FAILING_HEAD}"]
-                                     + [f"   run: `{line}`{BASH}" for line in lines]))
-            continue
-        if i in failing and i != chosen:
-            line = cmd_run.scoped_runs(ad, c, invocation, ("files",))[0][0]
-            entries.append(f"{i}. `{shown}` {FAILING_HEAD}\n"
-                           f"   run: `{line}`{BASH}")
-            continue
-        if i != chosen:
-            entries.append(f"{i}. `{shown}` (a test check `run test` doesn't use: "
-                           f"{whole}; don't run it)")
-            continue
-        runs = cmd_run.scoped_runs(ad, c, invocation)
-        if not runs:
-            entries.append(f"{i}. `{shown}` (a test check with no scoped form: "
-                           f"{whole}; don't run it, and name it in one line above your "
-                           "result block)")
-            continue
-        head = (f"{i}. `{shown}` (a test check: run it only scoped, on your "
-                f"tests; never whole — {who} runs it whole)")
-        entries.append("\n".join(
-            [head] + [f"   run: `{line}`{BASH}" + (f" ({note})" if note else "")
-                      for line, note in runs]))
+        lines = [(cmd_run.run_line(ad, invocation), "whole")]
+        if c.get("kind") == "test":
+            lines += cmd_run.scoped_runs(ad, c, invocation)
+        entries.append("\n".join([f"{i}. `{shown}`"] + [
+            f"   run: `{line}`{BASH}" + (f" ({note})" if note else "")
+            for line, note in lines]))
     return "\n".join(entries)
 
 
-def test_runs(check, ad, worker=None, gate=(), watched=True):
-    """The test_runs slot: the run's scoped test commands, filled in and ready to
-    copy, and that a whole run of the test check is for the quality gate only;
-    for a check with no scoped form, the one line that runs it whole (the
-    coder's: no line, since CI or the quality gate runs it, as `gate` says)."""
-    runs = cmd_run.scoped_runs(ad, check)
-    if not runs and worker == "coder":
-        who = whole_runner(gate or [check], watched)[0]
-        whole = "that is left to CI" if who == "CI" else "the quality gate runs it whole"
-        shown = cmd_run.with_args(str(check.get("command") or ""), ())
-        return (f"No line: the test check (`{shown}`) has no scoped "
-                f"form, so it runs only whole, and {whole}: don't run it, and "
-                "name it in one line above your result block.")
-    if not runs:
-        return (f"- `{cmd_run.run_line(ad)}`{BASH}\n"
-                "The test check has no scoped form, so it only runs whole: this line "
-                "is the way to run its tests.")
-    lines = [f"- `{line}`{BASH}" + (f" ({note})" if note else "") for line, note in runs]
-    if not cmd_run.has_form(check, "tests"):
+def test_runs(check, ad):
+    """The test_runs slot: the test check's scoped commands, filled in and ready
+    to copy, and the line that runs it whole."""
+    lines = [f"- `{line}`{BASH}" + (f" ({note})" if note else "")
+             for line, note in cmd_run.scoped_runs(ad, check)]
+    if lines and not cmd_run.has_form(check, "tests"):
         lines.append("- no test-ID form: scope by file")
-    # Who runs it whole depends on the gate and CI alone, so every worker gets
-    # the same text.
-    why = whole_runner(gate or [check], watched)[2]
-    lines.append(f"A whole run of the test check is for the quality gate only ({why}); "
-                 "never run `run test` with neither flag to test your change.")
+    lines.append(f"- `{cmd_run.run_line(ad)}`{BASH} (the whole test check)")
     return "\n".join(lines)
 
 
@@ -853,7 +565,7 @@ def saved_issues(state, worker, retry):
 
 
 def run_recipe(ad):
-    """The verifier's run_recipe slot: how the profile says to run the app, or
+    """The coder's run_recipe slot: how the profile says to run the app, or
     `none — <why>` (no recipe, turned off, or a run started before the key)."""
     from . import recipe
     return recipe.brief_text(st.load(ad), ad)
@@ -970,12 +682,6 @@ def write_brief(state, where, worker, mode, given, retry=None, note=None):
         (ad / "tmp").mkdir(parents=True, exist_ok=True)
         directory = ad / "briefs"
         n = next_number(directory, worker)
-        # The held-back checks (an experiment): back for the verifier and the
-        # tester, out of the worktree before a coder or a fixer is briefed.
-        try:
-            held_back.note_brief(state, ad, worker, n)
-        except held_back.NotMoved as exc:
-            raise Fail(str(exc), CANNOT_RUN, "ERROR") from None
         auto = auto_values(worker, n, state, ad, mode)
         # The parts of its instructions this spawn needs; `none` for the rest.
         auto.update(instructions.values(worker, mode, given, state, ad))
@@ -1039,13 +745,9 @@ def write_brief(state, where, worker, mode, given, retry=None, note=None):
             # It may change only its check files: compared at `record`.
             entry["tester_tree"] = tree_guard.snapshot(auto["worktree"], ad)
         if retry is None and (worker == "fixer" or (worker == "acceptance-tester"
-                                                    and mode in ("repair", "fault"))):
+                                                    and mode == "repair")):
             # The check files as they are: its tests commit takes only its change.
             entry["check_blobs"] = check_snapshot(state, ad)
-        if retry is None and worker == "acceptance-tester" and mode == "fault":
-            # The checks written after the build that are there already (an
-            # earlier pass's): only a new one answers this brief.
-            entry["built_checks"] = built_checks(ad)
         if worker == "fixer" and retry is None:
             # What it changes is listed, and put back if it ends without fixing.
             entry["fix_tree"] = tree_guard.snapshot(auto["worktree"], ad)
@@ -1069,8 +771,7 @@ def watch_spec(state, ad, worker, retry, entry):
     if retry is not None:
         old = next((b for b in state.get("briefs", [])
                     if b["worker"] == worker and b["n"] == retry), {})
-        for key in ("spec", "broken", "tester_tree", "check_blobs", "built_checks",
-                    "fix_tree",
+        for key in ("spec", "broken", "tester_tree", "check_blobs", "fix_tree",
                     "artifacts", "artifacts_n", "settings"):
             if key in old:
                 entry[key] = old[key]
@@ -1218,7 +919,7 @@ def derive(worker, data, ad, state, n):
     if worker == "coder":
         issues += edited_check_issues(state, issued.get("broken", []))
     if worker == "acceptance-tester" and (data.get("status") != "ok" or
-                                          data.get("next") in ("STANDS", "UNREACHABLE")):
+                                          data.get("next") == "STANDS"):
         issues += tester_untouched_issues(state, ad, n)
     if data.get("status") != "ok":
         return issues
@@ -1332,7 +1033,7 @@ def written_files(worker, data, ad, state, n):
     other check reads (required-changes files are checked by coder_bound)."""
     nxt = data.get("next")
     files = []
-    if worker == "verifier" and nxt != "MUTATION_LEFT_CHANGES":
+    if worker == "coder" and nxt == "BUILT":
         files.append((ad / "SPEC_EVAL.md", True))
     elif worker == "reviewer":
         files += [(ad / "CODE_REVIEW.md", True), (ad / "SECURITY_REVIEW.md", True)]
@@ -1375,21 +1076,14 @@ def result_issues(worker, data, ad, state, n):
                           "both readings of each condition there")
         issues += tester_issues(state, ad)
         issues += tester_tree_issues(state, ad, nxt, n)
-        if any(b["worker"] == worker and b["n"] == n and b.get("mode") == "fault"
-               for b in state.get("briefs", [])):
-            issues += fault_issues(state, ad, nxt, n)
-    elif worker == "acceptance-tester" and nxt == "UNREACHABLE":
-        issues += fault_issues(state, ad, nxt, n)
     elif worker == "coder":
         if (nxt == "BLOCKED") != (as_int(data, "blocked") > 0):
             issues.append(f"next is {nxt} but blocked is {data.get('blocked')}")
         listed = ad / "blocked" / f"coder-{n}.md"
         if nxt == "BLOCKED" and not listed.exists():
             issues.append(f"next is BLOCKED but {listed} does not exist")
-    elif worker == "verifier":
-        issues += derive_verifier(nxt, ad)
-        if nxt != "MUTATION_LEFT_CHANGES":
-            issues += held_back_report_issues(state, ad, n)
+        if nxt == "BUILT" and (ad / "SPEC_EVAL.md").is_file():
+            issues += evidence_issues(state, ad) + evidence_age_issues(state, ad, n)
     elif worker == "reviewer":
         issues += derive_reviewer(data, ad, state)
     elif worker == "triager":
@@ -1600,37 +1294,71 @@ def coder_bound(path, ad, what):
     if not path.exists():
         return [f"{what}: {path} does not exist"]
     text = art.read(path)
-    return [f"{what}: {p}" for p in check_corrections(text) + held_back_leaks(path, text)]
+    return [f"{what}: {p}" for p in check_corrections(text)]
 
 
-def held_back_report_issues(state, ad, n):
-    """On a run that holds checks back: the verifier's Held-back checks rows
-    against the run it made since its brief, and its other files against
-    naming a held-back check (lib/held_back.py)."""
-    if not held_back.enabled(state):
-        return []
-    try:
-        since = (ad / "briefs" / f"verifier-{n}.md").stat().st_mtime - 1
-    except OSError:
-        since = 0
-    return held_back.report_issues(ad, state, since,
-                                   [ad / "spec-problems" / f"verifier-{n}.md"])
-
-
-def derive_verifier(nxt, ad):
+def evidence_issues(state, ad):
+    """The coder's SPEC_EVAL.md against the run: a row for every condition
+    PLAN.md has, each verdict one of VERDICTS, and its Tree line the code as it
+    is now, so the evidence is for the code the coder returned (check_file
+    reads the rest: the levels, the running-system rows, the Tree line's
+    presence)."""
+    from .cmd_checks import eval_decision
     issues = []
-    corrections = ad / "evidence" / "corrections.md"
-    if nxt == "MUTATION_LEFT_CHANGES":
-        return issues
-    code, out, err = run_autodev("eval-status", "--dir", str(ad))
-    decision = out.split(":", 1)[0].strip() if code == 0 else f"error: {err.strip()}"
-    if decision != nxt:
-        issues.append(f"next is {nxt} but eval-status says {decision}")
-    if nxt == "CORRECT":
-        if entries(corrections) == 0:
-            issues.append("next is CORRECT but evidence/corrections.md has no entries")
-        else:
-            issues += coder_bound(corrections, ad, "evidence/corrections.md")
+    try:
+        eval_decision(ad)
+    except art.ArtifactError as exc:
+        issues.append(f"SPEC_EVAL.md: {exc}")
+    found = re.search(r"([0-9a-f]{64}|[0-9a-f]{40})",
+                      art.header_line(art.read(ad / "SPEC_EVAL.md"), "Tree:") or "")
+    now = print_tree(state["worktree"])
+    if not found:
+        issues.append("SPEC_EVAL.md's Tree line holds no tree hash: verify the code as "
+                      "it is (your verification starts again at `verify prep` after "
+                      "any edit) and write the hash `verify tree` prints")
+    elif found.group(1) != now:
+        issues.append(f"SPEC_EVAL.md's Tree line is {found.group(1)}, but the code is "
+                      f"{now} now: the evidence is for other code. Verify the code as it "
+                      "is (from `verify prep`, since every check must run after your "
+                      "last edit) and write SPEC_EVAL.md again")
+    return issues
+
+
+def evidence_age_issues(state, ad, n):
+    """The coder verified in this job: `verify prep` noted the tree it checked
+    (evidence/tree-start.txt) after the job's brief (the first brief of a
+    refused job's retries, whose files the retry may start from), that tree is
+    SPEC_EVAL.md's, and the report was written after the brief too. Otherwise
+    the report is an earlier job's, or verified other code."""
+    briefs_ = {b["n"]: b for b in state.get("briefs") or [] if b.get("worker") == "coder"}
+    first, seen = n, set()
+    while briefs_.get(first, {}).get("retry") is not None and first not in seen:
+        seen.add(first)
+        first = briefs_[first]["retry"]
+    try:
+        briefed = (ad / "briefs" / f"coder-{first}.md").stat().st_mtime_ns
+    except OSError:
+        return []  # no brief file (a job recorded by hand): nothing to compare
+    report, start = ad / "SPEC_EVAL.md", ad / "evidence" / "tree-start.txt"
+    issues = []
+    if report.stat().st_mtime_ns < briefed:
+        issues.append("SPEC_EVAL.md is older than this job's brief: it is an earlier job's "
+                      "report. Verify the code as it is (from `verify prep`) and write it "
+                      "again")
+    try:
+        prepped = start.read_text(encoding="utf-8").strip()
+        fresh = start.stat().st_mtime_ns >= briefed
+    except OSError:
+        prepped, fresh = None, False
+    found = re.search(r"([0-9a-f]{64}|[0-9a-f]{40})",
+                      art.header_line(art.read(report), "Tree:") or "")
+    if not fresh:
+        issues.append("`verify prep` did not run in this job (evidence/tree-start.txt is "
+                      "missing or older than your brief): verify the code from step 1")
+    elif found and prepped != found.group(1):
+        issues.append(f"SPEC_EVAL.md's Tree line is {found.group(1)}, but `verify prep` "
+                      f"last checked {prepped}: run your verification from `verify prep` on "
+                      "the code as it is, and write the hash `verify tree` prints")
     return issues
 
 
@@ -1901,6 +1629,9 @@ def record_ok(state, ad, worker, n, data):
         log[again] = entry
     st.add_note(state, f"{worker} #{n} returned {data.get('status')} "
                 f"{data.get('next', '')}".rstrip())
+    if ok and worker == "coder" and data.get("next") == "BUILT":
+        # The contract its evidence was written against (cmd_next.verify_step).
+        state["evidence_spec"] = digest(ad / "PLAN.md")
     if worker in ("coder", "fixer"):
         # A file the running app left that this worker took into its change
         # is part of the change from now on (lib/appeared.py).
@@ -1908,14 +1639,6 @@ def record_ok(state, ad, worker, n, data):
         for rel in appeared.adopt(ad, state["worktree"], named):
             st.add_note(state, f"{worker} #{n} took {rel}, which the running app left, "
                         "into its change")
-    # The held-back checks (an experiment) leave the worktree once the worker
-    # that may read them has returned.
-    if ok and worker == "acceptance-tester" and data.get("next") in ("WRITTEN", "REPAIRED"):
-        note = held_back.note_written(state, ad, n)
-        if note:
-            st.add_note(state, note)
-    elif worker in ("acceptance-tester", "verifier"):
-        held_back.note_returned(state, ad, report=ok and worker == "verifier")
 
 
 # ---------------------------------------------------------------- check-artifact
@@ -1936,8 +1659,6 @@ def check_file(path):
                 "no `- step <n>: <what you built instead, and why>` line"]
         if name == "PLAN.md":
             return check_plan(path, text)
-        if name == held_back.MANIFEST:
-            return held_back.manifest_problems(text, str(path))
         if name == "MANIFEST.md":
             rows, _ = art.manifest(path)
             return [f"row {r['#']}: Kind `{r['Kind']}` is not fail-to-pass/pass-to-pass"
@@ -1950,20 +1671,17 @@ def check_file(path):
             if not art.header_line(text, "Tree:"):
                 problems.append("no `Tree:` line")
             changed = art.behavior_changes(art.find_section(text, art.BEHAVIOR_CHANGES))
-            return (problems + level_problems(path, ev["rows"]) + changed[1]
-                    + fault_problems(text, ev["rows"])
-                    + held_back.spec_eval_problems(text, ev, path.parent,
-                                                   run_state(path)))
+            return problems + level_problems(path, ev["rows"]) + changed[1]
         if name == "CODE_REVIEW.md":
             return need_lines(text, ("**Overall confidence", "Latest pass:", "Tree:",
                                      "Must-fix:")) + need_sections(
                 text, ("Must-fix", "Advisory", "Noise", "Passes")
-            ) + held_back_leaks(path, text)
+            )
         if name == "SECURITY_REVIEW.md":
             return need_lines(text, ("**Overall confidence", "Tree:", "Must-fix:")) + \
-                need_sections(text, ("Findings", "Coverage")) + held_back_leaks(path, text)
+                need_sections(text, ("Findings", "Coverage"))
         if name.endswith("corrections.md") or parent == "triage":
-            return check_corrections(text) + held_back_leaks(path, text)
+            return check_corrections(text)
         if parent == "returns" and name.endswith(".json"):
             data = json.loads(text)
             return return_problems(data.get("worker", "") if isinstance(data, dict) else "",
@@ -1985,15 +1703,6 @@ def run_state(path):
         except st.StateError:
             continue
     return None
-
-
-def held_back_leaks(path, text):
-    """A required-changes file reaches the coder unedited: it may not name a
-    held-back check's file or test name (lib/held_back.py)."""
-    state = run_state(path)
-    if not state or not held_back.enabled(state):
-        return []
-    return held_back.leaks(text, Path(state["artifact_dir"]), state)
 
 
 def level_problems(path, rows):
@@ -2098,32 +1807,6 @@ def level_problems(path, rows):
             problems.append(f"{where} `{level}` is above its lowest acceptance check "
                             f"({have} in MANIFEST.md): the Level is the lowest level its "
                             "checks run at")
-    return problems
-
-
-def fault_problems(text, rows):
-    """What is wrong with SPEC_EVAL.md's `## Faults the running system showed`:
-    each bullet names a condition of the verdict table that is still open
-    (unmet or partial) and whose Level is `running system`, which
-    level_problems takes only from `autodev.py app`'s transcript. A fault the
-    script did not record an observation for is never routed as one."""
-    faults, problems = art.running_faults(art.find_section(text, art.RUNNING_FAULTS))
-    by_id = {r["#"].strip(): r for r in rows}
-    head = f"`## {art.RUNNING_FAULTS}`"
-    for cid, _ in faults:
-        row = by_id.get(cid)
-        if row is None:
-            problems.append(f"{head} names condition {cid}, which the verdict table lacks")
-            continue
-        level = art.verified_level(row.get("Level", ""))
-        if row["Verdict"].strip(" *_`").lower() not in ("unmet", "partial"):
-            problems.append(f"{head} lists condition {cid}, whose verdict is "
-                            f"`{row['Verdict'].strip()}`: a fault leaves its condition "
-                            "unmet or partial")
-        if level["level"] != art.RUNNING_LEVEL or level["not_verified"]:
-            problems.append(f"{head} lists condition {cid}, whose Level is not "
-                            f"`{art.RUNNING_LEVEL}`: only a fault `autodev.py app do` "
-                            "showed is listed there")
     return problems
 
 

@@ -9,12 +9,7 @@ Most counts are derived from state.json and the review files when the file is
 written. What state would forget is kept as it happens, in optional keys:
 `stops` and `stop_shown` (note_stop / clear_stop, called by `next`),
 `refusals` (cmd_work.record_job), a brief's `resent` (cmd_next.pending_briefs)
-and the risk re-check's `files` / `lines`. `held_back` is the held-back
-checks experiment's numbers (lib/held_back.py), null on a run without it: how
-many were written, how many failed the first time they gave a result while
-every committed check of the condition passed (`failed_alone`), how many of those
-the verifier's own probe caught too (`probe_caught`), and each coder or fixer
-briefed after they existed, with whether their folder was out of the worktree.
+and the risk re-check's `files` / `lines`.
 
 Format 2 adds time and tokens. `spawns.list` has one entry per attempt: each
 time a brief was sent out (its first send, then each time `next` sent it out
@@ -96,7 +91,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import artifacts as art
-from . import held_back, judgment
+from . import judgment
 from . import state as st
 
 FILE = "metrics.json"
@@ -209,8 +204,6 @@ def build(state, ad):
         "ci_triage": guarded(ci_triage, state, attempts_),
         "lookups": guarded(lookups, state, ad, attempts_),
         "diff": diff(state),
-        # An experiment (lib/held_back.py): None on a run that holds no check back.
-        "held_back": held_back.numbers(state),
     }
 
 

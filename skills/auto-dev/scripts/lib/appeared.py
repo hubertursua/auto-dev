@@ -5,14 +5,14 @@ would add: untracked and not ignored) under `appeared:` and leaves it where it
 is: it never deletes a file it can't prove is the recipe's. It also records
 each one here, in <artifact-dir>/app-appeared.json, with the session, so that
 nothing takes the file for part of the change. A session nobody saw end (the
-hold time passed, or the verifier died) is recorded the same way by the `app
+hold time passed, or the coder died) is recorded the same way by the `app
 down` or `app up` that reports it. Then:
 
 - `verify prep` and the quality gate never mark it intent-to-add, and `verify
   prep` leaves it out of evidence/changes.diff;
 - check-fresh.py leaves it out of the tree hash while git lists it as an
   untracked file (`untracked`, which it imports), so a file that appears
-  during the verifier's pass, and its deletion later, never make a result
+  during the coder's verification, and its deletion later, never make a result
   stale;
 - `commit` refuses while one is still there (`lingers`), and `next` stops and
   asks the user before it would ask for a commit; the ready-for-review gate
@@ -28,8 +28,8 @@ A recorded path must be a plain path inside the worktree: one that is
 absolute, holds a `.` or `..` segment, or lies under .auto-dev/ is dropped
 from the record with a warning, never read as a file the app left.
 
-A file of its own, not state.json: `app down` runs inside the verifier, while
-the orchestrator may be writing state.json for a worker that runs beside it.
+A file of its own, not state.json: `app down` runs inside the coder's job,
+while the orchestrator may be writing state.json.
 """
 
 import json

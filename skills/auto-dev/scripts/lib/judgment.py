@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import artifacts as art
 
-MUST_FIX_CATEGORIES = ("correctness", "tests", "acceptance-check")
+MUST_FIX_CATEGORIES = ("correctness", "tests", "evidence", "acceptance-check")
 ADVISORY_CATEGORIES = ("scope", "performance", "design", "conventions", "style")
 CATEGORIES = MUST_FIX_CATEGORIES + ADVISORY_CATEGORIES
 DETAIL_KEYS = ("Trigger path", "Judge", "Where", "Test", "Required change",

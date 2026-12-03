@@ -119,7 +119,7 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
-from . import appeared, codes, held_back
+from . import appeared, codes
 from . import artifacts as art
 from . import state as st
 from .output import CANNOT_RUN, FAILED, Fail, emit
@@ -155,7 +155,7 @@ ID_USE_RE = re.compile(rf"(?<![\w/.-])({ID_FORM})(?![\w-])")
 # outside one (phase6.verbatim). The other checks still run.
 QUOTED_RE = re.compile(r"<!-- auto-dev:quoted -->\n.*?^ *<!-- /auto-dev:quoted -->$",
                        re.MULTILINE | re.DOTALL)
-# How the acceptance section of a draft opened before the verifier ran starts
+# How the acceptance section of a draft opened with no evidence starts
 # (cmd_pr.not_verified writes it).
 NOT_VERIFIED_YET = "Not verified yet. The tests for these requirements"
 # Terms only the pipeline uses; words like "verifier" are ordinary English.
@@ -829,8 +829,7 @@ def lint_body(text, state, checklist=True):
     Everywhere: over 60,000 characters (`pr publish` cuts the quoted command
     output first, so only text written by hand is left to shorten), the
     attribution line missing, a `.auto-dev/` path, an absolute worktree or
-    home path, a held-back check's file or test name (on a run that holds
-    checks back), or something that looks like a secret; and, with
+    home path, or something that looks like a secret; and, with
     `checklist`, a checklist from the repo's PR template that lost its items
     (off once the PR is open, where a person may have edited it on GitHub).
     In the evidence block only (cmd_pr.evidence, between its markers; the
@@ -897,25 +896,23 @@ def lint_body(text, state, checklist=True):
                               (os.path.expanduser("~"), "a home directory", False)):
         if path_shown(text, path, whole):
             problems.append(f"shows {what}; replace it with `.` or `~`")
-    # On a run that holds checks back: none is named to the PR's readers.
-    problems += held_back.leaks(text, Path(state.get("artifact_dir") or "."), state)
     secrets = looks_secret(text)
     if secrets:
         problems.append(f"{len(secrets)} line(s) look like a secret; drop them")
-    # The draft's description lists no verdict (the verifier runs on the draft).
+    # A description written with no evidence yet lists no verdict.
     # Each line as generate writes it: the words elsewhere (a summary
     # sentence, a reason) don't stand in for a condition's own line.
     expected = Counter() if NOT_VERIFIED_YET in block else Counter(
         not_running_lines(state.get("artifact_dir"), state))
     dropped = sum(max(0, n - block.count(line)) for line, n in expected.items())
     if dropped > 0:
-        problems.append(f"{dropped} requirement(s) the verifier marked `{art.NOT_RUNNING}` "
+        problems.append(f"{dropped} requirement(s) the coder marked `{art.NOT_RUNNING}` "
                         "no longer say so: put the line back under each")
     listed = block.split(NOT_RUNNING_HEADING + "\n", 1)[1].split("\n#", 1)[0] \
         if NOT_RUNNING_HEADING + "\n" in block else ""
     unlisted = sum(expected.values()) - len(re.findall(r"^- \*\*", listed, re.MULTILINE))
     if unlisted > 0:
-        problems.append(f"{unlisted} requirement(s) the verifier marked `{art.NOT_RUNNING}` "
+        problems.append(f"{unlisted} requirement(s) the coder marked `{art.NOT_RUNNING}` "
                         f"are missing from the list under `{NOT_RUNNING_HEADING}`: put "
                         "each item back, with its reason")
     if found and NOT_VERIFIED_YET not in block and state.get("artifact_dir"):
@@ -1028,7 +1025,6 @@ def record_kept(artifact_dir, state, reason):
     is rewritten in place instead. The error when neither write worked, else None."""
     state["gates"].append({"gate": "cleanup", "choice": "keep", "reason": reason,
                            "at": st.now(), "seq": st.seq(state)})
-    held_back.sweep(state)  # the run is finished: its held-back checks go
     try:
         st.save(artifact_dir, state)
     except OSError:
@@ -1072,10 +1068,8 @@ def cleanup_worktree(args):
         # (st.cleanup_pending) and `next` no longer gives this command.
         state["gates"].append({"gate": "cleanup", "choice": "keep", "reason": REFUSED_REMOVAL,
                                "at": st.now(), "seq": st.seq(state)})
-        held_back.sweep(state)  # the run is finished
         st.save(args.dir, state)
         raise Fail(f"git refused to remove {wt}; leave it in place and report what is "
                    f"there:\n{(err or out).strip()}", FAILED, "REFUSED")
-    held_back.sweep(state)  # the held-back checks kept outside the worktree go too
     emit(args.json, "REMOVED", wt)
     return 0

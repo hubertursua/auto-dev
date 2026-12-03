@@ -934,16 +934,14 @@ class ValidateConfigTest(unittest.TestCase):
             self.assertEqual(r.returncode, 1, bad)
             self.assertIn(said, r.stderr, bad)
 
-    def test_held_back_checks_is_true_or_false(self):
+    def test_held_back_checks_is_no_longer_used(self):
+        # The experiment was removed in 6.0: a file that still sets the key
+        # validates, with a warning to delete it.
         for value in ("true", "false"):
-            r = self.validate(f"held_back_checks: {value}\n")
-            self.assertEqual(r.returncode, 0, r.stderr)
-            r = self.validate_profile(self.PROFILE + f"held_back_checks: {value}\n")
-            self.assertEqual(r.returncode, 0, r.stderr)  # a profile key too
-        for bad in ('"on"', "1", "[true]"):
-            r = self.validate(f"held_back_checks: {bad}\n")
-            self.assertEqual(r.returncode, 1, bad)
-            self.assertIn("held_back_checks", r.stderr)
+            for r in (self.validate(f"held_back_checks: {value}\n"),
+                      self.validate_profile(self.PROFILE + f"held_back_checks: {value}\n")):
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("held_back_checks: no longer used", r.stdout + r.stderr)
 
     RECIPE = ('run_recipe:\n  seed: ["npm run build"]\n  start: "npm run dev"\n'
               '  ready: "node scripts/ready.js"\n  ready_timeout: 60\n'

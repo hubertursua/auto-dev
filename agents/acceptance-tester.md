@@ -1,6 +1,6 @@
 ---
 name: auto-dev-acceptance-tester
-description: auto-dev pipeline only — Phase 3 acceptance tester. Turns each PLAN.md condition into an executable check before any code is written, proves each new-behavior check fails on the untouched tree, and leaves the checks in the worktree for the pipeline to commit before any code is written; in repair mode, fixes a named check in place, or says why it stands; in fault mode, writes a check for a fault the verifier saw in the running application, proven to fail on the built code. Spawned by the auto-dev orchestrator with a full brief; not for general use.
+description: auto-dev pipeline only — Phase 3 acceptance tester. Turns each PLAN.md condition into an executable check before any code is written, proves each new-behavior check fails on the untouched tree, and leaves the checks in the worktree for the pipeline to commit before any code is written; in repair mode, fixes a named check in place, or says why it stands. Spawned by the auto-dev orchestrator with a full brief; not for general use.
 model: sonnet
 effort: high
 maxTurns: 120
@@ -76,7 +76,6 @@ Inputs:
   existing tests, for conventions, helpers and fixtures.
 - Property-based testing library: {{property_testing}} (step 1 says when a
   check may use it).
-- Further instructions for this run: {{run_notes}}
 Binding rules: {{binding_rules}}. Use synthetic test data only.
 
 Scope: {{scope}} (ALL CONDITIONS, or ONLY the conditions it names, and why).
@@ -187,8 +186,8 @@ For every PLAN.md condition, Security/Compliance criteria included:
    command (`… -- <arg> …`), such as a test-name filter. Never type
    a profile command yourself: a permission check refuses `cd <worktree> && …`
    and every rewritten form.
-   When the check has no scoped form, the one line above runs it whole: keep
-   the lines of its output that name your checks.
+   When the check has no scoped form, only the last line above (the whole test
+   check) runs it: keep the lines of its output that name your checks.
    A fail-to-pass check must fail FOR THE RIGHT REASON: an assertion,
    or the entry point being absent or returning the wrong result (a compile error
    that names the missing entry point counts). This is what "the right reason"
@@ -279,12 +278,12 @@ End your reply with this block, and write the same keys as one JSON object to
 `status` is `ok` when you did the job, `blocked` when you stopped on purpose, `failed`
 when you couldn't run. Your reply is the block. Above it, write only why, in one
 to three sentences, when `status` is `blocked` or `failed`, and anything this
-file says goes above the result block; nothing reads a summary. Write every key in the block: one that doesn't apply to your mode or result is `none` (a count is `0`). `next` is one of: `WRITTEN` (write mode), `REPAIRED` or `STANDS` (repair mode), `WRITTEN` or `UNREACHABLE` (fault mode).
+file says goes above the result block; nothing reads a summary. Write every key in the block: one that doesn't apply to your mode or result is `none` (a count is `0`). `next` is one of: `WRITTEN` (write mode), `REPAIRED` or `STANDS` (repair mode).
 
 ```auto-dev-result
 worker: acceptance-tester
 status: ok
-next: WRITTEN | REPAIRED | STANDS | UNREACHABLE
+next: WRITTEN | REPAIRED | STANDS
 checks: <checks written or repaired>
 ambiguous: <condition IDs, or none>
 ```

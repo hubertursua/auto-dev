@@ -22,10 +22,9 @@ default 4. `next` spends a round before the action that needs it and prints a
 `BUDGET:` line when it does. You never spend one yourself.
 
 Each of these spends one round: each correction after a review pass (one
-round for everything the pass left open: the verifier's
-items, the review's findings, a repair of the checks either calls wrong, a
-check the acceptance tester writes for a fault the verifier saw in the running
-application before the coder fixes it, the planner's revision that
+round for everything the pass left open: the review's findings (the coder's
+evidence among them), a repair of the checks it calls wrong, the planner's
+revision that
 reconsiders the approach once three review passes in a row have each found
 must-fix issues, and red CI on the pushed commit, which joins it), for
 people's comments on the PR, or for red CI alone.
@@ -46,7 +45,9 @@ Free (no round), but bounded: the acceptance tester's one more go for gaps
 (gaps again stop) and its rewrite for the other reading of an ambiguous
 condition, the coder's corrections for a red quality gate (up to two, the
 second only when the first changed what fails; red after them stops), and a
-`BLOCKED` step's one re-dispatch (blocked again in the same change stops). Free: every review pass (the verifier with the review), every
+`BLOCKED` step's one re-dispatch (blocked again in the same change stops). Free: every review pass, every
+coder verification on its own (after another worker or an outside commit
+changed the code, or the risk re-check raised the tier), every
 quality-gate run, a user's "Revise plan" at the post-plan gate, a re-spawn after a
 worker failed once, the entry-point repair a plan revision calls for, a stop
 and whatever the user's answer to it runs (a fix, a retry, a sign-off), the
@@ -75,21 +76,21 @@ it (_Overriding a stop_, below).
 | 4 | the run was started on auto-dev 3.x, 4.x or 5.x | `resume` prints `OLD-VERSION` |
 | 5 | the task is too big for one PR | the planner returns `OVERSIZED` |
 | 6 | a worker did not return ok twice running: it stopped on purpose, failed, or one of each (lifted by `auto-dev continue`) | `next` records a second result that is not ok |
-| 7 | a worker was spawned three times and never left a result `next` accepts; or a worker with a turn cap (`maxTurns`: the coder 150 turns, the acceptance tester 120) ended without writing its result file twice: after the first miss `next` sends it out once more, as a new brief that tells it to keep its edits and finish (lifted by `auto-dev continue`, which gives it that one more go again) | `next` |
+| 7 | a worker was spawned three times and never left a result `next` accepts; or a worker with a turn cap (`maxTurns`: the coder 250 turns, the acceptance tester 120) ended without writing its result file twice: after the first miss `next` sends it out once more, as a new brief that tells it to keep its edits and finish (lifted by `auto-dev continue`, which gives it that one more go again) | `next` |
 | 8 | the planner judged the conditions impossible to meet | planner returns `SPEC_IMPOSSIBLE` |
 | 9 | the quality gate is still red after the coder's corrections for it (up to two; the second only when the first changed what fails), on the Build stage's gate or on the gate run whole after CI can't be watched, or a check rewrites the code on every run, or `next` asked for the gate 3 times on the same code and no run was recorded (it never finished: run it in the background). _I fixed it myself_ runs the gate again; a sign-off (not for a gate that never finished) counts the failing checks green for the rest of the run | `autodev.py quality-gate` exit 1, then `next` |
-| 10 | the mutation step may have left a planted change in the source | verifier returns `MUTATION_LEFT_CHANGES` |
+| 10 | the mutation step of the coder's verification may have left a planted change in the source (in the Build stage or any correction) | coder returns `MUTATION_LEFT_CHANGES` |
 | 11 | the budget ran out (a review pass's correction before the PR is marked ready goes to the ready-for-review gate instead, which offers "Add a round and fix it"). Lifted when the user adds rounds (`budget raise`, above) | `next` |
 | 12 | a report is stale again right after its own re-run (lifted by `auto-dev continue`) | `check-fresh`, inside `next` |
-| 13 | the pass's verifier or reviewer did not return ok twice running (lifted by `auto-dev continue`) | `next` |
+| 13 | the pass's reviewer did not return ok twice running (lifted by `auto-dev continue`) | `next` |
 | 14 | the commit failed, or does not carry the checked code; or a file the running app left in the worktree (`app down`'s `appeared:`, recorded in `.auto-dev/app-appeared.json`) is still there when a commit is due: the report names each one, and the user deletes it or lists it in the repository's local exclude file, never `.gitignore`, which is part of the change (an index entry is unstaged first; the report gives the command), and fixes the recipe; or keeps it in the change only by naming it: the fix option, whose fixer names it in its Changed list. A worker's own run rewriting the file takes nothing in: the stop still asks. Lifted by `auto-dev continue` | `commit` exit 1 or 3, then `next`; for a file the app left, `next` before the commit (`commit` refuses it too, exit 2) |
 | 15 | CI is red for a reason the code can't fix: a secret or credential (`SECRET`), infrastructure (`INFRA`), a flaky test (`FLAKY`) or no clear cause (`UNKNOWN`). Reported before Jira moves to In Review. Lifted by `auto-dev continue` once the cause is fixed and CI re-run: CI is watched again | triager's CI mode |
 | 16 | someone pushed commits to the PR branch the pipeline didn't check, seen before a CI watch, a push or a gate (and at the main gate). Lifted once the user brings `origin/<branch>` into the worktree with the command the report names (`git merge --ff-only`; a `git merge` and a push when the run's own unpushed commit diverged from it; with an uncommitted correction set aside in a stash first and popped after) and says `auto-dev continue`: the commits are re-checked, an uncommitted correction with them, then the run goes on. A head pushed from the worktree is re-checked with no stop. When no one pushed but the user rebased or amended the branch in the worktree and didn't push it (the PR branch still at the commit the run verified and pushed), the report instead asks the user to push the rewritten branch themselves (`git push --force-with-lease`; the run never force-pushes) and say `auto-dev continue`: the run goes on from the push | `next` (the PR branch fetched; `check-fresh --ref` at the main gate) |
 | 17 | CI is red at the main gate | `next` |
 | 18 | GitHub refused or only queued the merge | `merge-pr` exit 3 or 4, then `next` |
 | 19 | the user chose Stop at a gate or pause | `gate … stop` |
-| 20 | a later worker found a PLAN.md condition or criterion wrong or missing (the verifier, the reviewer, or the triager from a PR comment): the report names each item from `spec-problems/<worker>-<n>.md`. Workers never change the plan's conditions; the user decides, and a sign-off keeps it as written | `next`, on a result with `spec_problems` |
-| 21 | the acceptance tester ruled a check right as written (STANDS) that the verifier, a review finding or a PR comment called wrong: the report names both sides. A sign-off keeps the check as written | `next` |
+| 20 | a later worker found a PLAN.md condition or criterion wrong or missing (the reviewer, or the triager from a PR comment): the report names each item from `spec-problems/<worker>-<n>.md`. Workers never change the plan's conditions; the user decides, and a sign-off keeps it as written | `next`, on a result with `spec_problems` |
+| 21 | the acceptance tester ruled a check right as written (STANDS) that a review finding or a PR comment called wrong: the report names both sides. A sign-off keeps the check as written | `next` |
 | 22 | a free step came round a second time: the acceptance checks still have gaps after the tester's one more go, a condition still reads two ways after the planner's decision, or the coder stopped a step again after the planner's decision in the same change | `next` |
 | 23 | a CI watch run since the pushed commit was made reported on another commit (`ci-watch` run without `--sha`, so it watched an unpushed tests commit on top), so CI never reported on the commit that ships. The report names both commits. Lifted by `auto-dev continue` or _I fixed it myself_: CI is watched on the pushed commit again. No sign-off | `next` |
 
@@ -117,16 +118,15 @@ the next session:
 
 - **Evidence from the running application that is not there** (no number):
   the PR description shows what `autodev.py app` recorded for each condition
-  the verifier's report says was exercised in the running app, and `next`
+  the coder's report says was exercised in the running app, and `next`
   checks it before generating the description (and `pr publish` again). When
   a condition has no valid observation on the report's tree, or a file its
   run names is gone or changed, `next` stops and names each one; nothing is
-  published. _I fixed it myself_ sets the pass's verifier result aside: the
-  verifier runs again and observes the app anew (with no verifier result in
-  the pass, it only checks the evidence again). When the evidence fails again
-  after that, the stop offers a sign-off: the description is published with
-  those conditions marked "Not verified against the running system", and the
-  sign-off listed in it; a later verifier result is held to its evidence
+  published. _I fixed it myself_ has the coder verify again (its verify
+  mode, no round), which observes the app anew. When the evidence fails
+  again after that, the stop offers a sign-off: the description is published
+  with those conditions marked "Not verified against the running system", and
+  the sign-off listed in it; a later coder result is held to its evidence
   again. When `pr publish` refuses twice running because the evidence changed
   after the description was generated, `next` stops instead of generating a
   third time; `auto-dev continue` goes on once nothing writes there. Never
@@ -154,7 +154,7 @@ correction its new result calls for is paid as usual.
 
 | Answer | Records | Then |
 |---|---|---|
-| a typed instruction | `override fix --text "<the user's words>"` | the **fixer** is spawned with the words, its consent. It does what they say and nothing more: in the code, the tests, or the run's PLAN.md or acceptance checks when they name them. `FIXED`: the step that stopped runs again, and so does what depends on what changed (the quality gate on changed code; in Phase 6, a pass, the verifier and the review, on the changed files, the verifier's first pass when PLAN.md changed). `record` refuses a report that leaves out a path the fixer changed. A check the fixer edits in the worktree is committed as a new tests commit once its fix is recorded, and `check-tests.py` guards it from then on; for a change to MANIFEST.md's rows it runs `autodev.py amend-checks`, which works only while its fix is open. `record` refuses a dropped test still in its file, a condition left with no check and no Not automatable row, and `FIXED` with a status other than ok. A change to the run's settings in `state.json` (a gate check's command) counts as a changed path: kept with `FIXED`, put back otherwise. Auto mode can refuse an agent's own edit of those files as test removal. `NEEDS_CONSENT` (the fix needs more than the words allow) or `CANNOT_FIX`: whatever it changed is put back, and the question comes again, with its proposal or its reason |
+| a typed instruction | `override fix --text "<the user's words>"` | the **fixer** is spawned with the words, its consent. It does what they say and nothing more: in the code, the tests, or the run's PLAN.md or acceptance checks when they name them. `FIXED`: the step that stopped runs again, and so does what depends on what changed (the coder's verification and the quality gate on changed code; in Phase 6, a review pass on the changed files). `record` refuses a report that leaves out a path the fixer changed. A check the fixer edits in the worktree is committed as a new tests commit once its fix is recorded, and `check-tests.py` guards it from then on; for a change to MANIFEST.md's rows it runs `autodev.py amend-checks`, which works only while its fix is open. `record` refuses a dropped test still in its file, a condition left with no check and no Not automatable row, and `FIXED` with a status other than ok. A change to the run's settings in `state.json` (a gate check's command) counts as a changed path: kept with `FIXED`, put back otherwise. Auto mode can refuse an agent's own edit of those files as test removal. `NEEDS_CONSENT` (the fix needs more than the words allow) or `CANNOT_FIX`: whatever it changed is put back, and the question comes again, with its proposal or its reason |
 | Approve the fixer's proposal | `override approve` | the fixer runs again, told to do what it proposed |
 | I fixed it myself | `override retry` | the result that stopped is set aside and its step runs again; a worker that failed twice, a refused `pr publish`, red CI or a CI watch on another commit (#6, #7, #12, #15, #17, #23) get what `auto-dev continue` gives them |
 | Sign off and go on | `override signoff --text "<why>"` | the result is accepted as if it had passed: a red gate as green (for the rest of the run, while only the checks signed off fail), a disputed check as standing and a wrong criterion as written (each later worker that judges it is told the user kept it, `checks_kept` or `spec_kept` in its brief), open findings as known (the ready-for-review gate names them), an `OVERSIZED` task as fitting, evidence from the running application that failed its check again after a retry as absent (the description marks those conditions "Not verified against the running system"). Named in `WORK_LOG.md`, the ready-for-review gate's summary and the PR body. Never offered on red CI, a confirmed security finding, a mutation that may have left changes, a stale report, impossible conditions or commits the pipeline didn't check |
@@ -235,10 +235,10 @@ deletion makes nothing stale. `next` and the Phase 6 commands run
 
 | When | A stale report means | What happens |
 |---|---|---|
-| Start of Phase 6, nothing committed yet | the code changed outside the pipeline since the Build stage | the quality gate runs again before the first commit; the verifier and the review then run on the draft PR |
+| Start of Phase 6, nothing committed yet | the code changed outside the pipeline since the Build stage | the coder verifies it and the quality gate runs again before the first commit; the review then runs on the draft PR |
 | `commit` | the code changed after its checks | re-checked as above, then committed |
-| The ready-for-review gate | the code changed after the reviews | the quality gate runs again, then a pass (the verifier and the review) on the change; it is committed on top and the gate is asked again |
-| Before a CI watch, a push or a gate (the PR branch's head), and before the main gate (`--ref origin/<branch>`) | someone pushed to the PR branch | stop (#16), or no stop when the worktree's HEAD is that head already; once the commits are in the worktree, the quality gate runs again, a pass (the verifier and the review) covers what they changed, `commit` verifies the new head, or commits the re-check's edits on top, and the run goes on: CI is watched on the new head and the gate is asked again. When the branch is still at the commit the run verified and pushed and only the worktree's branch was rewritten (a rebase or amend not pushed), stop (#16) asking the user to force-push it |
+| The ready-for-review gate | the code changed after the reviews | the coder verifies it and the quality gate runs again, then a review pass on the change; it is committed on top and the gate is asked again |
+| Before a CI watch, a push or a gate (the PR branch's head), and before the main gate (`--ref origin/<branch>`) | someone pushed to the PR branch | stop (#16), or no stop when the worktree's HEAD is that head already; once the commits are in the worktree, the coder verifies them and the quality gate runs again, a review pass covers what they changed, `commit` verifies the new head, or commits the re-check's edits on top, and the run goes on: CI is watched on the new head and the gate is asked again. When the branch is still at the commit the run verified and pushed and only the worktree's branch was rewritten (a rebase or amend not pushed), stop (#16) asking the user to force-push it |
 | The same check, stale twice running | the re-run didn't settle it | stop (#12) |
 
 ## Lookups
@@ -254,8 +254,8 @@ instead of reading it. It answers only these kinds of question:
 
 Ask for a fact, never a verdict, and only to route the run or to answer
 the user. Whether code is correct, safe or done, or what should change, is not
-yours to settle (hard rule 2): run `next`, and the verifier and the reviewer
-give that verdict from evidence. A lookup returns `OUT_OF_SCOPE` for a verdict
+yours to settle (hard rule 2): run `next`, and the coder's verification and
+the reviewer give that verdict from evidence. A lookup returns `OUT_OF_SCOPE` for a verdict
 question. If you still need a fact, ask the question it suggests after `ask
 instead:`, and pass the answer on as a fact, never as a ruling. To ask one:
 

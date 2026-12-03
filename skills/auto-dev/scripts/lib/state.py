@@ -70,7 +70,7 @@ MUTATION_MAX, MUTATION_STANDARD_MAX = 20, 3  # the caps' defaults (.auto-dev.yml
 
 
 def mutation_cap(state):
-    """The most mutants this run's verifier keeps across its passes; 0 is off.
+    """The most mutants this run's coder keeps across its verifications; 0 is off.
     A high-risk run gets `mutation.max`; a standard-risk run gets
     `mutation.standard_max`, never more than `mutation.max`, whose 0 turns
     mutation off on every run. A state written before 5.2 has no standard

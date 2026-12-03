@@ -9,7 +9,7 @@ Usage:
     autodev.py override leave
 
 A stop that can be overridden (a red quality gate, an impossible spec, a
-check the tester and the verifier disagree on, a worker that failed twice, a
+check the tester and the code review disagree on, a worker that failed twice, a
 commit or merge that failed, …) prints a QUESTION with its REPORT, and `next`
 saves which step stopped in state.json. Each command here answers that
 question; it is refused when `next` did not just stop on such a step.
@@ -228,6 +228,8 @@ def apply_retry(state, retry, seq):
                 corr["aside"] = seq
     if retry.get("lift"):
         lift(state, seq)
+    if retry.get("verify"):  # the coder verifies again (cmd_next.reverify_step)
+        p6["reverify"] = seq
     if retry.get("gate"):  # the quality gate runs again, whatever it found before
         for run in state.get("gate_runs") or []:
             run.setdefault("aside", seq)
