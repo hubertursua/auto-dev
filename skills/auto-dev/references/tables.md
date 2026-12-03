@@ -64,7 +64,7 @@ it (_Overriding a stop_, below).
 |---|---|---|
 | 1 | `gh` missing or signed out, `origin` not on GitHub, python3 < 3.9 or no PyYAML | `next` (setup) exit 4 |
 | 2 | invalid `.auto-dev.yml`, the profiler leaving no usable draft twice running (not ok, an invalid draft, or one of each), no test command in the quality gate, the user's Stop at the profile question or the gate-check question, a setup worker that never returned | `next` (setup) exit 4 |
-| 3 | a seeded file not gitignored, a setup command missing or failing (the run is kept: once the file the `REPORT` names is fixed, `auto-dev continue` runs setup again); in a worktree the user made, uncommitted changes, another task's run or a stray `.auto-dev/` there, or no `origin/<base>` it shares history with | `next` (setup) exit 4 |
+| 3 | a seeded file not gitignored, a setup command missing or failing (the run is kept: once the file the `REPORT` names is fixed, `auto-dev continue` runs setup again); in a worktree the user made, uncommitted changes, another task's run or a stray `.auto-dev/` there, or no `origin/<base>` it shares history with; a base origin doesn't have (the `REPORT` says whether it came from `--base`, `branches.base` or the default branch), before anything is made; a `--base` other than the base of the task's run that exists, which is fixed for that run | `next` (setup) exit 4 |
 | 4 | the run was started on auto-dev 3.x or 4.x | `resume` prints `OLD-VERSION` |
 | 5 | the task is too big for one PR | the planner returns `OVERSIZED` |
 | 6 | a worker did not return ok twice running: it stopped on purpose, failed, or one of each (lifted by `auto-dev continue`) | `next` records a second result that is not ok |
