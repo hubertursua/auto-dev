@@ -53,6 +53,11 @@ re-check after a sign-off, and a fix the user names at the ready-for-review
 gate with the review pass on it. Open items a re-check finds are a new
 correction, paid as usual.
 
+A follow-up job sent to the worker that did the job before it (`next`'s
+`CONTINUE` line; `continue_workers: false` in `.auto-dev.yml` turns this off)
+costs what the same job sent to a fresh spawn costs: the same round, or none,
+and one spawn.
+
 ## Stop conditions
 
 Each one ends with `next` exiting 4 (or the command named exiting 1). Tell the

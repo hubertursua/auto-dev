@@ -36,6 +36,12 @@ a spawn or a stop between two asks clears the stamp, so the wait starts at the
 later ask; `time` has the run's seconds from its creation to this write, with
 and without the gates' waits. A stop's question is not timed.
 
+A follow-up job `next` offered to the worker that did the job before it (a
+CONTINUE line) is a spawn like any other. Its first attempt names that job
+(`continues`), and `continued` says whether it went there: true when its
+tokens line names the same agent as that job's, false when another, null when
+it wasn't offered or no line tells. `spawns.continued` counts them.
+
 Tokens come from the plugin's SubagentStop hook (scripts/spawn-tokens.py),
 which appends one line per stopped auto-dev worker to the run's tokens file,
 beside its metrics copy (tokens_path): the worker's job and the cumulative
@@ -192,7 +198,8 @@ def build(state, ad):
                 "size": state.get("size"), "high_risk": state.get("high_risk")},
         "events": state.get("events", 0),
         "spawns": {"total": sum(spawns.values()), "by_worker": spawns,
-                   "list": attempts_, "seconds": seconds_by_worker(attempts_)},
+                   "list": attempts_, "seconds": seconds_by_worker(attempts_),
+                   "continued": continued_counts(attempts_)},
         "tokens": token_totals(attempts_),
         "gates": {"total": len(gates_),
                   "seconds": sum(g["seconds"] for g in gates_ if g["seconds"] is not None),
@@ -260,12 +267,32 @@ def attempts(state, lines=()):
         for i, start in enumerate(sends):
             attempt += 1
             end, outcome = ends[i]
+            # Only a brief's first send is offered to an earlier worker: one sent
+            # out again goes to a fresh spawn (cmd_next pending_briefs).
+            offered = b.get("continues") if i == 0 else None
             out.append({"worker": b["worker"], "mode": b.get("mode"), "brief": b["n"],
                         "attempt": attempt, "started": start,
                         "seconds": seconds_between(start, end), "outcome": outcome,
-                        "tokens": summed(owned[i])})
+                        "tokens": summed(owned[i]), "continues": offered,
+                        "continued": continued(lines, offered, owned[i])})
         last_attempt[(b["worker"], b["n"])] = attempt
     return out
+
+
+def continued(lines, offered, owned):
+    """Whether an attempt offered to the worker that did job `offered` went to
+    it: its tokens line names the same agent as a line of that job. None when
+    it wasn't offered, or no line with an agent id on each side tells."""
+    def ids(found):
+        return {(x.get("session"), x["agent"]) for x in found
+                if isinstance(x.get("agent"), str) and x["agent"]}
+
+    if not offered:
+        return None
+    earlier, mine = ids(x for x in lines if x["job"] == offered), ids(owned)
+    if not earlier or not mine:
+        return None
+    return bool(earlier & mine)
 
 
 def iso(seconds):
@@ -275,6 +302,14 @@ def iso(seconds):
 def seconds_between(start, end):
     a, b = epoch(start), epoch(end)
     return None if a is None or b is None else max(0, round(b - a))
+
+
+def continued_counts(attempts_):
+    """How many spawns `next` offered to an earlier worker (a CONTINUE line),
+    how many the hook saw go to it, and how many to a fresh spawn instead."""
+    return {"offered": sum(1 for a in attempts_ if a["continues"]),
+            "continued": sum(1 for a in attempts_ if a["continued"]),
+            "fresh": sum(1 for a in attempts_ if a["continued"] is False)}
 
 
 def seconds_by_worker(attempts_):

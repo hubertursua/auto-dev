@@ -144,6 +144,18 @@ and the same `next` briefs that job again with the issues in its
 `previous_issues` slot. Never write the retry brief yourself (`brief --retry`)
 and never fix the worker's file yourself.
 
+**A `CONTINUE` line** under an `AGENT` names the job (`<worker>-<n>`, with
+its agent ID when `next` knows it) whose worker should get this follow-up job,
+because it builds on that worker's own last one. If you spawned that worker in
+this session and have its agent ID (its spawn's result gave it), send it the
+`PROMPT` with the SendMessage tool (load SendMessage with ToolSearch first
+when it is listed only by name). It resumes in the background: wait for its
+completion notification as for a parallel spawn. If you don't have it, or the
+send is refused, spawn the `AGENT` with the same `PROMPT` as usual; the
+`PROMPT` works for both. Either way, run `next` once it has returned. `next`
+never offers a judge's later look (only a retry of the same job it refused or
+cut off), or a worker from an earlier session.
+
 **A stop** is not final. Some stops are the user's call by design: a worker
 found a PLAN.md condition wrong or missing, or the acceptance tester ruled a
 check right that another worker called wrong. Workers never settle the

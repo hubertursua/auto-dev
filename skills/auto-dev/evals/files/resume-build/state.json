@@ -208,6 +208,7 @@
     "ci": "none",
     "ci_timeout": 30,
     "commit_format": "",
+    "continue_workers": true,
     "gate": [
       {
         "command": "<the profile's test command>",

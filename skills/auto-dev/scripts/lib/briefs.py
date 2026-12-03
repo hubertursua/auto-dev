@@ -182,3 +182,46 @@ def render(worker, n, mode, values):
         lines.append(f"{name}: {first}")
         lines += [f"  {line}" for line in rest]
     return "\n".join(lines) + "\n"
+
+
+def parse(text):
+    """A brief file's `name: value` lines, as {name: value} (render's inverse:
+    a value's indented lines join it again; the title line is skipped)."""
+    values, name = {}, None
+    for line in text.splitlines()[1:]:
+        if line.startswith("  ") and name is not None:
+            values[name] += "\n" + line[2:]
+            continue
+        found = re.match(r"([a-z_]+): ?(.*)$", line)
+        if found:
+            name = found.group(1)
+            values[name] = found.group(2)
+    return values
+
+
+def render_since(worker, n, earlier, old, new, full):
+    """The short brief of a follow-up job sent to the worker that did job
+    <worker>-<earlier> (`autodev.py next`'s CONTINUE line). It always lists
+    the job's own lines: its mode and every slot the caller sets (CALLER and
+    OPTIONAL) that is set, since a file such a line names (a corrections
+    file, say) may keep its path and hold new contents. Of the AUTO slots,
+    filled from the run, it lists those whose value changed from that job's
+    brief (`old`; a slot not there reads as `none`). `full` is the whole
+    brief's path, written beside it for a fresh spawn."""
+    lines = [f"# Brief — {worker} #{n}, continuing your job {worker} #{earlier}",
+             (f"You did {worker} #{earlier} earlier in this conversation. This is your "
+              "next job: your instructions are the same. Below are this job's mode and "
+              "its own lines, and every other line whose value changed from that job's "
+              "brief; every line not listed here is as it was there. A file a line "
+              "names may have new contents even where its path is the same: read it "
+              f"again. The whole brief is {full}."), ""]
+    for name in sorted(set(old) | set(new)):
+        value = new.get(name, "none")
+        own = name == "mode" or kind(worker, name) in ("caller", "optional")
+        changed = old.get(name, "none") != value
+        if not changed and not (own and value != "none"):
+            continue
+        first, *rest = value.split("\n") if value else ["none"]
+        lines.append(f"{name}: {first}")
+        lines += [f"  {line}" for line in rest]
+    return "\n".join(lines) + "\n"

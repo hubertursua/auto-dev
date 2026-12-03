@@ -24,6 +24,14 @@ on indented lines; `none` means not set), and its `mode:` line says which mode
 section applies. Keep
 any single command under 3 minutes unless this file says otherwise.
 
+Your follow-up job (a re-check of the revision) may come to you in the
+conversation where you did the job before it. Its prompt then names a short
+brief beside the whole one: read only that. It lists this job's mode and own
+lines, and every other line that changed; every line it leaves out stands.
+Files have moved on since your last job, even one a line names by the same
+path: read again each file you act on, rather than trusting what you remember
+of it.
+
 Previous issues: {{previous_issues}}. When set, your last spawn for this job
 did not return a result the run could use: this says why, and what to do.
 Fix each issue it lists. When it says `record` refused your return, it also

@@ -909,8 +909,45 @@ def brief(args):
     return 0
 
 
-def prompt_for(path):
-    return f"Your brief is at {path}. Read it first."
+def prompt_for(path, since=None, earlier=None):
+    """The Agent call's prompt for brief `path`. With `since`, the short brief
+    of a follow-up job (write_since), and `earlier`, the brief entry of the job
+    it continues, one prompt serves both ways the job can go out: to the
+    worker that did `earlier`, which reads only what changed, and to a fresh
+    spawn, which reads the whole brief."""
+    if since is None:
+        return f"Your brief is at {path}. Read it first."
+    return (f"Your brief is at {path}. If you did {earlier['worker']} #{earlier['n']} "
+            f"earlier in this conversation, read only {since} instead: it lists what "
+            "changed since that job's brief. Otherwise read the brief first.")
+
+
+def since_path(ad, worker, n):
+    """Where write_since puts the short brief of job <worker>-<n>: beside its
+    brief, under a name next_number never counts."""
+    return Path(ad) / "briefs" / f"{worker}-{n}.continue.md"
+
+
+def write_since(ad, entry, earlier):
+    """Write the short brief of brief entry `entry`, a follow-up job `next`
+    offers to the worker that did brief entry `earlier`: the lines of its
+    brief that changed since that job's (briefs.render_since). Marks `entry`
+    as offered (`continues`, which metrics.json reads; the caller saves).
+    Returns its path, or None when a brief file can't be read: the job then
+    goes to a fresh spawn only."""
+    folder = Path(ad) / "briefs"
+    full = folder / f"{entry['worker']}-{entry['n']}.md"
+    try:
+        old = briefs.parse((folder / f"{earlier['worker']}-{earlier['n']}.md")
+                           .read_text(encoding="utf-8"))
+        new = briefs.parse(full.read_text(encoding="utf-8"))
+        path = since_path(ad, entry["worker"], entry["n"])
+        path.write_text(briefs.render_since(entry["worker"], entry["n"], earlier["n"],
+                                            old, new, full), encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    entry["continues"] = job(earlier["worker"], earlier["n"])
+    return path
 
 
 def write_brief(state, where, worker, mode, given, retry=None, note=None):
