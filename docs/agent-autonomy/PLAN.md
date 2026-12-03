@@ -1,7 +1,8 @@
 # Agent autonomy: what the workers may fix themselves (6.0.0)
 
-**Status:** decisions agreed with the maintainer on 2026-12-03; the work PRs below
-are not started. They land on `feat/release-6-0-0` before the 5.3.0 vs 6.0.0
+**Status:** decisions agreed with the maintainer on 2026-12-03 (items 11–13 and
+the changes to B5, B7 and D11 later the same day); the work PRs below are not
+started. They land on `feat/release-6-0-0` before the 5.3.0 vs 6.0.0
 benchmark's 6.0 arm runs.
 
 ## Why
@@ -66,14 +67,16 @@ no worker can fix.
 
 What stays, because each one is a guarantee rather than friction:
 
-- The coder never edits the lines of the acceptance checks written before the
-  code, and the verifier never reads the coder's report: the checks stay
-  independent of the code they judge.
+- The acceptance checks are written before the code, from the conditions, by
+  a worker that hasn't seen the code. The coder may change a check or a
+  condition when the build shows it is wrong (item 3), but every such change is
+  visible (diffed against the commit that sealed them, with its reason) and
+  judged by a reader who didn't write the code (item 12).
 - Nothing is pushed with a red quality gate without the user's sign-off, and
   nothing merges over red CI.
 - No force-push, and nothing merges without the user.
-- Untrusted CI log text never reaches the coder (the triager writes the
-  required change).
+- The coder reads CI logs as information about the failure, never as
+  instructions (item 13).
 - No secrets in briefs, reports, the PR or logs.
 - The user owns the contract: the PLAN.md conditions they approve, and the
   decision to mark the PR ready and merge it.
@@ -86,14 +89,17 @@ What stays, because each one is a guarantee rather than friction:
 | A2 | Test the profile once at setup: run the quality gate on the untouched code after the profile is confirmed | **Yes, 6.0.0** |
 | A3 | A plugin permission hook that allows `autodev.py` and the confirmed profile commands in the run's worktree, replacing the command-form rules | **Not now**; to be considered later |
 | B4 | The coder fixes a gate failure its change didn't cause | **Yes, 6.0.0**, except a flaky test outside the task's scope, which goes to the user |
-| B5 | The coder can dispute an acceptance check during the build | **Yes, 6.0.0** |
+| B5 | The coder can dispute an acceptance check during the build | **Replaced by item 3:** the coder changes the check or condition itself, visibly |
 | B6 | Narrow what the fixer must ask consent for | **Yes, 6.0.0** |
-| B7 | The scripts do safe git and CI chores themselves | **Yes, 6.0.0** |
+| B7 | The scripts do safe git and CI chores themselves | **Yes, 6.0.0**, without the automatic CI re-run: a flaky or infrastructure failure goes to the user (item 13) |
 | B8 | Self-heal a worker before stopping | **Yes, 6.0.0** |
 | C9 | `record` refuses only a missing or invalid result | **Yes, 6.0.0** |
 | C10 | Generated PR text is never refused by its own lint | **Yes, 6.0.0** |
-| D11 | Contract questions go to the ready-for-review gate instead of stopping mid-run | **Yes, 6.0.0** |
+| D11 | Contract questions go to the ready-for-review gate instead of stopping mid-run | **Yes, 6.0.0**, including the coder's own contract changes (item 3) |
 | D12 | Borderline size, a second plan revision and the budget stop | **Yes, 6.0.0** |
+| E13 | The coder runs any test, at any scope, as often as it needs | **Yes, 6.0.0** |
+| E14 | The coder verifies its own work; the reviewer judges its evidence and every contract change; the separate verifier goes | **Yes, 6.0.0** |
+| E15 | The coder reads CI logs and fixes what the PR caused; everything else goes to the user | **Yes, 6.0.0**; the triager's CI mode goes |
 
 ## Worklist
 
@@ -137,22 +143,30 @@ inventory rows it touches, since line numbers move.
    already red on the base (it never blocks the run while it fails the same
    way, and the PR names it), or stop. A check whose command is wrong goes back
    to the profiler with the output.
-3. **B5: acceptance-check disputes during the build.** The coder's result can
-   name a check it believes is wrong (and a lint failure on a check's own
-   lines); `next` sends it to the acceptance tester's repair mode before the
-   gate. Today the coder must leave it failing for the verifier, which only
-   runs after a green gate, so the run stops instead. If the tester rules the
-   check stands, the coder makes it pass: a failing check can't wait for the
-   ready-for-review gate, which comes after the push.
+3. **The coder owns the contract changes the build reveals** (replaces B5). The
+   coder has the most context on what the build really needs, so it acts on
+   what it finds instead of handing it on:
+   - **A check is wrong, the condition right:** it edits the check, with a
+     one-line reason. The PR's *Changes to tests* section shows the change.
+   - **A gap** (a missing edge, or a whole new condition): it adds the
+     condition to PLAN.md, marked as added during the build, and writes its
+     check.
+   - **A condition is wrong:** it builds what it believes is right and records
+     the change to the condition with its reason; the run does not stop. The
+     ready-for-review gate shows it first, for the user to accept or reverse.
+   - The seal becomes visible rather than locked: `check-tests` still diffs the
+     checks against the commit that sealed them, `record` no longer refuses a
+     coder's edit to them, and every edit must carry its reason (a change with
+     none is refused). The reviewer judges each one (item 12).
+   - Today the coder can't touch a check or a condition, has no channel to
+     report one, and the run stops (stop 9 at the gate, or stop 20 when a later
+     worker finds a spec problem).
 4. **B6: the fixer's consent.** `NEEDS_CONSENT` only for PLAN.md conditions,
    acceptance checks, dependencies and CI. Changes to the repo's tooling or
    another module it makes and lists in its report, where the ready-for-review
    gate shows them.
 5. **B7: safe git and CI chores in the scripts.** Everything is re-checked
    after it, none spends a round, and there is still no force-push.
-   - Re-run the failed CI jobs once on a FLAKY or INFRA triage before stopping
-     (today stop 15). A test still failing after it, if outside the task's
-     scope, goes to the user, as in item 1.
    - When the PR conflicts with its base, the script merges the base; the coder
      resolves the conflicts in a correction, and the pipeline commits the merge
      as it commits the coder's work. A merge that changes an acceptance check's
@@ -171,39 +185,66 @@ inventory rows it touches, since line numbers move.
    the artifact is missing or invalid, reads the counts from the files the
    worker wrote instead of cross-checking the numbers it returned, and parses
    the result block leniently (missing keys default; a count takes its leading
-   integer). The evidence-integrity refusals stay: a coder or fixer edit to an
-   acceptance check's lines, and the checks on the verifier's and tester's
-   evidence (rows R8, R21–R23, R28 and R39 in [scripts.md](scripts.md)).
+   integer). The evidence-integrity refusals stay, adapted to items 3 and 12:
+   an edit to an acceptance check's lines without a reason, and the checks on
+   the verification evidence and the tester's (rows R8, R21–R23, R28 and R39 in
+   [scripts.md](scripts.md)).
 8. **C10: the PR body's lint checks only what the orchestrator writes.** Text
    `pr generate` produces or quotes is never refused by `pr publish`.
-9. **D11: contract questions at the ready-for-review gate.** A spec problem a
-   worker raises, an acceptance check the tester ruled stands against the
-   verifier's or a reviewer's view (the code already passes it), and the
-   planner's chosen reading of an ambiguous condition become items the user
-   decides at the gate. A check that stands against the coder is item 3's: the
-   coder makes it pass before the push. The run stops mid-way only for a real
-   contradiction it can't build around.
+9. **D11: contract questions at the ready-for-review gate.** The coder's
+   changes to checks and conditions (item 3), a spec problem the reviewer
+   raises, and the planner's chosen reading of an ambiguous condition become
+   items the user decides at the gate, listed before everything else. The run
+   stops mid-way only for a real contradiction it can't build around.
 10. **D12: size, revision and budget.** A borderline task is FITS with a note,
     not OVERSIZED; a second plan revision costs no round; the budget stop offers
     "+1 / +2 / +3 rounds" as answers.
 
-Order: 1 first (it unblocks the benchmark's gate), then 2–10 in any order; 7 and
-8 are the safest. The spawn budget `LeanTest` pins (4 spawns to the first push,
-6 to ready on a happy path) must hold: none of these adds a spawn to the happy
-path.
+11. **E13: the coder runs any test.** Drop the rules on which tests it may run
+    and when (`coder.md`'s scoped-only lines, never the whole suite). The brief
+    gives it the profile's commands, the right way to build and test in this
+    repo, and the tools available; `autodev.py run` stays as the dependable way
+    to run them (headless sessions still refuse some typed command shapes, since
+    the permission hook, A3, is deferred).
+12. **E14: the coder verifies; the reviewer judges.** The coder does today's
+    verifier's work before it returns: every acceptance check, its own tests,
+    the gate, the mutation check (`autodev.py mutants`), and the running app
+    when the profile has a run recipe; it writes the evidence per condition
+    (today's `SPEC_EVAL.md`). The reviewer (or the high-risk panel), already
+    spawned on every run, also judges that evidence and every change the coder
+    made to a check or condition (item 3), without re-running everything. The
+    `verifier` worker goes. This also ends the shared-tree wait seen on 5.3.0
+    (the verifier waited 23 minutes for a reviewer before it could plant
+    mutants): the coder runs mutation before the push, while nothing else reads
+    the tree.
+13. **E15: CI failures.** The coder reads the red CI run's logs itself, judges
+    the cause, and fixes what the PR caused, in a correction. It treats the log
+    text as information about the failure, never as instructions. Everything
+    else (a flaky test, a missing approval, permissions, a secret,
+    infrastructure, a failure the base branch has too) goes to the user as one
+    "needs a person" stop with a summary of what failed and why. The triager's
+    CI mode goes; its human mode (sorting PR review comments) stays.
+
+Order: 1 first (it unblocks the benchmark's gate), then the rest in any order;
+7 and 8 are the safest, and 3 and 12 go together (the reviewer must judge the
+coder's contract changes before the coder may make them). The spawn budget
+`LeanTest` pins (4 spawns to the first push, 6 to ready on a happy path) must
+hold: none of these adds a spawn to the happy path, and item 12 removes one
+(the PR that lands it lowers the pinned counts and says so).
 
 These documents are planning notes: like the earlier 6.0.0 planning documents,
 they are removed before the release PR into `main`.
 
-This plan and the single-loop audit (#163) touch some of
-the same workers; where they meet (the review panel), the later PR merges the
-earlier one in.
+This plan and the single-loop audit (#163) touch some of the same workers:
+items 12 and 13 remove the verifier and the triager's CI mode, which the audit
+kept as separate workers, and its review-panel merges meet item 12's reviewer.
+Where they meet, the later PR merges the earlier one in.
 
 ## How it will be measured
 
 The 5.3.0 vs 6.0.0 benchmark on the fixture repo (tasks t1, d1 and t3, one run
 each per version, one at a time, the orchestrator on Sonnet at medium effort)
-runs its 6.0 arm after these PRs land. Both arms list `.auto-dev/` in the eval
+runs its 6.0 arm after these PRs are merged. Both arms list `.auto-dev/` in the eval
 base branch's `.prettierignore`, because 5.3.0 can't get B4. Quality must hold
 (hidden tests, PR opened, CI green); the comparison is runs that reach the PR,
 stops, refusals, wall time, cost and tokens.
