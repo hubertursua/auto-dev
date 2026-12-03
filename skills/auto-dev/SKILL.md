@@ -28,8 +28,8 @@ The pipeline:
 
 ```
 Phase 1  Setup   → find or research the repo's profile, create (or adopt) the worktree   (Plan)
-Phase 2  Plan    → PLAN.md (conditions, size, risk, steps), checked by a critic;
-                   then the post-plan gate if it's on                            (Plan)
+Phase 2  Plan    → PLAN.md (conditions, size, risk, steps), which the planner
+                   reviews itself; then the post-plan gate if it's on            (Plan)
 Phase 3  Tests   → acceptance checks for the approved plan, committed first      (Plan)
 Phase 4  Build   → the coder builds from the plan and runs the quality gate     (Build)
 Phase 5  Gate    → you run `autodev.py quality-gate` (no worker); risk re-check  (Build)
@@ -47,12 +47,11 @@ has done enough work that a fresh session is cheaper, `next` writes
 and give them its message. Every session runs on whatever model the user picked.
 Never ask them to switch.
 
-One planner writes `PLAN.md`, and a fresh plan critic checks it against the
-ticket and the code. With blockers, the planner revises once and the critic
-re-checks only the revision; blockers still open go to the user at the
-post-plan gate. The planner proposes the risk tier, the critic can raise it,
-and `next` re-checks it from the diff once the quality gate is green, before
-anything is pushed; it never goes down. A standard-risk run gets one verifier
+One planner writes `PLAN.md`, then reviews its own draft against the ticket
+and the code and fixes what it finds, in the same job. The planner proposes
+the risk tier (its review can raise it), and `next` re-checks it from the
+diff once the quality gate is green, before anything is pushed; it never goes
+down. A standard-risk run gets one verifier
 and one reviewer (code and security); a high-risk run adds the review panel
 with its judge and the separate security reviewer, and gets the full mutation
 cap where a standard-risk run plants a few mutants. The verifier runs its own
@@ -194,7 +193,6 @@ worker's model and tools are fixed by its agent file:
 | ------ | ---------- | -------------- | -------- |
 | Profiler (Phase 1, only with no saved profile) | `auto-dev:profiler` | `sonnet` · high | — |
 | Planner (Phase 2; settles a step the coder stopped) | `auto-dev:planner` | `opus` · high | — |
-| Plan critic (Phase 2) | `auto-dev:plan-critic` | `opus` · high | — |
 | Acceptance tester (Phase 3; repairs a check in Phases 4–6; in Phase 6, writes a check for a fault seen in the running app) | `auto-dev:acceptance-tester` | `sonnet` · high | 120 |
 | Coder: the build and every correction | `auto-dev:coder` | `opus` · medium | 150 |
 | Verifier (Phase 6, with the review on every pass; first, on a high-risk run) | `auto-dev:verifier` | `opus` · high | — |

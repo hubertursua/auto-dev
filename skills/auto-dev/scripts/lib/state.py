@@ -53,7 +53,7 @@ def new_state(task, repo, worktree, branch, settings, budget_total):
         "branch": branch,
         "artifact_dir": str(Path(worktree) / ".auto-dev"),
         "size": None,          # FITS | OVERSIZED, from the planner
-        "high_risk": None,     # True | False: the planner's tier, raised by the critic or the diff
+        "high_risk": None,     # True | False: the planner's tier, raised by the diff
         "phases": {str(n): {"status": "pending", "notes": ""} for n, _ in PHASES},
         "gates": [],           # {gate, choice, reason, at, asked: when `next` asked it}
         "notes": [],           # decisions and assumptions, {text, at}

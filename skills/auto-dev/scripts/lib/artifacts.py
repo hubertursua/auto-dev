@@ -610,12 +610,10 @@ def review_effort(text):
     return None
 
 
-# PLAN.md's and a plan review's `Risk:` line: the tier the planner proposes and
-# the critic confirms or raises.
+# PLAN.md's `Risk:` line: the tier the planner proposes, which its own review
+# of the draft may raise.
 RISKS = ("standard", "high")
 RISK_RE = re.compile(r"^[-*_\s]*risk[*_\s]*:[*_\s]*([^\s—–]*)", re.IGNORECASE)
-VERDICT_RE = re.compile(r"^[-*_\s]*verdict[*_\s]*:[*_\s]*([^\s—–]*)", re.IGNORECASE)
-BLOCKER_RE = re.compile(r"^###\s+(B\d+)\.?\s*(.*)$")
 
 
 def first_word(text, pattern):
@@ -631,44 +629,3 @@ def risk(text):
     """The first word of a `Risk:` line, lowercased, or None when there is none.
     The caller checks it is one of RISKS."""
     return first_word(text, RISK_RE)
-
-
-def plan_review(path):
-    """A plan review: {verdict, risk, blockers: [{id, text, evidence, change}],
-    problems}. `problems` lists what doesn't follow the template."""
-    text = read(path)
-    verdict = (first_word(text, VERDICT_RE) or "").upper()
-    tier = risk(text)
-    problems = []
-    if verdict not in ("APPROVE", "REVISE"):
-        problems.append(f"`Verdict:` must be APPROVE or REVISE (found: {verdict or 'nothing'})")
-    if tier not in RISKS:
-        problems.append(f"`Risk:` must be {' or '.join(RISKS)} (found: {tier or 'nothing'})")
-    body = find_section(text, "Blockers")
-    if body is None:
-        problems.append("no `## Blockers` section")
-        body = ""
-    if find_section(text, "Notes") is None:
-        problems.append("no `## Notes` section")
-    blockers, current = [], None
-    for line in body.splitlines():
-        m = BLOCKER_RE.match(line.strip())
-        if m:
-            current = {"id": m.group(1), "text": m.group(2).strip(), "evidence": "",
-                       "change": ""}
-            blockers.append(current)
-            continue
-        sub = re.match(r"^\s*[-*]\s*(Evidence|Change)\s*:\s*(.*)$", line, re.IGNORECASE)
-        if sub and current is not None:
-            current[sub.group(1).lower()] = sub.group(2).strip()
-    for b in blockers:
-        problems += [f"blocker {b['id']} has no `{key.title()}:` line"
-                     for key in ("evidence", "change") if not b[key]]
-    if len(blockers) > 7:
-        problems.append(f"{len(blockers)} blockers: at most 7 (more means the plan should "
-                        "be redone; say so as one blocker)")
-    if verdict == "APPROVE" and blockers:
-        problems.append(f"verdict APPROVE but {len(blockers)} blocker(s) listed")
-    if verdict == "REVISE" and not blockers:
-        problems.append("verdict REVISE but no `### B<n>.` blocker listed")
-    return {"verdict": verdict, "risk": tier, "blockers": blockers, "problems": problems}

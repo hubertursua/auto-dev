@@ -138,10 +138,9 @@ class ResumeBuildReplayTest(NextCase):
                             "--max-wait", "30", *extra)
 
     def test_the_resume_build_fixtures_are_what_the_plan_stage_writes(self):
-        # The Plan stage straight through, each worker spawned once: the planner,
-        # the plan critic (who approves), the acceptance tester.
+        # The Plan stage straight through, each worker spawned once: the planner
+        # (who reviews its own draft in that job), then the acceptance tester.
         self.expect("planner", "FITS", **PLANNED)
-        self.critic()
         self.after(self.next(5), "Approve & build")  # high risk: the post-plan gate
         self.expect("acceptance-tester", "WRITTEN", checks="4", ambiguous="none")
         self.assertIn("read references/build.md", self.next(0)["ACTION"])

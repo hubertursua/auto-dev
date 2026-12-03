@@ -39,18 +39,6 @@ from test_parsers import (
 
 # The planner's answer for the fixture PLAN.md, which says FITS and high risk.
 PLANNED = {"risk": "high", "reading": "none", "entry_points_changed": "no"}
-APPROVE = ("# Plan review — review\n\nVerdict: APPROVE\nRisk: {risk} — right\n\n"
-           "## Blockers\nnone\n\n## Notes\nnone\n")
-
-
-def plan_review(verdict="APPROVE", risk="high", blockers=1, kind="review"):
-    """A plan critic's review file."""
-    if verdict == "APPROVE":
-        return APPROVE.format(risk=risk).replace("— review", f"— {kind}")
-    rows = "".join(f"### B{i}. the plan misses case {i}\n- Evidence: `src/due.ts:{i}`\n"
-                   f"- Change: add a step for case {i}\n\n" for i in range(1, blockers + 1))
-    return (f"# Plan review — {kind}\n\nVerdict: REVISE\nRisk: {risk} — right\n\n"
-            f"## Blockers\n{rows}## Notes\nnone\n")
 CLEAN_REVIEW = CODE_REVIEW.split("## Must-fix")[0].replace(
     "provisional (re-votes pending)", "High").replace("1 open", "0 open") + """\
 ## Must-fix
@@ -275,25 +263,12 @@ class NextCase(RunCase):
 
     # -------------------------------------------------------------- whole sessions
 
-    def critic(self, verdict="APPROVE", risk="high", blockers=1, mode="review"):
-        """Expect the plan critic in `mode`; write its review file and answer."""
-        out, jobs = self.expect("plan-critic")
-        (w, n), = jobs
-        self.assertEqual(self.mode(w, n), mode)
-        path = self.dir / "plan-review" / f"{n}.md"
-        path.parent.mkdir(exist_ok=True)
-        path.write_text(plan_review(verdict, risk, blockers, mode))
-        self.answer(w, n, verdict, risk=risk,
-                    blockers=str(blockers if verdict == "REVISE" else 0))
-        return out, jobs
-
     def planned(self, gate=True):
         """Phase 2 on the happy path: the planner writes PLAN.md (the fixture),
-        the critic approves it, and (with `gate`) the user approves it at the
-        post-plan gate, which the fixture's high risk turns on."""
+        and (with `gate`) the user approves it at the post-plan gate, which the
+        fixture's high risk turns on."""
         (self.dir / "PLAN.md").write_text(self.plan_text)
         self.expect("planner", "FITS", **PLANNED)
-        self.critic()
         if gate:
             out = self.next(5)
             self.assertIn("post-plan gate", out["QUESTION"])
@@ -669,11 +644,11 @@ class PlanTest(NextCase):
         self.assertTrue(state["high_risk"])
         self.assertTrue(state["settings"]["post_plan_gate"])
         self.write_steps()
-        self.critic()
+        self.assertIn("post-plan gate", self.next(5)["QUESTION"])
 
     def write_steps(self):
         """The OVERSIZED plan kept as one PR: the planner writes its steps once
-        (no round), before the critic reads it."""
+        (no round), before anything is built."""
         budget = self.state()["budget"]["remaining"]
         _, jobs = self.expect("planner")
         (w, n), = jobs
@@ -722,7 +697,7 @@ class PlanTest(NextCase):
         # The can't-move command is printed whole: no AFTER line to edit.
         self.assertIn("mark jira-in-progress --value skipped", out["ACTION"])
         self.after(out)
-        self.expect("plan-critic")
+        self.assertIn("post-plan gate", self.next(5)["QUESTION"])
 
     def test_a_ticket_already_in_progress_is_not_moved_or_asked_about(self):
         state = self.state()
@@ -744,7 +719,7 @@ class PlanTest(NextCase):
         self.assertIn("start work without moving Jira now; later milestones move it",
                       r.stdout)
         self.assertEqual(self.state()["gates"][-1]["choice"], "already")
-        self.expect("plan-critic")  # no move now
+        self.assertIn("post-plan gate", self.next(5)["QUESTION"])  # no move now
         self.assertNotIn("jira-in-progress", self.state().get("marks", {}))
 
     def test_the_already_answer_names_the_board_s_in_progress_state(self):
@@ -760,57 +735,58 @@ class PlanTest(NextCase):
         self.assertIn("already `Doing` or past it", out["ACTION"])
         self.assertTrue(any(ln.startswith('"Already Doing" → ') for ln in out["AFTER"]))
 
-    # -------------------------------------------------------------- the critic
+    # ----------------------------------------------- the planner's own review
 
-    def standard_plan(self):
-        """The fixture plan at standard risk: no Security/Compliance criteria."""
-        text = PLAN.replace("Risk: high", "Risk: standard")
+    def standard_plan_text(self, risk="standard"):
+        """Write the fixture plan with no Security/Compliance criteria, at `risk`."""
+        text = PLAN.replace("Risk: high", f"Risk: {risk}")
         text = text.split("## Security/Compliance criteria")[0] + \
             "## Size check" + text.split("## Size check")[1]
         (self.dir / "PLAN.md").write_text(text)
-        self.expect("planner", "FITS", **{**PLANNED, "risk": "standard"})
 
-    def test_an_approved_plan_goes_to_the_acceptance_tester(self):
+    def standard_plan(self, risk="standard"):
+        """The planner writes the fixture plan with no security criteria, at `risk`."""
+        self.standard_plan_text(risk)
+        self.expect("planner", "FITS", **{**PLANNED, "risk": risk})
+
+    def test_a_standard_plan_goes_straight_to_the_acceptance_tester(self):
+        # The planner reviewed its own draft in the job that wrote it: no other
+        # worker reads the plan, and no round is spent.
         self.standard_plan()
-        _, jobs = self.critic("APPROVE", risk="standard")
-        self.assertEqual(self.sets(*jobs[0]), {})
-        self.assertIn(f"{self.dir}/plan-review/{jobs[0][1]}.md",
-                      (self.dir / "briefs" / f"plan-critic-{jobs[0][1]}.md").read_text())
         self.expect("acceptance-tester", "WRITTEN", checks="4", ambiguous="none")
         self.assertEqual(self.next(0)["ACTION"].split(":")[0],
                          "the run goes on to the Build stage in this session")
         state = self.state()
         self.assertFalse(state["high_risk"])
-        self.assertNotIn("plan_blockers", state)
+        self.assertEqual([b["worker"] for b in state["briefs"]],
+                         ["planner", "acceptance-tester"])
         self.assertEqual(state["budget"]["remaining"], state["budget"]["total"])
+        self.assertFalse((self.dir / "plan-review").exists())
 
-    def test_blockers_send_the_plan_back_once_then_a_recheck(self):
-        self.standard_plan()
-        self.critic("REVISE", risk="standard", blockers=2)
-        out, jobs = self.expect("planner", "REVISED", **{**PLANNED, "risk": "standard"})
-        self.assertEqual(self.mode(*jobs[0]), "revise")
-        self.assertEqual(self.sets(*jobs[0]),
-                         {"review_file": f"{self.dir}/plan-review/1.md"})
-        self.assertIn("plan-critic-1", out["BUDGET"])
-        self.assertEqual(self.state()["budget"]["remaining"], 3)
-        out, jobs = self.critic("APPROVE", risk="standard", mode="recheck")
-        self.assertEqual(self.sets(*jobs[0]), {"earlier": f"{self.dir}/plan-review/1.md"})
-        self.assertNotIn("BUDGET", out)  # the recheck is free
-        self.expect("acceptance-tester", "WRITTEN", checks="4", ambiguous="none")
-        self.assertIn("Build stage", self.next(0)["ACTION"])  # no gate at standard risk
-        self.assertEqual(self.state()["budget"]["remaining"], 3)
+    def test_a_high_risk_plan_goes_to_the_post_plan_gate_then_the_tester(self):
+        self.expect("planner", "FITS", **PLANNED)  # the fixture: high
+        out = self.next(5)
+        self.assertIn("post-plan gate", out["QUESTION"])
+        self.after(out, "Approve & build")
+        self.expect("acceptance-tester")
+        self.assertEqual([b["worker"] for b in self.state()["briefs"]],
+                         ["planner", "acceptance-tester"])
 
-    def test_blockers_still_open_after_the_revision_go_to_the_user(self):
-        self.standard_plan()
-        self.critic("REVISE", risk="standard", blockers=2)
-        self.expect("planner", "REVISED", **{**PLANNED, "risk": "standard"})
-        self.critic("REVISE", risk="standard", blockers=1, mode="recheck")
-        out = self.next(5)  # asked even at standard risk, before any check is written
+    def test_the_post_plan_gate_keys_its_codes_and_expands_them_for_the_planner(self):
+        self.assertIn("## Assumptions\n- none", PLAN)
+        (self.dir / "PLAN.md").write_text(PLAN.replace(
+            "## Assumptions\n- none", "## Assumptions\n- Due dates are stored in UTC, "
+            "since the ticket names no time zone"))
+        self.expect("planner", "FITS", **PLANNED)  # high risk: the gate is asked
+        out = self.next(5)
         state = self.state()
         # What the summary's codes stand for is saved, for `gate --reason`.
         self.assertEqual(state["gate_codes"]["gate"], "post-plan")
-        self.assertTrue(state["gate_codes"]["codes"]["D1"].startswith("Open blocker B1"))
+        self.assertEqual(state["gate_codes"]["codes"]["D1"],
+                         "Assumption the plan made for you: Due dates are stored in UTC, "
+                         "since the ticket names no time zone")
         self.assertIn("P1", state["gate_codes"]["shown"])
+        self.assertIn("#D1", " ".join(out["SUMMARY"]))
         # Asking again is no event of the run, and --explain saves nothing.
         events = state.get("events")
         self.next(5)
@@ -820,89 +796,29 @@ class PlanTest(NextCase):
         r = self.autodev("next", "--dir", self.dir, "--explain")
         self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
         self.assertEqual(self.state()["gate_codes"]["codes"], {})
-        self.next(5)
-        state = self.state()
-        self.assertEqual(state["plan_blockers"], 2)
-        self.assertTrue(state["settings"]["post_plan_gate"])
-        self.assertFalse(state["high_risk"])
-        self.assertNotIn("tests_commits", state)
-        self.assertIn("Open blocker #B1 from the plan critic, left after the planner's one "
-                      "revision", " ".join(out["SUMMARY"]))
-        text = json.dumps(out)
-        self.assertIn("Open blocker #B1 from the plan critic, left after the planner's one "
-                      "revision: the plan misses case 1", text)
-        self.assertIn("plan-review/2.md", text)
-        self.assertEqual(self.state()["budget"]["remaining"], 3)  # one round in all
-
-    def test_explain_at_the_open_blockers_step_writes_nothing(self):
-        self.standard_plan()
-        self.critic("REVISE", risk="standard", blockers=2)
-        self.expect("planner", "REVISED", **{**PLANNED, "risk": "standard"})
-        _, jobs = self.critic("REVISE", risk="standard", blockers=1, mode="recheck")
-        r = self.autodev("record", *map(str, jobs[0]), "--dir", self.dir)
+        self.next(5)  # asked for real: saved again
+        r = self.autodev("gate", "post-plan", "revise", "--reason",
+                         "#D1: store them in local time", "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        r = self.autodev("next", "--dir", self.dir, "--explain")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("send the open blockers to the post-plan gate", r.stdout)
-        state = self.state()
-        self.assertNotIn("plan_blockers", state)
-        self.assertFalse(state["settings"]["post_plan_gate"])
-
-    def test_revising_at_the_gate_clears_the_open_blockers(self):
-        self.standard_plan()
-        self.critic("REVISE", risk="standard", blockers=1)
-        self.expect("planner", "REVISED", **{**PLANNED, "risk": "standard"})
-        self.critic("REVISE", risk="standard", blockers=1, mode="recheck")
-        self.next(5)
-        self.autodev("gate", "post-plan", "revise", "--reason", "D1: drop case 1",
-                     "--dir", self.dir)
         _, jobs = self.expect("planner")
+        self.assertEqual(self.mode(*jobs[0]), "revise")
         # The planner gets the user's words as typed, and what D1 was.
-        direction = self.sets(*jobs[0])["direction"]
-        self.assertTrue(direction.startswith("D1: drop case 1\nCodes in the user's words: "
-                                             "#D1 = Open blocker B1 from the plan critic"),
-                        direction)
-        self.answer(*jobs[0], "REVISED", **{**PLANNED, "risk": "standard"})
-        out = self.next(5)  # asked again, without the old blockers
-        self.assertNotIn("plan_blockers", self.state())
-        self.assertNotIn("Open blocker", json.dumps(out))
-        notes = [n["text"] for n in self.state()["notes"] if "still open" in n["text"]]
-        self.assertEqual(len(notes), 1)  # the critic's blockers are not sent twice
-        self.after(out, "Approve & build")
-        self.expect("acceptance-tester")
-        self.assertNotIn("plan_blockers", self.state())
+        self.assertEqual(self.sets(*jobs[0])["direction"],
+                         "#D1: store them in local time\nCodes in the user's words: "
+                         "#D1 = Assumption the plan made for you: Due dates are stored "
+                         "in UTC, since the ticket names no time zone")
 
-    def test_no_round_left_for_a_revision_stops(self):
-        state = self.state()
-        state["budget"]["remaining"] = 0
-        self.write_state(state)
-        self.standard_plan()
-        self.critic("REVISE", risk="standard", blockers=1)
-        out = self.next(4)
-        self.assertIn("no round left to revise the plan", json.dumps(out))
-        self.assertIn("plan-review/1.md", json.dumps(out))
-
-    def test_the_critic_raises_the_risk_and_turns_the_gate_on(self):
-        self.standard_plan()
-        self.assertFalse(self.state()["high_risk"])
-        self.critic("APPROVE", risk="high")
+    def test_a_tier_the_planner_s_review_raised_turns_the_gate_on(self):
+        self.standard_plan(risk="high")  # no security criteria: its review raised it
         out = self.next(5)
+        self.assertIn("post-plan gate", out["QUESTION"])
         state = self.state()
         self.assertTrue(state["high_risk"])
         self.assertTrue(state["settings"]["post_plan_gate"])
-        self.assertTrue(any("plan critic says the risk is high" in n["text"]
+        self.assertTrue(any("the plan says the risk is high" in n["text"]
                             for n in state["notes"]))
         self.after(out, "Approve & build")
         self.expect("acceptance-tester")
-
-    def test_the_critic_can_t_lower_a_high_tier(self):
-        self.expect("planner", "FITS", **PLANNED)  # the fixture: high
-        self.critic("APPROVE", risk="standard")
-        out = self.next(0, refused_ok=True)  # refused, and briefed again
-        self.assertEqual(self.spawned(out), [("plan-critic", 2)])
-        self.assertIn("the critic can't lower the tier",
-                      " ".join(self.state()["refused"]["plan-critic-1"]))
-        self.assertTrue(self.state()["high_risk"])
 
     def test_an_ambiguous_return_needs_the_readings_file(self):
         self.planned()
@@ -995,14 +911,11 @@ class PlanTest(NextCase):
 
     def test_a_long_session_checkpoints_and_resumes_where_it_stopped(self):
         state = self.state()
-        state["settings"]["checkpoint_events"] = state["events"] + 4
+        state["settings"]["checkpoint_events"] = state["events"] + 1
         (self.dir / "state.json").write_text(json.dumps(state))
-        self.expect("planner", "FITS", **PLANNED)
-        _, jobs = self.expect("plan-critic")  # a brief in flight is finished first
+        _, jobs = self.expect("planner")  # a brief in flight is finished first
         self.assertTrue(self.next(0)["ACTION"].startswith("wait"))  # not a checkpoint
-        (self.dir / "plan-review").mkdir(exist_ok=True)
-        (self.dir / "plan-review" / "1.md").write_text(plan_review())
-        self.answer(*jobs[0], "APPROVE", blockers="0", risk="high")
+        self.answer(*jobs[0], "FITS", **PLANNED)
         self.after(self.next(5), "Approve & build")  # a question comes before a checkpoint
         out = self.next(6)
         self.assertIn("--checkpoint", out["AFTER"][0])
@@ -1059,11 +972,12 @@ class PlanTest(NextCase):
 
     def test_next_records_a_returned_worker_itself(self):
         self.expect("planner")
-        self.write_return("planner", 1, {"next": "FITS", **PLANNED})
+        self.standard_plan_text()
+        self.write_return("planner", 1, {"next": "FITS", **PLANNED, "risk": "standard"})
         before = self.state()["events"]
         out = self.next(0)  # no `record` call
         self.assertEqual(out["RECORDED"], ["planner-1: ok FITS"])
-        self.assertEqual(self.spawned(out), [("plan-critic", 1)])
+        self.assertEqual(self.spawned(out), [("acceptance-tester", 1)])
         state = self.state()
         self.assertEqual([(e["worker"], e["n"], e["next"]) for e in state["log"]],
                          [("planner", 1, "FITS")])
@@ -1071,12 +985,14 @@ class PlanTest(NextCase):
         # Two events, as `record` then `next` were: the result is stamped before
         # the brief written after it, so `next` orders them as before.
         self.assertEqual(state["events"], before + 2)
-        entry = next(b for b in state["briefs"] if b["worker"] == "plan-critic")
+        entry = next(b for b in state["briefs"] if b["worker"] == "acceptance-tester")
         self.assertLess(state["log"][0]["seq"], entry["seq"])
         self.assertNotIn("RECORDED", self.next(0))  # recorded once
-        # A brief with no result file is issued again as it is, not refused.
-        self.assertEqual(self.spawned(self.next(0, reissue=True)), [("plan-critic", 1)])
-        self.assertNotIn("plan-critic-1", self.state().get("refused", {}))
+        # A brief with no result file is sent out again, not refused (the
+        # tester's turn cap makes it a re-spawn of the same job).
+        self.assertEqual([w for w, _ in self.spawned(self.next(0, reissue=True))],
+                         ["acceptance-tester"])
+        self.assertNotIn("acceptance-tester-1", self.state().get("refused", {}))
 
     def test_next_refuses_a_bad_result_itself_and_briefs_the_job_again(self):
         self.expect("planner")
@@ -1094,7 +1010,8 @@ class PlanTest(NextCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("next would record planner-1 first", r.stdout)
         self.assertEqual((self.dir / "state.json").read_text(), before)
-        self.assertEqual(self.next(0)["RECORDED"], ["planner-1: ok FITS"])
+        # Recorded now; the plan is high risk, so the post-plan gate comes next.
+        self.assertEqual(self.next(5)["RECORDED"], ["planner-1: ok FITS"])
 
     def test_a_result_recorded_before_a_stop_counts_one_event(self):
         self.expect("planner")
@@ -1145,10 +1062,10 @@ class PlanTest(NextCase):
 
     def test_recording_a_job_again_keeps_its_place(self):
         self.expect("planner", "FITS", **PLANNED)
-        self.critic()
+        self.assertIn("post-plan gate", self.next(5)["QUESTION"])
         r = self.autodev("record", "planner", "1", "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        # The review stands (planner-1 is no newer): on to the post-plan gate.
+        # Recorded again, planner-1 keeps its place: the same gate is asked.
         self.assertIn("post-plan gate", self.next(5)["QUESTION"])
 
     def test_a_worker_blocked_once_is_spawned_again_and_twice_stops(self):
@@ -1477,8 +1394,8 @@ class BuildTest(NextCase):
         self.assertIn(f"- **Tree:** {self.tree()}", report)
         self.enter_stage("ship")  # nothing verified or reviewed before the push
         self.assertFalse([b for b in self.state()["briefs"]
-                          if b["worker"] not in ("planner", "plan-critic",
-                                                 "acceptance-tester", "coder")])
+                          if b["worker"] not in ("planner", "acceptance-tester",
+                                                 "coder")])
 
     def test_a_red_gate_gets_a_second_correction_when_the_first_changed_what_fails(self):
         self.plan_session()
@@ -1661,23 +1578,6 @@ class BuildTest(NextCase):
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("'git'", r.stderr)
         self.assertNotIn("stale", r.stdout)
-
-    def test_rounds_added_after_the_stop_take_the_step_that_stopped(self):
-        state = self.state()
-        state["budget"].update(total=1, remaining=0)
-        self.write_state(state)
-        self.expect("planner", "FITS", **PLANNED)
-        self.critic("REVISE", blockers=1)
-        self.next(4)  # no round for the plan's revision
-        out = self.next(4)  # it stops at the same place again
-        self.raise_from_report(out, 2)
-        out, jobs = self.expect("planner")
-        self.assertEqual(self.mode(*jobs[0]), "revise")
-        self.assertIn("spent `plan-critic-1`", out["BUDGET"])
-        self.assertIn("1 of 3 left", out["BUDGET"])
-        budget = self.state()["budget"]
-        self.assertNotIn("stopped", budget)
-        self.assertEqual([r["by"] for r in budget["raises"]], [2])
 
     def test_a_step_past_a_budget_stop_clears_it(self):
         self.plan_session()
@@ -4157,17 +4057,21 @@ class LeanTest(NextCase):
         path.write_text("".join(ln for ln in path.read_text().splitlines(True)
                                 if not ln.startswith("| S1 ")))
 
-    def plan_session(self, verdict="APPROVE"):
+    def plan_session(self, revise=False):
+        """The Plan stage at standard risk. With `revise`, the post-plan gate
+        is on (`gates.post_plan`) and the user asks for one revision there."""
+        if revise:
+            state = self.state()
+            state["settings"]["post_plan_gate"] = True
+            self.write_state(state)
         (self.dir / "PLAN.md").write_text(STANDARD_PLAN)
         self.expect("planner", "FITS", **{**PLANNED, "risk": "standard"})
-        if verdict == "REVISE":
-            self.critic("REVISE", risk="standard")
+        if revise:
+            self.revise_at_the_gate()
             self.expect("planner", "REVISED", **{**PLANNED, "risk": "standard"})
-            self.critic(risk="standard", mode="recheck")
-        else:
-            self.critic(risk="standard")
+            self.after(self.next(5), "Approve & build")
         self.expect("acceptance-tester", "WRITTEN", checks="3", ambiguous="none")
-        self.enter_stage("build")  # no post-plan gate on a standard-risk run
+        self.enter_stage("build")  # no post-plan gate on a standard-risk run by default
 
     def ship_ready(self):
         self.plan_session()
@@ -4224,10 +4128,16 @@ class LeanTest(NextCase):
     def spawns(self):
         return len(self.state()["briefs"])
 
-    def walk_to_ready(self, verdict):
+    def revise_at_the_gate(self, words="store dates in UTC"):
+        """The user answers "Revise plan" at the post-plan gate, in `words`."""
+        self.assertIn("post-plan gate", self.next(5)["QUESTION"])
+        r = self.autodev("gate", "post-plan", "revise", "--reason", words, "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def walk_to_ready(self, revise=False):
         """The default lane's happy path: (spawns at the first push, spawns at
         the ready-for-review gate)."""
-        self.plan_session(verdict)
+        self.plan_session(revise)
         self.build_session()
         at_push = self.spawns()  # the commit and the first push spawn nothing
         self.draft_pr(started=True)
@@ -4241,14 +4151,16 @@ class LeanTest(NextCase):
     def test_the_default_lane_holds_the_spawn_budget(self):
         # The spawn budget (CLAUDE.md): at most 5 worker spawns to the first push and 7
         # to ready-for-review. A PR that adds a step raises these on purpose.
-        at_push, at_ready = self.walk_to_ready("APPROVE")
+        at_push, at_ready = self.walk_to_ready()
         self.assertLessEqual(at_push, 5)
         self.assertLessEqual(at_ready, 7)
-        self.assertEqual((at_push, at_ready), (4, 6))  # planner, critic, tester, coder
+        self.assertEqual((at_push, at_ready), (3, 5))  # planner, tester, coder
 
-    def test_one_plan_revision_adds_the_revision_and_the_critic_s_re_check(self):
-        at_push, at_ready = self.walk_to_ready("REVISE")
-        self.assertEqual((at_push, at_ready), (6, 8))
+    def test_a_revision_the_user_asks_for_adds_one_spawn(self):
+        # The planner reviews its own draft in the job that wrote it; only a
+        # revision the user asks for at the post-plan gate adds the planner again.
+        at_push, at_ready = self.walk_to_ready(revise=True)
+        self.assertEqual((at_push, at_ready), (4, 6))
 
     # ---------------------------------------------- a fault in the running app
 
@@ -4306,7 +4218,7 @@ class LeanTest(NextCase):
         self.plan_session()
         self.build_session()
         self.draft_pr(started=True)
-        self.assertEqual(self.spawns(), 4)
+        self.assertEqual(self.spawns(), 3)
         verified = self.state()["phase6"]["verified_sha"]
         left = self.state()["budget"]["remaining"]
         ver, _ = self.solo(verifier=None)
@@ -4344,9 +4256,9 @@ class LeanTest(NextCase):
         p6 = self.state()["phase6"]
         self.assertEqual((p6["passes"][-1]["scope"], p6["passes"][-1]["since"]),
                          ("outside", verified))
-        # planner, critic, tester, coder; verifier, reviewer; the fault's
-        # tester and the coder; verifier, reviewer.
-        self.assertEqual(self.spawns(), 10)
+        # planner, tester, coder; verifier, reviewer; the fault's tester and
+        # the coder; verifier, reviewer.
+        self.assertEqual(self.spawns(), 9)
         self.assertIn("commit: run", self.next(0)["ACTION"])
 
     def unreachable_row(self):
@@ -5191,9 +5103,9 @@ class LeanTest(NextCase):
         self.assertLess(state["phase6"]["ci"]["seq"], state["marks"]["pr-ready"]["seq"])
         self.assert_watches(self.next(0), verified)
 
-    def briefs_at_push_and_ready(self, verdict):
+    def briefs_at_push_and_ready(self, revise=False):
         """Brief files written by the first push and by the ready-for-review gate."""
-        self.plan_session(verdict)
+        self.plan_session(revise)
         self.build_session()
         self.draft_pr(started=True)
         self.assertTrue(self.state()["marks"]["pushed"])
@@ -5203,11 +5115,11 @@ class LeanTest(NextCase):
         self.assertIn("ready gate", self.next(5)["QUESTION"])
         return at_push, len(self.brief_files())
 
-    def test_the_standard_happy_path_still_spawns_four_by_the_push_and_six_by_ready(self):
-        self.assertEqual(self.briefs_at_push_and_ready("APPROVE"), (4, 6))
+    def test_the_standard_happy_path_still_spawns_three_by_the_push_and_five_by_ready(self):
+        self.assertEqual(self.briefs_at_push_and_ready(), (3, 5))
 
-    def test_one_plan_revision_still_spawns_six_by_the_push_and_eight_by_ready(self):
-        self.assertEqual(self.briefs_at_push_and_ready("REVISE"), (6, 8))
+    def test_one_plan_revision_still_spawns_four_by_the_push_and_six_by_ready(self):
+        self.assertEqual(self.briefs_at_push_and_ready(revise=True), (4, 6))
 
 
 class ContinueTest(NextCase):
@@ -5226,6 +5138,7 @@ class ContinueTest(NextCase):
     solo = LeanTest.solo
     reviewer_answer = LeanTest.reviewer_answer
     open_rows = LeanTest.open_rows
+    revise_at_the_gate = LeanTest.revise_at_the_gate
 
     def setUp(self):
         super().setUp()
@@ -5237,10 +5150,14 @@ class ContinueTest(NextCase):
                     if b["worker"] == worker and b["n"] == n)
 
     def to_revision(self):
-        """The planner writes the plan and the critic asks for a revision."""
+        """The planner writes the plan and the user asks for a revision at the
+        post-plan gate (on here through `gates.post_plan`)."""
+        state = self.state()
+        state["settings"]["post_plan_gate"] = True
+        self.write_state(state)
         (self.dir / "PLAN.md").write_text(STANDARD_PLAN)
         self.expect("planner", "FITS", **{**PLANNED, "risk": "standard"})
-        self.critic("REVISE", risk="standard")
+        self.revise_at_the_gate()
 
     def assert_fresh(self, out):
         self.assertNotIn("CONTINUE", out, json.dumps(out, indent=2))
@@ -5251,7 +5168,7 @@ class ContinueTest(NextCase):
         for prompt in out.get("PROMPT", []):
             self.assertTrue(prompt.endswith(". Read it first."), prompt)
 
-    def test_the_revision_goes_to_the_planner_and_the_re_check_to_the_critic(self):
+    def test_the_revision_goes_to_the_planner(self):
         self.to_revision()
         out, jobs = self.expect("planner")
         self.assertEqual(out["CONTINUE"], ["planner-1"])
@@ -5264,7 +5181,7 @@ class ContinueTest(NextCase):
                                         "planner #1\n"), text)
         self.assertIn(f"The whole brief is {self.dir}/briefs/planner-{n}.md.", text)
         self.assertIn("mode: revise\n", text)
-        self.assertIn(f"review_file: {self.dir}/plan-review/1.md\n", text)
+        self.assertIn("direction: store dates in UTC\n", text)
         self.assertIn(f"result_file: {self.dir}/returns/planner-{n}.json\n", text)
         self.assertNotIn("worktree:", text)  # a line that did not change is left out
         prompt = out["PROMPT"][0]
@@ -5273,10 +5190,7 @@ class ContinueTest(NextCase):
                       f"{since} instead", prompt)
         self.assertEqual(self.entry(w, n)["continues"], "planner-1")
         self.answer(w, n, "REVISED", **{**PLANNED, "risk": "standard"})
-        out, jobs = self.critic(risk="standard", mode="recheck")
-        self.assertEqual(out["CONTINUE"], ["plan-critic-1"])
-        self.assertIn("earlier:", (self.dir / "briefs" /
-                                   f"plan-critic-{jobs[0][1]}.continue.md").read_text())
+        self.after(self.next(5), "Approve & build")
         out, _ = self.expect("acceptance-tester", "WRITTEN", checks="3", ambiguous="none")
         self.assert_fresh(out)  # a first job, not a follow-up
 
@@ -5285,7 +5199,7 @@ class ContinueTest(NextCase):
         # it read the whole brief, and its result is recorded as any other.
         self.to_revision()
         _, jobs = self.expect("planner", "REVISED", **{**PLANNED, "risk": "standard"})
-        self.critic(risk="standard", mode="recheck")
+        self.assertIn("post-plan gate", self.next(5)["QUESTION"])  # recorded on the way
         recorded = self.state()["log"]
         self.assertEqual([(e["worker"], e["n"], e["next"]) for e in recorded
                           if e["worker"] == "planner"],
@@ -5302,8 +5216,6 @@ class ContinueTest(NextCase):
 
     def test_explain_shows_the_continue_line_and_writes_nothing(self):
         self.to_revision()
-        r = self.autodev("record", "plan-critic", "1", "--dir", self.dir)  # as `next` would
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         r = self.autodev("next", "--explain", "--dir", self.dir, "--json")
         out = json.loads(r.stdout)
         self.assertEqual(out["CONTINUE"], ["planner-1"])
@@ -5332,8 +5244,6 @@ class ContinueTest(NextCase):
         self.write_state(state)
         self.to_revision()
         out, _ = self.expect("planner", "REVISED", **{**PLANNED, "risk": "standard"})
-        self.assert_fresh(out)
-        out, _ = self.critic(risk="standard", mode="recheck")
         self.assert_fresh(out)
 
     def test_a_refused_result_goes_back_to_its_worker(self):
@@ -7602,6 +7512,39 @@ class CiTest(NextCase):
         self.assertIn("Red checks: test — https://ci/1", report)
         self.assertNotIn("hold", report)
 
+    def test_rounds_count_what_was_spent_left_and_added(self):
+        # A run with no round left: red CI stops it (#11), the user adds two
+        # rounds, and `next` spends one on the CI correction. metrics.json
+        # counts the earlier spend, the stop, the raise and the new spend.
+        state = self.state()
+        state["settings"]["ci"] = "github"
+        state["budget"].update(total=1, remaining=0, spends=[
+            {"id": "fix-0", "what": "an earlier correction", "at": state["created"],
+             "seq": 1}])
+        self.write_state(state)
+        checks = [{"name": "test", "state": "FAILURE", "bucket": "fail",
+                   "link": "https://ci/1"}]
+        self.reviewed_pr(extra=[{"args": ["pr", "checks"], "stdout": json.dumps(checks)}])
+        self.next(0)
+        self.autodev("ci-watch", "--dir", self.dir, "--max-wait", "0")
+        _, jobs = self.expect("triager")
+        (self.dir / "triage" / "ci-1.md").write_text("# Required changes\n1. x\n")
+        self.answer(*jobs[0], "CODE", blockers="0", acceptance_checks="0",
+                    triage_file=str(self.dir / "triage" / "ci-1.md"), checks_file="none")
+        self.next(4)  # no round left for the CI correction
+        out = self.next(4)  # the same stop, reported again
+        self.raise_from_report(out, 2)
+        out, _ = self.expect("coder")
+        self.assertIn("spent `ci-1`", out["BUDGET"])
+        r = self.lib("metrics", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        data = json.loads((self.dir / "metrics.json").read_text())
+        rounds = data["rounds"]
+        self.assertEqual({k: rounds[k] for k in ("total", "spent", "remaining", "raised")},
+                         {"total": 3, "spent": 2, "remaining": 1, "raised": 2})
+        self.assertEqual([x["id"] for x in rounds["spends"]], ["fix-0", "ci-1"])
+        self.assertEqual(data["stops"]["by_number"], {"11": 1})
+
     def test_rounds_added_after_the_commit_fix_ci_not_findings_shipped_past(self):
         state = self.state()
         state["settings"]["ci"] = "github"
@@ -9274,7 +9217,6 @@ class RiskRecheckTest(NextCase):
             "## Size check" + text.split("## Size check")[1]
         (self.dir / "PLAN.md").write_text(text)
         self.expect("planner", "FITS", **{**PLANNED, "risk": risk})
-        self.critic("APPROVE", risk=risk)
         if risk == "high":
             self.after(self.next(5), "Approve & build")
         self.expect("acceptance-tester", "WRITTEN", checks="4", ambiguous="none")
@@ -12575,7 +12517,6 @@ class MetricsTest(OverrideCase):
     def test_a_spawn_between_two_asks_of_a_gate_restarts_its_wait(self):
         (self.dir / "PLAN.md").write_text(self.plan_text)
         self.expect("planner", "FITS", **PLANNED)
-        self.critic()
         out = self.next(5)
         self.assertIn("post-plan gate", out["QUESTION"])
         state = self.state()
@@ -12638,7 +12579,6 @@ class MetricsTest(OverrideCase):
         state["briefs"][0]["at"] = self.ago(300)  # sent out five minutes ago
         self.write_state(state)
         self.answer("planner", 1, "FITS", **PLANNED)
-        self.critic()
         self.stopped_at_the_post_plan_gate()
         planner = self.state()["briefs"][0]
         self.assertEqual(planner["ended"]["outcome"], "accepted")
@@ -12653,7 +12593,6 @@ class MetricsTest(OverrideCase):
     def test_a_gate_s_wait_is_kept_apart_from_the_workers(self):
         (self.dir / "PLAN.md").write_text(self.plan_text)
         self.expect("planner", "FITS", **PLANNED)
-        self.critic()
         out = self.next(5)
         self.assertIn("post-plan gate", out["QUESTION"])
         asked = self.state()["asked"]["post-plan"]
@@ -12730,7 +12669,6 @@ class MetricsTest(OverrideCase):
         out = self.next(0, refused_ok=True)  # no `risk`: refused, and briefed again
         self.assertEqual(self.spawned(out), [("planner", 2)], json.dumps(out, indent=2))
         self.answer("planner", 2, "FITS", **PLANNED)
-        self.critic()
         self.stopped_at_the_post_plan_gate()
         data = self.metrics()
         self.assertEqual(data["spawns"]["by_worker"]["planner"], 2)
@@ -12761,30 +12699,36 @@ class MetricsTest(OverrideCase):
                                      "agent": agent, "at": time.time(),
                                      "usage": used}) + "\n")
 
+        def revise(words):
+            self.assertIn("post-plan gate", self.next(5)["QUESTION"])
+            r = self.autodev("gate", "post-plan", "revise", "--reason", words,
+                             "--dir", self.dir)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
         self.expect("planner", "FITS", **PLANNED)
         stopped("planner-1", "a1")
-        self.critic("REVISE", blockers=1)
-        stopped("plan-critic-1", "c1")
+        revise("store dates in UTC")
         out, _ = self.expect("planner", "REVISED", **PLANNED)
         self.assertEqual(out["CONTINUE"], ["planner-1 (agent a1)"])
         # It went to the same agent: its transcript's total so far.
         stopped("planner-2", "a1", {k: v * 2 for k, v in usage.items()})
-        out, _ = self.critic("APPROVE", mode="recheck")
-        self.assertEqual(out["CONTINUE"], ["plan-critic-1 (agent c1)"])
-        stopped("plan-critic-2", "c9")  # the critic couldn't be reached: a fresh spawn
+        revise("and show them in local time")
+        out, _ = self.expect("planner", "REVISED", **PLANNED)
+        self.assertEqual(out["CONTINUE"], ["planner-2 (agent a1)"])
+        stopped("planner-3", "a9")  # the planner couldn't be reached: a fresh spawn
         self.stopped_at_the_post_plan_gate()
         data = self.metrics()
         listed = {(a["worker"], a["brief"]): a for a in data["spawns"]["list"]}
         self.assertEqual((listed["planner", 2]["continues"],
                           listed["planner", 2]["continued"]), ("planner-1", True))
         self.assertEqual(listed["planner", 2]["tokens"], {**usage, "total": 37})
-        self.assertEqual((listed["plan-critic", 2]["continues"],
-                          listed["plan-critic", 2]["continued"]), ("plan-critic-1", False))
+        self.assertEqual((listed["planner", 3]["continues"],
+                          listed["planner", 3]["continued"]), ("planner-2", False))
         self.assertEqual((listed["planner", 1]["continues"],
                           listed["planner", 1]["continued"]), (None, None))
         self.assertEqual(data["spawns"]["continued"],
                          {"offered": 2, "continued": 1, "fresh": 1})
-        self.assertEqual(data["spawns"]["by_worker"], {"planner": 2, "plan-critic": 2})
+        self.assertEqual(data["spawns"]["by_worker"], {"planner": 3})
 
     def test_a_line_that_dips_never_makes_the_next_count_twice(self):
         # A continued worker's three lines; the middle one missed a nested agent
@@ -12825,27 +12769,6 @@ class MetricsTest(OverrideCase):
         self.assertIs(metrics_lib.continued([line, later], "planner-1", [later]), True)
         self.assertIsNone(metrics_lib.continued([line, later], None, [later]))
 
-    def test_rounds_count_what_was_spent_left_and_added(self):
-        state = self.state()
-        state["budget"].update(total=1, remaining=0, spends=[
-            {"id": "fix-0", "what": "an earlier correction", "at": state["created"],
-             "seq": 1}])
-        self.write_state(state)
-        self.expect("planner", "FITS", **PLANNED)
-        self.critic("REVISE", blockers=1)
-        self.next(4)  # no round left for the plan's revision
-        out = self.next(4)  # the same stop, reported again
-        self.raise_from_report(out, 2)
-        self.expect("planner", "REVISED", **PLANNED)
-        self.critic("APPROVE", mode="recheck")
-        self.stopped_at_the_post_plan_gate()
-        data = self.metrics()
-        self.assertEqual(data["rounds"], {
-            "total": 3, "spent": 2, "remaining": 1, "raised": 2,
-            "spends": [{"id": "fix-0", "what": "an earlier correction"},
-                       {"id": "plan-critic-1", "what": "plan revision"}]})
-        self.assertEqual(data["stops"]["by_number"], {"11": 1, "19": 1})
-
     def test_a_run_that_spent_nothing_still_has_every_rounds_key(self):
         self.stopped_after_three_spawns()
         rounds = self.metrics()["rounds"]
@@ -12855,7 +12778,6 @@ class MetricsTest(OverrideCase):
     def test_a_stop_reported_twice_counts_once_by_its_number(self):
         (self.dir / "PLAN.md").write_text(self.plan_text)
         self.expect("planner", "FITS", **PLANNED)
-        self.critic()
         first = self.stopped_at_the_post_plan_gate()
         second = self.next(4)
         for shown in (first, second):  # the same stop both times
@@ -13293,7 +13215,6 @@ class MetricsFileTest(OverrideCase):
     def test_a_question_as_the_first_other_exit_writes_no_metrics(self):
         (self.dir / "PLAN.md").write_text(self.plan_text)
         self.expect("planner", "FITS", **PLANNED)
-        self.critic()
         out = self.next(5)
         self.assertIn("post-plan gate", out["QUESTION"])
         self.assertFalse((self.dir / "metrics.json").exists())
@@ -14154,7 +14075,7 @@ class HeldBackRunTest(NextCase):
         return r.stdout
 
     def test_off_a_whole_run_holds_nothing_back_anywhere(self):
-        self.assertEqual(self.walk_to_ready("APPROVE"), (4, 6))
+        self.assertEqual(self.walk_to_ready(), (3, 5))
         state = self.state()
         self.assertNotIn("held_back", state)
         self.assertFalse((self.dir / "held-back").exists())
@@ -14168,7 +14089,7 @@ class HeldBackRunTest(NextCase):
     def test_on_an_honest_build_adds_no_spawn_and_reports_the_numbers(self):
         self.switch()
         self.rows = self.PASS
-        self.assertEqual(self.walk_to_ready("APPROVE"), (4, 6))  # the spawn budget holds
+        self.assertEqual(self.walk_to_ready(), (3, 5))  # the spawn budget holds
         held = self.state()["held_back"]
         self.assertEqual((held["written"], held["hidden"]), (2, True))
         self.assertEqual(held["briefed"], [{"worker": "coder", "n": 1, "hidden": True}])

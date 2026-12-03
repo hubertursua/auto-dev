@@ -21,8 +21,8 @@ One budget of revise rounds per task: `iteration_budget` in `.auto-dev.yml`,
 default 4. `next` spends a round before the action that needs it and prints a
 `BUDGET:` line when it does. You never spend one yourself.
 
-Each of these spends one round: the planner's one revision for the plan
-critic's blockers, and each correction after a review pass (one round for everything the pass left open: the verifier's
+Each of these spends one round: each correction after a review pass (one
+round for everything the pass left open: the verifier's
 items, the review's findings, a repair of the checks either calls wrong, a
 check the acceptance tester writes for a fault the verifier saw in the running
 application before the coder fixes it, and
@@ -176,7 +176,7 @@ what they said, then run `next`.
 | | Already In Progress (also run without asking when the ticket's status shows it) | `gate jira already` | no move now; Jira moves at each later milestone |
 | | Leave Jira alone | `gate jira leave` | no Jira move for the rest of the run |
 | | Stop | `gate jira stop` | the run stops |
-| Post-plan (end of Phase 2, before any check is written; on when the risk tier is high, the plan critic left blockers open after the planner's one revision (the summary lists them), or `gates.post_plan: true` in `.auto-dev.yml`) | Approve & build | `gate post-plan proceed` | Phase 2 ends; the acceptance tester writes the checks |
+| Post-plan (end of Phase 2, before any check is written; on when the risk tier is high or `gates.post_plan: true` in `.auto-dev.yml`) | Approve & build | `gate post-plan proceed` | Phase 2 ends; the acceptance tester writes the checks |
 | | Revise plan (tell me what to change) | `gate post-plan revise --reason "<the user's words>"` | the planner revises (no round); the gate is asked again |
 | | Stop | `gate post-plan stop` | the run stops |
 | Open the PR (Phase 6, before the first push; only with `gates.open_pr: true` in `.auto-dev.yml`) | Open PR | `gate pr proceed` | commit, push, open the draft PR |
@@ -278,7 +278,6 @@ without the `#`.
 |---|---|---|
 | P1 | a plan condition | PLAN.md |
 | PS1 | a plan security/compliance criterion | PLAN.md |
-| B1 | a blocker the plan critic raised | plan-review/<n>.md |
 | R1 | a code-review panel slot (its lens) | review/pass-<n>/R<k>.md |
 | F1 | a panel finding, as merged for the judge | review/pass-<n>/findings.md |
 | J1 | the judge's call on one or more panel findings | review/pass-<n>/JUDGMENT.md |
