@@ -264,17 +264,17 @@ class CheckRepoTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertIn("NO-SUCH-RULINGS.md", result.stdout)
 
-    def test_the_release_is_5_2_with_notes_on_upgrading_from_5_1_then_5_0(self):
-        # 5.2's notes (on upgrading from 5.1), then 5.1's (from 5.0), newest
+    def test_the_release_is_5_3_with_notes_on_upgrading_from_5_2_then_5_1(self):
+        # 5.3's notes (on upgrading from 5.2), then 5.2's (from 5.1), newest
         # first, each saying how a run resumes.
         root = TOOL.parent.parent
         plugin = json.loads((root / ".claude-plugin" / "plugin.json").read_text("utf-8"))
-        self.assertRegex(plugin["version"], r"^5\.2\.\d+$")  # a patch keeps the notes
+        self.assertRegex(plugin["version"], r"^5\.3\.\d+$")  # a patch keeps the notes
         upgrading = (root / "UPGRADING.md").read_text(encoding="utf-8")
         headings = re.findall(r"^## (.*)$", upgrading, re.MULTILINE)
         self.assertEqual([h.strip() for h in headings[:2]],
-                         ["Upgrading from 5.1", "Upgrading from 5.0"])
-        for since in (r"5\.1", r"5\.0"):
+                         ["Upgrading from 5.2", "Upgrading from 5.1"])
+        for since in (r"5\.2", r"5\.1"):
             section = re.search(rf"^## Upgrading from {since}\b.*?(?=^## |\Z)", upgrading,
                                 re.MULTILINE | re.DOTALL)
             self.assertRegex(section.group(0), r"(?i)resum")
