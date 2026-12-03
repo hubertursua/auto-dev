@@ -1,9 +1,11 @@
 """Briefs and results: what a worker is told, and what it must say back.
 
 A worker's fixed instructions live in agents/<worker>.md, which is its system
-prompt. Each `{{slot}}` there is filled by `autodev.py brief`, which writes the
-values to briefs/<worker>-<n>.md; the Agent call's prompt only names that file.
-Slots inside a `## Mode: <name>` section are needed only in that mode.
+prompt, and in the parts of them only some spawns need, which the brief
+carries (lib/instructions.py). Each `{{slot}}` there is filled by `autodev.py
+brief`, which writes the values to briefs/<worker>-<n>.md; the Agent call's
+prompt only names that file. Slots inside a `## Mode: <name>` section are
+needed only in that mode.
 
 Every slot is one of:
   AUTO      filled from state.json and the run's artifacts;
@@ -23,6 +25,8 @@ against the artifacts. Every key of the block is required.
 
 import re
 from pathlib import Path
+
+from . import instructions
 
 AGENTS_DIR = Path(__file__).resolve().parents[4] / "agents"
 SLOT_RE = re.compile(r"\{\{([a-z_]+)\}\}")
@@ -99,8 +103,14 @@ def agent_text(worker):
     return path.read_text(encoding="utf-8")
 
 
+def full_text(worker):
+    """The worker's whole instructions: its agent file with every part that
+    could go there placed after its slot line (lib/instructions.py)."""
+    return instructions.expand(worker, agent_text(worker))
+
+
 def modes(worker):
-    return MODE_RE.findall(agent_text(worker))
+    return MODE_RE.findall(full_text(worker))
 
 
 def max_turns(worker):
@@ -116,9 +126,10 @@ def max_turns(worker):
 
 
 def slots(worker, mode=None):
-    """The slots the worker's agent file uses in `mode` (outside any mode
-    section, plus inside that mode's section)."""
-    text = agent_text(worker)
+    """The slots the worker's instructions use in `mode` (outside any mode
+    section, plus inside that mode's section, with every part that may go in
+    them: a part's slot is needed in every mode, since `brief` fills it)."""
+    text = full_text(worker)
     pieces = MODE_RE.split(text)
     # pieces: [before, mode1, body1, mode2, body2, ...]; a body runs to the next
     # mode heading, so the text after the last mode (Result, Scopes) is shared.
@@ -130,7 +141,7 @@ def slots(worker, mode=None):
         per_mode[pieces[i]] = tail[0]
         if len(tail) > 1:
             shared.append(tail[1])
-    found = set(SLOT_RE.findall("\n".join(shared)))
+    found = set(SLOT_RE.findall("\n".join(shared))) | instructions.slots(worker)
     if mode:
         found |= set(SLOT_RE.findall(per_mode.get(mode, "")))
     return found
@@ -145,6 +156,8 @@ def result_keys(worker):
 
 
 def kind(worker, slot):
+    if slot in instructions.slots(worker):
+        return "auto"  # a part of its instructions (lib/instructions.py)
     if slot in AUTO_FOR and worker in AUTO_FOR[slot]:
         return "auto"
     if slot in CALLER_FOR and worker in CALLER_FOR[slot]:

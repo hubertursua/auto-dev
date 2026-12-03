@@ -85,6 +85,85 @@ class CheckRepoTest(unittest.TestCase):
         self.assertTrue([e for e in errors if "agents/reviewer.md" in e
                          and "templates/held-back/reviewer.md does not exist" in e], errors)
 
+    def part_errors(self, edits=None, drop=None, add=None):
+        """check_parts on copies of agents/ and templates/instructions/, with
+        `edits` ({path under either: fn(text)}) applied, `drop` deleted and
+        `add` ({path: text}) written."""
+        tool = load_tool()
+        with tempfile.TemporaryDirectory() as tmp:
+            agents, parts = Path(tmp) / "agents", Path(tmp) / "instructions"
+            shutil.copytree(ROOT_DIR / "agents", agents)
+            shutil.copytree(ROOT_DIR / "skills/auto-dev/templates/instructions", parts)
+            for rel, edit in (edits or {}).items():
+                path = Path(tmp) / rel
+                path.write_text(edit(path.read_text(encoding="utf-8")), encoding="utf-8")
+            if drop:
+                (Path(tmp) / drop).unlink()
+            for rel, text in (add or {}).items():
+                (Path(tmp) / rel).write_text(text, encoding="utf-8")
+            tool.check_parts(parts, agents)
+        return tool.errors
+
+    def assert_one_part_error(self, errors, *said):
+        self.assertEqual(len(errors), 1, errors)
+        for words in said:
+            self.assertIn(words, errors[0])
+
+    def test_the_repo_s_instruction_parts_pass(self):
+        self.assertEqual(self.part_errors(), [])
+
+    def test_a_part_file_no_parts_entry_names_fails(self):
+        errors = self.part_errors(add={"instructions/verifier/extra.md":
+                                       "<!-- auto-dev: a part -->\nDo more.\n"})
+        self.assert_one_part_error(errors, "templates/instructions/verifier/extra.md",
+                                   "no entry in scripts/lib/instructions.py PARTS")
+
+    def test_a_part_parts_names_that_does_not_exist_fails(self):
+        errors = self.part_errors(drop="instructions/verifier/running-system.md")
+        self.assert_one_part_error(
+            errors, "PARTS names templates/instructions/verifier/running-system.md, "
+                    "which does not exist")
+
+    def test_a_part_without_its_first_line_comment_fails(self):
+        errors = self.part_errors({"instructions/acceptance-tester/fault.md":
+                                   lambda t: t.split("\n", 1)[1]})
+        self.assert_one_part_error(errors, "acceptance-tester/fault.md: its first line "
+                                           "is not a comment")
+
+    def test_a_slot_brief_does_not_fill_for_the_part_s_worker_fails(self):
+        for slot in ("colour", "part_mode"):
+            with self.subTest(slot=slot):
+                errors = self.part_errors({"instructions/verifier/mutation.md":
+                                           lambda t, s=slot: t + f"Read {{{{{s}}}}}.\n"})
+                self.assert_one_part_error(errors, "verifier/mutation.md: slot "
+                                                   f"{{{{{slot}}}}} is not one `brief` fills "
+                                                   "for verifier")
+
+    def test_a_part_whose_slot_line_is_gone_fails(self):
+        errors = self.part_errors({"agents/verifier.md": lambda t: t.replace(
+            "   {{part_running_system}}\n", "")})
+        self.assert_one_part_error(errors, "verifier/running-system.md: no line of "
+                                           "agents/verifier.md or its other parts holds only "
+                                           "{{part_running_system}}")
+        # The slot inside a sentence marks nothing either.
+        errors = self.part_errors({"instructions/verifier/mutation.md": lambda t: t.replace(
+            "   {{part_mutation_recheck}}\n", "   Then {{part_mutation_recheck}}.\n")})
+        self.assert_one_part_error(errors, "verifier/mutation-recheck.md: no line")
+
+    def test_the_agent_file_rules_apply_to_a_part(self):
+        for line, said in (
+                ("Run `git diff $(git merge-base origin/main HEAD)`.", "a `$(…)` substitution"),
+                ("Or `cd {{worktree}} && git diff HEAD`.", "a `cd … && git` prefix"),
+                ("Spill output to `$TMPDIR`.", "a shell variable"),
+                ("Return: what you changed.", "asks for a prose summary"),
+                ("Some checks are held back from the coder.", "mentions held-back checks"),
+                ("Fill `{{skill_dir}}/templates/NO_SUCH.md`.",
+                 "names templates/NO_SUCH.md, which does not exist")):
+            with self.subTest(said=said):
+                errors = self.part_errors({"instructions/acceptance-tester/repair.md":
+                                           lambda t, w=line: t + w + "\n"})
+                self.assert_one_part_error(errors, "acceptance-tester/repair.md", said)
+
     def test_runbook_setup_check_flags_setup_commands(self):
         tool = load_tool()
         tool.check_runbook_setup()  # the repo's own plan.md and SKILL.md

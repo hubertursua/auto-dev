@@ -300,7 +300,8 @@ Fields:
   command line nor the output. The evidence is kept and checked either way.
 - **`old_code_runs`** (optional, default `true`) — whether the verifier may
   run a probe on the old code (`autodev.py run … --old-code`,
-  `agents/verifier.md` step 7). That run copies the commit the worktree was
+  `agents/verifier.md` step 7, whose rules for it are in
+  `templates/instructions/verifier/old-code.md`). That run copies the commit the worktree was
   cut from to a throwaway folder, runs the profile's `setup` there and then
   the probe's command. Only the files are isolated: both run as the user,
   with the worktree's seeded env files, so a setup or a suite that creates,

@@ -5,7 +5,10 @@ brief profiler --out <dir> --set repo=<path> --set base=<branch> --set draft_pat
 brief lookup --out <dir> --set worktree=<repo> --set question='<question>'
     Writes briefs/<worker>-<n>.md: one `name: value` line for every slot the
     worker's agent file (agents/<worker>.md) uses in that mode. It fills what it
-    can from state.json and the artifacts (paths, base, the task (the ticket's
+    can from state.json and the artifacts (the parts of the worker's
+    instructions that only some spawns need, from templates/instructions/: in
+    full when this spawn needs one, `none` otherwise (lib/instructions.py);
+    paths, base, the task (the ticket's
     text, verbatim, when `init --ticket-text-file` stored it), the profile's
     test command and gate, the profile's property-based testing library (for
     the acceptance tester; `none`, with what to do, when the profile names
@@ -191,6 +194,7 @@ from . import (
     cmd_gate,
     cmd_run,
     held_back,
+    instructions,
     overrides,
     protected,
     tree_guard,
@@ -603,7 +607,8 @@ def issues_text(issues):
 
 def mutation_cap_text(state):
     """The verifier's `mutation_cap` line: the run's cap (lib/state.py) and, on
-    a standard-risk run, the tier, which agents/verifier.md's mutation step
+    a standard-risk run, the tier, which the verifier's mutation step
+    (templates/instructions/verifier/mutation.md)
     reads to keep its few mutants to the lines a condition depends on."""
     cap, high = st.mutation_cap(state), state.get("high_risk")
     if cap:
@@ -941,6 +946,8 @@ def write_brief(state, where, worker, mode, given, retry=None, note=None):
         except held_back.NotMoved as exc:
             raise Fail(str(exc), CANNOT_RUN, "ERROR") from None
         auto = auto_values(worker, n, state, ad, mode)
+        # The parts of its instructions this spawn needs; `none` for the rest.
+        auto.update(instructions.values(worker, mode, given, state, ad))
         if note is not None:
             # The replaced brief's issues still stand: the note goes after them.
             replaced = next((b for b in state.get("briefs") or []

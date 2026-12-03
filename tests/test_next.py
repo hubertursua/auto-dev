@@ -13270,7 +13270,9 @@ class MutationDocsTest(RiskDocsCase):
     def test_no_description_says_mutation_is_for_a_high_risk_run_only(self):
         root = SCRIPTS.parents[2]
         texts = dict(self.texts())
-        for rel in ("agents/verifier.md", "skills/auto-dev/references/tables.md",
+        for rel in ("agents/verifier.md",
+                    "skills/auto-dev/templates/instructions/verifier/mutation.md",
+                    "skills/auto-dev/references/tables.md",
                     "skills/auto-dev/references/ship.md",
                     "skills/auto-dev/references/profiles.md",
                     "skills/auto-dev/scripts/mutate.py"):
