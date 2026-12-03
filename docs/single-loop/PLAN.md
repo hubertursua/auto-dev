@@ -14,7 +14,7 @@ Repo and commit: auto-dev, `feat/release-6-0-0` at 5108997 (6.0.0, unreleased)
 
 ## Status
 
-- [ ] Verdicts agreed with the person (end of step 0)
+- [x] Verdicts agreed with the person (end of step 0), 2026-12-03, through open questions 1-6
 - [ ] Main eval agreed and baseline measured (end of step 1)
 
 A new session picks up at the first unticked box here, then at the first unticked item in
@@ -249,6 +249,9 @@ to the estimate.
    prevents the refused command where a hook would only catch it after a
    wasted turn. Revisit only if runs show workers often hitting refusals.
 6. **Is the orchestrator's own lookup used?** None ran in the six 4.21 runs.
+   Answered 2026-12-03: no action. It is the orchestrator's only route to a
+   fact about the code, and costs nothing unused; 6.0.0's `metrics.json`
+   (`lookups`) reports how often it runs, and no data is reported as none.
 
 ## Left as it is, and why
 
