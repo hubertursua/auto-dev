@@ -48,8 +48,9 @@ stops), and a `BLOCKED` step's one re-dispatch (blocked again in the same
 change stops). Free: every review pass (the verifier with the review), every
 quality-gate run, a user's "Revise plan" at the post-plan gate, a re-spawn after a
 worker failed once, the entry-point repair a plan revision calls for, a stop
-and whatever the user's answer to it runs (a fix, a retry, a sign-off), and
-the re-check after a sign-off. Open items a re-check finds are a new
+and whatever the user's answer to it runs (a fix, a retry, a sign-off), the
+re-check after a sign-off, and a fix the user names at the ready-for-review
+gate with the review pass on it. Open items a re-check finds are a new
 correction, paid as usual.
 
 ## Stop conditions

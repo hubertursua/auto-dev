@@ -1222,8 +1222,8 @@ Autonomous but bounded:
   the same again stops and asks you. When the budget
   runs out the run stops and names what is still open, except for review
   findings before the PR is marked ready: those go to the ready-for-review gate, which names each one,
-  and you decide: ship them listed in the PR, or add a round there to fix
-  them. To go on after a budget stop, say how many more rounds you
+  and you decide: ship them listed in the PR, add a round there to fix
+  them, or name what to fix first (that fix spends no round). To go on after a budget stop, say how many more rounds you
   want (1 to 10): the run adds them and carries on from the step that
   stopped. It never adds rounds unasked.
 - **A capped worker gets one more go.** The coder (150 turns) and the
