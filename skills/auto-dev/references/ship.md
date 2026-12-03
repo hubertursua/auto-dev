@@ -288,9 +288,9 @@ Every stop is exit 4 with its reason in `REPORT`
   tester ruled a check right that the review or a PR comment called wrong
   (#21):** tell the user each item the `REPORT` names, and ask how to go on.
 - **The budget ran out after the commit (#11):** tell the user each open
-  finding or red check the `REPORT` names, and that they can go on with more
-  rounds if they say how many (`references/tables.md`, _The iteration
-  budget_).
+  finding or red check the `REPORT` names, then ask its `QUESTION`: add 1, 2
+  or 3 rounds (or a number they type, up to 10), tell the fixer what to do
+  instead, or leave it (`references/tables.md`, _The iteration budget_).
 - **Someone pushed to the PR branch (#16):** `next` notices it before a CI
   watch, a push or a gate, as well as at the main gate. Tell the user what the
   `REPORT` says: to ship those commits, they bring them into the worktree with

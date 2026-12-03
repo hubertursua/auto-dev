@@ -131,12 +131,14 @@ class NextCase(RunCase):
         return out
 
     def raise_from_report(self, out, n):
-        """Run the `budget raise` command a budget stop's report names, for n rounds."""
-        line = next(ln for ln in out["REPORT"] if "budget raise" in ln)
-        command = re.search(r"`([^`]*budget raise[^`]*)`", line).group(1)
-        r = subprocess.run(command.replace("'<n>'", str(n)), shell=True,
-                           capture_output=True, text=True, env=self.env, cwd=self.tmp,
-                           check=False)
+        """At a budget stop, run the AFTER line of its "Add <n> rounds" answer."""
+        label = f"Add {n} round" + ("" if n == 1 else "s")
+        labels = [o["label"] for o in json.loads(out["QUESTION"])["questions"][0]["options"]]
+        self.assertIn(label, labels, json.dumps(out, indent=2))
+        command = next(ln.split(" → ", 1)[1] for ln in out["AFTER"]
+                       if ln.startswith(f'"{label}"'))
+        r = subprocess.run(command, shell=True, capture_output=True, text=True,
+                           env=self.env, cwd=self.tmp, check=False)
         self.assertEqual(r.returncode, 0, command + "\n" + r.stdout + r.stderr)
         self.assertIn("RAISED", r.stdout)
 
@@ -870,7 +872,7 @@ class PlanTest(NextCase):
         self.assertTrue(self.sets(*jobs[0])["scope"].startswith("ONLY conditions P2"))
         self.assertNotIn("BUDGET", out)  # the other reading costs no round
 
-    def test_a_condition_still_ambiguous_after_the_planner_decided_stops(self):
+    def test_a_condition_still_ambiguous_goes_to_the_planner_again_at_no_round(self):
         self.planned()
         _, jobs = self.expect("acceptance-tester")
         (self.dir / "acceptance" / "AMBIGUOUS.md").write_text("- 2: a / b\n")
@@ -878,15 +880,44 @@ class PlanTest(NextCase):
         self.expect("planner", "REVISED", **{**PLANNED, "reading": "other"})
         _, jobs = self.expect("acceptance-tester")
         self.answer(*jobs[0], "WRITTEN", checks="1", ambiguous="2")  # still two ways
-        out = self.next(4)  # free, but once: no planner/tester loop
-        self.assertIn("still finds condition(s) #P2 reading two ways",
-                      " ".join(out["REPORT"]))
+        out, jobs = self.expect("planner")  # a second decision, not a stop
+        self.assertIn("conditions P2", self.sets(*jobs[0])["ambiguous"])
+        self.assertNotIn("BUDGET", out)
+        self.assertEqual(self.state()["budget"]["spends"], [])
+
+    def ambiguous_three_times(self):
+        """The tester finds P2 reading two ways after each of the planner's
+        three decisions: returns the stop `next` prints."""
+        self.planned()
+        _, jobs = self.expect("acceptance-tester")
+        (self.dir / "acceptance" / "AMBIGUOUS.md").write_text("- 2: a / b\n")
+        self.answer(*jobs[0], "WRITTEN", checks="4", ambiguous="2")
+        for _ in range(3):
+            self.expect("planner", "REVISED", **{**PLANNED, "reading": "other"})
+            _, jobs = self.expect("acceptance-tester")
+            self.answer(*jobs[0], "WRITTEN", checks="1", ambiguous="2")  # still two ways
+        return self.next(4)  # free, but three times in a row: the user decides
+
+    def test_a_condition_still_ambiguous_after_three_planner_decisions_stops(self):
+        out = self.ambiguous_three_times()
+        self.assertIn("still finds condition(s) #P2 reading two ways after the planner said "
+                      "3 times", " ".join(out["REPORT"]))
         # The report ends with the key to the codes it uses.
         self.assertEqual(out["REPORT"][-2:], [
             "Codes in this report:",
             "  #P2  The list sorts todos by due date with the earliest first"])
         self.assert_counted(22, "a condition still reads two ways after the planner's "
-                            "decision", 3)
+                            "3 decisions", 3)
+        self.assertEqual(self.state()["budget"]["spends"], [])
+
+    def test_a_retry_at_the_ambiguity_stop_gives_the_planner_its_decisions_again(self):
+        out = self.ambiguous_three_times()
+        self.after(out, "I fixed it myself")
+        # The tester's last result is set aside: it rewrites the checks again
+        # for the planner's last reading, and a fourth decision is the planner's.
+        _, jobs = self.expect("acceptance-tester")
+        self.answer(*jobs[0], "WRITTEN", checks="1", ambiguous="2")
+        self.expect("planner")
 
     def test_an_ambiguous_condition_read_the_tester_s_way_goes_on(self):
         self.planned()
@@ -1385,19 +1416,42 @@ class BuildTest(NextCase):
         self.assertNotIn("BUDGET", out)  # a blocked step's re-dispatch is free
         self.quality_gate()
 
-    def test_a_step_blocked_again_after_the_planner_stops(self):
+    def blocked_again(self, times):
+        """The coder stops a step, the planner decides, `times` times in a row."""
         self.plan_session()
         self.resume()
         _, jobs = self.expect("coder")
-        (self.dir / "blocked" / "coder-1.md").write_text("- step 1: the store has no date type\n")
-        self.answer(*jobs[0], "BLOCKED", blocked="1", test_changes="none")
-        self.expect("planner", "PLAN_REVISED", **PLANNED)
+        for k in range(times):
+            (self.dir / "blocked" / f"coder-{jobs[0][1]}.md").write_text(
+                f"- step 1: still no date type ({k})\n")
+            self.answer(*jobs[0], "BLOCKED", blocked="1", test_changes="none")
+            if k < times - 1:
+                out, _ = self.expect("planner", "PLAN_REVISED", **PLANNED)
+                self.assertNotIn("BUDGET", out)
+                _, jobs = self.expect("coder")
+
+    def test_a_step_blocked_again_goes_to_the_planner_again_at_no_round(self):
+        self.blocked_again(2)
+        out, jobs = self.expect("planner")  # a second decision, not a stop
+        self.assertIn("blocked/coder-", self.sets(*jobs[0])["blocked"])
+        self.assertNotIn("BUDGET", out)
+        self.assertEqual(self.state()["budget"]["spends"], [])
+
+    def test_a_step_blocked_after_three_planner_decisions_stops(self):
+        self.blocked_again(4)
+        out = self.next(4)  # three decisions in a row are free; then the user decides
+        self.assertIn("stopped a step again after the planner decided 3 times",
+                      " ".join(out["REPORT"]))
+        self.assert_counted(22, "the coder returned BLOCKED again after the planner's 3 "
+                            "decisions", 4)
+        self.assertEqual(self.state()["budget"]["spends"], [])
+        self.after(out, "I fixed it myself")
+        # The coder's last result is set aside: it builds again, and a step it
+        # stops then is the planner's again.
         _, jobs = self.expect("coder")
-        (self.dir / "blocked" / f"coder-{jobs[0][1]}.md").write_text("- step 2: still no type\n")
+        (self.dir / "blocked" / f"coder-{jobs[0][1]}.md").write_text("- step 1: again\n")
         self.answer(*jobs[0], "BLOCKED", blocked="1", test_changes="none")
-        out = self.next(4)  # once is free; again in the same change, the user decides
-        self.assertIn("stopped a step again", " ".join(out["REPORT"]))
-        self.assert_counted(22, "the coder returned BLOCKED again", 4)
+        self.expect("planner")
 
     def test_phase_5_runs_the_quality_gate_itself_on_the_committed_checks(self):
         self.plan_session()
@@ -1613,7 +1667,8 @@ class BuildTest(NextCase):
         self.expect("coder")
         self.assertNotIn("stopped", self.state()["budget"])
         r = self.autodev("budget", "raise", "--by", "1", "--dir", self.dir)
-        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("later corrections spend the new rounds", r.stdout)  # no stop to lift
 
     def test_the_quality_gate_action_says_test_checks_run_only_on_the_change_s_tests(self):
         self.plan_session()
@@ -2155,6 +2210,9 @@ class ShipTest(NextCase):
         spec = (self.dir / "PLAN.md").read_text()
         context = spec.split("## Context", 1)[1].split("\n## ", 1)[0].strip()
         self.assertIn("### Source: PLAN.md Context\n> " + context.splitlines()[0], sources)
+        # A borderline FITS says why there, for the PR's reviewer.
+        self.assertIn("### Source: PLAN.md Size check\n> FITS", sources)
+        self.assertIn("Size check's Borderline line", mine)
         self.assertIn("### Source: the task\n> ", sources)
         self.assertIn("### Source: this description's Quality gate\n> ", sources)
         self.assertIn("> - A todo can carry a due date", sources)  # a checked requirement
@@ -3224,11 +3282,13 @@ class ShipTest(NextCase):
         self.assertIn("ready gate", out["QUESTION"])
         self.assertEqual(self.gate_labels(out), list(self.READY_ANSWERS))
         self.assertFalse([ln for ln in out["AFTER"] if "budget raise" in ln], out["AFTER"])
+        # Rounds the user asks for anyway are added, for a later correction.
         budget = self.state()["budget"]
         r = self.autodev("budget", "raise", "--by", "1", "--dir", self.dir)
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("not stopped on the budget", r.stdout + r.stderr)
-        self.assertEqual(self.state()["budget"], budget)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("later corrections spend the new rounds", r.stdout)
+        self.assertEqual(self.state()["budget"]["remaining"], budget["remaining"] + 1)
+        self.assertIn("ready gate", self.next(5)["QUESTION"])
 
     def test_once_the_pr_is_marked_ready_a_round_can_not_be_added_for_what_is_open(self):
         out = self.ready_gate_with_a_finding_left_open()
@@ -3238,11 +3298,13 @@ class ShipTest(NextCase):
         self.assertIn("gh pr ready 12", out["ACTION"])
         self.after(out)
         self.assertIn("pr-ready", self.state()["marks"])
-        budget = self.state()["budget"]
         r = self.autodev("budget", "raise", "--by", "1", "--dir", self.dir)
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("not stopped on the budget", r.stdout + r.stderr)
-        self.assertEqual(self.state()["budget"], budget)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("later corrections spend the new rounds", r.stdout)
+        # What was shipped past at the gate stays known: no correction for it.
+        self.assertTrue(self.state()["phase6"]["exhausted"])
+        out = self.next()
+        self.assertNotIn("BUDGET", out, json.dumps(out, indent=2))
 
     def correction_checked_in_the_working_tree(self):
         """Pass 1 leaves must-fix C1 open; the coder's correction stays in the
@@ -7610,6 +7672,95 @@ class CiTest(NextCase):
                          {"total": 3, "spent": 2, "remaining": 1, "raised": 2})
         self.assertEqual([x["id"] for x in rounds["spends"]], ["fix-0", "ci-1"])
         self.assertEqual(data["stops"]["by_number"], {"11": 1})
+
+    def budget_stop(self):
+        """Red CI the triager puts on the code, with no round left: the budget
+        stop (#11). Returns what `next` printed."""
+        state = self.state()
+        state["settings"]["ci"] = "github"
+        state["budget"].update(total=1, remaining=0, spends=[
+            {"id": "fix-0", "what": "an earlier correction", "at": state["created"],
+             "seq": 1}])
+        self.write_state(state)
+        checks = [{"name": "test", "state": "FAILURE", "bucket": "fail",
+                   "link": "https://ci/1"}]
+        self.reviewed_pr(extra=[{"args": ["pr", "checks"], "stdout": json.dumps(checks)}])
+        self.next(0)
+        self.autodev("ci-watch", "--dir", self.dir, "--max-wait", "0")
+        _, jobs = self.expect("triager")
+        (self.dir / "triage" / "ci-1.md").write_text("# Required changes\n1. x\n")
+        self.answer(*jobs[0], "CODE", blockers="0", acceptance_checks="0",
+                    triage_file=str(self.dir / "triage" / "ci-1.md"), checks_file="none")
+        return self.next(4)
+
+    def run_after(self, out, label, fill=None):
+        line = next(ln.split(" → ", 1)[1] for ln in out["AFTER"]
+                    if ln.startswith(f'"{label}"'))
+        if fill is not None:
+            line = re.sub(r"'<[^']*>'", "'" + fill + "'", line)
+        return subprocess.run(line, shell=True, capture_output=True, text=True,
+                              env=self.env, cwd=self.tmp, check=False)
+
+    def test_the_budget_stop_asks_how_many_rounds_to_add(self):
+        out = self.budget_stop()
+        shown = json.dumps(out, indent=2)
+        question = json.loads(out["QUESTION"])["questions"][0]
+        self.assertEqual([o["label"] for o in question["options"]],
+                         ["Add 1 round", "Add 2 rounds", "Add 3 rounds", "Leave it stopped"],
+                         shown)
+        self.assertIn("type how to fix it instead", question["question"])
+        after = {ln.split(" → ", 1)[0].strip('"'): ln.split(" → ", 1)[1]
+                 for ln in out["AFTER"]}
+        for n, label in ((1, "Add 1 round"), (2, "Add 2 rounds"), (3, "Add 3 rounds")):
+            self.assertRegex(after[label], rf"budget raise --by {n} --dir ", shown)
+        self.assertIn("budget raise --by '<n>'",
+                      after["<a typed number of rounds, 1 to 10>"])
+        self.assertIn("override fix --text", after["<a typed answer>"])
+        self.assertIn("override leave", after["Leave it stopped"])
+        self.assertNotIn("I fixed it myself", shown)
+        self.assertNotIn("Sign off and go on", shown)
+        self.assertIn("No round of the iteration budget".lower(), question["question"].lower())
+        # Running the step again needs a round: a retry is refused.
+        r = self.autodev("override", "retry", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("lifted by adding rounds", r.stdout + r.stderr)
+        r = self.run_after(out, "Add 3 rounds")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("RAISED: 3 of 4 left", r.stdout)
+        out, jobs = self.expect("coder")
+        self.assertIn("spent `ci-1` (ci correction); 2 of 4 left", out["BUDGET"])
+        self.assertEqual(self.sets(*jobs[0])["corrections_file"],
+                         str(self.dir / "triage" / "ci-1.md"))
+        self.assertNotIn("stop", self.state())
+
+    def test_a_typed_number_of_rounds_at_the_budget_stop_adds_that_many(self):
+        out = self.budget_stop()
+        r = self.run_after(out, "<a typed number of rounds, 1 to 10>", fill="5")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("RAISED: 5 of 6 left", r.stdout)
+        out, _ = self.expect("coder")
+        self.assertIn("spent `ci-1`", out["BUDGET"])
+
+    def test_a_typed_instruction_at_the_budget_stop_goes_to_the_fixer(self):
+        out = self.budget_stop()
+        r = self.run_after(out, "<a typed answer>", fill="drop the failing TODO check")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out, jobs = self.expect("fixer")
+        self.assertNotIn("BUDGET", out)
+        self.assertEqual(self.sets(*jobs[0])["instruction"], "drop the failing TODO check")
+
+    def test_leaving_the_budget_stop_reports_it_without_the_question(self):
+        out = self.budget_stop()
+        r = self.run_after(out, "Leave it stopped")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = self.next(4)
+        self.assertNotIn("QUESTION", out)
+        self.assertIn("leave the run stopped here", " ".join(out["REPORT"]))
+        # Rounds the user asks for later still lift it.
+        r = self.autodev("budget", "raise", "--by", "1", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("it takes the step that stopped", r.stdout)
+        self.expect("coder")
 
     def test_rounds_added_after_the_commit_fix_ci_not_findings_shipped_past(self):
         state = self.state()

@@ -199,7 +199,8 @@ The run stopped at these steps, and the user chose how it went on:
   <!-- /auto-dev:quoted -->
 
 ### Assumptions to check
-<the unresolved assumptions from PLAN.md a reviewer should sanity-check>
+<the unresolved assumptions from PLAN.md a reviewer should sanity-check, and its
+Size check's Borderline line when it has one>
 
 <!-- /auto-dev:evidence -->
 

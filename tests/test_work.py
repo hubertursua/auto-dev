@@ -1444,6 +1444,25 @@ class RecordTest(WorkCase):
             self.assertEqual(r.returncode, 1, nxt + r.stdout + r.stderr)
             self.assertIn("condition P2 has no `Verify by:` line", r.stdout)
 
+    def test_a_borderline_plan_is_fits_with_its_note(self):
+        # Borderline is FITS: the note under it is for the user and the PR's
+        # reviewer, and the run goes on.
+        self.write("PLAN.md", PLAN.replace(
+            "FITS — one field and one sort\n",
+            "FITS — one field and one sort\n"
+            "Borderline: it touches the list's sort and its storage.\n", 1))
+        self.assertIn("Borderline:", (self.dir / "PLAN.md").read_text())
+        self.returned("planner", 1, next="FITS", **PLANNED)
+        r = self.cmd("record", "planner", "1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        state = self.state()
+        self.assertEqual(state["size"], "FITS")
+        self.assertNotEqual(state["phases"]["2"]["status"], "stopped")
+        agent = " ".join((ROOT / "agents" / "planner.md").read_text().split())
+        self.assertIn("Borderline? Answer FITS, and add a line under it, `Borderline:",
+                      agent)
+        self.assertNotIn("Borderline? Answer OVERSIZED", agent)
+
     def test_oversized_stops_the_run(self):
         self.write("PLAN.md", PLAN.split("## Size check")[0] + "## Size check\n"
                    "OVERSIZED: three deliverables.\n")
