@@ -574,7 +574,9 @@ def ask(c, gate, summary, questions, answers, rule, key=None):
     """A gate or pause: answers is [(option label, command)]. `key` is the
     gate `autodev.py gate` records the answer under: the first time it is
     asked since its last answer is kept (state["asked"]), quietly, so
-    metrics.json can tell the time a person took from the run's own."""
+    metrics.json can tell the time a person took from the run's own. A brief
+    written or sent out again, or a stop, clears the stamps (cmd_work.write_brief,
+    pending_briefs, main): the work between two asks is not the person's."""
     if key and not c.readonly and key not in (c.state.get("asked") or {}):
         c.state.setdefault("asked", {})[key] = st.now()
         c.quiet = True
@@ -873,6 +875,8 @@ def main(args):
             changed = metrics.note_stop(c.state, result.get(TALLY) or {},
                                         result.get("RULE", ""),
                                         (st.first_open_phase(c.state) or (6, None))[0])
+            # A gate asked before the stop is timed anew when it is asked again.
+            changed = c.state.pop("asked", None) is not None or changed
         else:
             changed = metrics.clear_stop(c.state)
         if changed:
@@ -1220,6 +1224,7 @@ def capped_reissue(c, b, cap, tries):
             # The stop ends this spawn: it is not waited for, so the stop is
             # asked again (after talk, leave, or a fixer's proposal).
             b["stopped_seq"] = c.seq()
+            b.setdefault("stopped", []).append(st.now())  # its attempt ends here
             c.quiet = True
         report = (f"{worker} #{b['n']} ended without writing its result file twice: once, "
                   "then again after it was sent out once more and told to keep its edits "
@@ -1305,6 +1310,7 @@ def pending_briefs(c):
                     if x.get("emitted", 1) >= MAX_EMITS and \
                             x.get("stopped_seq", 0) <= issued(x)[1]:
                         x["stopped_seq"] = c.seq()
+                        x.setdefault("stopped", []).append(st.now())  # ends its attempt
                         c.quiet = True
             return stop([(f"{b['worker']} #{b['n']} was spawned {MAX_EMITS} times and "
                          "never left a result that `next` accepts. Tell the user; its "
@@ -1327,6 +1333,7 @@ def pending_briefs(c):
             b["issued_at"], b["issued_seq"] = st.now(), c.seq()
             # When each send went out: one attempt each in metrics.json.
             b.setdefault("resends", []).append(b["issued_at"])
+            c.state.pop("asked", None)  # a gate asked before is timed anew
             # What changed since is not this spawn's; it also re-dates the
             # brief file, the start of this spawn (`run gate`'s attempt count).
             cmd_work.fresh_tree(c.state, b)

@@ -12223,11 +12223,58 @@ class MetricsTest(OverrideCase):
         self.assertEqual([(a["worker"], a["brief"], a["attempt"], a["outcome"])
                           for a in spawns["list"]],
                          [("planner", 1, 1, "no result"), ("planner", 1, 2, "no result"),
-                          ("planner", 1, 3, "open")])
+                          ("planner", 1, 3, "stopped")])
         self.assertEqual(len(self.state()["briefs"][0]["resends"]), 2)
-        self.assertIsNone(spawns["list"][2]["seconds"])  # still out
-        for attempt in spawns["list"][:2]:
+        for attempt in spawns["list"]:  # the stop ended the third
             self.assertIsInstance(attempt["seconds"], int)
+
+    def test_a_stop_ends_its_attempt_so_the_user_s_answer_is_not_a_worker_s(self):
+        self.stopped_after_three_spawns()
+        state = self.state()
+        brief = state["briefs"][0]
+        self.assertEqual(len(brief["stopped"]), 1)
+        brief["at"], brief["resends"] = self.ago(900), [self.ago(800), self.ago(700)]
+        brief["stopped"] = [self.ago(650)]  # the user answered ten minutes later
+        self.write_state(state)
+        self.next_reissue(4)  # the same stop, reported again: metrics written again
+        third = self.metrics()["spawns"]["list"][2]
+        self.assertEqual(third["outcome"], "stopped")
+        self.assertGreaterEqual(third["seconds"], 49)
+        self.assertLessEqual(third["seconds"], 51)
+
+    def test_a_spawn_between_two_asks_of_a_gate_restarts_its_wait(self):
+        (self.dir / "PLAN.md").write_text(self.plan_text)
+        self.expect("planner", "FITS", **PLANNED)
+        self.critic()
+        out = self.next(5)
+        self.assertIn("post-plan gate", out["QUESTION"])
+        state = self.state()
+        state["asked"]["post-plan"] = self.ago(3600)  # asked an hour ago
+        self.write_state(state)
+        # A worker spawned since (here, a lookup the orchestrator asked for).
+        r = self.autodev("brief", "lookup", "--set", "question=where is the guard?",
+                         "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("asked", self.state())
+        (self.dir / "lookups" / "1.md").write_text("`src/guard.ts:4`\n")
+        self.answer("lookup", 1, "ANSWERED", answer_file=str(self.dir / "lookups" / "1.md"))
+        out = self.next(5)  # asked again: its wait starts now
+        self.after(out, "Stop")
+        self.next(4)
+        [gate] = self.metrics()["gates"]["list"]
+        self.assertLess(gate["seconds"], 600)
+
+    def test_a_broken_state_writes_no_metrics_and_next_keeps_its_exit_code(self):
+        self.stopped_after_three_spawns()
+        state = self.state()
+        state["briefs"][0]["resends"] = 5  # not a list: build() can't read it
+        state["briefs"][0]["ended"] = "garbage"
+        self.write_state(state)
+        (self.dir / "metrics.json").unlink()
+        r = self.autodev("next", "--reissue", "--dir", self.dir, "--json")
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        self.assertIn("metrics.json not written", r.stderr)
+        self.assertFalse((self.dir / "metrics.json").exists())
 
     def test_every_format_2_key_is_there_and_tokens_are_null_unmeasured(self):
         self.stopped_after_three_spawns()

@@ -22,16 +22,19 @@ again with no result), with its worker, mode, brief number, attempt (counted
 along a job's retries: a refused result's or a capped worker's re-spawn is the
 next attempt), when it started, its seconds and how it ended (`accepted` or
 `refused` by `record`, `no result` when it was sent out again or replaced
-without one, `open` while it is out). Its seconds run from the send to when
-its result was recorded, or to the send that replaced it. That is the time
-between two `next` calls, which is what the script can see: it includes the
-orchestrator's own turn, and for workers spawned together, the slowest one's
-wait. `spawns.seconds` sums them by worker (parallel spawns each count in
-full). `gates.list` has each answered gate (lib/cmd_state.gate) with the
-seconds from `next` first asking it (state["asked"]) to the answer, null for
-a gate answered without being asked; `time` has the run's seconds from its
-creation to this write, with and without the gates' waits. A stop's question
-is not timed.
+without one, `stopped` when `next` stopped the run on it (sent out too often
+with no result, or a capped worker's second miss), `open` while it is out).
+Its seconds run from the send to when its result was recorded, to the send
+that replaced it, or to the stop that ended it, so the user's time to answer a
+stop is not a worker's. That is the time between two `next` calls, which is
+what the script can see: it includes the orchestrator's own turn, and for
+workers spawned together, the slowest one's wait. `spawns.seconds` sums them
+by worker (parallel spawns each count in full). `gates.list` has each answered
+gate (lib/cmd_state.gate) with the seconds from `next` first asking it
+(state["asked"]) to the answer, null for a gate answered without being asked;
+a spawn or a stop between two asks clears the stamp, so the wait starts at the
+later ask; `time` has the run's seconds from its creation to this write, with
+and without the gates' waits. A stop's question is not timed.
 
 Tokens come from the plugin's SubagentStop hook (scripts/spawn-tokens.py),
 which appends one line per stopped auto-dev worker to the run's tokens file,
@@ -55,7 +58,7 @@ import json
 import os
 import re
 import tempfile
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import artifacts as art
@@ -197,6 +200,15 @@ def attempts(state, lines=()):
                 ends.append((replaced.get("at"), "no result"))
             else:
                 ends.append((None, "open"))
+        stopped = [epoch(s) for s in b.get("stopped") or []]
+        for i, start in enumerate(sends):
+            # A stop ended the attempt (it was not waited for after it): its
+            # seconds stop there, not at the user's answer.
+            a, e = epoch(start), epoch(ends[i][0])
+            at = [s for s in stopped if s is not None and a is not None and s >= a
+                  and (e is None or s < e)]
+            if at:
+                ends[i] = (iso(min(at)), "stopped")
         owned = spawn_lines(lines, f"{b['worker']}-{b['n']}", sends, ends[-1][0])
         for i, start in enumerate(sends):
             attempt += 1
@@ -207,6 +219,10 @@ def attempts(state, lines=()):
                         "tokens": summed(owned[i])})
         last_attempt[(b["worker"], b["n"])] = attempt
     return out
+
+
+def iso(seconds):
+    return datetime.fromtimestamp(seconds, timezone.utc).isoformat()
 
 
 def seconds_between(start, end):
@@ -363,8 +379,11 @@ def write(artifact_dir):
         state = st.load(artifact_dir)
     except st.StateError as exc:
         return [f"metrics.json not written: {exc}"]
-    text = json.dumps(build(state, Path(state["artifact_dir"])), indent=2,
-                      sort_keys=True) + "\n"
+    try:
+        text = json.dumps(build(state, Path(state["artifact_dir"])), indent=2,
+                          sort_keys=True) + "\n"
+    except Exception as exc:  # a state it can't read must never fail `next`
+        return [f"metrics.json not written: {type(exc).__name__}: {exc}"]
     errors = []
     try:
         st._atomic_write(Path(artifact_dir) / FILE, text)

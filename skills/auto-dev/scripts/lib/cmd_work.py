@@ -1015,6 +1015,9 @@ def write_brief(state, where, worker, mode, given, retry=None, note=None):
             entry["artifacts_n"] = n
             entry["settings"] = copy.deepcopy(state["settings"])  # never the fixer's
         state.setdefault("briefs", []).append(entry)
+        # A gate asked before this spawn is timed anew when asked again
+        # (metrics.json): the spawn's time is not the person's.
+        state.pop("asked", None)
         for old in state["briefs"]:
             if retry is not None and old["worker"] == worker and old["n"] == retry:
                 old["retried_as"] = n  # replaced: `next` never re-issues it
