@@ -164,27 +164,31 @@ inventory rows it touches, since line numbers move.
      checks against the commit that sealed them, `record` no longer refuses a
      coder's edit to them, and every edit must carry its reason (a change with
      none is refused). The reviewer judges each one (item 12).
-      - Today the coder can't touch a check or a condition, has no channel to
+   - Today the coder can't touch a check or a condition, has no channel to
      report one, and the run stops (stop 9 at the gate, or stop 20 when a later
      worker finds a spec problem).
-   - As built: each change is a line of the coder's deviations file (``- check
-     changed: `<path>` :: "<test>" — <why>``, `- condition added: <id> —
-     <why>`, `- condition changed: <id> — <why>`, read by `lib/contract.py`),
-     and a condition added or changed carries `- Added during the build:` or
-     `- Changed during the build: <why>. Was: <words before>` under it in
-     PLAN.md; a condition the coder adds gets MANIFEST.md rows whose Base run
-     reads `not run (added during the build)`, which `check-manifest` accepts
-     only for it. `record` refuses a changed check line, a new or changed
-     condition, with no such line, a removed condition, and a change to one
-     marked `Kept by the user:`; `commit` accepts a changed check once a
-     recorded line names its file. The reviewer gets the changes in its
-     brief (`contract_changes`), and its new must-fix category `contract`
-     (which replaces `acceptance-check`) goes to the coder, as do PR comments
-     on a check; the tester's repair mode stays only for entry points a plan
-     revision changed, and the STANDS stop (21) is gone. To reverse a change,
-     the user answers *Fix these first* naming it: the fixer restores it and
-     marks a condition `Kept by the user:`. The reviewer's own spec problems
-     still stop the run (stop 20): moving them to the gate is item 9's.
+   - As built: the first tests commit seals the contract: state.json's
+     `contract` keeps the approved conditions (words, Example, Edge, Verify
+     by) and MANIFEST.md rows, where no worker edits them. Every change is
+     the diff of PLAN.md, MANIFEST.md and the check files against that copy
+     and the sealing commit (`lib/contract.py`): a condition added, changed
+     or removed; a sealed check changed (found by its test name) or removed;
+     a check added. The coder's deviations lines (``- check changed:
+     `<path>` :: "<test>" — <why>``, `- check removed: …`, `- condition
+     added: <id> — <why>`, `- condition changed: <id> — <why>`) give only
+     the reason. `record` refuses a change the job made with no reason, an
+     approved condition removed, a check added to an approved condition, and
+     a change to an item the user kept; `commit` refuses a sealed check
+     changed with no reason. The planner's, tester's and fixer's changes go
+     into the copy; the fixer's (the user's reversal at a gate) are kept.
+     The gates, the PR body and the reviewer's `contract_changes` all show
+     the diff with its reasons; the main gate asks about a change made since
+     the ready-for-review gate. The new must-fix category `contract`
+     replaces `acceptance-check` and goes to the coder, as do PR comments on
+     a check; the tester's repair mode stays only for entry points a plan
+     revision changed, and the STANDS stop (21) is gone. The reviewer's own
+     spec problems still stop the run (stop 20): moving them to the gate is
+     item 9's.
 4. **B6: the fixer's consent.** `NEEDS_CONSENT` only for PLAN.md conditions,
    acceptance checks, dependencies and CI. Changes to the repo's tooling or
    another module it makes and lists in its report, where the ready-for-review

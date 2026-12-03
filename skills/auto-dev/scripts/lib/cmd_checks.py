@@ -17,7 +17,8 @@ check-manifest
     checks has base-run/<id>.txt with a Result for each check that fits its
     kind (pass-to-pass passed, fail-to-pass failed, `not re-run (repair)`
     only for a check a tests commit already holds), except a condition the
-    coder added during the build (PLAN.md marks it), whose checks' Base run
+    coder added during the build (one the approved contract in state.json
+    lacks, lib/contract.py), whose checks' Base run
     reads `not run (added during the build)` and which needs no base-run
     file; and every check's
     file is
@@ -118,13 +119,15 @@ def check_manifest(args):
 def manifest_gaps(ad, worktree):
     """{condition id: [why, …]} for each condition MANIFEST.md leaves a gap in
     (check_manifest's checks); {} when there is none. A condition the coder
-    added during the build (PLAN.md marks it, lib/contract.py) has no run on
+    added during the build (lib/contract.py) has no run on
     the old code: each of its checks' Base run reads `not run (added during
-    the build)`, and it needs no base-run file."""
+    the build)`, and it needs no base-run file. Which conditions were added
+    is read from the approved copy in state.json, never from PLAN.md."""
     ad, worktree = Path(ad), Path(worktree)
     conditions = art.spec_conditions(ad / "PLAN.md")
     rows, na_rows = art.manifest(ad / "acceptance" / "MANIFEST.md")
     gaps = {}
+    added = added_conditions(ad)
 
     def gap(cid, why):
         if why not in gaps.setdefault(cid, []):
@@ -165,7 +168,7 @@ def manifest_gaps(ad, worktree):
             if want and have and art.LEVELS.index(have) < art.LEVELS.index(want) \
                     and not explained:
                 gap(cid, f"a check is {have}, below Verify by {want}, with no reason")
-        if checks and cond.get("added"):
+        if checks and cid in added:
             for row in checks:
                 if not (contract.is_added(row) or row.get("Base run", "").strip()
                         .startswith("not re-run (repair)")):
@@ -174,9 +177,9 @@ def manifest_gaps(ad, worktree):
         elif checks:
             for row in checks:
                 if contract.is_added(row):
-                    gap(cid, f"a check says `{contract.ADDED_BASE}`, but PLAN.md does not "
-                             "mark its condition added during the build: a check written "
-                             "before the code runs on the old code")
+                    gap(cid, f"a check says `{contract.ADDED_BASE}`, but its condition is "
+                             "one the user approved, not one added during the build: a "
+                             "check written before the code runs on the old code")
             gap_base_run(ad, cid, [r for r in checks if not contract.is_added(r)], gap,
                          committed_checks(ad))
         for row in checks:
@@ -187,6 +190,21 @@ def manifest_gaps(ad, worktree):
             if not (worktree / path).is_file():
                 gap(cid, f"{path} is not in the worktree: write the check there")
     return gaps
+
+
+def added_conditions(ad):
+    """The conditions PLAN.md has that the approved contract in state.json
+    lacks: the ones the coder added during the build (lib/contract.py). None
+    before the seal."""
+    try:
+        state = st.load(ad)
+    except st.StateError:
+        return set()
+    approved = (state.get("contract") or {}).get("conditions")
+    if approved is None:
+        return set()
+    now = contract.conditions(Path(ad) / "PLAN.md") or {}
+    return {cid for cid in now if cid not in approved}
 
 
 def committed_checks(ad):

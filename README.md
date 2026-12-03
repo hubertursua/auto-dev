@@ -163,7 +163,7 @@ Orchestrator (main agent) ── runs the `next` loop and the human gates; never
             Triager ......... reads red CI logs and human PR comments, so the orchestrator never does
             Planner ......... settles a step the coder stopped (Phases 4–6); reconsiders the
                               approach after three review passes in a row found must-fix issues
-                        Acceptance tester  re-points checks after a plan revision changed an entry point
+            Acceptance tester  re-points checks after a plan revision changes an entry point
             Lookup .......... reads code, diffs or long files and answers the orchestrator in a line
             Fixer ........... at a stop or the ready-for-review gate, does what you said to fix,
                               and nothing more (any phase)
@@ -221,9 +221,11 @@ write the code judges that evidence against the diff.
   added stays diffed against it: `check-tests.py` reports any change to one,
   even in a file the coder's tests share, so the seal is visible rather than
   locked. The coder may change a check the build shows wrong, but only with
-  its reason recorded: `record` refuses a coder's result that changed a
-  check's lines with no `check changed` line naming it, and `commit` refuses
-  such a change too. The acceptance tester (re-pointing checks after a plan
+  its reason recorded, test by test: `record` refuses a coder's result that
+  changed a check (found by its test name in the file, or its `MANIFEST.md`
+  row) with no `check changed` line naming that test, and `commit` refuses
+  such a change too. A check the coder adds with a condition is held the same
+  way from then on. The acceptance tester (re-pointing checks after a plan
   revision) or the fixer (at your instruction) changes checks as a new tests
   commit: only what that worker changed, leaving out the coder's own lines in
   a shared file (the whole file, noted, when the two can't be taken apart).
@@ -278,10 +280,10 @@ write the code judges that evidence against the diff.
     coder ran something itself and saw what it predicted.
   - **Weak:** a code citation, which never counts as met.
 
-    A repaired check, or one the coder added or changed during the build,
+  A repaired check, or one the coder added or changed during the build,
   can't be re-run on the old code, so its condition is Adequate at most, and
-  the PR description says it never ran there. A condition no agent can observe is handed to you at the
-  ready-for-review gate as a manual check (`agents/coder.md`, _Verify your
+  the PR description says it never ran there. A condition no agent can
+  observe is handed to you at the ready-for-review gate as a manual check (`agents/coder.md`, _Verify your
   work_; `skills/auto-dev/templates/rubric.md`, _The coder's evidence_).
 - **The level each condition was checked at.** Beside the verdict and the
   tier, `SPEC_EVAL.md` gives each condition the level it was actually checked
@@ -375,26 +377,31 @@ write the code judges that evidence against the diff.
 - **A test-integrity audit.** `skills/auto-dev/scripts/check-tests.py` flags
   deleted, skipped or focused tests, removed assertions, new tests that assert
   nothing, changes to the test runner's config, and any change to a line a
-    tests commit added, even in a file shared with the coder's tests. Each
+  tests commit added, even in a file shared with the coder's tests. Each
   finding must be justified by the conditions (a change to an acceptance
   check, by the reason the coder recorded for it), or the coder undoes it.
 - **The coder owns the contract changes the build reveals; you decide.**
   Later work may show that a plan step, an acceptance check or the plan's
   conditions themselves are wrong. The coder has the most context on what the
-  build needs, so it acts on what it finds, and records each change and why
-  in `deviations/coder-<n>.md`: a wrong plan step it builds the way that
-  works; a wrong check it changes; a gap (a missing edge, or a whole missing
-  condition) it adds to `PLAN.md` as a condition marked *added during the
-  build*, with its checks; a wrong condition it changes in `PLAN.md`, marked
-  *changed during the build* with the words it had, and builds what it
-  believes is right. The run doesn't stop for any of these. The reviewer
+  build needs, so it acts on what it finds: a wrong plan step it builds the
+  way that works; a wrong check it changes (or removes); a gap (a missing
+  edge, or a whole missing condition) it adds to `PLAN.md` as a condition,
+  with its checks; a wrong condition it changes in `PLAN.md`, and builds what
+  it believes is right. The run doesn't stop for any of these. When the
+  checks are first committed, the run keeps the approved conditions and
+  check rows in `state.json`, where no worker edits them, and finds every
+  change by comparing against that copy and the sealing commit; the coder
+  gives each change its reason in `deviations/coder-<n>.md`, and `record`
+  refuses a change with none, an approved condition removed, or a check
+  added to an approved condition. The reviewer
   judges each one (a check change that weakens its condition, a condition
   changed to fit the code rather than the ask, or one added outside the task
   is a must-fix `contract` finding, back to the coder), and the
   ready-for-review gate lists every change first: you accept it, or answer
-  *Fix these first* naming it, and the fixer reverses it (a condition you
-  restore is marked *kept by the user*, and the coder never changes it
-  again). A criterion the reviewer, or the triager from a PR comment, finds
+  *Fix these first* naming it, and the fixer reverses it (the run keeps what
+  you restored as yours, and refuses a coder that changes it again). A
+  change made after that gate, from a PR comment say, is asked about first
+  at the main gate. A criterion the reviewer, or the triager from a PR comment, finds
   wrong or missing is listed in `spec-problems/<worker>-<n>.md`, and the run
   stops and asks you before it acts on that result. You say how to change it
   (the fixer does that, then the coder verifies again), or sign off to keep
@@ -1217,7 +1224,7 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | Path | Written by | Holds |
 | ---- | ---------- | ----- |
 | `profile.md` | Phase 1 | the resolved stack, where the profile came from, commands, branches, CI and Jira settings, and how the repo writes a commit and a PR |
-| `state.json` | `autodev.py` only | the run's state: phases, size check, gates, budget and every round spent, each quality-gate run (`gate_runs`), and what the codes the last gate showed stood for (`gate_codes`) |
+| `state.json` | `autodev.py` only | the run's state: phases, size check, gates, budget and every round spent, each quality-gate run (`gate_runs`), what the codes the last gate showed stood for (`gate_codes`), and the approved contract the coder's changes are compared with (`contract`) |
 | `WORK_LOG.md` | generated from `state.json` | the same, for people to read |
 | `setup.log`, `setup.json` | `autodev.py init` | the setup commands' output and result |
 | `profile-origin.json`, `profile.yml`, `profile-retry.yml` | Phase 1 (`next`) | where the run's profile came from (the saved file and the checks left out of this run or kept at the gate-check question, a draft kept for this run only in `profile.yml`, or `.auto-dev.yml`), so a failed setup is retried from it, and for a saved profile each lookup setup made (its result and seconds, for `metrics.json`); `profile-retry.yml` is the profile a retry re-read |
@@ -1226,7 +1233,7 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `HANDOFF.md` | a checkpoint, or the user asking to stop | the brief for the next session |
 | `app-appeared.json` | `autodev.py app down` (for the coder's running-system pass) | each new file the running app left in the worktree, with its session: kept out of the change set and the tree hash, and refused by `commit` (the run stops and asks you) until it is deleted, listed in the repository's local exclude file (unstaged first if it is in the index), or named for the change: by the fixer's Changed list, which is how your answer at the stop keeps it. A worker's own run rewriting it takes nothing in (`lib/appeared.py`) |
 | `metrics.json` | `autodev.py next`, each time it completes or stops the run | the run's numbers for tuning auto-dev: spawns per worker, and each spawn's seconds and tokens (input, output, cache read and cache write), and whether a follow-up offered to the worker that did the job before it went there or to a fresh spawn; how long each gate waited for you, kept apart from the workers' time; rounds spent, left and added; stops by their number; refused results; review findings kept and dropped; events and the build's diff size. It also keeps the numbers that will decide whether a later release folds a worker away: each CI triage's class, with its cost and that of the correction a `CODE` led to (`ci_triage`); and each lookup by who asked it (`lookups`). A spawn's seconds run from one `next` call to the next, so they include the orchestrator's own turn. Tokens come from the plugin's hook (`skills/auto-dev/scripts/spawn-tokens.py`), which writes them to `<branch>.tokens.jsonl` beside the copy below; without the plugin install they are `null`, never estimated. Counts and times only, no code or task text. `next` writes the same file to `~/.config/auto-dev/metrics/<repo>/<branch>.json` (or `$AUTO_DEV_METRICS_DIR`, or `$XDG_CONFIG_HOME/auto-dev/metrics`), so it outlives the worktree. `tools/compare-metrics.py` sets two or more of these files side by side, per worker, with the difference (format and keys: `skills/auto-dev/scripts/lib/metrics.py`) |
-| `PLAN.md` | Phase 2 (and the coder, for a condition it adds or changes during the build, marked under it) | the plan: the conditions (the testable contract), size check, risk tier and build steps |
+| `PLAN.md` | Phase 2 (and the coder, for a condition it adds or changes during the build) | the plan: the conditions (the testable contract), size check, risk tier and build steps |
 | `acceptance/` | Phase 3 (the tester; its repairs after a plan revision, and the coder's rows for a condition it added during the build) | the checks' `MANIFEST.md` (the checks themselves are ordinary test files in the worktree, committed before the build), their runs on the old code (`base-run/`), and `AMBIGUOUS.md`, a condition the tester found reads two ways |
 | `blocked/` | Phases 4–6, coder | build steps the coder stopped on, for the planner |
 | `lint/` | `autodev.py quality-gate` (Phases 5–6) | one report per quality-gate check |
@@ -1270,13 +1277,14 @@ Autonomous but bounded:
 - **The contract is yours, and no change to it is silent.** Once the
   planner has returned the plan, only the coder (when the build shows a check
   or a condition wrong, or a condition missing) and you (through the fixer)
-  change the conditions and the checks. Each coder change carries its reason:
-  `record` refuses a result that changed a check's lines or a condition with
-  no line saying why, or that removed a condition, `check-tests.py` keeps
-  every check diffed against the commit that wrote it, the reviewer judges
-  each change, and the ready-for-review gate lists every one first, so
-  nothing merges without you seeing it. A condition you restored is marked
-  *kept by the user*, and `record` refuses a coder that changes it again. A
+  change the conditions and the checks. Each change is found by comparing
+  against the approved copy the run keeps in `state.json`, and each coder
+  change carries its reason: `record` refuses one with none, or that removed
+  an approved condition, `check-tests.py` keeps every check diffed against
+  the commit that wrote it, the reviewer judges each change, and the
+  ready-for-review gate lists every one first (the main gate, one made since),
+  so nothing merges without you seeing it. What you restored at a gate is
+  kept as yours, and `record` refuses a coder that changes it again. A
   later worker that finds a criterion wrong or missing reports it and the
   run stops (PR comment wording reaches the report only as the triager's
   summary, and CI logs never do). The coder may build a plan step

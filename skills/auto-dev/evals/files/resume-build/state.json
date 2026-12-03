@@ -4,6 +4,7 @@
   "briefs": [
     {
       "at": "2026-10-20T02:04:34+00:00",
+      "contract_before": {},
       "ended": {
         "at": "2026-10-20T02:04:34+00:00",
         "outcome": "accepted"
@@ -21,6 +22,7 @@
     },
     {
       "at": "2026-10-20T02:04:34+00:00",
+      "contract_before": {},
       "ended": {
         "at": "2026-10-20T02:04:34+00:00",
         "outcome": "accepted"
@@ -43,6 +45,67 @@
     "remaining": 4,
     "spends": [],
     "total": 4
+  },
+  "contract": {
+    "conditions": {
+      "P1": {
+        "edge": "an invalid date is rejected \u2192 400",
+        "example": "Given todo 7, when its due date is set to 2026-01-02, then the list shows 2026-01-02.",
+        "text": "A todo can carry a due date that the list shows next to its title",
+        "verify": "integration"
+      },
+      "P2": {
+        "edge": "none \u2014 every todo has a place in the order",
+        "example": "Given two todos, when listed, then the earlier one is first.",
+        "text": "The list sorts todos by due date with the earliest first",
+        "verify": "unit"
+      },
+      "PS1": {
+        "edge": "",
+        "example": "Given user B, when B sets A's due date, then it is refused with 404.",
+        "text": "Only the owner can set a todo's due date",
+        "verify": "integration"
+      }
+    },
+    "kept": [],
+    "rows": [
+      {
+        "#": "P1",
+        "Base run": "failed: no field",
+        "Check (path :: test name)": "`src/due.acceptance.test.ts` :: \"shows the due date\"",
+        "Condition": "due date shown",
+        "Covers": "Example",
+        "Kind": "fail-to-pass",
+        "Level": "integration"
+      },
+      {
+        "#": "P1",
+        "Base run": "failed: 200",
+        "Check (path :: test name)": "`src/due.acceptance.test.ts` :: \"rejects an invalid date\"",
+        "Condition": "due date shown",
+        "Covers": "Edge",
+        "Kind": "fail-to-pass",
+        "Level": "integration"
+      },
+      {
+        "#": "P2",
+        "Base run": "failed: unsorted",
+        "Check (path :: test name)": "`src/sort.acceptance.test.ts` :: \"sorts earliest first\"",
+        "Condition": "sorted",
+        "Covers": "Example",
+        "Kind": "fail-to-pass",
+        "Level": "unit"
+      },
+      {
+        "#": "PS1",
+        "Base run": "failed: 200",
+        "Check (path :: test name)": "`src/due.acceptance.test.ts` :: \"owner only\"",
+        "Condition": "owner only",
+        "Covers": "Example",
+        "Kind": "fail-to-pass",
+        "Level": "integration"
+      }
+    ]
   },
   "created": "2026-10-20T02:04:32+00:00",
   "events": 10,

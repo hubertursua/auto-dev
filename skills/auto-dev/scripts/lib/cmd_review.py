@@ -62,10 +62,13 @@ The gate summaries (post-plan, pr, ready, main)
     Each but post-plan also lists each deviation from the plan the coder
     recorded (deviations/coder-<n>.md), and each sign-off and fix made at a
     stop. The pr and ready gates list first, before any other decision, each
-    change the coder made to the contract during the build (lib/contract.py):
-    each condition it changed or added, with its reason, then each acceptance
-    check it changed, for the user to accept, or reverse by answering Fix
-    these first naming it; the main gate lists them again under its checks.
+    change to the contract the diff against the approved copy shows
+    (lib/contract.py): each condition changed, added or removed, then each
+    acceptance check changed or removed, with the coder's reason, for the
+    user to accept, or reverse by answering Fix these first naming it. The
+    main gate lists one the ready-for-review gate showed under its checks, as
+    seen there (state.json's contract_seen, saved when that gate is asked),
+    and one made since as a decision, first.
     A precondition that fails is a stop (`STALE` when a result no longer
     matches the code, which `next` re-checks, `PRECONDITION` otherwise);
     check-fresh.py, `git submodule foreach` or gh that could not run is exit 2.
@@ -655,6 +658,13 @@ def main_summary(state, ad, args):
     decision = info.get("reviewDecision") or "none"
     view.hint = gate_view.first_gate(state)
     view.header.append(f"PR {info.get('url', '#' + pr)}, CI: {ci_text(state)}")
+    # A contract change the ready-for-review gate never showed (made since,
+    # say from a PR comment) is the user's to decide here, first.
+    seen = state.get("contract_seen") or {}
+    changes = contract.shown(contract.with_reasons(state, ad))
+    for item in changes:
+        if seen.get(item["key"]) != item["digest"]:
+            view.decide("Made since the ready-for-review gate: " + contract.gate_line(item))
     if people:
         view.decide(f"People on the PR: review decision {decision}; {len(people)} human "
                     "review(s)/comment(s) — read them before you merge")
@@ -668,9 +678,10 @@ def main_summary(state, ad, args):
                        f"{info.get('mergeStateStatus')}")
     view.checks.append(f"Head {head}: every result was checked on it; the merge is "
                        "locked to it")
-    for item in contract.gate_items(state, ad):
-        view.checks.append("Contract change (you saw it at the ready-for-review gate): "
-                           + item.split(". Accept it,", 1)[0])
+    for item in changes:
+        if seen.get(item["key"]) == item["digest"]:
+            view.checks.append("Contract change, seen at the ready-for-review gate: "
+                               + contract.describe(item) + contract.because(item))
     for item in deviation_lines(state, ad, items=True):
         view.checks.append(f"Built differently from the plan (you saw it at the "
                            f"ready-for-review gate): {item}")

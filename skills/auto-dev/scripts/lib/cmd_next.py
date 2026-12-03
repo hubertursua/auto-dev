@@ -285,6 +285,7 @@ from . import (
     cmd_ship,
     cmd_tests,
     cmd_work,
+    contract,
     judgment,
     metrics,
     mutation_run,
@@ -1835,6 +1836,12 @@ def gate_question(c, gate, answers, rule):
     if not c.readonly and c.state.get("gate_codes") != saved:
         c.state["gate_codes"] = saved
         c.quiet = True
+    if gate == "ready" and not c.readonly:
+        # The contract changes this gate shows: the main gate names any since.
+        seen = {i["key"]: i["digest"] for i in contract.shown(contract.diff(c.state, c.ad))}
+        if c.state.get("contract_seen") != seen:
+            c.state["contract_seen"] = seen
+            c.quiet = True
     options = cmd_review.gate_options(c.state, gate)
     questions = [cmd_review.question("Gate", f"{gate} gate: how do you want to proceed?",
                                      options)] + extra

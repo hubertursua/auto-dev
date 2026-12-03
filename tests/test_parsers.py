@@ -223,19 +223,19 @@ class ContractLineTest(unittest.TestCase):
         self.assertEqual(bare["reason"], "")
         self.assertIn("gives no reason", self.contract.problems([bare])[0])
 
-    def test_a_condition_s_marks_are_read_beside_its_lines(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "PLAN.md"
-            path.write_text("## Conditions\nP1. Shows the date\n   - Example: x\n"
-                            "   - Edge: y\n   - Verify by: unit\n"
-                            "   - Changed during the build: the ticket says so. Was: Shows it"
-                            "\nP2. Sorts\n   - Example: x\n   - Edge: none\n"
-                            "   - Verify by: unit\n   - Kept by the user: as written\n",
-                            encoding="utf-8")
-            by_id = {c["id"]: c for c in art_module().spec_conditions(path)}
-            self.assertEqual(by_id["P1"]["verify"], "unit")
-            self.assertEqual(by_id["P1"]["changed"], "the ticket says so. Was: Shows it")
-            self.assertEqual((by_id["P1"]["added"], by_id["P2"]["kept"]), ("", "as written"))
+    def test_a_test_is_found_by_its_name_up_to_the_next_test(self):
+        # Example in TypeScript.
+        lines = ['import { show } from "./due";', "",
+                 'test("shows the due date", () => {', "  expect(show(7)).toBe(1);", "});",
+                 "", 'test("my own test", () => {', "  expect(1).toBe(1);", "});"]
+        found = self.contract.spans(lines, ["shows the due date", "rejects a date"])
+        self.assertEqual(found, {"shows the due date": (2, 5)})
+        text = "\n".join(lines)
+        self.assertEqual(self.contract.name_at(text, 4, ["shows the due date"]),
+                         "shows the due date")
+        self.assertIsNone(self.contract.name_at(text, 1, ["shows the due date"]))
+        self.assertIsNone(self.contract.name_at(text, 8, ["shows the due date"]))
+        self.assertIsNone(self.contract.test_text(text, "rejects a date", ["rejects a date"]))
 
 
 def art_module():
@@ -258,30 +258,38 @@ class CheckManifestTest(ArtifactCase):
 
     def test_a_condition_added_during_the_build_has_no_run_on_the_old_code(self):
         # The coder added it once the code existed (agents/coder.md, _Changing
-        # the contract_): its checks never ran on the old code, and say so.
+        # the contract_): one the approved contract in state.json lacks. Its
+        # checks never ran on the old code, and say so.
         condition = ("3. A todo past its due date is marked overdue\n"
                      "   - Example: Given a todo due yesterday, when listed, then it is "
                      "marked.\n   - Edge: a todo due today → not marked\n"
-                     "   - Verify by: unit\n{mark}\n")
+                     "   - Verify by: unit\n\n")
         rows = ('| 3 | overdue | `src/sort.acceptance.test.ts` :: "marks it" | Example, Edge '
                 '| unit | fail-to-pass | {base} |\n')
-        def setup(mark, base):
-            self.write("PLAN.md", PLAN.replace("## Assumptions", condition.format(
-                mark=mark) + "## Assumptions", 1))
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import contract
+        approved = contract.conditions(self.dir / "PLAN.md")
+
+        def setup(base, approve=False):
+            self.write("PLAN.md", PLAN.replace("## Assumptions", condition + "## Assumptions",
+                                               1))
             self.write("acceptance/MANIFEST.md", MANIFEST.replace(
                 "\n\n## Not automatable", "\n" + rows.format(base=base).rstrip("\n")
                 + "\n\n## Not automatable"))
+            copy = contract.conditions(self.dir / "PLAN.md") if approve else approved
+            self.write("state.json", json.dumps({"schema": 6, "worktree": str(self.tmp),
+                                                 "contract": {"conditions": copy,
+                                                              "rows": [], "kept": []}}))
             return self.cmd("check-manifest")
-        r = setup("   - Added during the build: late todos must stand out",
-                  "not run (added during the build)")
+        r = setup("not run (added during the build)")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("OK: 4 condition(s)", r.stdout)
-        r = setup("   - Added during the build: late todos must stand out", "failed: no mark")
+        r = setup("failed: no mark")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("gap: P3: it was added during the build", r.stdout)
-        r = setup("", "not run (added during the build)")  # not marked added
+        r = setup("not run (added during the build)", approve=True)  # the user's own
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("PLAN.md does not mark its condition added during the build", r.stdout)
+        self.assertIn("its condition is one the user approved", r.stdout)
 
     def test_complete_manifest_passes(self):
         r = self.cmd("check-manifest")

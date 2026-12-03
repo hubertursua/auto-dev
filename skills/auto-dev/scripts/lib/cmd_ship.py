@@ -10,10 +10,10 @@ commit --message "<subject>" [--body TEXT]
     Re-checks that every report checked the code as it is now (check-fresh.py;
     before the first review pass, which runs on the draft PR, only the quality
     gate's lint reports),
-    refuses when a line of the committed acceptance checks changed (the guard
-    check-tests.py applies) in a file no recorded coder result names in a
-    `check changed` line with its reason (lib/contract.py; a fix the user
-    asks for is a tests commit of its own), stages every
+    refuses when a committed acceptance check changed (the guard check-tests.py
+    applies, read against the approved contract: lib/contract.py) with no
+    recorded coder line giving its reason (a fix the user asks for is a tests
+    commit of its own), stages every
     changed path outside .auto-dev/ by name (deleted paths with
     `git rm --cached`), runs check-staged.py on exactly that list, commits, then
     checks the commit carries the checked code (check-fresh.py --ref HEAD) and
@@ -462,24 +462,26 @@ def make_commit(args, state):
 
 
 def changed_checks(state):
-    """The committed acceptance checks' lines changed or removed in the
-    worktree with no reason recorded, as `path:line` (`path` for a file that
-    is gone). A file a recorded coder result names in a `check changed` line
-    (lib/contract.py) is a change the reviewer and the gates show: it is
-    committed with the code, and check-tests.py still diffs it against the
-    commit that sealed it."""
+    """The committed acceptance checks changed in the worktree with no reason
+    recorded, as `path:line` or `path :: test name` (`path` for a file that is
+    gone). After the seal, a sealed check the diff against the approved
+    contract shows changed or removed is committed with the code once a
+    recorded coder line gives its reason (lib/contract.py), and check-tests.py
+    still diffs it against the commit that sealed it; before it, every
+    changed line is refused."""
     from . import contract, protected
     shas = [c["sha"] for c in state.get("tests_commits") or []]
     if not shas:
         return []
-    try:
-        found = protected.locations(state["worktree"], shas)
-    except protected.GuardError as exc:
-        raise Fail(f"cannot check the committed acceptance checks: {exc}", CANNOT_RUN,
-                   "ERROR") from None
-    recorded = contract.recorded_paths(state, state["artifact_dir"])
-    return [loc for loc in found
-            if (loc.rpartition(":")[0] if ":" in loc else loc) not in recorded]
+    if not state.get("contract"):
+        try:
+            return protected.locations(state["worktree"], shas)
+        except protected.GuardError as exc:
+            raise Fail(f"cannot check the committed acceptance checks: {exc}",
+                       CANNOT_RUN, "ERROR") from None
+    return [f"{i['path']}" + (f" :: {i['name']}" if i["name"] else "")
+            for i in contract.with_reasons(state, state["artifact_dir"])
+            if i["kind"] in (contract.CHECK, contract.CHECK_REMOVED) and not i["reason"]]
 
 
 def fresh_phase(state):

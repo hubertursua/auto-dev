@@ -89,15 +89,7 @@ def condition_files(folder, suffix=".txt"):
     `PS1.txt`, and a run's from before 5.3, `C3.txt` and `CS1.txt`."""
     return sorted(p for p in Path(folder).glob(f"*{suffix}")
                   if re.fullmatch(r"(?:PS|P|CS|C)\d+", p.name[:-len(suffix)]))
-SUB_LINE_RE = re.compile(r"^\s+-\s+(Example|Edge|Verify by|Added during the build|"
-                         r"Changed during the build|Kept by the user):\s*(.*)$",
-                         re.IGNORECASE)
-# A condition's sub-lines, by the key spec_conditions gives each. The last
-# three are the contract's history (lib/contract.py): the coder added or
-# changed it during the build, or a person restored it after such a change.
-SUB_KEYS = {"example": "example", "edge": "edge", "verify by": "verify",
-            "added during the build": "added", "changed during the build": "changed",
-            "kept by the user": "kept"}
+SUB_LINE_RE = re.compile(r"^\s+-\s+(Example|Edge|Verify by):\s*(.*)$", re.IGNORECASE)
 LEVELS = ("unit", "integration", "end-to-end")
 
 
@@ -219,8 +211,7 @@ def first_table(body, needed, where):
 
 
 def spec_conditions(path):
-    """PLAN.md's conditions and criteria: [{id, text, example, edge, verify,
-    added, changed, kept}] (the last three '' unless a line under it says so)."""
+    """PLAN.md's conditions and criteria: [{id, text, example, edge, verify}]."""
     text = read(path)
     items = []
     for name in ("Conditions", "Security/Compliance criteria"):
@@ -235,13 +226,14 @@ def spec_conditions(path):
             if match:
                 current = {"id": condition_id(match.group(1)),
                            "text": match.group(2).strip(),
-                           "example": "", "edge": "", "verify": "",
-                           "added": "", "changed": "", "kept": ""}
+                           "example": "", "edge": "", "verify": ""}
                 items.append(current)
                 continue
             sub = SUB_LINE_RE.match(line)
             if sub and current is not None:
-                current[SUB_KEYS[sub.group(1).lower()]] = sub.group(2).strip()
+                key = {"example": "example", "edge": "edge",
+                       "verify by": "verify"}[sub.group(1).lower()]
+                current[key] = sub.group(2).strip()
     if not items:
         raise ArtifactError(f"{path}: no numbered conditions under `## Conditions`")
     return items

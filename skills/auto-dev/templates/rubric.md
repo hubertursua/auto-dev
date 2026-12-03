@@ -169,11 +169,10 @@ person must check) is no finding.
 ### The coder's contract changes
 
 The coder may change the contract when the build shows it wrong, never
-silently: each change is a line of its deviations file with its reason (the
-reviewer's brief lists them), a condition it added or changed is marked under
-it in PLAN.md (`Added during the build:`, `Changed during the build: <why>.
-Was: <its words before>`), and a changed check is diffed against the commit
-that wrote it. Judge each as a reader who didn't write the code, against the
+silently: the run finds each change by comparing PLAN.md, MANIFEST.md and
+the checks with the contract the user approved, and the coder gives each one
+its reason. The reviewer's brief lists them, each with what it was and its
+reason, and a changed check is diffed against the commit that wrote it. Judge each as a reader who didn't write the code, against the
 ticket and the plan the user approved. It is a **contract** finding when:
 
 - a check change weakens what its condition asks: a wrong implementation of

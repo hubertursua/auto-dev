@@ -193,11 +193,13 @@ what they said, then run `next`.
 | Worktree (after the final report) | Remove it / Keep it | `gate cleanup proceed` / `keep` | the worktree (and `.auto-dev/`) is removed or kept |
 
 The ready-for-review gate lists first, before any other decision, each change
-the coder made to the contract during the build: each condition it changed
-(now and before) or added, then each acceptance check it changed, each with
-its reason. Going on accepts them; to reverse one, the user answers Fix these
-first naming it, and the fixer puts it back (a condition it restores is
-marked `Kept by the user:`, and the coder never changes it again). It lists
+to the contract a comparison with the approved copy in state.json finds: each
+condition changed (now and before), added or removed, then each acceptance
+check changed or removed, each with the coder's reason. Going on accepts them;
+to reverse one, the user answers Fix these first naming it, and the fixer puts
+it back (what it changed is kept as the user's, and a coder that changes it
+again is refused). The main gate asks about a change made since as its first
+decision. It lists
 each pre-existing code finding (on code the change didn't touch) with no
 question: it never blocks, and this PR never fixes
 it. It may add a question per pre-existing security finding (the two most

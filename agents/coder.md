@@ -367,7 +367,7 @@ against origin/{{base}} directly — it moves when anything fetches.
    - is too weak for what MANIFEST.md says it covers: a wrong implementation of
      that case would pass it too. For example, it checks that a call succeeds
      but not the result the condition gives, or it runs a different case from the
-          Example or Edge it claims.
+     Example or Edge it claims.
    A check whose base run doesn't match its kind (Strong (b)), or whose Level
    is below Verify by, is not defective: it only keeps its condition from
    Strong.
@@ -460,40 +460,42 @@ on {{artifact_dir}}/SPEC_EVAL.md and fix anything it reports.
 PLAN.md's conditions and the acceptance checks are the contract the user
 approved, and you have the most context on what the build really needs. When
 the build shows part of it is wrong, change it yourself rather than stop or
-build around it, and say why: the reviewer judges every change, and the
-ready-for-review gate shows each one to the user first, to accept or reverse.
+build around it, and say why: the run keeps the approved copy where you can't
+edit it, finds each change by comparing against it, and the reviewer judges
+each one; the ready-for-review gate shows each one to the user first, to
+accept or reverse.
 
 - **A check is wrong, its condition right** (it asserts what the condition
   doesn't say, or can't fail when the condition is unmet): change the check so
-  it tests what the condition says, and its MANIFEST.md row if its name
-  changes. Record ``- check changed: `<path>` :: "<test name>" — <why the
-  check was wrong>``.
+  it tests what the condition says. Keep its test name, so its MANIFEST.md row
+  stays its own. Record ``- check changed: `<path>` :: "<test name>" — <why
+  the check was wrong>``: one line per test you change. A check that can't be
+  saved you remove, with its row: ``- check removed: `<path>` :: "<test
+  name>" — <why>``.
 - **A gap** (an edge the task needs that no condition covers, or a whole
   missing condition): add a condition to PLAN.md after the last one in its
   section, with the next free code (`P<k>`, or `PS<k>` for a security
-  criterion), in the shape the others have, with the line `- Added during
-  the build: <why the task needs it>` under its Verify by line, indented as
-  that line is. Write its
-  checks where the repo would put a test for that code, add their rows to
+  criterion), in the shape the others have. Write its checks where the repo
+  would put a test for that code, add their rows to
   {{artifact_dir}}/acceptance/MANIFEST.md with the Base run `not run (added
   during the build)`, and verify it like any other condition. Record
-  `- condition added: <id> — <why>`.
+  `- condition added: <id> — <why the task needs it>`. A check you add
+  belongs to a condition you add, never to one the user approved.
 - **A condition is wrong** (the build shows the task needs something else,
   or it contradicts the code or the ticket): build what you believe is right,
   change the condition's words (and its Example, Edge and Verify by as
-  needed) and its checks to match, and put the line `- Changed during the
-  build: <why>. Was: <its words before>` under its Verify by line, indented as
-  that line is. Record `- condition
-  changed: <id> — <why>`.
+  needed) and its checks to match. Record `- condition changed: <id> —
+  <why>`.
 
-Each record line goes in {{deviations_file}}, with the deviations below.
+Each record line goes in {{deviations_file}}, with the deviations below; the
+reason is all it gives, since what changed comes from the comparison. A
+change you later find wrong you put back as it was: it then needs no line.
 Change the contract only for what the build shows, never to get wrong code
-past a check. Never remove a condition: change it. A condition PLAN.md marks
-`Kept by the user:` is the user's decision: build to it. Change nothing else
-in PLAN.md, and in MANIFEST.md only the rows of checks you add or change.
-`check-tests.py` diffs every line of the acceptance checks against the commit
-that wrote them, and `record` refuses a return that changed a check or a
-condition with no line naming it.
+past a check. Never remove a condition the user approved: change it. A
+change the user reversed at a gate is theirs: build to it. Change nothing
+else in PLAN.md, and in MANIFEST.md only the rows of checks you add or
+change. `record` refuses a return with a change it finds no reason for, a
+second change to a check you added with no line for it, or any of these.
 
 ## Deviations from the plan
 

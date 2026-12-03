@@ -91,6 +91,24 @@ longer used).
   `evidence` finding, with new evidence and no code, is reviewed in a pass of
   its own, and evidence-only passes don't count toward the planner's
   reconsidering.
+- **The coder owns the contract changes the build reveals.** It may now edit
+  PLAN.md's conditions and MANIFEST.md's rows: it changes an acceptance check
+  the build shows wrong (or removes it), adds a condition for a gap (its
+  checks' Base run reads `not run (added during the build)`), and changes a
+  wrong condition, and the run doesn't stop for any of these. The first
+  tests commit seals the contract: state.json's new `contract` keeps the
+  approved conditions and check rows, and every change is found by comparing
+  against it; the coder gives each its reason on a `- check changed:`,
+  `- check removed:`, `- condition added:` or `- condition changed:` line of
+  its deviations file, and `record` refuses a change with none. The
+  ready-for-review gate lists every change first, for you to accept or
+  reverse with *Fix these first* (what the fixer restores is kept as yours),
+  and the main gate asks about one made since. The review's must-fix
+  category `contract` replaces `acceptance-check` and goes to the coder, as
+  do PR comments about a check: the acceptance tester's repair mode now only
+  re-points checks after a plan revision, the stop for a check it ruled
+  right as written (#21) is retired, and the reviewer brief's `checks_kept`
+  line is gone.
 - **Mutation runs before the push.** The mutation check now runs inside the
   coder's job, while no other worker reads the tree, so the runner no longer
   waits for a reviewer: `autodev.py mutants run --reviewer-wait` is gone, and

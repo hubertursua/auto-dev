@@ -8,7 +8,9 @@ worktree. Once check-manifest finds no gaps, `next` commits exactly the files
 acceptance/MANIFEST.md names, with the subject `test: acceptance checks for
 <task>`, and appends the commit to state.json's `tests_commits`. A repair, or a
 fix the user asked for that edited a check file, is committed the same way as
-a later tests commit. When the repair's or fix's brief kept the check files as
+a later tests commit. The first commit is the seal: state.json's `contract`
+keeps the approved conditions and MANIFEST.md rows from then on
+(lib/contract.py). When the repair's or fix's brief kept the check files as
 they were (`next` passes them as `before`), only what changed since the brief
 goes into the commit, applied to the files at HEAD: lines the coder added to a
 shared check file in the meantime stay out of it, and unguarded. When that
@@ -52,6 +54,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from . import contract
 from . import state as st
 from .cmd_ship import TRAILER
 from .cmd_work import base_commit, check_files
@@ -223,6 +226,8 @@ def commit_tests(state, ad, only=None, before=None):
     sha = git(wt, "rev-parse", "HEAD").strip()
     state.setdefault("tests_commits", []).append(
         {"sha": sha, "paths": changed, "at": st.now()})
+    # The seal: the contract the user approved, kept where no worker edits it.
+    contract.seal(state, ad)
     st.add_note(state, f"committed the acceptance checks as {sha[:12]} "
                 f"({', '.join(changed)})")
     return "COMMITTED", sha, changed

@@ -1572,7 +1572,9 @@ class BuildTest(NextCase):
         out = self.next(0, refused_ok=True)
         self.assertIn("coder-1: refused (MISMATCH)", out["RECORDED"])
         issues = self.state()["refused"]["coder-1"]
-        self.assertIn("src/due.acceptance.test.ts at line(s) 1", " ".join(issues))
+        self.assertIn("Acceptance check changed during the build: "
+                      "`src/due.acceptance.test.ts`", " ".join(issues))
+        self.assertIn("gives no reason for it", " ".join(issues))
         retry = self.spawned(out)
         self.assertEqual(retry, [("coder", 2)])
         check.write_text("the coder's own test\ntest")  # around them is fine
@@ -1746,7 +1748,7 @@ class BuildTest(NextCase):
         return out
 
     REFUSED = "`record` refused your last return for this job"
-    ISSUE = "src/due.acceptance.test.ts at line(s) 1"
+    ISSUE = "Acceptance check changed during the build: `src/due.acceptance.test.ts`"
 
     def test_a_refused_capped_worker_gets_the_refusal_s_issues_not_the_no_result_note(self):
         self.coder_refused()
@@ -2519,10 +2521,11 @@ class ShipTest(NextCase):
         brief = (self.dir / "briefs" / f"reviewer-{again[0][1]}.md").read_text()
         self.assertIn("returned `blocked`, and the run spawned you again once", brief)
 
-    def contract_build(self):
+    def contract_build(self, add=False):
         """The Build stage, the coder changing the contract: it changes P2's
         words and the due-date check, each with its reason, beside a step
-        deviation; then the draft PR."""
+        deviation (with `add`, it adds condition P3 too, with a check); then
+        the draft PR."""
         self.plan_session()
         self.resume()
         _, jobs = self.expect("coder")
@@ -2530,28 +2533,47 @@ class ShipTest(NextCase):
         plan = self.dir / "PLAN.md"
         text = plan.read_text()
         old = next(ln for ln in text.splitlines() if ln.startswith(("2. ", "P2. ")))
-        words = old.split(". ", 1)[1]
-        new = old.replace(words, words + ", a todo with no date last")
-        verify = text.index("   - Verify by:", text.index(old))
-        end = text.index("\n", verify) + 1
-        plan.write_text(text[:verify].replace(old, new) + text[verify:end]
-                        + f"   - Changed during the build: a todo can have no date. Was: "
-                          f"{words}\n" + text[end:])
+        text = text.replace(old, old + ", a todo with no date last")
+        lines = ("- step 1: the field goes on the Todo type, which the list reads\n"
+                 '- check changed: `src/due.acceptance.test.ts` :: "shows the due date" — '
+                 "it checked the call returned, not the date shown\n"
+                 "- condition changed: P2 — a todo can have no date, so the order must "
+                 "place it\n")
+        if add:
+            text = text.replace("## Assumptions", ADDED_P3 + "## Assumptions", 1)
+            manifest = self.dir / "acceptance" / "MANIFEST.md"
+            body = manifest.read_text()
+            manifest.write_text(body.replace("\n\n## Not automatable",
+                                             "\n" + ADDED_P3_ROW + "\n\n## Not automatable",
+                                             1))
+            (self.worktree / "src" / "overdue.test.ts").write_text(
+                'test("marks an overdue todo", () => {\n  expect(1).toBe(1);\n});\n')
+            lines += "- condition added: P3 — the ticket asks for late todos to stand out\n"
+        plan.write_text(text)
         (self.worktree / "src" / "due.acceptance.test.ts").write_text("test, the date shown")
         (self.dir / "deviations").mkdir(exist_ok=True)
-        (self.dir / "deviations" / f"coder-{n}.md").write_text(
-            "- step 1: the field goes on the Todo type, which the list reads\n"
-            '- check changed: `src/due.acceptance.test.ts` :: "shows the due date" — it '
-            "checked the call returned, not the date shown\n"
-            "- condition changed: P2 — a todo can have no date, so the order must place "
-            "it\n")
-        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none", deviations="3")
+        (self.dir / "deviations" / f"coder-{n}.md").write_text(lines)
         (self.worktree / "due.ts").write_text("export const due = 1;\n")
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none",
+                    deviations=str(lines.count("\n")))
+        if add:  # its evidence has a row for the condition it added
+            self.eval_due = False
+            self.evidence_for_p3()
         self.quality_gate()
         self.enter_stage("ship")
         self.resume()
         self.draft_pr(started=True)
         return n
+
+    def evidence_for_p3(self):
+        """SPEC_EVAL.md with a row for P3, on the tree as it is now."""
+        self.spec_eval()
+        path = self.dir / "SPEC_EVAL.md"
+        text = path.read_text()
+        row = next(ln for ln in text.splitlines() if ln.startswith("| P2 ") or
+                   ln.startswith("| 2 "))
+        path.write_text(text.replace(row, row + "\n" + row.replace("| P2 ", "| P3 ", 1)
+                                     .replace("| 2 ", "| P3 ", 1), 1))
 
     def test_the_ready_gate_lists_the_coder_s_contract_changes_first(self):
         n = self.contract_build()
@@ -2559,30 +2581,85 @@ class ShipTest(NextCase):
         self.refresh_body()
         summary = self.next(5)["SUMMARY"]
         decisions = [ln.strip() for ln in summary if ln.startswith("  #D")]
-        self.assertTrue(decisions[0].startswith("#D1  Condition #P2 changed during the build "
-                                                f"(coder #{n}): now"), decisions)
-        self.assertIn("a todo with no date last", decisions[0])
-        self.assertIn("a todo can have no date, so the order must place it", decisions[0])
+        self.assertTrue(decisions[0].startswith("#D1  Condition #P2 changed during the build: "
+                                                'words now "'), decisions)
+        self.assertIn('a todo with no date last", was "', decisions[0])
+        self.assertIn(f"— a todo can have no date, so the order must place it (coder #{n})",
+                      decisions[0])
         self.assertIn("Fix these first naming it to reverse it", decisions[0])
         self.assertTrue(decisions[1].startswith("#D2  Acceptance check changed during the "
-                                                f"build (coder #{n}): "
-                                                "`src/due.acceptance.test.ts` › shows the due "
-                                                "date — it checked the call returned"),
+                                                "build: `src/due.acceptance.test.ts`"),
                         decisions)
+        self.assertIn("— it checked the call returned", decisions[1])
         self.assertIn("The coder built it differently from the plan you approved: step 1: "
                       "the field goes on the Todo type", decisions[2])
         # The step deviation is listed once, the contract lines not among them.
         self.assertFalse([d for d in decisions[2:] if "check changed:" in d], decisions)
-        # The description shows the check's change, with the coder's reason.
+        # The description shows the check's change, with the coder's reason,
+        # and the condition's, with its words before.
         body = (self.dir / "pr-body.md").read_text()
         self.assertIn("a test written before the code, changed during the build — because "
                       "it checked the call returned, not the date shown", body)
-        self.assertIn("Changed during the build: a todo can have no date.", body)
+        self.assertIn("Changed during the build: a todo can have no date, so the order must "
+                      'place it. words was "', body)
+        self.assertIn("it changed or removed 1 of them during the build", body)
+
+    def test_a_condition_added_during_the_build_is_shown_with_its_test(self):
+        self.contract_build(add=True)
+        self.review_clean()
+        self.refresh_body()  # `pr publish`'s lint passes the new lines
+        summary = self.next(5)["SUMMARY"]
+        decisions = [ln.strip() for ln in summary if ln.startswith("  #D")]
+        self.assertTrue(decisions[1].startswith(
+            '#D2  Condition #P3 added during the build: "A todo past its due date is marked '
+            'overdue" — the ticket asks for late todos to stand out'), decisions)
+        self.assertIn("naming it to drop it", decisions[1])
+        self.assertFalse([d for d in decisions if "Acceptance check added" in d], decisions)
+        body = (self.dir / "pr-body.md").read_text()
+        self.assertIn("A requirement added during the build has a test added with it, which "
+                      "never ran\non the old code; each is marked so below.", body)
+        self.assertIn("Test added during the build: [`src/overdue.test.ts` › marks an overdue "
+                      "todo]", body)
+        self.assertIn(f"— {cmd_pr_module().ADDED_CHECK} · now:", body)
+        self.assertIn("Added during the build: the ticket asks for late todos to stand out",
+                      body)
+
+    def test_the_main_gate_asks_about_a_change_made_since_the_ready_gate(self):
+        self.contract_build()
+        self.review_clean()
+        self.refresh_body()
+        self.assertIn("ready gate", self.next(5)["QUESTION"])  # it shows P2 and the check
+        state = self.state()
+        self.assertEqual(len(state["contract_seen"]), 2)
+        sys.path.insert(0, str(SCRIPTS))
+        contract = import_module("lib.contract")
+        cmd_review = import_module("lib.cmd_review")
+        plan = self.dir / "PLAN.md"
+        plan.write_text(plan.read_text().replace("a todo with no date last",
+                                                 "a todo with no date first"))
+        state["log"].append({"worker": "coder", "n": 9, "status": "ok", "next": "BUILT",
+                             "seq": 0})
+        (self.dir / "deviations" / "coder-9.md").write_text(
+            "- condition changed: P2 — a PR comment asks for undated todos first\n")
+        changes = contract.shown(contract.with_reasons(state, self.dir))
+        self.assertEqual([c["key"] for c in changes],
+                         ["condition:P2", "check:src/due.acceptance.test.ts::"])
+        seen = state["contract_seen"]
+        self.assertNotEqual(seen["condition:P2"], changes[0]["digest"])  # changed since
+        self.assertEqual(seen[changes[1]["key"]], changes[1]["digest"])  # as it was shown
+        view = cmd_review.gate_view.View()
+        for item in changes:  # as main_summary sorts them
+            if seen.get(item["key"]) != item["digest"]:
+                view.decide("Made since the ready-for-review gate: " + contract.gate_line(item))
+        self.assertTrue(view.decisions[0].startswith("Made since the ready-for-review gate: "
+                                                     "Condition P2 changed"), view.decisions)
+        self.assertIn("a PR comment asks for undated todos first (coder #9)",
+                      view.decisions[0])
 
     def test_a_condition_change_reversed_at_the_ready_gate_is_verified_and_kept(self):
         # The user reverses the coder's change to P2: the fixer puts its words
-        # back and marks it kept, and the coder verifies against it (a
-        # correction at no round), never changing it again.
+        # back, which the run keeps as the user's, and the coder verifies
+        # against them (a correction at no round), never changing them again.
         self.contract_build()
         self.review_clean()
         self.refresh_body()
@@ -2593,13 +2670,7 @@ class ShipTest(NextCase):
         self.assertIn("#D1 = Condition P2 changed during the build",
                       self.sets(*fixer)["instruction"])
         plan = self.dir / "PLAN.md"
-        text = plan.read_text()
-        line = next(ln for ln in text.splitlines() if "Changed during the build:" in ln)
-        was = line.split("Was: ", 1)[1]
-        text = text.replace(", a todo with no date last", "").replace(
-            line, "   - Kept by the user: reverse it")
-        self.assertIn(was, text)
-        plan.write_text(text)
+        plan.write_text(plan.read_text().replace(", a todo with no date last", ""))
         report = self.dir / "override" / f"fixer-{fixer[1]}.md"
         report.write_text("# Fix report\n\n## Instruction\nx\n\n## Changed\n"
                           "- `.auto-dev/PLAN.md` — P2 as it was\n\n## Proposal\nnone"
@@ -2611,10 +2682,16 @@ class ShipTest(NextCase):
         self.assertIn("PLAN.md's conditions changed since your last verification",
                       self.sets(*jobs[0])["what_changed"])
         self.assertEqual(self.state()["budget"]["remaining"], left)
+        self.assertEqual(self.state()["contract"]["kept"], ["condition:P2"])
         sys.path.insert(0, str(SCRIPTS))
-        items = import_module("lib.contract").gate_items(self.state(), self.dir)
-        self.assertEqual([i.split(" (")[0] for i in items],
+        contract = import_module("lib.contract")
+        items = contract.gate_items(self.state(), self.dir)
+        self.assertEqual([i.split(":")[0] for i in items],
                          ["Acceptance check changed during the build"])
+        # The description no longer shows the reversed change.
+        head = self.sh("git", "rev-parse", "HEAD", cwd=self.worktree).strip()
+        body = import_module("lib.cmd_pr").generate(self.state(), self.dir, head).read_text()
+        self.assertNotIn("Changed during the build", body)
 
     def test_a_check_change_reversed_at_the_ready_gate_is_a_tests_commit_reviewed_as_head(
             self):
@@ -2649,7 +2726,7 @@ class ShipTest(NextCase):
         # change still stands for the user to decide.
         sys.path.insert(0, str(SCRIPTS))
         items = import_module("lib.contract").gate_items(self.state(), self.dir)
-        self.assertEqual([i.split(" (")[0] for i in items],
+        self.assertEqual([i.split(":")[0] for i in items],
                          ["Condition P2 changed during the build"])
         out = self.next(0)  # the pass: the review, since `verified`
         self.assertEqual(out["AGENT"], ["auto-dev:reviewer"])
@@ -3736,6 +3813,21 @@ EVIDENCE_FINDING = """\
 
 """
 # The reviewer finds an acceptance check itself wrong: it goes to the tester.
+# A condition the coder adds during the build, with its check (example in
+# TypeScript).
+ADDED_P3 = ("P3. A todo past its due date is marked overdue\n"
+            "   - Example: Given a todo due yesterday, when listed, then it is marked.\n"
+            "   - Edge: a todo due today → not marked\n"
+            "   - Verify by: unit\n\n")
+ADDED_P3_ROW = ('| P3 | overdue | `src/overdue.test.ts` :: "marks an overdue todo" | '
+                "Example, Edge | unit | fail-to-pass | not run (added during the build) |")
+
+
+def cmd_pr_module():
+    sys.path.insert(0, str(SCRIPTS))
+    return import_module("lib.cmd_pr")
+
+
 CHECK_FINDING = """\
 ## J1
 - Finding: the due-date check passes on the old code
@@ -4298,8 +4390,9 @@ class LeanTest(NextCase):
         self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none", deviations="1")
         self.quality_gate()
         rev = self.solo()  # pass 2, on the uncommitted correction
-        self.assertIn('- check changed: `src/due.acceptance.test.ts` :: "shows the due '
-                      'date" — it passed on the old code',
+        self.assertIn("- Acceptance check changed during the build: "
+                      "`src/due.acceptance.test.ts` (its lines outside a named test) — it "
+                      "passed on the old code: it now asserts the date shown (coder #",
                       (self.dir / "briefs" / f"reviewer-{rev[1]}.md").read_text())
         self.assertFalse([b for b in self.state()["briefs"]
                           if b["worker"] == "acceptance-tester" and b.get("mode") == "repair"])
