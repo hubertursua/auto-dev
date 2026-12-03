@@ -23,8 +23,8 @@ default 4. `next` spends a round before the action that needs it and prints a
 
 Each of these spends one round: each correction after a review pass (one
 round for everything the pass left open: the review's findings (the coder's
-evidence among them), a repair of the checks it calls wrong, the planner's
-revision that
+evidence among them, and a check or condition it calls wrong, which the
+coder changes too), the planner's revision that
 reconsiders the approach once three review passes in a row have each found
 must-fix issues, and red CI on the pushed commit, which joins it), for
 people's comments on the PR, or for red CI alone.
@@ -89,8 +89,8 @@ it (_Overriding a stop_, below).
 | 17 | CI is red at the main gate | `next` |
 | 18 | GitHub refused or only queued the merge | `merge-pr` exit 3 or 4, then `next` |
 | 19 | the user chose Stop at a gate or pause | `gate … stop` |
-| 20 | a later worker found a PLAN.md condition or criterion wrong or missing (the reviewer, or the triager from a PR comment): the report names each item from `spec-problems/<worker>-<n>.md`. Workers never change the plan's conditions; the user decides, and a sign-off keeps it as written | `next`, on a result with `spec_problems` |
-| 21 | the acceptance tester ruled a check right as written (STANDS) that a review finding or a PR comment called wrong: the report names both sides. A sign-off keeps the check as written | `next` |
+| 20 | the reviewer, or the triager from a PR comment, found a PLAN.md condition or criterion wrong or missing: the report names each item from `spec-problems/<worker>-<n>.md`. The user decides, and a sign-off keeps it as written. A check or condition the coder changed or added during the build is no stop: the reviewer judges it and the ready-for-review gate lists it first | `next`, on a result with `spec_problems` |
+| 21 | not used since 6.0 (the acceptance tester ruling a questioned check right as written): the coder changes a check the build shows wrong itself, with its reason, and a finding or PR comment that calls a check wrong goes to the coder | — |
 | 22 | a free step came round a second time: the acceptance checks still have gaps after the tester's one more go, a condition still reads two ways after the planner's decision, or the coder stopped a step again after the planner's decision in the same change | `next` |
 | 23 | a CI watch run since the pushed commit was made reported on another commit (`ci-watch` run without `--sha`, so it watched an unpushed tests commit on top), so CI never reported on the commit that ships. The report names both commits. Lifted by `auto-dev continue` or _I fixed it myself_: CI is watched on the pushed commit again. No sign-off | `next` |
 
@@ -138,8 +138,7 @@ the next session:
   --checkpoint`) lifts nothing: it ended at a clean point, with no stop to
   lift, so a worker that failed once before it and once after still stops.
 - A stop on a **result** (a red quality gate #9, an impossible spec #8, a
-  mutation that may have left changes #10, a wrong criterion #20, a disputed
-  check #21, …) comes back in a resumed run,
+  mutation that may have left changes #10, a wrong criterion #20, …) comes back in a resumed run,
   since the result is still there. The user overrides it, in the same session
   or a new one (below). The budget stop (#11) is lifted only when the user
   adds rounds: `budget raise`, then `next` takes the step that stopped. The
@@ -157,7 +156,7 @@ correction its new result calls for is paid as usual.
 | a typed instruction | `override fix --text "<the user's words>"` | the **fixer** is spawned with the words, its consent. It does what they say and nothing more: in the code, the tests, or the run's PLAN.md or acceptance checks when they name them. `FIXED`: the step that stopped runs again, and so does what depends on what changed (the coder's verification and the quality gate on changed code; in Phase 6, a review pass on the changed files). `record` refuses a report that leaves out a path the fixer changed. A check the fixer edits in the worktree is committed as a new tests commit once its fix is recorded, and `check-tests.py` guards it from then on; for a change to MANIFEST.md's rows it runs `autodev.py amend-checks`, which works only while its fix is open. `record` refuses a dropped test still in its file, a condition left with no check and no Not automatable row, and `FIXED` with a status other than ok. A change to the run's settings in `state.json` (a gate check's command) counts as a changed path: kept with `FIXED`, put back otherwise. Auto mode can refuse an agent's own edit of those files as test removal. `NEEDS_CONSENT` (the fix needs more than the words allow) or `CANNOT_FIX`: whatever it changed is put back, and the question comes again, with its proposal or its reason |
 | Approve the fixer's proposal | `override approve` | the fixer runs again, told to do what it proposed |
 | I fixed it myself | `override retry` | the result that stopped is set aside and its step runs again; a worker that failed twice, a refused `pr publish`, red CI or a CI watch on another commit (#6, #7, #12, #15, #17, #23) get what `auto-dev continue` gives them |
-| Sign off and go on | `override signoff --text "<why>"` | the result is accepted as if it had passed: a red gate as green (for the rest of the run, while only the checks signed off fail), a disputed check as standing and a wrong criterion as written (each later worker that judges it is told the user kept it, `checks_kept` or `spec_kept` in its brief), open findings as known (the ready-for-review gate names them), an `OVERSIZED` task as fitting, evidence from the running application that failed its check again after a retry as absent (the description marks those conditions "Not verified against the running system"). Named in `WORK_LOG.md`, the ready-for-review gate's summary and the PR body. Never offered on red CI, a confirmed security finding, a mutation that may have left changes, a stale report, impossible conditions or commits the pipeline didn't check |
+| Sign off and go on | `override signoff --text "<why>"` | the result is accepted as if it had passed: a red gate as green (for the rest of the run, while only the checks signed off fail), a wrong criterion as written (each later worker that judges it is told the user kept it, `spec_kept` in its brief), open findings as known (the ready-for-review gate names them), an `OVERSIZED` task as fitting, evidence from the running application that failed its check again after a retry as absent (the description marks those conditions "Not verified against the running system"). Named in `WORK_LOG.md`, the ready-for-review gate's summary and the PR body. Never offered on red CI, a confirmed security finding, a mutation that may have left changes, a stale report, impossible conditions or commits the pipeline didn't check |
 | Let's talk it through | `override talk` (records nothing) | talk it over with the user, sending a `lookup` for any fact about the code; then `next` asks again |
 | Leave it stopped | `override leave` | the stop is reported without the question for the rest of the session; `auto-dev continue` asks again |
 
@@ -193,8 +192,14 @@ what they said, then run `next`.
 | | Stop | `gate main stop --reason "<why>"` | the run stops; the PR stays open |
 | Worktree (after the final report) | Remove it / Keep it | `gate cleanup proceed` / `keep` | the worktree (and `.auto-dev/`) is removed or kept |
 
-The ready-for-review gate lists each pre-existing code finding (on code the
-change didn't touch) with no question: it never blocks, and this PR never fixes
+The ready-for-review gate lists first, before any other decision, each change
+the coder made to the contract during the build: each condition it changed
+(now and before) or added, then each acceptance check it changed, each with
+its reason. Going on accepts them; to reverse one, the user answers Fix these
+first naming it, and the fixer puts it back (a condition it restores is
+marked `Kept by the user:`, and the coder never changes it again). It lists
+each pre-existing code finding (on code the change didn't touch) with no
+question: it never blocks, and this PR never fixes
 it. It may add a question per pre-existing security finding (the two most
 severe on their own, the rest grouped as `Others`, once there are more than
 three; three or fewer get a question each): `Separate PR (note it as a

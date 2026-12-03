@@ -94,25 +94,21 @@ Sort each comment or review thread as one of:
   code: one {{artifact_dir}}/acceptance/MANIFEST.md names) is wrong. A comment
   on another test in the same file is not one.
   Its entry in the checks file is the only way a comment questions a check;
-  its `Where:` line names the check's file. The acceptance tester repairs it;
-  if it rules the check right as written, the run stops and the user decides.
-  A comment on a check the user kept is ADDRESSED.
-  Checks kept: {{checks_kept}}. When set, the tester ruled these checks right
-  and the user kept them as written.
+  its `Where:` line names the check's file. The coder changes the check, with
+  its reason, or says why it stands; the ready-for-review gate shows the
+  user each check it changed.
 Earlier rounds: {{earlier}}. When set, each line names an earlier triage of this
 PR, when it ran, the files it wrote, and what the run did with them. Read those
 files before you sort:
-- A comment in an earlier checks file that the acceptance tester repaired, or
-  whose check the user kept, is ADDRESSED.
+- A comment in an earlier checks file that the coder worked on is ADDRESSED.
 - A comment in an earlier blockers file is ADDRESSED only when the current code
   does what its entry required; check the diff. If it doesn't, it is a BLOCKER
   again.
 Either way, sort it afresh when a reply posted after that triage disputes how it
 was handled, and say so in its line.
 For each BLOCKER, write an entry in {{triage_file}} (for the coder); for each
-ACCEPTANCE_CHECK, an entry in {{checks_file}} (for the acceptance tester's
-repair mode). Both follow `{{skill_dir}}/templates/corrections.md`, each entry
-starting with the comment's id and as small as that template's first comment
+ACCEPTANCE_CHECK, an entry in {{checks_file}} (for the coder too). Both
+follow `{{skill_dir}}/templates/corrections.md`, each entry starting with the comment's id and as small as that template's first comment
 line says; a file with no entries holds `# Required
 changes` and `None.`
 A comment that says PLAN.md itself is wrong (the requirement it asks for

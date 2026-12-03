@@ -62,10 +62,6 @@ OPEN_REVIEW = CLEAN_REVIEW.replace("0 open", "1 open").replace(
     "|----|---------|----------|----------|------------|--------|\n"
     "| C1 | null due date crashes sort | `src/sort.ts:4` | correctness | Medium | open |\n",
     1)
-CHECK_REVIEW = OPEN_REVIEW.replace(
-    "| C1 | null due date crashes sort | `src/sort.ts:4` | correctness |",
-    "| C1 | the due-date check passes on the old code | `src/due.acceptance.test.ts:3` | "
-    "acceptance-check |")
 # The reviewer's required change for OPEN_REVIEW's C1.
 C1_CORRECTION = ("# Required changes\n1. C1: guard the sort in src/sort.ts against a "
                  "missing due date\n")
@@ -2523,39 +2519,138 @@ class ShipTest(NextCase):
         brief = (self.dir / "briefs" / f"reviewer-{again[0][1]}.md").read_text()
         self.assertIn("returned `blocked`, and the run spawned you again once", brief)
 
-    def test_an_acceptance_check_finding_goes_to_the_tester(self):
-        self.draft_pr()
-        self.review_pass(CHECK_REVIEW, "MUST_FIX", corrections="# Required changes\nNone.\n")
-        out, jobs = self.expect("acceptance-tester")
-        sets = self.sets(*jobs[0])
-        self.assertTrue(sets["scope"].startswith("ONLY conditions P1, PS1:"), sets)
-        self.assertIn("CODE_REVIEW.md, must-fix finding(s) C1", sets["report"])
-        self.assertIn("spent `pass-1`", out["BUDGET"])
-        (self.worktree / "src" / "due.acceptance.test.ts").write_text("test, repaired")
-        self.answer(*jobs[0], "REPAIRED", checks="1", ambiguous="none")
-        # Nothing else is open: no correction for the coder, which only
-        # verifies the repaired check, at no round.
-        out, _, _ = self.verify_again()
+    def contract_build(self):
+        """The Build stage, the coder changing the contract: it changes P2's
+        words and the due-date check, each with its reason, beside a step
+        deviation; then the draft PR."""
+        self.plan_session()
+        self.resume()
+        _, jobs = self.expect("coder")
+        n = jobs[0][1]
+        plan = self.dir / "PLAN.md"
+        text = plan.read_text()
+        old = next(ln for ln in text.splitlines() if ln.startswith(("2. ", "P2. ")))
+        words = old.split(". ", 1)[1]
+        new = old.replace(words, words + ", a todo with no date last")
+        verify = text.index("   - Verify by:", text.index(old))
+        end = text.index("\n", verify) + 1
+        plan.write_text(text[:verify].replace(old, new) + text[verify:end]
+                        + f"   - Changed during the build: a todo can have no date. Was: "
+                          f"{words}\n" + text[end:])
+        (self.worktree / "src" / "due.acceptance.test.ts").write_text("test, the date shown")
+        (self.dir / "deviations").mkdir(exist_ok=True)
+        (self.dir / "deviations" / f"coder-{n}.md").write_text(
+            "- step 1: the field goes on the Todo type, which the list reads\n"
+            '- check changed: `src/due.acceptance.test.ts` :: "shows the due date" — it '
+            "checked the call returned, not the date shown\n"
+            "- condition changed: P2 — a todo can have no date, so the order must place "
+            "it\n")
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none", deviations="3")
+        (self.worktree / "due.ts").write_text("export const due = 1;\n")
+        self.quality_gate()
+        self.enter_stage("ship")
+        self.resume()
+        self.draft_pr(started=True)
+        return n
+
+    def test_the_ready_gate_lists_the_coder_s_contract_changes_first(self):
+        n = self.contract_build()
+        self.review_clean()
+        self.refresh_body()
+        summary = self.next(5)["SUMMARY"]
+        decisions = [ln.strip() for ln in summary if ln.startswith("  #D")]
+        self.assertTrue(decisions[0].startswith("#D1  Condition #P2 changed during the build "
+                                                f"(coder #{n}): now"), decisions)
+        self.assertIn("a todo with no date last", decisions[0])
+        self.assertIn("a todo can have no date, so the order must place it", decisions[0])
+        self.assertIn("Fix these first naming it to reverse it", decisions[0])
+        self.assertTrue(decisions[1].startswith("#D2  Acceptance check changed during the "
+                                                f"build (coder #{n}): "
+                                                "`src/due.acceptance.test.ts` › shows the due "
+                                                "date — it checked the call returned"),
+                        decisions)
+        self.assertIn("The coder built it differently from the plan you approved: step 1: "
+                      "the field goes on the Todo type", decisions[2])
+        # The step deviation is listed once, the contract lines not among them.
+        self.assertFalse([d for d in decisions[2:] if "check changed:" in d], decisions)
+        # The description shows the check's change, with the coder's reason.
+        body = (self.dir / "pr-body.md").read_text()
+        self.assertIn("a test written before the code, changed during the build — because "
+                      "it checked the call returned, not the date shown", body)
+        self.assertIn("Changed during the build: a todo can have no date.", body)
+
+    def test_a_condition_change_reversed_at_the_ready_gate_is_verified_and_kept(self):
+        # The user reverses the coder's change to P2: the fixer puts its words
+        # back and marks it kept, and the coder verifies against it (a
+        # correction at no round), never changing it again.
+        self.contract_build()
+        self.review_clean()
+        self.refresh_body()
+        self.assertIn("ready gate", self.next(5)["QUESTION"])
+        r = self.autodev("gate", "ready", "fix", "--reason", "reverse #D1", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, (fixer,) = self.expect("fixer")
+        self.assertIn("#D1 = Condition P2 changed during the build",
+                      self.sets(*fixer)["instruction"])
+        plan = self.dir / "PLAN.md"
+        text = plan.read_text()
+        line = next(ln for ln in text.splitlines() if "Changed during the build:" in ln)
+        was = line.split("Was: ", 1)[1]
+        text = text.replace(", a todo with no date last", "").replace(
+            line, "   - Kept by the user: reverse it")
+        self.assertIn(was, text)
+        plan.write_text(text)
+        report = self.dir / "override" / f"fixer-{fixer[1]}.md"
+        report.write_text("# Fix report\n\n## Instruction\nx\n\n## Changed\n"
+                          "- `.auto-dev/PLAN.md` — P2 as it was\n\n## Proposal\nnone"
+                          "\n\n## Why not\nnone\n")
+        left = self.state()["budget"]["remaining"]
+        self.answer(*fixer, "FIXED", fix_report=str(report), changed="1")
+        _, jobs = self.expect("coder")
+        self.assertEqual(self.mode(*jobs[0]), "verify")
+        self.assertIn("PLAN.md's conditions changed since your last verification",
+                      self.sets(*jobs[0])["what_changed"])
+        self.assertEqual(self.state()["budget"]["remaining"], left)
+        sys.path.insert(0, str(SCRIPTS))
+        items = import_module("lib.contract").gate_items(self.state(), self.dir)
+        self.assertEqual([i.split(" (")[0] for i in items],
+                         ["Acceptance check changed during the build"])
+
+    def test_a_check_change_reversed_at_the_ready_gate_is_a_tests_commit_reviewed_as_head(
+            self):
+        # The user reverses the coder's check change: the fixer puts the check
+        # back, which `next` commits as a tests commit on top of the verified
+        # commit; the coder verifies again, and a review pass checks everything
+        # since the verified commit, whose `commit` verifies HEAD.
+        self.contract_build()
+        self.review_clean()
+        self.refresh_body()
+        self.assertIn("ready gate", self.next(5)["QUESTION"])
+        verified = self.state()["phase6"]["verified_sha"]
+        r = self.autodev("gate", "ready", "fix", "--reason", "put #D2 back as it was",
+                         "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, (fixer,) = self.expect("fixer")
+        self.assertIn("Acceptance check changed during the build",
+                      self.sets(*fixer)["instruction"])
+        (self.worktree / "src" / "due.acceptance.test.ts").write_text("test")
+        report = self.dir / "override" / f"fixer-{fixer[1]}.md"
+        report.write_text("# Fix report\n\n## Instruction\nx\n\n## Changed\n"
+                          "- `src/due.acceptance.test.ts` — put back\n\n## Proposal\nnone"
+                          "\n\n## Why not\nnone\n")
+        self.answer(*fixer, "FIXED", fix_report=str(report), changed="1")
+        out, _, _ = self.verify_again()  # the check changed: the coder verifies
         self.assertNotIn("BUDGET", out)
         self.quality_gate()
-        out = self.next(0)  # the pass
-        self.assertEqual(out["AGENT"], ["auto-dev:reviewer"])
-
-    def test_a_check_repaired_after_the_commit_is_reviewed_and_verified_as_head(self):
-        # The repair is a tests commit on top of the verified commit, and the
-        # tree is clean: the panel reviews everything since the verified
-        # commit, and `commit` verifies HEAD instead of finding nothing.
-        self.draft_pr()
-        verified = self.state()["phase6"]["verified_sha"]
-        self.review_pass(CHECK_REVIEW, "MUST_FIX", corrections="# Required changes\nNone.\n")
-        _, jobs = self.expect("acceptance-tester")
-        (self.worktree / "src" / "due.acceptance.test.ts").write_text("test, repaired")
-        self.answer(*jobs[0], "REPAIRED", checks="1", ambiguous="none")
-        self.verify_again()  # the coder verifies the repaired check
-        self.quality_gate()  # the gate runs on the change
         head = self.sh("git", "rev-parse", "HEAD", cwd=self.worktree).strip()
         self.assertEqual(self.state()["tests_commits"][-1]["sha"], head)
         self.assertNotEqual(head, verified)
+        # The check is back: the gates no longer ask about it; the condition
+        # change still stands for the user to decide.
+        sys.path.insert(0, str(SCRIPTS))
+        items = import_module("lib.contract").gate_items(self.state(), self.dir)
+        self.assertEqual([i.split(" (")[0] for i in items],
+                         ["Condition P2 changed during the build"])
         out = self.next(0)  # the pass: the review, since `verified`
         self.assertEqual(out["AGENT"], ["auto-dev:reviewer"])
         p6 = self.state()["phase6"]
@@ -2618,29 +2713,31 @@ class ShipTest(NextCase):
         self.assertIn("(coder #1, ", summary)
 
     def test_human_blockers_and_checks_share_one_round(self):
+        # A comment that calls a check wrong goes to the coder with the
+        # blockers, in the one round: no tester repair.
         self.open_pr()
         blockers, checks = self.triage_files()
         self.expect("triager", "TRIAGED", blockers="1", acceptance_checks="1",
                     triage_file=str(blockers), checks_file=str(checks))
-        out, jobs = self.expect("acceptance-tester")
-        self.assertEqual(self.sets(*jobs[0])["report"], str(checks))
-        self.assertIn("human-1", out["BUDGET"])
-        left = self.state()["budget"]["remaining"]
-        self.answer(*jobs[0], "REPAIRED", checks="1", ambiguous="none")
         out, jobs = self.expect("coder")
-        self.assertEqual(self.sets(*jobs[0])["corrections_file"], str(blockers))
-        self.assertNotIn("BUDGET", out)
-        self.assertEqual(self.state()["budget"]["remaining"], left)
+        self.assertEqual(self.sets(*jobs[0])["corrections_file"],
+                         f"{blockers} and {checks}")
+        self.assertIn("human-1", out["BUDGET"])
+        self.assertFalse([b for b in self.state()["briefs"]
+                          if b["worker"] == "acceptance-tester" and b.get("mode") == "repair"])
 
     def test_a_correction_that_changes_nothing_reaches_the_gates(self):
+        # The coder judges the check the comment questions right as it is and
+        # changes nothing.
         self.open_pr()
         _, checks = self.triage_files()
         self.expect("triager", "TRIAGED", blockers="0", acceptance_checks="1",
                     triage_file="none", checks_file=str(checks))
-        self.expect("acceptance-tester", "STANDS", checks="0", ambiguous="none")
-        self.sign_off(self.next(4))
-        # The code is what the last green gate checked: no gate run, no commit,
-        # no empty review pass, no second triage: the main gate.
+        _, jobs = self.expect("coder")
+        self.assertEqual(self.sets(*jobs[0])["corrections_file"], str(checks))
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
+        # The code is what the last green gate checked: no stop, no gate run, no
+        # commit, no empty review pass, no second triage: the main gate.
         self.assertIn("main gate", self.next(5)["QUESTION"])
         self.assertNotIn("commit_attempt", self.state()["phase6"])
 
@@ -2715,33 +2812,14 @@ class ShipTest(NextCase):
         self.assertNotIn("publish_attempt", self.state()["phase6"])
         self.assertIn("pr publish", " ".join(self.next(0)["AFTER"]))
 
-    def test_a_check_the_tester_ruled_right_on_a_pr_comment_gets_no_second_round(self):
-        self.open_pr()
-        _, checks = self.triage_files()
-        self.expect("triager", "TRIAGED", blockers="0", acceptance_checks="1",
-                    triage_file="none", checks_file=str(checks))
-        self.expect("acceptance-tester", "STANDS", checks="0", ambiguous="none")
-        left = self.state()["budget"]["remaining"]  # human-1 is spent
-        out = self.next(4)  # the tester and the comment disagree: the user decides
-        self.assertIn("a PR comment judges them wrong", " ".join(out["REPORT"]))
-        self.assert_counted(21, "the acceptance tester and the worker that questioned a "
-                            "check disagree", 6)
-        self.sign_off(out)
-        # Nothing changed: no second round, no pass; the main gate asks.
-        self.assertIn("main gate", self.next(5)["QUESTION"])
-        self.assertEqual(self.state()["budget"]["remaining"], left)
-
-    def republished_triage(self, ruling):
-        """A human round (one blocker, one check comment the tester answers
-        `ruling`), then the refreshed PR: returns the second triager's sets and
-        the first round's two files."""
+    def republished_triage(self):
+        """A human round (one blocker, one check comment, both the coder's),
+        then the refreshed PR: returns the second triager's sets and the first
+        round's two files."""
         _, url = self.open_pr()
         blockers, checks = self.triage_files()
         self.expect("triager", "TRIAGED", blockers="1", acceptance_checks="1",
                     triage_file=str(blockers), checks_file=str(checks))
-        self.expect("acceptance-tester", ruling, checks="0", ambiguous="none")
-        if ruling == "STANDS":
-            self.sign_off(self.next(4))
         _, jobs = self.expect("coder")
         (self.worktree / "sort.ts").write_text("export const sort = 1;\n")
         self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
@@ -2775,14 +2853,8 @@ class ShipTest(NextCase):
         return self.sets(*jobs[0]), blockers, checks
 
     def test_a_republished_pr_tells_the_triager_what_earlier_rounds_handled(self):
-        sets, blockers, checks = self.republished_triage("STANDS")
-        self.assertIn(f"the coder worked on the blockers in {blockers}", sets["earlier"])
-        self.assertIn(f"the acceptance tester ruled them right as written, and the user "
-                      f"kept them for the comments in {checks}", sets["earlier"])
-
-    def test_a_repaired_check_is_named_as_repaired_to_the_next_triager(self):
-        sets, _, checks = self.republished_triage("REPAIRED")
-        self.assertIn(f"the acceptance tester repaired them for the comments in {checks}",
+        sets, blockers, checks = self.republished_triage()
+        self.assertIn(f"the coder worked on the comments in {blockers} and {checks}",
                       sets["earlier"])
 
     def test_a_refused_publish_stops(self):
@@ -3668,7 +3740,7 @@ CHECK_FINDING = """\
 ## J1
 - Finding: the due-date check passes on the old code
 - Location: `src/due.acceptance.test.ts:3`
-- Category: acceptance-check
+- Category: contract
 - Holds: yes
 - Trigger path: the check asserts only that the call returns; the old code returns too
 - Judge: it can't fail when P1 is unmet
@@ -4128,9 +4200,10 @@ class LeanTest(NextCase):
         self.draft_pr()
         rev = self.solo()
         brief = (self.dir / "briefs" / f"reviewer-{rev[1]}.md").read_text()
-        # It spot-checks with the run lines, and knows which checks the user kept.
+        # It spot-checks with the run lines, and is told the coder's contract
+        # changes (none on this build).
         self.assertIn(" run test --dir ", brief)
-        self.assertIn("checks_kept: none", brief.splitlines())
+        self.assertIn("contract_changes: none", brief.splitlines())
         agent = " ".join((SCRIPTS.parents[2] / "agents" / "reviewer.md").read_text().split())
         self.assertIn("Judge the coder's evidence", agent)
         self.assertIn("Spot-check it: re-run a check or two", agent)
@@ -4204,50 +4277,35 @@ class LeanTest(NextCase):
                          cmd_work.digest(self.dir / "PLAN.md"))
         self.solo()
 
-    def test_a_check_the_review_questions_is_repaired_then_verified_again(self):
+    def test_a_contract_finding_on_a_check_goes_to_the_coder(self):
+        # The review finds an acceptance check wrong: the coder changes it, with
+        # its reason, in the pass's correction; no tester repair, no stop, and
+        # the commit takes the recorded change.
         self.draft_pr()
-        verified = self.state()["phase6"]["verified_sha"]
         self.solo(finding=CHECK_FINDING)
-        out, jobs = self.expect("acceptance-tester")
-        sets = self.sets(*jobs[0])
-        self.assertTrue(sets["scope"].startswith("ONLY conditions P1: the code review"), sets)
-        self.assertIn("CODE_REVIEW.md, must-fix finding(s) C1", sets["report"])
+        out, jobs = self.expect("coder")
         self.assertIn("spent `pass-1`", out["BUDGET"])
-        (self.worktree / "src" / "due.acceptance.test.ts").write_text("test, repaired\n")
-        self.answer(*jobs[0], "REPAIRED", checks="1", ambiguous="none")
-        # The repair changed the tree: the coder verifies again, at no round.
-        _, jobs, _ = self.verify_again()
-        self.assertIn("the code changed since your last verification",
-                      self.sets(*jobs[0])["what_changed"])
-        self.quality_gate()  # the repaired check goes through the gate
-        commits = self.state()["tests_commits"]  # the repair is a tests commit of its own
-        self.assertEqual([c["paths"] for c in commits][1:], [["src/due.acceptance.test.ts"]])
-        self.solo()
-        p6 = self.state()["phase6"]
-        self.assertEqual((p6["passes"][-1]["scope"], p6["passes"][-1]["since"]),
-                         ("outside", verified))
-
-    def test_a_check_the_tester_rules_right_stops_and_a_sign_off_keeps_it(self):
-        self.draft_pr()
-        self.solo(finding=CHECK_FINDING)
-        out, jobs = self.expect("acceptance-tester")
-        self.assertNotIn("proposals", self.sets(*jobs[0]))  # the tester repairs; nobody rules
-        self.answer(*jobs[0], "STANDS", checks="0", ambiguous="none")
-        out = self.next(4)  # workers never settle it between themselves
-        report = " ".join(out["REPORT"])
-        self.assertIn("checks of condition(s) #P1 right as written", report)
-        self.assertIn("the code review judges them wrong", report)
-        self.sign_off(out, "the check is right")
-        self.refresh_body()  # nothing changed: on to the ready gate
-        out = self.next(5)
-        self.assertIn("ready gate", out["QUESTION"])
-        state = self.state()
-        self.assertEqual(state["budget"]["remaining"], state["budget"]["total"] - 1)
-        sys.path.insert(0, str(SCRIPTS))
-        cmd_next = import_module("lib.cmd_next")
-        kept = cmd_next.kept_texts(type("C", (), {"state": state})())
-        self.assertIn("1 (the user's words: the check is right)", kept["checks_kept"])
-        self.assertEqual(cmd_next.KEPT_SLOTS["reviewer"], ("spec_kept", "checks_kept"))
+        corrections = self.sets(*jobs[0])["corrections_file"]
+        self.assertEqual(corrections, f"{self.dir}/review/pass-1/corrections.md")
+        self.assertIn("assert the due date shown next to the title",
+                      Path(corrections).read_text())
+        check = self.worktree / "src" / "due.acceptance.test.ts"
+        check.write_text("test, asserting the date it shows\n")
+        n = jobs[0][1]
+        (self.dir / "deviations" / f"coder-{n}.md").write_text(
+            '- check changed: `src/due.acceptance.test.ts` :: "shows the due date" — it '
+            "passed on the old code: it now asserts the date shown\n")
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none", deviations="1")
+        self.quality_gate()
+        rev = self.solo()  # pass 2, on the uncommitted correction
+        self.assertIn('- check changed: `src/due.acceptance.test.ts` :: "shows the due '
+                      'date" — it passed on the old code',
+                      (self.dir / "briefs" / f"reviewer-{rev[1]}.md").read_text())
+        self.assertFalse([b for b in self.state()["briefs"]
+                          if b["worker"] == "acceptance-tester" and b.get("mode") == "repair"])
+        self.assertIn("commit: run", self.next(0)["ACTION"])
+        r = self.autodev("commit", "--message", "fix: check the date", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def spec_problem(self, worker, n, text="- condition 1: the ticket asks for the latest "
                                            "due date first\n"):
@@ -8395,22 +8453,32 @@ class MovedHeadTest(NextCase):
         self.assertTrue(self.asked_push_of(out, self.head()), json.dumps(out, indent=2))
         self.assertNotIn("REPORT", out)
 
-    def test_a_base_merged_over_a_check_repair_s_tests_commit_is_re_checked_as_outside(
+    def test_a_base_merged_over_a_check_fix_s_tests_commit_is_re_checked_as_outside(
             self):
-        # The repair is a tests commit T on the verified commit; the base is
-        # merged in on top of T: HEAD is past the verified commit by T and by
-        # commits the run did not make.
+        # A fix the user asked for at a stop changes a check: a tests commit T
+        # on the verified commit; the base is merged in on top of T: HEAD is
+        # past the verified commit by T and by commits the run did not make.
         self.github_ci()
         verified, _ = self.draft_pr(extra=self.GREEN)
-        self.review_pass(CHECK_REVIEW, "MUST_FIX", corrections="# Required changes\nNone.\n")
+        self.pass_must_fix()
         self.assertTrue(self.watched(self.next(0), verified))
         r = self.autodev("ci-watch", "--sha", verified, "--max-wait", "0", "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        _, jobs = self.expect("acceptance-tester")
-        (self.worktree / "src" / "due.acceptance.test.ts").write_text("test, repaired")
-        self.answer(*jobs[0], "REPAIRED", checks="1", ambiguous="none")
-        # Records the repair and commits it as a tests commit; the coder
-        # verifies the repaired check, then the gate.
+        self.expect("coder", "BUILT", blocked="0", test_changes="none")
+        self.flush_eval()
+        out = self.next(4)  # the correction changed nothing
+        r = self.autodev("override", "fix", "--text", "rewrite the due-date check",
+                         "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, (fixer,) = self.expect("fixer")
+        (self.worktree / "src" / "due.acceptance.test.ts").write_text("test, rewritten")
+        report = self.dir / "override" / f"fixer-{fixer[1]}.md"
+        report.write_text("# Fix report\n\n## Instruction\nx\n\n## Changed\n"
+                          "- `src/due.acceptance.test.ts` — rewritten\n\n## Proposal\nnone"
+                          "\n\n## Why not\nnone\n")
+        self.answer(*fixer, "FIXED", fix_report=str(report), changed="1")
+        # Records the fix and commits it as a tests commit; the coder verifies
+        # the changed check, then the gate.
         out = self.verified_if_asked(self.next(0))
         self.assertIn("quality-gate", out["ACTION"], json.dumps(out, indent=2))
         tests = self.head()

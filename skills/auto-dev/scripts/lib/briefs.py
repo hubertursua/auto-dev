@@ -40,11 +40,11 @@ AUTO = {"worktree", "artifact_dir", "skill_dir", "base", "branch", "task", "tick
         "tree", "cut", "pr",
         "triage_file", "checks_file",
         "answer_file", "blocked_file", "deviations_file", "spec_problem_file",
-        "fix_report"}
+        "fix_report", "contract_changes"}
 CALLER = {"repo", "draft_path", "scope", "mode", "report", "blocked", "failing",
           "question", "corrections_file", "instruction", "stopped"}
 OPTIONAL = {"ambiguous", "direction", "files", "since", "what_changed",
-            "previous_issues", "earlier", "spec_kept", "checks_kept",
+            "previous_issues", "earlier", "spec_kept",
             "review_effort", "claude_dir"}
 # tree is AUTO (the tree at spawn time) for most workers; the reviewer needs the
 # tree its pass started on (review-build reads it from the brief), which only

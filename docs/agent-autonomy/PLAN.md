@@ -164,9 +164,27 @@ inventory rows it touches, since line numbers move.
      checks against the commit that sealed them, `record` no longer refuses a
      coder's edit to them, and every edit must carry its reason (a change with
      none is refused). The reviewer judges each one (item 12).
-   - Today the coder can't touch a check or a condition, has no channel to
+      - Today the coder can't touch a check or a condition, has no channel to
      report one, and the run stops (stop 9 at the gate, or stop 20 when a later
      worker finds a spec problem).
+   - As built: each change is a line of the coder's deviations file (``- check
+     changed: `<path>` :: "<test>" — <why>``, `- condition added: <id> —
+     <why>`, `- condition changed: <id> — <why>`, read by `lib/contract.py`),
+     and a condition added or changed carries `- Added during the build:` or
+     `- Changed during the build: <why>. Was: <words before>` under it in
+     PLAN.md; a condition the coder adds gets MANIFEST.md rows whose Base run
+     reads `not run (added during the build)`, which `check-manifest` accepts
+     only for it. `record` refuses a changed check line, a new or changed
+     condition, with no such line, a removed condition, and a change to one
+     marked `Kept by the user:`; `commit` accepts a changed check once a
+     recorded line names its file. The reviewer gets the changes in its
+     brief (`contract_changes`), and its new must-fix category `contract`
+     (which replaces `acceptance-check`) goes to the coder, as do PR comments
+     on a check; the tester's repair mode stays only for entry points a plan
+     revision changed, and the STANDS stop (21) is gone. To reverse a change,
+     the user answers *Fix these first* naming it: the fixer restores it and
+     marks a condition `Kept by the user:`. The reviewer's own spec problems
+     still stop the run (stop 20): moving them to the gate is item 9's.
 4. **B6: the fixer's consent.** `NEEDS_CONSENT` only for PLAN.md conditions,
    acceptance checks, dependencies and CI. Changes to the repo's tooling or
    another module it makes and lists in its report, where the ready-for-review

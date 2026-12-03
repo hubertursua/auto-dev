@@ -29,8 +29,11 @@ are yours, besides steps 3–9 below:
   names (fetch the base, merge it in the worktree, resolve, push). You never
   merge or edit the code: you only run `next`, which re-checks a head pushed
   from the worktree that the run didn't make.
-- **The ready-for-review gate (exit 5).** With pre-existing security findings
-  it asks one more question per finding (_What each gate option does_ in
+- **The ready-for-review gate (exit 5).** Its summary lists first each change
+  the coder made to the contract during the build (a condition changed or
+  added, then a check changed), each with its reason: the user accepts it by
+  going on, or reverses it with `Fix these first`, naming it. With
+  pre-existing security findings it asks one more question per finding (_What each gate option does_ in
   `references/tables.md`): run the `mark triage-<ID>` line for each answer.
   Pre-existing code findings (on code the change didn't touch) are listed in
   its summary with no question: they never block.
@@ -237,6 +240,8 @@ When `next` asks for it, write this for the user, filling every line from
 
 **Assumptions:** <the ones a reviewer should know about>
 
+**Contract changes:** <each condition the coder changed or added and each acceptance check it changed during the build, with its reason and whether the user kept or reversed it, as the gate summaries list them — or "none">
+
 **Deviations from the plan:** <each step the coder built differently from the plan, and why, as the gate summaries list them — or "none">
 
 **Overrides by the user:** <each sign-off, fix and retry the user chose at a stop or the ready-for-review gate, as the ready-for-review gate summary's `Signed off by the user` / `Fixed at the user's instruction` / `Run again after the user fixed the cause` lines name them — or "none">
@@ -284,9 +289,10 @@ Every stop is exit 4 with its reason in `REPORT`
 - **The mutation step of the coder's verification may have left a change in the
   source (#10):** tell the user not to build on the tree until they've checked
   the paths named.
-- **A worker found a criterion wrong or missing (#20), or the acceptance
-  tester ruled a check right that the review or a PR comment called wrong
-  (#21):** tell the user each item the `REPORT` names, and ask how to go on.
+- **The reviewer or a PR comment found a criterion wrong or missing
+  (#20):** tell the user each item the `REPORT` names, and ask how to go on.
+  A check or condition the coder changed during the build is no stop: the
+  ready-for-review gate lists it first.
 - **The budget ran out after the commit (#11):** tell the user each open
   finding or red check the `REPORT` names, and that they can go on with more
   rounds if they say how many (`references/tables.md`, _The iteration

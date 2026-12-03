@@ -20,8 +20,9 @@ review-build [--pass <n>]
     earlier pass's, says the review was partial: a gap one pass could not
     cover stays, since a later pass reviews only its own scope), then
     CODE_REVIEW.md and
-    review/pass-<n>/corrections.md (an entry per open must-fix finding that
-    is not acceptance-check).
+    review/pass-<n>/corrections.md (an entry per open must-fix finding: every
+    one goes to the coder, a `contract` finding on a check or a condition
+    too).
     Prints `BUILT` with `next:` (MUST_FIX or CLEAN) and `must_fix_open:`,
     the values for the reviewer's result.
     Exit: 0 built; 1 JUDGMENT.md can't be used (`MALFORMED`, a `problem:`
@@ -59,7 +60,12 @@ The gate summaries (post-plan, pr, ready, main)
     main: the PR is open and not a draft, and every result was checked on its
     head commit.
     Each but post-plan also lists each deviation from the plan the coder
-    recorded (deviations/coder-<n>.md), and each sign-off and fix made at a stop.
+    recorded (deviations/coder-<n>.md), and each sign-off and fix made at a
+    stop. The pr and ready gates list first, before any other decision, each
+    change the coder made to the contract during the build (lib/contract.py):
+    each condition it changed or added, with its reason, then each acceptance
+    check it changed, for the user to accept, or reverse by answering Fix
+    these first naming it; the main gate lists them again under its checks.
     A precondition that fails is a stop (`STALE` when a result no longer
     matches the code, which `next` re-checks, `PRECONDITION` otherwise);
     check-fresh.py, `git submodule foreach` or gh that could not run is exit 2.
@@ -72,7 +78,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import appeared, gate_view, overrides
+from . import appeared, contract, gate_view, overrides
 from . import artifacts as art
 from . import state as st
 from .cmd_ship import check_fresh
@@ -556,6 +562,10 @@ def pr_summary(state, ad, args, reviewed=True):
         f" ({', '.join(files[:8])}{', …' if len(files) > 8 else ''})" if files else ""))
     view.checks.append("Quality gate: " + ("green — " if green else "")
                        + ", ".join(gate_entries))
+    # The contract is the user's: each change the coder made to it comes
+    # before everything else, for the user to accept or reverse.
+    for item in contract.gate_items(state, ad):
+        view.decide(item)
     for item in deviation_lines(state, ad, items=True):
         view.decide(f"The coder built it differently from the plan you approved: {item}")
     if reviewed:
@@ -578,7 +588,7 @@ def deviation_lines(state, ad, items=False):
             continue
         path = Path(ad) / "deviations" / f"coder-{e['n']}.md"
         found = [ln.strip() for ln in _text(path).splitlines()
-                 if re.match(r"\s*[-*]\s+\S", ln)]
+                 if re.match(r"\s*[-*]\s+\S", ln) and not contract.is_line(ln)]
         if found:
             out.append(f"Coder #{e['n']} deviated from the plan ({path}):")
             out += [f"  {item}" for item in found]
@@ -658,6 +668,9 @@ def main_summary(state, ad, args):
                        f"{info.get('mergeStateStatus')}")
     view.checks.append(f"Head {head}: every result was checked on it; the merge is "
                        "locked to it")
+    for item in contract.gate_items(state, ad):
+        view.checks.append("Contract change (you saw it at the ready-for-review gate): "
+                           + item.split(". Accept it,", 1)[0])
     for item in deviation_lines(state, ad, items=True):
         view.checks.append(f"Built differently from the plan (you saw it at the "
                            f"ready-for-review gate): {item}")
@@ -711,8 +724,7 @@ def review_build(args):
         emit(args.json, "MALFORMED", f"{folder / 'JUDGMENT.md'} can't be used; fix it and "
              "run review-build again", problem=str(exc).splitlines())
         return FAILED
-    coder = [i for i in result["open_ids"]
-             if result["categories"].get(i, "").strip("`").lower() != "acceptance-check"]
+    coder = list(result["open_ids"])
     corrections = folder / "corrections.md"
     staged = folder / ".corrections.md.build"  # both written whole, or neither
     tmp = report.with_name(".CODE_REVIEW.md.build")

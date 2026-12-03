@@ -11,7 +11,9 @@ commit --message "<subject>" [--body TEXT]
     before the first review pass, which runs on the draft PR, only the quality
     gate's lint reports),
     refuses when a line of the committed acceptance checks changed (the guard
-    check-tests.py applies; only a tests commit changes them), stages every
+    check-tests.py applies) in a file no recorded coder result names in a
+    `check changed` line with its reason (lib/contract.py; a fix the user
+    asks for is a tests commit of its own), stages every
     changed path outside .auto-dev/ by name (deleted paths with
     `git rm --cached`), runs check-staged.py on exactly that list, commits, then
     checks the commit carries the checked code (check-fresh.py --ref HEAD) and
@@ -422,9 +424,10 @@ def make_commit(args, state):
     # re-running them would not undo it.
     broken = changed_checks(state)
     if broken:
-        raise Fail("the committed acceptance checks changed, which nothing may do (a fix "
-                   "the user asks for is committed as a tests commit first): "
-                   + ", ".join(broken), FAILED, "CHECKS-CHANGED")
+        raise Fail("the committed acceptance checks changed with no reason recorded (the "
+                   "coder records each change it makes, a fix the user asks for is "
+                   "committed as a tests commit first): " + ", ".join(broken), FAILED,
+                   "CHECKS-CHANGED")
     code, detail = check_fresh(wt, ad, *fresh_phase(state))
     if code != 0:
         raise Fail(f"results are stale; run `next`, which re-runs them:\n{detail}",
@@ -460,16 +463,23 @@ def make_commit(args, state):
 
 def changed_checks(state):
     """The committed acceptance checks' lines changed or removed in the
-    worktree, as `path:line` (`path` for a file that is gone)."""
-    from . import protected
+    worktree with no reason recorded, as `path:line` (`path` for a file that
+    is gone). A file a recorded coder result names in a `check changed` line
+    (lib/contract.py) is a change the reviewer and the gates show: it is
+    committed with the code, and check-tests.py still diffs it against the
+    commit that sealed it."""
+    from . import contract, protected
     shas = [c["sha"] for c in state.get("tests_commits") or []]
     if not shas:
         return []
     try:
-        return protected.locations(state["worktree"], shas)
+        found = protected.locations(state["worktree"], shas)
     except protected.GuardError as exc:
         raise Fail(f"cannot check the committed acceptance checks: {exc}", CANNOT_RUN,
                    "ERROR") from None
+    recorded = contract.recorded_paths(state, state["artifact_dir"])
+    return [loc for loc in found
+            if (loc.rpartition(":")[0] if ":" in loc else loc) not in recorded]
 
 
 def fresh_phase(state):

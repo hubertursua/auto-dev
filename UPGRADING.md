@@ -90,8 +90,7 @@ longer used).
   the coder through the usual correction; a correction that answers only an
   `evidence` finding, with new evidence and no code, is reviewed in a pass of
   its own, and evidence-only passes don't count toward the planner's
-  reconsidering. The reviewer
-  also gets the checks you kept at a stop (`checks_kept`).
+  reconsidering.
 - **Mutation runs before the push.** The mutation check now runs inside the
   coder's job, while no other worker reads the tree, so the runner no longer
   waits for a reviewer: `autodev.py mutants run --reviewer-wait` is gone, and

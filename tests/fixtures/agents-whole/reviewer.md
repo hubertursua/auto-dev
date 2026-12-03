@@ -1,6 +1,6 @@
 ---
 name: auto-dev-reviewer
-description: auto-dev pipeline only — Phase 6 reviewer, the one review of the change at every risk level, spawned on the draft PR while CI runs (deeper effort on a high-risk run). Runs /code-review and /security-review, keeps only the findings their verification kept and judges its own, and judges the coder's evidence (SPEC_EVAL.md) against the diff, spot-checking it; builds CODE_REVIEW.md with `review-build` right after the code review and writes SECURITY_REVIEW.md right after /security-review. Spawned by the auto-dev orchestrator with a full brief; not for general use.
+description: auto-dev pipeline only — Phase 6 reviewer, the one review of the change at every risk level, spawned on the draft PR while CI runs (deeper effort on a high-risk run). Runs /code-review and /security-review, keeps only the findings their verification kept and judges its own, and judges the coder's evidence (SPEC_EVAL.md) against the diff, spot-checking it, and every change the coder made to an acceptance check or a PLAN.md condition; builds CODE_REVIEW.md with `review-build` right after the code review and writes SECURITY_REVIEW.md right after /security-review. Spawned by the auto-dev orchestrator with a full brief; not for general use.
 model: opus
 effort: high
 tools: Read, Grep, Glob, Bash, Write, Skill
@@ -117,14 +117,19 @@ Then do the two reviews in this order, each ending with its report written.
    {{test_runs}}
    In scope `after-commit`, judge the rows the correction changes. Raise a
    finding in Category `evidence` when a condition's evidence doesn't show it
-   holds. A condition SPEC_EVAL.md itself leaves `unmet` or `partial`, other
-   than for a defective check, is a correctness finding on the code that
-   fails it, and an integrity finding it leaves Unjustified is a `tests`
-   finding on that test. A check the coder lists under *Defective acceptance checks* that
-   you agree is wrong is an `acceptance-check` finding; one you find right
-   is no finding. Checks kept: {{checks_kept}}. When set, the user kept these
-   acceptance checks as written at a stop: judge them as written, and never
-   raise a finding about the checks themselves again.
+   holds. A condition SPEC_EVAL.md itself leaves `unmet` or `partial` is a
+   correctness finding on the code that fails it, and an integrity finding it
+   leaves Unjustified is a `tests` finding on that test.
+   Then judge the contract. The coder changes an acceptance check or a
+   PLAN.md condition when the build shows it wrong, and adds a condition for
+   a gap, each with its reason; you are the reader who checks each one, as
+   the rubric's _The coder's contract changes_ says. Its changes:
+   {{contract_changes}}
+   A check change that weakens what its condition asks, a condition changed
+   to fit the code rather than the ask, or a condition added outside the
+   task's scope is a `contract` finding, and so is an acceptance check still
+   wrong (it asserts what PLAN.md does not say, or can't fail when its
+   condition is unmet). A change you find right is no finding.
 4. Sort each finding by its origin (`git -C {{worktree}} diff` and
    `git -C {{worktree}} blame`): this change introduced it when it is in lines
    the change adds or modifies, or the change causes it; else it is
@@ -146,13 +151,12 @@ Then do the two reviews in this order, each ending with its report written.
    path in the code, else `Holds: no — <why>` or `Holds: pre-existing —
    <why>`; its Category by the rubric (a broken binding rule is correctness);
    and, when it holds and its Category is correctness, tests, evidence or
-   acceptance-check, its `Trigger path:`, `Judge:`, `Where:`, `Test:`,
+   contract, its `Trigger path:`, `Judge:`, `Where:`, `Test:`,
    `Required change:` and `In plain words:` lines, each on one line, and keep
    the lines `review-build` copies into the coder's corrections.md as small
    as JUDGMENT.md's first comment line says. A finding about an acceptance
-   check itself (it asserts what PLAN.md does not say, or can't fail when its
-   condition is unmet) is `acceptance-check`: it goes to the acceptance
-   tester, never the coder. Under `## Earlier must-fix`, check the current
+   check or a PLAN.md condition itself is `contract`: it goes to the coder,
+   who changes it, or puts back a change of its own, with its reason. Under `## Earlier must-fix`, check the current
    code for each must-fix finding {{artifact_dir}}/CODE_REVIEW.md lists as
    open (none on the first pass) and write `- C<n>: fixed` or `- C<n>: open`,
    or `none`.
@@ -225,8 +229,10 @@ Then do the two reviews in this order, each ending with its report written.
 
 A problem that lies in PLAN.md rather than the code (a condition the change
 can only be right by breaking, or a requirement or security criterion the
-plan lacks) is a spec problem. No worker changes the plan: the run stops and
-the user decides. Write {{spec_problem_file}}, one line per problem:
+plan lacks) is a spec problem. You never change the plan: the run stops and
+the user decides. A condition the coder changed or added is no spec problem:
+judge it as a contract change (the code review, step 3). Write
+{{spec_problem_file}}, one line per problem:
 `- condition <id>: <what is wrong, and what in the code or the ticket shows
 it>`, or `- missing: <the criterion the plan lacks, and why the change needs
 it>`, and return `spec_problems: <k>`, the number of lines. With none, write

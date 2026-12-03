@@ -6524,15 +6524,20 @@ class ReviewBuildTest(RunCase):
         self.assertIn("   Test: a todo with no due date sorts last", entry)
         self.assertNotIn("In plain words", entry)  # for the PR's reader, not the coder
 
-    def test_an_acceptance_check_finding_is_kept_out_of_corrections_md(self):
+    def test_a_contract_finding_goes_to_the_coder_s_corrections_md(self):
+        # A check or condition that is wrong is the coder's to change, with its
+        # reason (agents/coder.md, _Changing the contract_): never the tester's.
         r = self.build(judgment(1, judged("J1", "the check passes on the old code",
-                                          category="acceptance-check",
+                                          category="contract",
                                           location="src/due.acceptance.test.ts:3")))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("next: MUST_FIX", r.stdout)  # must-fix, for the acceptance tester
+        self.assertIn("next: MUST_FIX", r.stdout)
         self.assertIn("| C1 | the check passes on the old code |", self.report())
-        self.assertEqual((self.folder / "corrections.md").read_text(),
-                         "# Required changes\nNone.\n")
+        self.assertIn("C1", (self.folder / "corrections.md").read_text())
+        self.assertNotIn("None.", (self.folder / "corrections.md").read_text())
+        r = self.build(judgment(1, judged("J1", "the check passes on the old code",
+                                          category="acceptance-check")))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)  # no such category now
 
     def test_an_advisory_finding_is_not_must_fix(self):
         r = self.build(judgment(1, judged("J1", "names are long", category="conventions",
