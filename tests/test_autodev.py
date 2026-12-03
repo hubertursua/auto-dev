@@ -122,7 +122,7 @@ class InitTest(RunCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn(f"INIT: {self.worktree}", r.stdout)
         state = self.state()
-        self.assertEqual(state["schema"], 5)
+        self.assertEqual(state["schema"], 6)
         self.assertEqual(state["branch"], "feat/due-dates")
         self.assertEqual(state["phases"]["1"]["status"], "done")
         self.assertNotIn("staging", state["repo"])
@@ -3047,7 +3047,7 @@ class RunCommandTest(unittest.TestCase):
              "report": "BUILD.md"},
         ]
         (self.ad / "state.json").write_text(json.dumps(
-            {"schema": 5, "worktree": str(self.wt), "settings": {"gate": self.gate}}))
+            {"schema": 6, "worktree": str(self.wt), "settings": {"gate": self.gate}}))
 
     def run_(self, *args):
         cut = args.index("--") if "--" in args else len(args)  # --dir goes before `--`
@@ -3146,7 +3146,7 @@ class RunCommandTest(unittest.TestCase):
 
     def test_other_refusals(self):
         (self.ad / "state.json").write_text(json.dumps(
-            {"schema": 5, "worktree": str(self.wt), "settings": {"gate": self.gate[:2]}}))
+            {"schema": 6, "worktree": str(self.wt), "settings": {"gate": self.gate[:2]}}))
         r = self.run_("test")
         self.assertEqual(r.returncode, 2)
         self.assertIn("no `kind: test` check", r.stderr)
@@ -3195,7 +3195,7 @@ class RunCommandTest(unittest.TestCase):
         self.gate[3]["command"] = (f"sleep 30 & echo $! > {shlex.quote(str(pidfile))}; "
                                    f"sleep 31 & echo $! >> {shlex.quote(str(pidfile))}; wait")
         (self.ad / "state.json").write_text(json.dumps(
-            {"schema": 5, "worktree": str(self.wt), "settings": {"gate": self.gate}}))
+            {"schema": 6, "worktree": str(self.wt), "settings": {"gate": self.gate}}))
         return pidfile
 
     @unittest.skipIf(os.name == "nt", "POSIX process groups")
@@ -3245,7 +3245,7 @@ class RunCommandTest(unittest.TestCase):
         pidfile = self.tmp / "pids"
         self.gate[3]["command"] = f"sleep 30 & echo $! > {shlex.quote(str(pidfile))}"
         (self.ad / "state.json").write_text(json.dumps(
-            {"schema": 5, "worktree": str(self.wt), "settings": {"gate": self.gate}}))
+            {"schema": 6, "worktree": str(self.wt), "settings": {"gate": self.gate}}))
         r = self.run_("gate", "BUILD")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue(self.gone(pidfile))
@@ -3266,7 +3266,7 @@ class RunCommandTest(unittest.TestCase):
     def test_args_go_where_the_command_has_the_placeholder(self):
         self.gate[2]["command"] = self.gate[2]["command"].replace(" all", " all <args> end")
         (self.ad / "state.json").write_text(json.dumps(
-            {"schema": 5, "worktree": str(self.wt), "settings": {"gate": self.gate}}))
+            {"schema": 6, "worktree": str(self.wt), "settings": {"gate": self.gate}}))
         r = self.run_("test", "--", "-k", "x")
         self.assertIn("['all', '-k', 'x', 'end']", r.stdout)
         r = self.run_("test")  # with none, the placeholder goes
@@ -3277,7 +3277,7 @@ class RunCommandTest(unittest.TestCase):
         (self.wt / "src" / "<args>.ts").write_text("z\n")
         self.gate[2]["files"] = self.gate[2]["files"].replace("<files>", "<files> <args>")
         (self.ad / "state.json").write_text(json.dumps(
-            {"schema": 5, "worktree": str(self.wt), "settings": {"gate": self.gate}}))
+            {"schema": 6, "worktree": str(self.wt), "settings": {"gate": self.gate}}))
         r = self.run_("test", "--files", "src/<args>.ts", "--", "-k", "x")
         self.assertIn("['some', 'src/<args>.ts', '-k', 'x', '--verbose']", r.stdout)
 
@@ -3303,7 +3303,7 @@ class RunCommandTest(unittest.TestCase):
         # <args> removed; the default timeout reads it under that name.
         self.gate[1]["command"] += " <args>"
         (self.ad / "state.json").write_text(json.dumps(
-            {"schema": 5, "worktree": str(self.wt), "settings": {"gate": self.gate}}))
+            {"schema": 6, "worktree": str(self.wt), "settings": {"gate": self.gate}}))
         self.plant_timing(self.gate[1]["command"][:-len(" <args>")], 400)
         r, data = self.run_json("gate", "2")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
@@ -3323,7 +3323,7 @@ class RunCommandTest(unittest.TestCase):
                 {"kind": "test", "command": f"{echo} all", "report": "TEST.md",
                  "files": f"{echo} some <files> --verbose"}]
         (self.ad / "state.json").write_text(json.dumps(
-            {"schema": 5, "worktree": str(self.wt), "settings": {"gate": gate}}))
+            {"schema": 6, "worktree": str(self.wt), "settings": {"gate": gate}}))
         r = self.run_("test", "--files", "src/c.test.ts")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue(r.stdout.startswith("PASSED"), r.stdout)
@@ -3339,7 +3339,7 @@ class RunCommandTest(unittest.TestCase):
         gate = [{"kind": "test", "command": f"{echo} first", "report": "TEST.md"},
                 {"kind": "test", "command": f"{echo} second", "report": "CHECKS.md"}]
         (self.ad / "state.json").write_text(json.dumps(
-            {"schema": 5, "worktree": str(self.wt), "settings": {"gate": gate}}))
+            {"schema": 6, "worktree": str(self.wt), "settings": {"gate": gate}}))
         r = self.run_("test")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("['first']", r.stdout)
@@ -3356,7 +3356,7 @@ class RunCommandTest(unittest.TestCase):
         self.gate[2] = {"kind": "test", "command": f"{echo} all", "report": "TEST.md",
                         **{k: v.replace("<runner>", echo) for k, v in forms.items()}}
         (self.ad / "state.json").write_text(json.dumps(
-            {"schema": 5, "worktree": str(self.wt), "settings": {"gate": self.gate}}))
+            {"schema": 6, "worktree": str(self.wt), "settings": {"gate": self.gate}}))
 
     def run_outputs(self):
         """The output files `run` has saved so far."""
@@ -3818,7 +3818,7 @@ class RunCommandTest(unittest.TestCase):
                         f"{echo} all $<args>", f'{echo} all "-k <args>"'):
             self.gate[2] = {"kind": "test", "command": command, "report": "TEST.md"}
             (self.ad / "state.json").write_text(json.dumps(
-                {"schema": 5, "worktree": str(self.wt), "settings": {"gate": self.gate}}))
+                {"schema": 6, "worktree": str(self.wt), "settings": {"gate": self.gate}}))
             # The whole check, through `run test` and `run gate <n>`, with
             # arguments and without (the quality gate's own run).
             for args in (("test", "--", evil), ("gate", "3", "--", evil), ("gate", "3"),
@@ -3848,7 +3848,7 @@ class RunCommandTest(unittest.TestCase):
         self.gate[2] = {"kind": "test", "command": f"{echo} all <args> end",
                         "report": "TEST.md"}
         (self.ad / "state.json").write_text(json.dumps(
-            {"schema": 5, "worktree": str(self.wt), "settings": {"gate": self.gate}}))
+            {"schema": 6, "worktree": str(self.wt), "settings": {"gate": self.gate}}))
         r = self.run_("test", "--", evil)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn(f"['all', '{evil}', 'end']", r.stdout)
@@ -3902,7 +3902,7 @@ class RunCommandTest(unittest.TestCase):
         gate = [self.gate[0], {"kind": "test", "command": cmd, "report": "TEST.md",
                                "files": f"{cmd} <files>"}]
         (self.ad / "state.json").write_text(json.dumps(
-            {"schema": 5, "worktree": str(self.wt), "settings": {"gate": gate}}))
+            {"schema": 6, "worktree": str(self.wt), "settings": {"gate": gate}}))
         (self.wt / "tests").mkdir()
         (self.wt / "tests" / "a.test.ts").write_text("x\n")
 
@@ -3991,7 +3991,7 @@ class RunCommandTest(unittest.TestCase):
         gate = [self.gate[0], {"kind": "test", "command": cmd, "report": "TEST.md",
                                "files": f"{cmd} <files>", "tests": f"{cmd} <tests>"}]
         (self.ad / "state.json").write_text(json.dumps(
-            {"schema": 5, "worktree": str(self.wt), "settings": {"gate": gate}}))
+            {"schema": 6, "worktree": str(self.wt), "settings": {"gate": gate}}))
         (self.wt / "tests").mkdir()
         (self.wt / "tests" / "a.test.ts").write_text("x\n")
 
@@ -4086,7 +4086,7 @@ class RunOldCodeTest(unittest.TestCase):
                 {"kind": "lint", "command": f"{self.py} -c 'import sys; sys.exit(4)'",
                  "report": "LINT.md"}]
         (self.ad / "state.json").write_text(json.dumps(
-            {"schema": 5, "worktree": str(self.wt), "repo": {"base": base},
+            {"schema": 6, "worktree": str(self.wt), "repo": {"base": base},
              "settings": {"gate": gate, "setup": list(setup), **settings}}))
 
     def git(self, *args):
@@ -4439,7 +4439,7 @@ class RunWaitTest(unittest.TestCase):
         gate.append({"kind": "test", "command": commands[0], "report": "TEST.md",
                      "files": commands[0] + " <files>"})
         (self.ad / "state.json").write_text(json.dumps(
-            {"schema": 5, "worktree": str(self.wt), "settings": {"gate": gate}}))
+            {"schema": 6, "worktree": str(self.wt), "settings": {"gate": gate}}))
 
     def slow(self, seconds, code):
         """A check that prints `started`, sleeps, then exits with `code`."""
@@ -5037,7 +5037,7 @@ class VerifyPrepTest(unittest.TestCase):
         self.tests_sha = self.git("rev-parse", "HEAD").strip()
         py = shlex.quote(sys.executable)
         (self.ad / "state.json").write_text(json.dumps({
-            "schema": 5, "worktree": str(self.wt), "repo": {"base": "main"},
+            "schema": 6, "worktree": str(self.wt), "repo": {"base": "main"},
             "tests_commits": [{"sha": self.tests_sha, "paths": ["tests/due.test.ts"]}],
             "settings": {"gate": [{"kind": "test", "command": f"{py} runner.py tests",
                                    "report": "TEST.md",
@@ -5559,7 +5559,7 @@ class MutationRunTest(unittest.TestCase):
         if "standard_max" in top:
             settings["mutation_standard_max"] = top.pop("standard_max")
         self.write(".auto-dev/state.json", json.dumps({
-            "schema": 5, "worktree": str(self.wt), "repo": {"base": "main"},
+            "schema": 6, "worktree": str(self.wt), "repo": {"base": "main"},
             "settings": settings, **top}))
 
     def risk_state(self, high, **top):
@@ -5991,7 +5991,7 @@ class MutationRunTest(unittest.TestCase):
     def test_the_mutation_run_uses_the_test_check_with_a_scoped_form(self):
         py = shlex.quote(sys.executable)
         self.write(".auto-dev/state.json", json.dumps({
-            "schema": 5, "worktree": str(self.wt), "repo": {"base": "main"},
+            "schema": 6, "worktree": str(self.wt), "repo": {"base": "main"},
             "settings": {"mutation_max": 20, "gate": [
                 {"kind": "test", "command": f"{py} -c pass", "report": "CHECKS.md"},
                 {"kind": "test", "command": f"{py} check.py", "report": "TEST.md",

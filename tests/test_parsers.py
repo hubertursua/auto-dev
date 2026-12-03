@@ -255,7 +255,7 @@ class HeldBackManifestTest(ArtifactCase):
 
     def switch(self, on):
         (self.dir / "state.json").write_text(json.dumps({
-            "schema": 5, "worktree": str(self.tmp), "artifact_dir": str(self.dir),
+            "schema": 6, "worktree": str(self.tmp), "artifact_dir": str(self.dir),
             "repo": {"name": "app"}, "branch": "feat/due",
             "settings": {"held_back_checks": on}}))
 
@@ -502,7 +502,7 @@ class CheckManifestTest(ArtifactCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("no tests commit holds it", r.stdout)
         (self.dir / "state.json").write_text(json.dumps({
-            "schema": 5, "worktree": str(self.tmp),
+            "schema": 6, "worktree": str(self.tmp),
             "tests_commits": [{"sha": "abc", "paths": ["src/sort.acceptance.test.ts"]}]}))
         r = self.cmd("check-manifest")  # repaired: committed before, so it ran then
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -524,7 +524,7 @@ class CheckManifestTest(ArtifactCase):
         self.assertIn("`lists them sorted` says `failed on the built code`, but no "
                       "acceptance tester ran in fault mode", r.stdout)
         (self.dir / "state.json").write_text(json.dumps({
-            "schema": 5, "worktree": str(self.tmp),
+            "schema": 6, "worktree": str(self.tmp),
             "briefs": [{"worker": "acceptance-tester", "n": 2, "mode": "fault"}]}))
         r = self.cmd("check-manifest")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
