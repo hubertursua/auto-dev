@@ -95,19 +95,22 @@ longer used).
   PLAN.md's conditions and MANIFEST.md's rows: it changes an acceptance check
   the build shows wrong (or removes it), adds a condition for a gap (its
   checks' Base run reads `not run (added during the build)`), and changes a
-    wrong condition, and the run doesn't stop for any of these. The coder now
-  writes its own tests in files of its own: a change anywhere in a file that
-  holds acceptance checks is a change to them. The first tests commit seals
-  the contract: state.json's new `contract` keeps the approved conditions
-  (with their Not automatable rows), the check rows, each check file's text,
-  and the risk tier and review effort, stamped in `contract_stamp`; every
-  change is found by comparing against it, file by file. The coder gives each
-  its reason on a ``- check changed: `<path>` — <why>``, `- check added:`,
-  `- check removed:`, `- condition added:` or `- condition changed:` line of
-  its deviations file, and `record` refuses a change with none, a lowered
-  risk tier or review effort, and a copy that no longer matches its stamp.
-  A plan revision after the seal is listed with the revision's reason; only
-  a fix you asked for becomes the approved contract. The
+      wrong condition, and the run doesn't stop for any of these. The
+  acceptance tester now writes its checks in test files of their own (never
+  added to a test file the repo has, never inside a source file), and the
+  coder writes its own tests anywhere but those files. The first tests
+  commit seals a copy of the contract in state.json's new `contract`, which
+  never changes afterwards (each condition's block, the risk tier and review
+  effort, every MANIFEST.md row, each check file's bytes), with a stamp that
+  catches an accidental edit; `commit-tests` exits 2 when it can't read what
+  it seals. Every difference from it is shown, with every reason given (the
+  coder's ``- check changed: `<path>` — <why>``, `- check added:`, `- check
+  removed:`, `- condition added:` or `- condition changed:` lines, read
+  leniently; a plan revision's direction; your words to the fixer), at the
+  gates, in the PR description and to the reviewer, who raises a must-fix
+  for a change with no reason or one that weakens the ask. Nothing refuses a
+  contract change: `record` refuses only an approved condition left with no
+  check, or an added condition whose checks leave a gap. The
   ready-for-review gate lists every change first, for you to accept or
   reverse with *Fix these first* (what the fixer restores is kept as yours),
   and the main gate asks about one made since. The review's must-fix

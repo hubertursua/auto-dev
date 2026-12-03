@@ -83,7 +83,7 @@ it (_Overriding a stop_, below).
 | 11 | the budget ran out (a review pass's correction before the PR is marked ready goes to the ready-for-review gate instead, which offers "Add a round and fix it"). Lifted when the user adds rounds (`budget raise`, above) | `next` |
 | 12 | a report is stale again right after its own re-run (lifted by `auto-dev continue`) | `check-fresh`, inside `next` |
 | 13 | the pass's reviewer did not return ok twice running (lifted by `auto-dev continue`) | `next` |
-| 14 | the commit failed, or does not carry the checked code; or a file the running app left in the worktree (`app down`'s `appeared:`, recorded in `.auto-dev/app-appeared.json`) is still there when a commit is due: the report names each one, and the user deletes it or lists it in the repository's local exclude file, never `.gitignore`, which is part of the change (an index entry is unstaged first; the report gives the command), and fixes the recipe; or keeps it in the change only by naming it: the fix option, whose fixer names it in its Changed list. A worker's own run rewriting the file takes nothing in: the stop still asks. Lifted by `auto-dev continue` | `commit` exit 1 or 3, then `next`; for a file the app left, `next` before the commit (`commit` refuses it too, exit 2) |
+| 14 | the commit failed, or does not carry the checked code (a change to an acceptance check or a condition is never a cause: it is shown at the gates, not refused); or a file the running app left in the worktree (`app down`'s `appeared:`, recorded in `.auto-dev/app-appeared.json`) is still there when a commit is due: the report names each one, and the user deletes it or lists it in the repository's local exclude file, never `.gitignore`, which is part of the change (an index entry is unstaged first; the report gives the command), and fixes the recipe; or keeps it in the change only by naming it: the fix option, whose fixer names it in its Changed list. A worker's own run rewriting the file takes nothing in: the stop still asks. Lifted by `auto-dev continue` | `commit` exit 1 or 3, then `next`; for a file the app left, `next` before the commit (`commit` refuses it too, exit 2) |
 | 15 | CI is red for a reason the code can't fix: a secret or credential (`SECRET`), infrastructure (`INFRA`), a flaky test (`FLAKY`) or no clear cause (`UNKNOWN`). Reported before Jira moves to In Review. Lifted by `auto-dev continue` once the cause is fixed and CI re-run: CI is watched again | triager's CI mode |
 | 16 | someone pushed commits to the PR branch the pipeline didn't check, seen before a CI watch, a push or a gate (and at the main gate). Lifted once the user brings `origin/<branch>` into the worktree with the command the report names (`git merge --ff-only`; a `git merge` and a push when the run's own unpushed commit diverged from it; with an uncommitted correction set aside in a stash first and popped after) and says `auto-dev continue`: the commits are re-checked, an uncommitted correction with them, then the run goes on. A head pushed from the worktree is re-checked with no stop. When no one pushed but the user rebased or amended the branch in the worktree and didn't push it (the PR branch still at the commit the run verified and pushed), the report instead asks the user to push the rewritten branch themselves (`git push --force-with-lease`; the run never force-pushes) and say `auto-dev continue`: the run goes on from the push | `next` (the PR branch fetched; `check-fresh --ref` at the main gate) |
 | 17 | CI is red at the main gate | `next` |
@@ -193,13 +193,15 @@ what they said, then run `next`.
 | Worktree (after the final report) | Remove it / Keep it | `gate cleanup proceed` / `keep` | the worktree (and `.auto-dev/`) is removed or kept |
 
 The ready-for-review gate lists first, before any other decision, each change
-to the contract a comparison with the approved copy in state.json finds: each
-condition changed (now and before), added or removed, then each acceptance
-check file changed, removed or added, each with who changed it (the coder, or
-a plan revision) and why. Going on accepts them; to reverse one, the user
-answers Fix these first naming it, and the fixer puts it back (only the
-fixer's change, on the user's words, becomes the approved contract, kept as
-the user's: a coder that changes it again is refused). The main gate asks about a change made since as its first
+to the contract since the checks were sealed (a diff against the copy
+state.json keeps, which never changes afterwards): each condition changed,
+added or removed, each check file changed, added, removed or moved, each
+MANIFEST.md row, a lowered `Risk:` or `Review effort:`, and an edit to the
+sealed copy itself, each with every reason given (or "no reason given").
+Going on accepts them; to reverse one, the user answers Fix these first
+naming it, and the fixer puts it back as sealed, which drops it from the list
+(what the fixer changed is noted as the user's, and the reviewer treats the
+coder changing it again as a must-fix). No script refuses a contract change. The main gate asks about a change made since as its first
 decision. It lists
 each pre-existing code finding (on code the change didn't touch) with no
 question: it never blocks, and this PR never fixes

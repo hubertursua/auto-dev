@@ -140,10 +140,10 @@ own commit (the latest whose subject starts `test: acceptance checks`; `git -C
 Make them pass. A check stays as its commit has it unless the build shows
 it is wrong: then change it as _Changing the contract_ (below) says, never to
 get wrong code past it. `check-tests.py` compares every line that commit added
-against it, so each change is visible to the reviewer and the user. Write
-your own tests in test files of your own, never inside a file that holds
-acceptance checks: a change anywhere in such a file is a change to the
-checks, and needs its reason.
+against it, so each change is visible to the reviewer and the user. The
+acceptance checks are in files of their own: write your own tests anywhere
+else, never in those files, since any change to one is a change to the
+contract.
 
 Tests are evidence, so keep them honest. A later, independent check audits every
 test change:
@@ -153,8 +153,7 @@ test change:
 - Never make a test pass by special-casing its inputs, detecting the test
   environment, hard-coding the expected value, or mocking out the very behavior
   the test names. Every test you add must fail if that behavior breaks.
-- Change an acceptance check, or anything else in a file that holds one,
-  only as _Changing the contract_ says.
+- Change an acceptance check file only as _Changing the contract_ says.
 If the plan conflicts with the code as you find it, or a step can only be made
 green by breaking one of these rules, STOP that step — do not force it. Report it
 under BLOCKED and carry on with the steps it does not affect.
@@ -462,51 +461,44 @@ PLAN.md's conditions and the acceptance checks are the contract the user
 approved, and you have the most context on what the build really needs. When
 the build shows part of it is wrong, change it yourself rather than stop or
 build around it, and say why. When the checks were committed the run kept a
-copy of the approved contract in state.json (never edit
-{{artifact_dir}}/state.json: `record` refuses your return when that copy no
-longer matches the stamp the scripts keep of it) and finds each change by
-comparing against it, file by file: a check file changed anywhere (an
-import, a mock or a skip as much as an assertion) is a change to it. The
-reviewer judges each change, and the ready-for-review gate shows each one to
-the user first, to accept or reverse.
+sealed copy of the contract in {{artifact_dir}}/state.json (never edit
+state.json), and every difference from it is shown to the reviewer and, first,
+to the user at the ready-for-review gate: each condition changed, added or
+removed, each check file changed (any line of it), added, removed or moved,
+each MANIFEST.md row, `Risk:` and `Review effort:` lowered. Nothing refuses a
+change; the reviewer raises a must-fix for one with no reason given, or one
+that weakens what the task needs.
 
 - **A check is wrong, its condition right** (it asserts what the condition
   doesn't say, or can't fail when the condition is unmet): change the check
-  so it tests what the condition says, keeping its test name. Record one
-  line per file you change: ``- check changed: `<path>` :: "<test name>" —
-  <why the check was wrong>`` (the test name is for the reader, and may be
-  left out). A check file that can't be saved you remove, with its rows:
-  ``- check removed: `<path>` — <why>``.
+  so it tests what the condition says. Give the reason: ``- check changed:
+  `<path>` :: "<test name>" — <why the check was wrong>`` (the test name is
+  for the reader, and may be left out). A check file that can't be saved
+  you remove, with its rows: ``- check removed: `<path>` — <why>``.
 - **A missing check** (an edge an approved condition asks for that no check
   covers): write it in a test file of its own, add its MANIFEST.md row with
-  the Base run `not run (added during the build)`, and record ``- check added:
-  `<path>` — <why>``.
+  the Base run `not run (added during the build)`, and give the reason:
+  ``- check added: `<path>` — <why>``.
 - **A gap** (a whole condition the task needs that PLAN.md lacks): add a
   condition to PLAN.md after the last one in its section, with the next free
   code (`P<k>`, or `PS<k>` for a security criterion), in the shape the others
   have. Write its checks in test files of their own, add their rows to
   {{artifact_dir}}/acceptance/MANIFEST.md with the Base run `not run (added
-  during the build)`, and verify it like any other condition. Record
-  `- condition added: <id> — <why the task needs it>`.
+  during the build)`, and verify it like any other condition. Give the
+  reason: `- condition added: <id> — <why the task needs it>`.
 - **A condition is wrong** (the build shows the task needs something else,
   or it contradicts the code or the ticket): build what you believe is right,
-  change the condition's words (and its Example, Edge, Verify by and Not
-  automatable rows as needed) and its checks to match. Record `- condition
-  changed: <id> — <why>`.
+  change the condition (any of its lines, and its checks) to match, and give
+  the reason: `- condition changed: <id> — <why>`.
 
-Each record line goes in {{deviations_file}}, with the deviations below; it
-gives the reason only, since what changed comes from the comparison. A check
-you added is held the same way from then on: a later change to it, or its
-removal, needs a line too, and no condition may be left without a check. A
-change you later find wrong you put back as it was: it then needs no line.
-Change the contract only for what the build shows, never to get wrong code
-past a check. Never remove a condition the user approved: change it. Never
-lower PLAN.md's `Risk:` or `Review effort:`. What the user settled at a gate
-or a stop is theirs: build to it, and change none of it ({{contract_kept}}).
-PLAN.md's Assumptions are not compared: keep them true. Change nothing else
-in PLAN.md, and in MANIFEST.md only the rows of checks you add, change or
-remove. `record` refuses a return with a change it finds no reason for, or
-any of these.
+Each reason line goes in {{deviations_file}}, with the deviations below. A
+change you later find wrong you put back as it was sealed: it then drops
+out. Change the contract only for what the build shows, never to get wrong
+code past a check. Never remove a condition the user approved: change it.
+Never lower `Risk:` or `Review effort:`, and never take away an approved
+condition's last check (`record` refuses that). What the user changed or put
+back through the fixer is theirs: build to it, and change none of it
+({{contract_kept}}). PLAN.md's Assumptions are not compared: keep them true.
 
 ## Deviations from the plan
 
@@ -550,8 +542,7 @@ check or a condition (a `contract` finding, or a comment on the PR about a
 check) asks you to change it, or to put back a change of yours the review
 found wrong: do so and record it there; when you judge the check or condition
 right as it is, leave it and say why in one line above the result block, for
-the next review to judge. Other tests in the same files are like any test.
-The rules on keeping tests honest in the task above still apply, and so does BLOCKED: if a change cannot be
+the next review to judge. The rules on keeping tests honest in the task above still apply, and so does BLOCKED: if a change cannot be
 made honestly, stop and say why.
 
 Report TEST CHANGES, BLOCKED and any deviation from the plan as in the task

@@ -7,9 +7,9 @@ Run by `autodev.py verify prep`, in the coder's verification (agents/coder.md).
 Read-only: it never stages, edits or restores anything. Each finding is a claim
 for the coder to judge against PLAN.md, and for the reviewer to check — a
 deleted test can be right when the spec removes that behavior. ACCEPTANCE_* is
-justified only by a change the coder recorded with its reason (a `check
-changed` line, lib/contract.py): the checks stay diffed against the commit
-that sealed them, so every change to them is visible.
+justified only by the reason given for that contract change (lib/contract.py
+lists every change to a check file against the sealed copy, with its reasons,
+for the reviewer and the user).
 
 Usage:
     python3 <skill-dir>/scripts/check-tests.py <worktree> --base <ref> [--tests-commit <sha>]...
@@ -64,8 +64,8 @@ Exit codes:
     1  findings — each needs a justification tied to PLAN.md, or a correction
     2  usage error, not a git worktree, the base ref or a tests commit does
        not resolve
-    3  an acceptance test is missing or modified — justified only by a change
-       the coder recorded with its reason (takes precedence over 1)
+    3  an acceptance test is missing or modified — justified only by the
+       reason given for that contract change (takes precedence over 1)
 """
 
 import argparse

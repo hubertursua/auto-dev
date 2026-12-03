@@ -47,36 +47,24 @@
     "total": 4
   },
   "contract": {
-    "added_files": [],
     "conditions": {
-      "P1": {
-        "edge": "an invalid date is rejected \u2192 400",
-        "example": "Given todo 7, when its due date is set to 2026-01-02, then the list shows 2026-01-02.",
-        "not automatable": "",
-        "text": "A todo can carry a due date that the list shows next to its title",
-        "verify": "integration"
-      },
-      "P2": {
-        "edge": "none \u2014 every todo has a place in the order",
-        "example": "Given two todos, when listed, then the earlier one is first.",
-        "not automatable": "",
-        "text": "The list sorts todos by due date with the earliest first",
-        "verify": "unit"
-      },
-      "PS1": {
-        "edge": "",
-        "example": "Given user B, when B sets A's due date, then it is refused with 404.",
-        "not automatable": "",
-        "text": "Only the owner can set a todo's due date",
-        "verify": "integration"
-      }
+      "P1": "1. A todo can carry a due date that the list shows next to its title\n   - Example: Given todo 7, when its due date is set to 2026-01-02, then the list shows 2026-01-02.\n   - Edge: an invalid date is rejected \u2192 400\n   - Verify by: integration",
+      "P2": "2. The list sorts todos by due date with the earliest first\n   - Example: Given two todos, when listed, then the earlier one is first.\n   - Edge: none \u2014 every todo has a place in the order\n   - Verify by: unit",
+      "PS1": "S1. Only the owner can set a todo's due date\n   - Example: Given user B, when B sets A's due date, then it is refused with 404.\n   - Verify by: integration"
     },
     "effort": "high",
     "files": {
-      "src/due.acceptance.test.ts": "test",
-      "src/sort.acceptance.test.ts": "test"
+      "src/due.acceptance.test.ts": {
+        "sha": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        "text": "test"
+      },
+      "src/sort.acceptance.test.ts": {
+        "sha": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        "text": "test"
+      }
     },
-    "kept": [],
+    "na": [],
+    "rest": "",
     "risk": "high",
     "rows": [
       {
@@ -117,7 +105,7 @@
       }
     ]
   },
-  "contract_stamp": "c7b02dd39f8131f467973c3acc290f74cf7952f992d31f561a2da72c509d8f17",
+  "contract_stamp": "3ddd5078c50dc99716f24c3c4e4f1534d5b41bf60e613e576e8e8605ed9b84f2",
   "created": "2026-10-20T02:04:32+00:00",
   "events": 10,
   "gate_codes": {

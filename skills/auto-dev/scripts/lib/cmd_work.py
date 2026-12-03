@@ -73,20 +73,13 @@ record <worker> <n>
     comments in `checks_file`); the lookup's answer at lookups/<n>.md; for
     the acceptance tester, that each file MANIFEST.md names is in the
     worktree (it leaves its checks there; `next` commits them). A coder may
-    change the contract, never silently (lib/contract.py): each item its job
-    moved in the diff against the approved copy in state.json (a condition
-    added or changed, a check file changed, added or removed) needs its
-    reason in its deviations file (``- check changed: `<path>` — <why>``,
-    `- check added: …`, `- check removed: …`, `- condition added: <id> —
-    <why>`, `- condition changed: <id> — <why>`); its return is refused
-    without it, when it removed an approved condition, lowered `Risk:` or
-    `Review effort:`, changed an item the user kept, left a condition with
-    no check, or added a condition that leaves a gap in MANIFEST.md, when the
-    diff can't be read, and when the approved copy no longer matches its
-    stamp. Whatever its status. Each item a contract worker moved is logged
-    on its log entry with who and why (a planner's or tester's with its
-    brief's reason); only the fixer's, on the user's words, goes into the
-    approved copy, kept.
+    change the contract: its changes are shown and judged, never refused
+    here (lib/contract.py). Its return is refused only when an approved
+    condition is left with no check, or a condition it added leaves a gap in
+    MANIFEST.md (check-manifest's rules: its checks' Base run reads `not run
+    (added during the build)`); whatever its status. The planner's, the
+    tester's and the fixer's results note each contract change they made,
+    with who and why (state's contract_log; the fixer's as kept).
     A required-changes file that reaches the coder unedited (the reviewer's,
     the triager's) must follow its template.
     The planner's result must agree with PLAN.md (its size check and its
@@ -167,7 +160,6 @@ from . import (
     contract,
     instructions,
     overrides,
-    protected,
     tree_guard,
 )
 from . import artifacts as art
@@ -188,11 +180,11 @@ VERDICTS = {"met", "partial", "unmet", "manual"}
 # The workers that judge against PLAN.md and may report a criterion wrong or
 # missing (spec-problems/<worker>-<n>.md); they never edit PLAN.md.
 SPEC_JUDGES = ("reviewer", "triager")
-# The workers that may change the contract after the seal: the coder (each
-# change with its reason), the planner and the tester (a plan revision's
-# change, with its brief's reason), and the fixer (the user's, which becomes
-# the approved contract's own: lib/contract.py).
-CONTRACT_WORKERS = ("coder", "planner", "acceptance-tester", "fixer")
+# The workers besides the coder that may change the contract after the seal:
+# the planner and the tester (a plan revision), and the fixer (the user's
+# words). Their brief notes the diff, so each change they make is shown with
+# who made it and why (lib/contract.py); the coder gives its own reasons.
+CONTRACT_WORKERS = ("planner", "acceptance-tester", "fixer")
 # The planner's keys `next` acts on, compared word for word.
 PLANNER_VALUES = {"reading": {"none", "tester", "other"},
                   "entry_points_changed": {"none", "yes", "no"}}
@@ -247,27 +239,24 @@ def tester_issues(state, ad):
 
 def tester_tree_issues(state, ad, nxt, n):
     """The tester changes only the check files MANIFEST.md names, and in write
-    mode only adds to a file the repo had: a line it changed or removed there
-    is the repo's own test, not its to touch."""
+    mode writes them as files of their own: never into a file the repo has
+    (a test file or a source file), since a sealed check file is compared
+    whole from then on (lib/contract.py)."""
     wt = state["worktree"]
     checks = check_files(ad)
     issues = []
     issued = next((b for b in state.get("briefs", [])
                    if b["worker"] == "acceptance-tester" and b["n"] == n), {})
     if nxt == "WRITTEN":
+        base = base_commit(wt, state["repo"]["base"]) or "HEAD"
         for rel in checks:
             try:
-                tree_guard.git(wt, "cat-file", "-e", f"HEAD:{rel}")
+                tree_guard.git(wt, "cat-file", "-e", f"{base}:{rel}")
             except Fail:
                 continue  # a new file: all of it is the tester's
-            try:
-                hit = sorted(protected.changed_lines(wt, "HEAD", rel))
-            except protected.GuardError as exc:
-                raise Fail(f"cannot read {rel} at HEAD: {exc}", CANNOT_RUN, "ERROR") from None
-            if hit:
-                issues.append(f"{rel}: you changed or removed line(s) "
-                              + ", ".join(map(str, hit)) + " the repo already had; add your "
-                              "checks to the file, and leave its own lines as they were")
+            issues.append(f"{rel} is a file the repo already has: write your checks in a "
+                          "test file of their own, where the repo's layout puts tests for "
+                          "that code, and put this file back as it was")
     before = issued.get("tester_tree")
     if before:
         after = tree_guard.snapshot(wt, ad)
@@ -481,11 +470,13 @@ def auto_values(worker, n, state, ad, mode):
 
 
 def changes_text(state, ad):
-    """The reviewer's contract_changes slot (lib/contract.py)."""
+    """The reviewer's contract_changes slot (lib/contract.py). A diff that
+    can't be read is never shown as no change: the brief can't be written."""
     try:
-        return contract.brief_text(state, ad)
+        return contract.brief_text(contract.with_reasons(state, ad))
     except contract.ContractError as exc:
-        return f"unreadable: {exc}. Judge the change without it, and say so"
+        raise Fail(f"cannot compare the contract with the sealed copy: {exc}", CANNOT_RUN,
+                   "ERROR") from None
 
 
 # After every `run` line a brief gives: the Bash tool's default 120 s would cut
@@ -755,10 +746,8 @@ def write_brief(state, where, worker, mode, given, retry=None, note=None):
             entry["carried"] = carried
         watch_spec(state, ad, worker, retry, entry)
         if retry is None and worker in CONTRACT_WORKERS:
-            # How the contract differs from the approved copy now: `record`
-            # holds the worker to what it changes from here (lib/contract.py).
-            if worker == "coder":
-                contract.seal(state, ad)
+            # How the contract differs from the sealed copy now: its result
+            # is credited with what it moves from here (lib/contract.py).
             entry["contract_before"] = contract.digests(state, ad)
         if worker in tree_guard.GUARDED:
             entry["tree"] = tree_guard.snapshot(auto["worktree"], ad)
@@ -954,124 +943,33 @@ def derive(worker, data, ad, state, n):
 
 
 def contract_issues(state, ad, n, issued):
-    """A coder may change the contract, never silently (agents/coder.md,
-    _Changing the contract_; lib/contract.py). Each item this job moved in the
-    diff against the approved copy needs its reason in this job's deviations
-    file; an approved condition is never removed; an item the user kept is
-    never changed again; `Risk:` and `Review effort:` are never lowered; no
-    condition is left without a check; and a condition it added has its
-    checks in MANIFEST.md. A change put back is no change. A diff that can't
-    be read, or an approved copy that no longer matches its stamp, is refused."""
-    if "contract_before" not in issued or not state.get("contract"):
-        return []  # a brief from before the seal: nothing to hold it to
-    issues = [p for p in [contract.stamp_problem(state)] if p]
+    """The contract's changes are never refused here: the gates and the
+    reviewer judge them (lib/contract.py). What `record` refuses is substance:
+    an approved condition the coder's change left with no check, and a
+    condition it added whose checks leave a gap in MANIFEST.md (a condition
+    with no check can't be verified)."""
+    approved = contract.sealed_conditions(state)
+    if approved is None:
+        return []
+    from .cmd_checks import manifest_gaps
     try:
-        items = contract.diff(state, ad)
-        issues += contract.lowered(state, ad)
-    except contract.ContractError as exc:
-        return issues + [(f"{exc}. The run compares PLAN.md, MANIFEST.md and the check "
-                         "files with the contract the user approved, and can't until they "
-                         "read: put them in the shape their templates give")]
-    before = issued.get("contract_before") or {}
-    path = ad / "deviations" / f"coder-{n}.md"
-    reasons = [r for r in contract.parse(path) if r["reason"]]
-    kept = set(state["contract"].get("kept") or [])
-    added, moved = [], False
-    for item in items:
-        key = item["key"]
-        if before.get(key) == item["digest"]:
-            continue  # as it was at the brief: not this job's change
-        moved = True
-        what = contract.describe(item)
-        if key in kept:
-            issues.append(f"{what}: the user decided it at a gate or a stop. Put it back "
-                          "as the user left it, and build to it")
-            continue
-        if item["kind"] == contract.REMOVED:
-            issues.append(f"{what}: never remove a condition the user approved. Put it "
-                          "back; when it is wrong, change it, with its reason")
-            continue
-        if item["kind"] == contract.ADDED:
-            added.append(item["id"])
-        if not any(contract.covers(r, item) for r in reasons):
-            issues.append(f"{what}, and {path.name} gives no reason for it: "
-                          + LINE_HINT[item["kind"]].format(id=item.get("id"),
-                                                           path=item.get("path"))
-                          + ", or put it back as it was")
-    moved = moved or any(k not in {i["key"] for i in items} for k in before)
-    if moved:
-        from .cmd_checks import manifest_gaps
-        try:
-            gaps = manifest_gaps(ad, state["worktree"])
-        except art.ArtifactError as exc:
-            return issues + [f"MANIFEST.md can't be read: {exc}"]
-        for cid, whys in sorted(gaps.items()):
-            for why in whys:
-                if cid in added:
-                    issues.append(f"acceptance/MANIFEST.md: condition {cid} you added: {why}")
-                elif why.startswith(LEFT_WITHOUT) or why.endswith(NOT_IN_TREE):
-                    issues.append(f"acceptance/MANIFEST.md: condition {cid}: {why}")
+        gaps = manifest_gaps(ad, state["worktree"])
+        plan = {c["id"] for c in art.spec_conditions(ad / "PLAN.md")}
+    except art.ArtifactError as exc:
+        return [f"PLAN.md or MANIFEST.md can't be read: {exc}"]
+    issues = []
+    for cid, whys in sorted(gaps.items()):
+        for why in whys:
+            if cid in plan and cid not in approved:
+                issues.append(f"acceptance/MANIFEST.md: condition {cid} you added: {why}")
+            elif why == LEFT_WITHOUT:
+                issues.append(f"acceptance/MANIFEST.md: condition {cid}, which the user "
+                              f"approved, has {why}: never take away its last check")
     return issues
 
 
-# The check-manifest gaps a coder's contract change can open on an approved
-# condition: its last check gone.
+# The check-manifest gap that means an approved condition lost its last check.
 LEFT_WITHOUT = "no check and no Not automatable row"
-NOT_IN_TREE = "is not in the worktree: write the check there"
-# What `record` asks for when a change has no reason, by the change's kind.
-LINE_HINT = {
-    contract.ADDED: "add `- condition added: {id} — <why>`",
-    contract.CHANGED: "add `- condition changed: {id} — <why>`",
-    contract.CHECK: "add ``- check changed: `{path}` — <why the check was wrong>``",
-    contract.CHECK_ADDED: "add ``- check added: `{path}` — <why>``",
-    contract.CHECK_REMOVED: "add ``- check removed: `{path}` — <why>``",
-}
-
-
-def contract_log(state, ad, worker, n, data, issued, entry):
-    """After a contract worker's result: note on its log entry each item it
-    moved, who moved it and why (lib/contract.py), and the copy's stamp. The
-    fixer's change, on the user's words, becomes the approved contract's and
-    is kept; every other worker's stays in the diff, with its reason."""
-    if "contract_before" not in issued or not state.get("contract"):
-        return
-    after = contract.digests(state, ad)
-    if after is None:
-        return  # unreadable: `record` refused the coder; the next record retries
-    moved = contract.touched(issued.get("contract_before") or {}, after)
-    if worker == "fixer":
-        if data.get("status") == "ok" and data.get("next") == "FIXED":
-            contract.apply(state, ad, moved)
-    elif moved:
-        sets = issued.get("sets") or {}
-        if worker == "coder":
-            by = f"coder #{n}"
-            reasons = [r for r in contract.parse(ad / "deviations" / f"coder-{n}.md")
-                       if r["reason"]]
-        elif worker == "planner":
-            direction = str(sets.get("direction") or "")
-            by = ("the planner, reconsidering the approach" if "reconsider" in direction
-                  else "the planner, settling a step the coder stopped"
-                  if issued.get("mode") == "blocked" else "the planner, revising the plan")
-            reasons = []
-            why = direction or "it settled the steps the coder stopped"
-        else:
-            by = "the acceptance tester, re-pointing checks after a plan revision"
-            reasons = []
-            why = str(sets.get("report") or sets.get("scope") or "its repair")
-        items = {i["key"]: i for i in contract.diff(state, ad)}
-        changes = {}
-        for key in moved:
-            item = items.get(key)
-            if worker == "coder":
-                found = [r for r in reasons if item and contract.covers(r, item)]
-                why = found[-1]["reason"] if found else ("put back" if not item else "")
-            changes[key] = {"digest": after.get(key), "by": by,
-                            "reason": " ".join(str(why).split())[:300]}
-        entry["contract_by"] = changes
-    if worker == "coder":
-        contract.note_added(state, ad)
-    entry["contract_stamp"] = state.get("contract_stamp")
 
 
 def spec_problem_items(path):
@@ -1756,7 +1654,8 @@ def record_ok(state, ad, worker, n, data):
         # The contract its evidence was written against (cmd_next.verify_step).
         state["evidence_spec"] = digest(ad / "PLAN.md")
     if worker in CONTRACT_WORKERS:
-        contract_log(state, ad, worker, n, data, issued, entry)
+        # Who moved which contract change, and why: shown beside it.
+        contract.note_job(state, ad, worker, issued, data)
     if worker in ("coder", "fixer"):
         # A file the running app left that this worker took into its change
         # is part of the change from now on (lib/appeared.py).

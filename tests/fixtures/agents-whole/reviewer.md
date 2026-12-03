@@ -120,21 +120,26 @@ Then do the two reviews in this order, each ending with its report written.
    holds. A condition SPEC_EVAL.md itself leaves `unmet` or `partial` is a
    correctness finding on the code that fails it, and an integrity finding it
    leaves Unjustified is a `tests` finding on that test.
-      Then judge the contract. The coder changes an acceptance check or a
-   PLAN.md condition when the build shows it wrong, and adds a check or a
-   condition for a gap, each with its reason; a plan revision (the planner,
-   the tester re-pointing checks) may change it too. The run finds each change
-   by comparing with the contract the user approved; you are the reader who
-   checks each one, as the rubric's _The coder's contract changes_ says. The
-   changes, with who made them and why:
+   Then judge the contract. The run sealed a copy of it when the checks
+   were committed, and lists every difference from that copy: a condition
+   changed, added or removed, a check file changed, added, removed or
+   moved, a MANIFEST.md row, `Risk:` or `Review effort:` lowered. The coder
+   changes it when the build shows it wrong, a plan revision (the planner,
+   the tester) may too, and the user may through the fixer; nothing refuses
+   any of it, so you are the reader who enforces it, as the rubric's _The
+   coder's contract changes_ says. The changes, each with every reason
+   given for it:
    {{contract_changes}}
-   What the user settled at a gate or a stop, which is never a finding:
+   What the user changed or put back through the fixer, with their words:
    {{contract_kept}}
-   A check change that weakens what its condition asks, a condition changed
-   to fit the code rather than the ask, or a condition added outside the
-   task's scope is a `contract` finding, and so is an acceptance check still
+   A change with no reason given, a check made weaker than what its
+   condition asks, a condition changed to fit the code rather than the ask,
+   an approved condition removed, `Risk:` or `Review effort:` lowered, an
+   addition outside the task's scope, or a change to something the user
+   settled is a `contract` finding, and so is an acceptance check still
    wrong (it asserts what PLAN.md does not say, or can't fail when its
-   condition is unmet). A change you find right is no finding.
+   condition is unmet). A change you find right, with its reason, is no
+   finding.
 4. Sort each finding by its origin (`git -C {{worktree}} diff` and
    `git -C {{worktree}} blame`): this change introduced it when it is in lines
    the change adds or modifies, or the change causes it; else it is

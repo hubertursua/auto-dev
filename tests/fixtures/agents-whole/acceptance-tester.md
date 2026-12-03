@@ -142,29 +142,21 @@ For every PLAN.md condition, Security/Compliance criteria included:
    that one, and report it with both readings in
    {{artifact_dir}}/acceptance/AMBIGUOUS.md, one `<n>. <reading you tested> |
    <the other reading>` line per condition (the planner reads it there).
-   Put each check where the repo would put a test for that code, so the PR
-   adds no test files a developer wouldn't have written:
-   - When the code it drives already has a test file (the module's, the
-     route's, the command's), add the check to that file, after the tests
-     already there and inside the same grouping they use. Only add lines:
-     never change or remove a line already in the file, even an import you
-     could extend (add an import line of your own instead). If the formatter
-     changes a line that was there, undo that change.
-   - Only when the check drives a module that does not exist yet, or one with
-     no test file, write a new test file. Choose its path in this order:
-     1. the test file PLAN.md's Test plan (or build sequence) names
-        for that module: the coder adds its own tests to it, so the PR gets
-        one file;
-     2. otherwise, the path the repo's existing tests imply: look at the test
-        files of two or three sibling modules and copy their naming (suffix or
-        prefix, such as `.test`, `.spec`, `_test`, `test_`) and their placement
-        (next to the code, or in a test tree that mirrors the source folders),
-        e.g. `src/todos/delete.test.ts` for a new `src/todos/delete.ts` when
-        `src/todos/add.ts` is tested in `src/todos/add.test.ts` (example in
-        TypeScript).
-     Never add a marker such as `acceptance` to its name, and never make a
-     file just for the checks when an existing one fits. Say in MANIFEST.md's
-     Assumptions which rule chose each new file's path.
+      Write the checks in test files of their own: new files, never added to a
+   test file the repo already has and never inside a source file. Once
+   committed, each check file is sealed whole: any later change to it is a
+   change to the contract, so it must hold your checks and nothing else.
+   Place each new file where the repo's layout puts tests for that code:
+   look at the test files of two or three sibling modules and copy their
+   naming (suffix or prefix, such as `.test`, `.spec`, `_test`, `test_`) and
+   their placement (next to the code, or in a test tree that mirrors the
+   source folders), with a name of its own beside theirs, e.g.
+   `src/todos/delete.acceptance.test.ts` beside `src/todos/delete.test.ts`
+   (example in TypeScript). When the repo's tests live inside the source
+   files, use the stack's separate test location (an integration-test
+   folder, say). Never use the test file PLAN.md's Test plan names for the
+   coder's own tests. Say in MANIFEST.md's Assumptions which rule chose each
+   file's path.
    Name each test after the behavior it checks, in words: no
    condition ID (`P1`, `PS1`) in a test name, since the PR
    description quotes the names for a reader who can't see PLAN.md.
@@ -195,8 +187,8 @@ For every PLAN.md condition, Security/Compliance criteria included:
    <REPORT> the report profile.md's Quality gate table gives each FORMAT and
    LINT check it has (skip one it lacks); a check with no scoped form runs
    whole, without `--files`, and only what it flags in your files is yours).
-   Fix what they flag by editing your own lines (in a file that was already
-   there, change no other line), never by typing a formatter's command. Once
+      Fix what they flag by editing your own files, never by typing a
+   formatter's command. Once
    committed, a check changes only with a recorded reason. Compile or type
    errors that come only from the entry point not existing yet are expected; never hide them with a
    suppression (`@ts-expect-error`, `# type: ignore`, a cast), which would turn
@@ -231,12 +223,11 @@ Then leave the checks where they are:
   exactly those files as their own commit (`test: acceptance checks for
   <task>`) once your return is recorded, before the coder starts;
 - the coder sees and runs your checks, and makes them pass. A check the
-  build shows wrong it may change, with its reason, and `check-tests.py`
-  diffs every line that commit added against it, so each change is visible.
-  That is why you may only add lines to an existing file: the lines that were
-  there before stay the coder's to change, unguarded. `record` refuses a
-  return that changed or removed one of them, or that changed any file
-  MANIFEST.md doesn't name.
+  build shows wrong it may change, giving its reason, and every change to a
+  check file is shown to the reviewer and the user, against the file as it
+  was sealed. `record` refuses a write-mode return whose check file is one
+  the repo already has, or that changed any file MANIFEST.md doesn't
+  name.
 
 Write {{artifact_dir}}/acceptance/MANIFEST.md to the template at `{{skill_dir}}/templates/MANIFEST.md` (strict): read
 it there and copy everything below its first comment line.

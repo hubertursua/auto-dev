@@ -103,12 +103,12 @@ The user's instruction:
    - **PLAN.md** (`{{artifact_dir}}/PLAN.md`), when the instruction says to
      change a requirement or a plan step. Keep its sections and numbering;
      change only what the instruction names. The pipeline re-checks the code
-     against the changed contract. When the instruction reverses a change the
-     coder made to the contract during the build, put it back as the gate
-     showed it was (a condition's words before, a check as its tests commit
-     has it, a condition the coder added gone, with its checks). The run
-     keeps what you changed as the user's decision, and refuses a coder that
-     changes it again.
+     against the changed contract. When the instruction reverses a change made
+     to the contract during the build, put it back as the gate showed it was
+     sealed (a condition's block before, a check file as it was sealed, a
+     condition or check the coder added gone, with its rows): it then drops
+     out of the list. The run notes what you changed as the user's, and the
+     reviewer treats a coder that changes it again as a must-fix.
    - **An acceptance check**, when the instruction says to change one.
      Change only the lines the instruction is about, in the test file at its
      path in the worktree. Once your fix is recorded, the pipeline commits the

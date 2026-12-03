@@ -3108,13 +3108,8 @@ def committed_by_hand(c, sha, fix):
     head = git(c.wt, "rev-parse", "HEAD").strip()
     if head in (sha, c.p6.get("unverified_commit")):
         return None, None
-    try:
-        if cmd_ship.changed_checks(c.state):
-            return None, None
-    except Fail as exc:
-        if exc.code == CANNOT_RUN:
-            raise
-        return None, None  # `commit` refuses it too, and says why
+    if cmd_ship.changed_checks(c.state):
+        return None, None
     if check_fresh(c, "--ref", head, *cmd_ship.fresh_phase(c.state)):
         return None, None
     p = correction_pass(c, fix)

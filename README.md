@@ -102,9 +102,11 @@ orchestrator runs:
 The coder owns the contract changes the build reveals, and never makes one
 silently. A coder that finds a plan step wrong builds it the way that works
 and records the deviation for you to see. One that finds an acceptance check
-or a condition wrong, or a condition missing, changes or adds it itself with
-its reason, and the run goes on: the reviewer judges each change, and the
-ready-for-review gate lists each one first, for you to accept or reverse. A
+or a condition wrong, or one missing, changes or adds it itself with its
+reason, and the run goes on: every difference from the contract sealed when
+the checks were committed is shown, the reviewer judges each one, and the
+ready-for-review gate lists each one first, for you to accept or have put
+back. A
 condition the reviewer or a PR comment finds wrong still stops the run and
 asks you (see [*How the build is verified*](#how-the-build-is-verified)).
 
@@ -211,28 +213,25 @@ write the code judges that evidence against the diff.
   an invariant, something that must hold for every input of a kind, the
   tester may add one property-based check for it, beside the example and
   edge checks and under the same rules, with a fixed seed so it runs the same
-  inputs every time. Each check goes where a developer would put that test:
-  into the test file the code already has, or a new test file only for code
-  that has none, so the PR adds no test files just for the checks. `next`
+  inputs every time. The checks go in test files of their own, placed and
+  named the way the repo lays out its tests, never added to a test file the
+  repo already has or put inside a source file, so each can be sealed whole.
+  `next`
   commits them as their own commit (`test: acceptance checks for <task>`)
   before the coder starts, so the coder builds against them in the open
   (`agents/acceptance-tester.md`).
-- **Diffed against their commit.** From then on every line a tests commit
-  added stays diffed against it: `check-tests.py` reports any change to one,
-  even in a file the coder's tests share, so the seal is visible rather than
-  locked. The run also keeps the text of each check file as it was sealed,
-  and compares each file whole: a change anywhere in it (an assertion, an
-  import, a mock, a skip) is a change to the checks. The coder may change a
-  check file the build shows wrong, but only with its reason recorded:
-  `record` refuses a coder's result that changed one with no `check changed`
-  line naming that file, and `commit` refuses such a change too. The coder
-  writes its own tests in files of its own. A check file the coder adds is
-  held the same way from then on. The acceptance tester (re-pointing checks after a plan
-  revision) or the fixer (at your instruction) changes checks as a new tests
-  commit: only what that worker changed, leaving out the coder's own lines in
-  a shared file (the whole file, noted, when the two can't be taken apart).
-  The tester itself may only add to a file the repo had, and may change no
-  file but its checks.
+- **Sealed, and every change shown.** From then on every line a tests
+  commit added stays diffed against it: `check-tests.py` reports any change
+  to one. The first tests commit also seals a copy of the contract in
+  `state.json`, which never changes afterwards: each condition's whole
+  block, the risk tier and review effort, every `MANIFEST.md` row, and each
+  check file's bytes. Every difference from it is the contract's change: a
+  check file changed anywhere (an assertion, an import, a mock, a skip),
+  added, removed or moved, a condition changed, added or removed, a row, a
+  lowered tier. The coder writes its own tests in other files. The
+  acceptance tester (re-pointing checks after a plan revision) or the fixer
+  (at your instruction) changes checks as a new tests commit, which is shown
+  against the sealed copy like any other change.
 - **Only the workers that write code change it.** The ones that write or review
   the plan, judge the review, or triage CI and PR comments never
   change a repo file. `brief` notes the tree each one starts from, and
@@ -381,7 +380,8 @@ write the code judges that evidence against the diff.
   nothing, changes to the test runner's config, and any change to a line a
   tests commit added, even in a file shared with the coder's tests. Each
   finding must be justified by the conditions (a change to an acceptance
-  check, by the reason the coder recorded for it), or the coder undoes it.
+  check, by the reason given for it, which the reviewer judges), or the
+  coder undoes it.
 - **The coder owns the contract changes the build reveals; you decide.**
   Later work may show that a plan step, an acceptance check or the plan's
   conditions themselves are wrong. The coder has the most context on what the
@@ -389,32 +389,27 @@ write the code judges that evidence against the diff.
   way that works; a wrong check it changes (or removes); a missing check it
   adds, and a whole missing condition it adds to `PLAN.md`, with its checks;
   a wrong condition it changes in `PLAN.md`, and builds what it believes is
-  right. The run doesn't stop for any of these. When the checks are first
-  committed, the run keeps a copy of the approved contract in `state.json`
-  (the conditions, their Not automatable rows, the check rows, each check
-  file's text, the risk tier and review effort) and finds every change by
-  comparing against it, file by file. Workers are told never to edit
-  `state.json`; the scripts keep a stamp of the copy, and `record` refuses a
-  coder whose run left it changed. The coder gives each change its reason in
-  `deviations/coder-<n>.md`, and `record` refuses a change with none, an
-  approved condition removed, a lowered risk tier or review effort, or a
-  condition left without a check. A plan revision after the seal (the
-  planner's, or the tester's re-pointing of checks) is listed the same way,
-  with the revision's reason; only your own change, through the fixer,
-  becomes the approved contract. The reviewer
-  judges each one (a check change that weakens its condition, a condition
-  changed to fit the code rather than the ask, or one added outside the task
-  is a must-fix `contract` finding, back to the coder), and the
-  ready-for-review gate lists every change first: you accept it, or answer
-  *Fix these first* naming it, and the fixer reverses it (the run keeps what
-  you restored as yours, and refuses a coder that changes it again). A
-  change made after that gate, from a PR comment say, is asked about first
-  at the main gate. A criterion the reviewer, or the triager from a PR comment, finds
-  wrong or missing is listed in `spec-problems/<worker>-<n>.md`, and the run
-  stops and asks you before it acts on that result. You say how to change it
-  (the fixer does that, then the coder verifies again), or sign off to keep
-  it as written; every later worker that judges it is told what you kept
-  (`agents/coder.md`, _Changing the contract_; `skills/auto-dev/scripts/lib/contract.py`).
+  right. The run doesn't stop for any of these, and no script refuses them:
+  they are shown. Every difference from the sealed copy is listed with every
+  reason given for it (the coder's lines in `deviations/coder-<n>.md`, a plan
+  revision's direction, your words to the fixer), or "no reason given". The
+  reviewer enforces them: a change with no reason, a check made weaker, a
+  condition changed to fit the code rather than the ask, an approved
+  condition removed, a lowered tier or effort, or something outside the task
+  is a must-fix `contract` finding, back to the coder. The open-the-PR and
+  ready-for-review gates list every change first: you accept it, or answer
+  *Fix these first* naming it, and the fixer puts it back as sealed, which
+  drops it from the list (what you changed is noted, and the reviewer treats
+  the coder changing it again as a must-fix). The main gate asks first about
+  a change made since the ready-for-review gate. `record` refuses only what
+  can't be verified: an approved condition left with no check, or an added
+  condition whose checks leave a gap. A criterion the reviewer, or the
+  triager from a PR comment, finds wrong or missing is listed in
+  `spec-problems/<worker>-<n>.md`, and the run stops and asks you before it
+  acts on that result. You say how to change it (the fixer does that, then
+  the coder verifies again), or sign off to keep it as written; every later
+  worker that judges it is told what you kept (`agents/coder.md`, _Changing
+  the contract_; `skills/auto-dev/scripts/lib/contract.py`).
 - **Re-checked after every change.** After every correction or fix, the
   coder's verification and the quality gate run again, then a review pass
   checks the change before it is committed on top.
@@ -669,11 +664,13 @@ Planning and build run unattended. The draft PR opens without asking, so CI
 runs while the change is reviewed. The pipeline pauses for approval:
 
 - before the PR leaves draft (the **ready-for-review gate**, once the reviews
-  on the draft have settled; its summary lists first each change the coder
-  made to the contract during the build, each condition it changed or added
-  and then each acceptance check it changed, with its reason, for you to
-  accept or reverse (*Fix these first*, naming it), so nothing merges without
-  you seeing them; it then names each condition the coder
+  on the draft have settled; its summary lists first each change to the
+  contract since the checks were sealed, each condition changed, added or
+  removed, each check file changed, added, removed or moved, each lowered
+  tier, with every reason given or "no reason given", for you to accept or
+  have put back (*Fix these first*, naming it), so nothing merges without
+  you seeing them; the main gate asks first about any made since; it then
+  names each condition the coder
   could not verify against the running system, with the reason, each
   behavior change no condition asked for that it saw against the old code,
   an app whose stop failed, with the process group to stop, each file the
@@ -1285,22 +1282,19 @@ Autonomous but bounded:
 - **The contract is yours, and no change to it is silent.** Once the
   checks are committed, the coder (when the build shows a check or a
   condition wrong, or one missing), a plan revision, and you (through the
-  fixer) change the conditions and the checks. Each change is found by
-  comparing against the approved copy the run keeps in `state.json` (workers
-  are told never to edit it, and `record` refuses a coder whose run left the
-  copy unlike the stamp the scripts keep of it), and each carries its reason:
-  `record` refuses a coder's change with none, or that removed an approved
-  condition, `check-tests.py` keeps every check diffed against
-  the commit that wrote it, the reviewer judges each change, and the
-  ready-for-review gate lists every one first (the main gate, one made since),
-  so nothing merges without you seeing it. What you restored at a gate is
-  kept as yours, and `record` refuses a coder that changes it again. A
-  later worker that finds a criterion wrong or missing reports it and the
-  run stops (PR comment wording reaches the report only as the triager's
-  summary, and CI logs never do). The coder may build a plan step
-  differently only to make it work, and every such deviation is shown to
-  you. A worker that judges against `PLAN.md` and edits it is refused by
-  `record`, whatever it returns.
+  fixer) may change the conditions and the checks. Every difference from the
+  sealed copy in `state.json` is listed, with its reasons, for the reviewer
+  and at the gates (the ready-for-review gate first, the main gate one made
+  since), so nothing merges without you seeing it; a file the comparison
+  can't read stops the gate (exit 2), never shows as no change. Workers are
+  told never to edit `state.json`; the copy's stamp catches an accidental
+  edit, which the gates name, not a worker set on forging it. A later worker
+  that finds a criterion wrong or missing reports it and the run stops (PR
+  comment wording reaches the report only as the triager's summary, and CI
+  logs never do). The coder may build a plan step differently only to make
+  it work, and every such deviation is shown to you. A worker that judges
+  against `PLAN.md` and edits it is refused by `record`, whatever it
+  returns.
 - **It stops and reports** rather than commit a red build, weaken a security
   control, or carry on when a planted bug may be left in the tree, the build
   edited a submodule, a commit holds code no result checked, or CI reported on

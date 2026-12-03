@@ -9,8 +9,9 @@ acceptance/MANIFEST.md names, with the subject `test: acceptance checks for
 <task>`, and appends the commit to state.json's `tests_commits`. A repair, or a
 fix the user asked for that edited a check file, is committed the same way as
 a later tests commit. The first commit is the seal: state.json's `contract`
-keeps the approved conditions and MANIFEST.md rows from then on
-(lib/contract.py). When the repair's or fix's brief kept the check files as
+keeps a copy of the contract as it is then, unchanged afterwards
+(lib/contract.py); a file the seal can't read stops it (exit 2). When the
+repair's or fix's brief kept the check files as
 they were (`next` passes them as `before`), only what changed since the brief
 goes into the commit, applied to the files at HEAD: lines the coder added to a
 shared check file in the meantime stay out of it, and unguarded. When that
@@ -45,7 +46,8 @@ Exit codes:
        worktree, a --path MANIFEST.md doesn't name, (the first time) a file
        with no change, or a commit hook rejected the commit (its output is
        printed; nothing is left staged)
-    2  could not run (no state.json, git failing)
+    2  could not run (no state.json, git failing, or the first commit's seal
+       can't read PLAN.md, MANIFEST.md or a check file)
 """
 
 import os
@@ -204,6 +206,17 @@ def commit_tests(state, ad, only=None, before=None):
                        "must hold the tester's new checks", FAILED, "REFUSED")
     if not changed:
         return "UNCHANGED", None, []
+    sealed = None
+    if not state.get("tests_commits") and state.get("contract") is None:
+        # The seal: the contract as it is at the first commit, kept unchanged
+        # from then on (lib/contract.py). A file it can't read stops the
+        # commit: the run never goes on unsealed.
+        trial = {"worktree": wt}
+        try:
+            contract.seal(trial, ad)
+        except contract.ContractError as exc:
+            raise Fail(f"cannot seal the contract: {exc}", CANNOT_RUN, "ERROR") from None
+        sealed = trial
     # A scratch index: the commit holds the check files' change and nothing
     # else the real index holds (intent-to-add entries, the coder's work).
     index = Path(ad) / "tmp" / "tests-index"
@@ -226,8 +239,9 @@ def commit_tests(state, ad, only=None, before=None):
     sha = git(wt, "rev-parse", "HEAD").strip()
     state.setdefault("tests_commits", []).append(
         {"sha": sha, "paths": changed, "at": st.now()})
-    # The seal: the contract the user approved, kept where no worker edits it.
-    contract.seal(state, ad)
+    if sealed is not None:
+        state["contract"], state["contract_stamp"] = (sealed["contract"],
+                                                      sealed["contract_stamp"])
     st.add_note(state, f"committed the acceptance checks as {sha[:12]} "
                 f"({', '.join(changed)})")
     return "COMMITTED", sha, changed

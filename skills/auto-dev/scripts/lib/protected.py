@@ -9,11 +9,10 @@ for each file, the last tests commit that touched it is its reference, and
 line the working tree changed or removed there is reported: the seal is
 visible, not locked.
 
-Shared by `check-tests.py --tests-commit` (which reports each one),
-`autodev.py record` (which refuses a coder return that changed one with no
-reason recorded, lib/contract.py) and `autodev.py commit` (which commits a
-change only once its reason is recorded). Language-blind: it reads plain line
-diffs.
+Shared by `check-tests.py --tests-commit` (which reports each one) and
+`autodev.py commit` (which refuses a changed line before the contract is
+sealed; after it, lib/contract.py shows each change instead). Language-blind:
+it reads plain line diffs.
 """
 
 import difflib

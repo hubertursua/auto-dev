@@ -62,11 +62,10 @@ The gate summaries (post-plan, pr, ready, main)
     Each but post-plan also lists each deviation from the plan the coder
     recorded (deviations/coder-<n>.md), and each sign-off and fix made at a
     stop. The pr and ready gates list first, before any other decision, each
-    change to the contract the diff against the approved copy shows
-    (lib/contract.py): each condition changed, added or removed, then each
-    acceptance check file changed, removed or added, with who changed it and
-    why, for the user to accept, or reverse by answering Fix these first
-    naming it (a comparison that can't be read is exit 2). The
+    change to the contract the diff against the sealed copy shows
+    (lib/contract.py), with every reason given for it, for the user to
+    accept, or have put back by answering Fix these first naming it (a
+    comparison that can't be read is exit 2). The
     main gate lists one the ready-for-review gate showed under its checks, as
     seen there (state.json's contract_seen, saved when that gate is asked),
     and one made since as a decision, first.
@@ -566,7 +565,7 @@ def pr_summary(state, ad, args, reviewed=True):
         f" ({', '.join(files[:8])}{', …' if len(files) > 8 else ''})" if files else ""))
     view.checks.append("Quality gate: " + ("green — " if green else "")
                        + ", ".join(gate_entries))
-    # The contract is the user's: each change the coder made to it comes
+    # The contract is the user's: each change made to it since the seal comes
     # before everything else, for the user to accept or reverse.
     for item in contract.shown(contract_items(state, ad)):
         view.decide(contract.gate_line(item))
@@ -588,7 +587,7 @@ def contract_items(state, ad):
     try:
         return contract.with_reasons(state, ad)
     except contract.ContractError as exc:
-        raise Fail(f"cannot compare the contract with the one the user approved: {exc}",
+        raise Fail(f"cannot compare the contract with the sealed copy: {exc}",
                    CANNOT_RUN, "ERROR") from None
 
 

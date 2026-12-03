@@ -168,29 +168,34 @@ person must check) is no finding.
 
 ### The coder's contract changes
 
-The coder may change the contract when the build shows it wrong, never
-silently: the run finds each change by comparing PLAN.md, MANIFEST.md and
-the check files, file by file, with the contract the user approved, and the
-coder gives each one its reason (a plan revision's change carries the
-revision's). The reviewer's brief lists them, each with who made it, its
-reason and a changed check file's lines. Judge each as a reader who didn't write the code, against the
-ticket and the plan the user approved. It is a **contract** finding when:
+The coder may change the contract when the build shows it wrong; so may a
+plan revision, and the user through the fixer. Nothing refuses a change: the
+run seals a copy of the contract when the checks are committed, lists every
+difference from it (a condition changed, added or removed, a check file
+changed, added, removed or moved, a MANIFEST.md row, `Risk:` or `Review
+effort:` lowered) with every reason given, and the reviewer enforces it.
+Judge each as a reader who didn't write the code, against the ticket and the
+plan the user approved. It is a **contract** finding, must-fix, when:
 
-- a check change weakens what its condition asks: a wrong implementation of
-  the condition would now pass it (an assertion loosened or dropped, the
-  Example's or Edge's values swapped for easier ones, a case removed);
+- no reason is given for it;
+- a check is made weaker than what its condition asks: a wrong
+  implementation of the condition would now pass it (an assertion loosened
+  or dropped, the Example's or Edge's values swapped for easier ones, a
+  case removed, a mock or a skip added);
 - a condition was changed to fit the code rather than the ask: the ticket or
   the plan's Context still asks for what the old words said, and nothing the
   build found shows it can't or shouldn't be done;
-- an added condition is outside the task's scope: the ticket doesn't ask for
-  it and the change doesn't need it.
+- an approved condition was removed, or `Risk:` or `Review effort:` lowered;
+- an addition is outside the task's scope: the ticket doesn't ask for it and
+  the change doesn't need it;
+- something the user changed or put back through the fixer (the brief's
+  kept items) was changed again.
 
-What the user settled at a gate or a stop (the brief's kept items) is
-theirs, and never a **contract** finding. Its trigger path names the change,
-its recorded reason, and what in the ticket, the plan or the code shows it
-doesn't hold. A change whose reason
+What the user changed through the fixer is theirs, and never a finding in
+itself. Its trigger path names the change, its reasons, and what in the
+ticket, the plan or the code shows it doesn't hold. A change whose reason
 holds is no finding: the ready-for-review gate shows it to the user, who
-accepts or reverses it.
+accepts it or has it put back.
 
 ### Security findings
 
