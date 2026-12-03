@@ -953,7 +953,6 @@ class Setup:
         """Each saved-profile lookup setup made, for metrics.json: its result
         (`next` of an ok return, else None) and its seconds from the first send
         to when setup read the result (None when it has none yet)."""
-        from .metrics import seconds_between
         out = []
         for job in dict.fromkeys(s["job"] for s in self.info["spawns"]
                                  if s["worker"] == "lookup"):
@@ -961,8 +960,8 @@ class Setup:
             latest = spawns[-1]
             data = read_result(self.folder, latest) or {}
             out.append({"result": data.get("next") if data.get("status") == "ok" else None,
-                        "seconds": seconds_between(spawns[0].get("issued_at"),
-                                                   latest.get("read_at"))})
+                        "seconds": metrics.seconds_between(spawns[0].get("issued_at"),
+                                                           latest.get("read_at"))})
         return out
 
     def profile_args(self, profile):

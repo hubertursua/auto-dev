@@ -51,14 +51,18 @@ Three blocks hold the numbers that decide whether a later release folds a
 worker away (each fold is kept only if these numbers say it costs nothing).
 `panel` is the high-risk review panel's findings per slot, from each pass's
 findings.md, JUDGMENT.md and CODE_REVIEW.before.md (judgment.build run again
-on them) and CODE_REVIEW.md for the re-votes' outcomes: per slot (R1..R3) the
-findings it raised, the judged findings it raised that the judge kept (as
-must-fix, advisory, or still pending a re-vote), the judged findings no other
-slot raised (`alone`) and those of them kept (`alone_kept`); and the
-re-votes: findings put to one, decided, and moved to must-fix (`changed`:
-without the re-vote a lone finding stays advisory). It is null on a run with
-no panel pass (a standard-risk run); a pass whose files can't be read again
-is counted in `unread`, not guessed. `ci_triage` lists each CI triage by the
+on them) and CODE_REVIEW.md for the re-votes' outcomes: each pass with how
+many reviewers finished (`list`); per slot (R1..R3) the findings it raised,
+the judged findings it raised that the judge kept (said they hold: must-fix,
+advisory, or still pending a re-vote), the judged findings no other slot
+raised (`alone`) and those of them the judge said hold, a pending re-vote
+counted as kept (`alone_kept`); and the re-votes: findings put to one,
+decided, and moved to must-fix (`changed`: without the re-vote a lone finding
+stays advisory). `alone` and `alone_kept` count passes where all three
+reviewers finished only: on a short-handed pass a finding can be lone because
+a panelist never read the code, so those go to `short` instead. It is null
+on a run with no panel pass (a standard-risk run); a pass whose files can't
+be read again is counted in `unread`, not guessed. `ci_triage` lists each CI triage by the
 triager: its class (null when it gave none), seconds and tokens (its job's
 attempts, retries included), and for a CODE triage the coder spawns of the
 correction it led to (`with_review` when that correction also carried a
@@ -68,6 +72,23 @@ exists, from profile-origin.json's `lookups`: its seconds from the first send
 to when setup read the result; tokens null, as no run existed for the hook to
 find) or `orchestrator` (a `brief lookup` in the run). A lookup briefed with
 --out before the run exists is recorded nowhere, so it is not counted.
+
+What each block decides, so a later release need not guess (each fold is its
+own PR, kept only if the measured set of runs holds; the thresholds are
+starting points, to change with the data):
+- One reviewer with three lenses in place of the panel: try it when, across
+  at least 20 high-risk runs, under 1 run in 10 has a finding only one slot
+  raised that the judge kept (`panel.alone_kept`); leave the panel when such
+  findings are kept often, since then it finds what one reader misses.
+- The coder reads red CI itself, without the triager: try it when most
+  triages return CODE and the triager's seconds are a large share of the
+  correction's; leave it when the other classes are common (they never reach
+  the coder) or the saving is small. The triager has no write access and
+  reads untrusted text, which is worth some seconds.
+- A script answers the saved-profile lookup: try it when that lookup is most
+  of the lookups and its fixed question can be answered from the profile and
+  the repo's files; leave it when its answers vary in ways a script can't
+  tell apart.
 
 Every key is always present; a value that could not be measured is null.
 
@@ -397,6 +418,7 @@ def guarded(block, *args):
         return None
 
 
+SLOT = re.compile(r"R\d")  # a panel slot's name, as findings.md's `Raised by` gives it
 PANEL_COUNTS = ("raised", "kept", "must_fix", "advisory", "alone", "alone_kept")
 
 
@@ -419,7 +441,8 @@ def panel(ad):
         final = {}
     ids = {key: {r["ID"].strip() for r in final.get(key) or []}
            for key in ("must_fix", "advisory")}
-    counted = unread = 0
+    counted, unread, listed = 0, 0, []
+    short = {"passes": 0, "alone": 0, "alone_kept": 0}
     for n, folder in sorted(passes):
         try:
             findings_md = art.read(folder / "findings.md")
@@ -435,8 +458,15 @@ def panel(ad):
             unread += 1  # the judge has not judged it yet, or its files changed
             continue
         counted += 1
-        for item in judgment.parse_findings(findings_md)[0].values():
-            slots.setdefault(item["raised_by"], dict.fromkeys(PANEL_COUNTS, 0))["raised"] += 1
+        found, finished = judgment.parse_findings(findings_md)[:2]
+        listed.append({"pass": n, "finished": len(finished)})
+        # A lone finding means one reader in three saw it only when all three read.
+        full = len(finished) == judgment.PANEL
+        short["passes"] += not full
+        for item in found.values():
+            if SLOT.fullmatch(item["raised_by"]):
+                slots.setdefault(item["raised_by"],
+                                 dict.fromkeys(PANEL_COUNTS, 0))["raised"] += 1
         for item in result["judged"]:
             outcome = item["outcome"]
             if outcome == "pending":
@@ -448,17 +478,21 @@ def panel(ad):
             if outcome == "pre-existing":
                 continue
             kept = outcome in ("must_fix", "advisory", "pending")
-            alone = len(item["raisers"]) == 1
-            for slot in item["raisers"]:
+            raisers = [r for r in item["raisers"] if SLOT.fullmatch(r)]
+            alone = len(raisers) == 1
+            if alone and not full:
+                short["alone"] += 1
+                short["alone_kept"] += kept
+            for slot in raisers:
                 into = slots.setdefault(slot, dict.fromkeys(PANEL_COUNTS, 0))
-                into["alone"] += alone
-                into["alone_kept"] += alone and kept
+                into["alone"] += alone and full
+                into["alone_kept"] += alone and full and kept
                 into["kept"] += kept
                 if outcome in ("must_fix", "advisory"):
                     into[outcome] += 1
-    return {"passes": counted, "unread": unread, "slots": slots,
+    return {"passes": counted, "unread": unread, "list": listed, "slots": slots,
             "alone_kept": sum(s["alone_kept"] for s in slots.values()),
-            "revotes": revotes}
+            "short": short, "revotes": revotes}
 
 
 def chains(state, worker, mode=None):
@@ -521,26 +555,33 @@ def ci_triage(state, attempts_):
 
 
 def triage_correction(state, attempts_, n):
-    """The coder spawns of the correction CI triage <n> led to (its own, or a
-    review pass's correction that took it on): {spawns, seconds, tokens,
-    with_review}, or None when none was started for it. A coder counts when
-    briefed from the correction's start until the next correction or pass."""
+    """The coder spawns of every correction CI triage <n> led to (its own, or
+    a review pass's correction that took it on), a set-aside one included (it
+    changed nothing and the user went on: its coder still ran): {spawns,
+    seconds, tokens, with_review}, or None when none was started for it. A
+    coder counts when briefed from a correction's start until the next
+    correction or pass."""
     p6 = state.get("phase6") or {}
-    corrections = [k for k in p6.get("corrections") or [] if not k.get("aside")]
+    corrections = p6.get("corrections") or []
     spend = f"ci-{n}"
+    ns, with_review, found = [], False, False
     for i, corr in enumerate(corrections):
         if corr.get("spend_id") != spend and spend not in (corr.get("also") or []):
             continue
+        found = True
+        with_review = with_review or corr.get("spend_id") != spend
         start = corr.get("seq", 0)
         later = [k.get("seq", 0) for k in corrections[i + 1:]] + \
             [p.get("seq", 0) for p in p6.get("passes") or [] if p.get("seq", 0) > start]
         end = min(later, default=None)
-        ns = [b["n"] for b in state.get("briefs") or [] if b["worker"] == "coder"
-              and b.get("seq", 0) >= start and (end is None or b.get("seq", 0) < end)]
-        spawns, seconds, tokens = job_cost(attempts_, "coder", ns)
-        return {"spawns": spawns, "seconds": seconds, "tokens": tokens,
-                "with_review": corr.get("spend_id") != spend}
-    return None
+        ns += [b["n"] for b in state.get("briefs") or [] if b["worker"] == "coder"
+               and b.get("seq", 0) >= start and (end is None or b.get("seq", 0) < end)
+               and b["n"] not in ns]
+    if not found:
+        return None
+    spawns, seconds, tokens = job_cost(attempts_, "coder", ns)
+    return {"spawns": spawns, "seconds": seconds, "tokens": tokens,
+            "with_review": with_review}
 
 
 LOOKUP_RESULTS = ("ANSWERED", "OUT_OF_SCOPE")

@@ -6931,6 +6931,30 @@ class ReviewBuildTest(RunCase):
         for leak in ("src/", "due date", "sort"):
             self.assertNotIn(leak, text)  # counts only
 
+    def test_metrics_keep_a_short_handed_pass_s_lone_findings_apart(self):
+        # R2 never finished: a finding only R1 raised may be one R2 would have
+        # raised too, so it is not counted as R1's alone.
+        self.panel({"R1": report(r_finding(1, "null due date crashes sort", "src/sort.ts:4")),
+                    "R3": report("")})
+        r = self.build("# Judgment — pass 1\n\n"
+                       + judged("J1", "F1", "null due date crashes sort")
+                       + "## Earlier must-fix\nnone\n\n## Security leads\nnone\n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        data = self.panel_metrics()
+        self.assertEqual(data["list"], [{"pass": 1, "finished": 2}])
+        self.assertEqual(data["slots"]["R1"], {"raised": 1, "kept": 1, "must_fix": 0,
+                                               "advisory": 0, "alone": 0, "alone_kept": 0})
+        self.assertEqual(data["alone_kept"], 0)
+        self.assertEqual(data["short"], {"passes": 1, "alone": 1, "alone_kept": 1})
+
+    def test_metrics_make_no_slot_of_a_raiser_that_is_not_one(self):
+        self.three_reports()
+        findings = self.folder / "findings.md"
+        findings.write_text(findings.read_text().replace(
+            "- Raised by: R3", "- Raised by: someone", 1))
+        self.assertEqual(self.build(self.judgment_one()).returncode, 0)
+        self.assertEqual(sorted(self.panel_metrics()["slots"]), ["R1", "R2", "R3"])
+
     def test_metrics_count_a_pass_the_judge_has_not_judged_as_unread(self):
         self.three_reports()  # findings.md, and no JUDGMENT.md yet
         data = self.panel_metrics()

@@ -13060,6 +13060,30 @@ class MetricsStopsTest(OverrideCase):
         self.assertIsInstance(correction["seconds"], int)
         self.assertIsNone(correction["tokens"])
 
+    def test_a_ci_correction_set_aside_still_counts_its_coder(self):
+        state = self.state()
+        state["settings"]["ci"] = "github"
+        self.write_state(state)
+        checks = [{"name": "test", "state": "FAILURE", "bucket": "fail",
+                   "link": "https://ci/1"}]
+        self.reviewed_pr(extra=[{"args": ["pr", "checks"], "stdout": json.dumps(checks)}])
+        self.next(0)
+        self.autodev("ci-watch", "--dir", self.dir, "--max-wait", "0")
+        _, jobs = self.expect("triager")
+        (self.dir / "triage" / "ci-1.md").write_text("# Required changes\n1. x\n")
+        self.answer(*jobs[0], "CODE", blockers="0", acceptance_checks="0",
+                    triage_file=str(self.dir / "triage" / "ci-1.md"), checks_file="none")
+        self.expect("coder", "BUILT", blocked="0", test_changes="none")
+        self.next(4)  # it changed nothing; the user has the correction run again
+        r = self.autodev("override", "retry", "--text", "try once more", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(any(k.get("aside") for k in self.state()["phase6"]["corrections"]))
+        self.expect("coder")
+        r = self.lib("metrics", "--dir", self.dir, "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        [item] = json.loads((self.dir / "metrics.json").read_text())["ci_triage"]["list"]
+        self.assertEqual(item["correction"]["spawns"], 2)  # the set-aside one's coder too
+
     def test_a_ci_correction_that_changed_nothing_is_a_stop_the_table_does_not_number(self):
         state = self.state()
         state["settings"]["ci"] = "github"
