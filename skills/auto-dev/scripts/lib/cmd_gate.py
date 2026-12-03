@@ -40,9 +40,10 @@ after that many seconds; a check stopped fails.
 
 It records the run in state.json (`gate_runs`: the tree, GREEN or RED, the
 failing reports, a digest of the gate it ran, the reports run on the change's
-tests (`scoped`) and left to CI (`skipped`), and whether CI was watched
-(`ci_watched`)), which `next` reads: a run counts only for that tree and that
-gate. It never commits, stages or edits a file itself.
+tests (`scoped`) and left to CI (`skipped`), whether CI was watched
+(`ci_watched`), and a digest of each failing check's output tail (`outputs`),
+by which `next` tells a correction that changed nothing), which `next` reads: a
+run counts only for that tree and that gate. It never commits, stages or edits a file itself.
 
 Prints one token, then one line per check (`pass`, `fail` or `skipped`, the
 report, the command, and for a scoped or skipped check why):
@@ -245,11 +246,13 @@ def main(args):
     failing = [r for r, _, status, _, _, _ in results if status == "fail"]
     scoped = [r for r, _, _, _, mode, _ in results if mode == "files"]
     skipped = [r for r, _, _, _, mode, _ in results if mode == "skip"]
+    outputs = {r: hashlib.sha256("\n".join(t).encode("utf-8")).hexdigest()[:16]
+               for r, _, status, t, _, _ in results if status == "fail"}
     result = "RED" if failing else "GREEN"
     state.setdefault("gate_runs", []).append(
         {"seq": st.seq(state), "tree": tree, "result": result, "failing": failing,
          "gate": gate_key(state), "scoped": scoped, "skipped": skipped,
-         "ci_watched": watched, "at": st.now()})
+         "ci_watched": watched, "outputs": outputs, "at": st.now()})
     why = " (the code changed on every run)" if changing else (
         " (a check rewrote the code; the gate ran again on it)" if rewrites else "")
     split = [f"{', '.join(scoped)} scoped to the change"] if scoped else []

@@ -43,8 +43,8 @@ Then `next` takes the step that stopped, spending the new rounds as usual.
 
 Free (no round), but bounded: the acceptance tester's one more go for gaps
 (gaps again stop) and its rewrite for the other reading of an ambiguous
-condition, the coder's one correction for a red quality gate (red again
-stops), and a `BLOCKED` step's one re-dispatch (blocked again in the same
+condition, the coder's corrections for a red quality gate (up to two, the
+second only when the first changed what fails; red after them stops), and a `BLOCKED` step's one re-dispatch (blocked again in the same
 change stops). Free: every review pass (the verifier with the review), every
 quality-gate run, a user's "Revise plan" at the post-plan gate, a re-spawn after a
 worker failed once, the entry-point repair a plan revision calls for, a stop
@@ -76,7 +76,7 @@ it (_Overriding a stop_, below).
 | 6 | a worker did not return ok twice running: it stopped on purpose, failed, or one of each (lifted by `auto-dev continue`) | `next` records a second result that is not ok |
 | 7 | a worker was spawned three times and never left a result `next` accepts; or a worker with a turn cap (`maxTurns`: the coder 150 turns, the acceptance tester 120) ended without writing its result file twice: after the first miss `next` sends it out once more, as a new brief that tells it to keep its edits and finish (lifted by `auto-dev continue`, which gives it that one more go again) | `next` |
 | 8 | the planner judged the conditions impossible to meet | planner returns `SPEC_IMPOSSIBLE` |
-| 9 | the quality gate is still red after the coder's correction for it, or the quality gate, run whole after CI can't be watched, is red, or a check rewrites the code on every run, or `next` asked for the gate 3 times on the same code and no run was recorded (it never finished: run it in the background). _I fixed it myself_ runs the gate again; a sign-off (not for a gate that never finished) counts the failing checks green for the rest of the run | `autodev.py quality-gate` exit 1, then `next` |
+| 9 | the quality gate is still red after the coder's corrections for it (up to two; the second only when the first changed what fails), on the Build stage's gate or on the gate run whole after CI can't be watched, or a check rewrites the code on every run, or `next` asked for the gate 3 times on the same code and no run was recorded (it never finished: run it in the background). _I fixed it myself_ runs the gate again; a sign-off (not for a gate that never finished) counts the failing checks green for the rest of the run | `autodev.py quality-gate` exit 1, then `next` |
 | 10 | the mutation step may have left a planted change in the source | verifier returns `MUTATION_LEFT_CHANGES` |
 | 11 | the budget ran out (a review pass's correction before the PR is marked ready goes to the ready-for-review gate instead, which offers "Add a round and fix it"). Lifted when the user adds rounds (`budget raise`, above) | `next` |
 | 12 | a report is stale again right after its own re-run (lifted by `auto-dev continue`) | `check-fresh`, inside `next` |

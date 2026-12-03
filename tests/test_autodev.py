@@ -7569,6 +7569,20 @@ class QualityGateTest(RunCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("quality gate not green", r.stdout + r.stderr)
 
+    def test_a_red_run_records_a_digest_of_each_failing_check_s_output(self):
+        self.set_ci("none")
+        outputs = []
+        for words in ("one error", "one error", "two errors"):
+            self.set_gate({"kind": "lint", "command": f"echo {words}; false",
+                           "report": "LINT.md"},
+                          {"kind": "lint", "command": "true", "report": "FMT.md"})
+            self.assertEqual(self.gate().returncode, 1)
+            outputs.append(json.loads((self.dir / "state.json").read_text())
+                           ["gate_runs"][-1]["outputs"])
+        self.assertEqual(list(outputs[0]), ["LINT.md"])  # a passing check has none
+        self.assertEqual(outputs[0], outputs[1])  # the same output, the same digest
+        self.assertNotEqual(outputs[1], outputs[2])
+
     def timings(self):
         path = self.dir / "tmp" / "run" / "timings.json"
         return json.loads(path.read_text()) if path.exists() else {}

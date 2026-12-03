@@ -37,7 +37,8 @@ Every stop is exit 4 with its reason in `REPORT`
 (`references/tables.md`, _Stop conditions_), and most ask how to go on
 (`SKILL.md`, _A stop_). The usual ones here:
 
-- the quality gate is still red after the coder's correction (#9): the user
+- the quality gate is still red after the coder's corrections (#9; up to two,
+  the second only when the first changed what fails): the user
   fixes it (the fixer, or themselves), retries (_I fixed it myself_ runs the
   gate again), or signs the failing checks off, which counts them green for
   the rest of the run. A gate `next` asked for 3 times on the same code with no
