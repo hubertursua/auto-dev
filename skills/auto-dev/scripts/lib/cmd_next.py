@@ -2471,9 +2471,11 @@ def phase5(c):
         return spawn(c, "coder", "verify", {
             "what_changed": "the risk tier rose to high after the build ("
                             + "; ".join(raised.get("why") or []) + "), and with it "
-                            "the mutation cap: run the mutation check again at the new "
-                            "cap"}, rule="the risk tier rose after the build: the coder "
-                            "verifies again at the high-risk mutation cap (no round)")
+                            f"the mutation cap, now {st.mutation_cap(c.state)}; the code "
+                            "is the one your evidence ran on: extend the mutant set to "
+                            "the new cap with the code unchanged, as _Mode: verify_ "
+                            "says"}, rule="the risk tier rose after the build: the coder "
+                            "extends its mutation check to the high-risk cap (no round)")
     c.finish(5)
     return None
 
@@ -2497,7 +2499,7 @@ def phase6(c):
     p6.setdefault("corrections", [])
     if p6.get("merged"):  # nothing before the merge runs again on a merged branch
         return main_step(c, p6["merged"])
-    result = open_correction(c) or reverify_step(c)
+    result = open_correction(c) or reverify_step(c) or respec_step(c)
     if result is not None:
         return result
     if not p6.get("verified_sha") and not p6["passes"]:
@@ -2599,9 +2601,8 @@ def open_correction(c):
             "(a base merged in by hand, say)") + ": the pass checks everything "
             "since it", since=sha)
     if unchanged(c):  # nothing to review or commit: the verified commit stands
-        passes = c.p6.get("passes") or []
-        if reviewed_whole(c) and passes and passes[-1].get("report") is not None and \
-                passes[-1]["report"] != cmd_work.digest(c.ad / "SPEC_EVAL.md"):
+        if reviewed_whole(c) and corr.get("evidence") and \
+                corr.get("report") != cmd_work.digest(c.ad / "SPEC_EVAL.md"):
             # The coder answered with new evidence and no code (an `evidence`
             # finding): the review judges the evidence; the commit stands.
             return start_pass(c, "after-commit", None, "the correction wrote new "
@@ -2628,7 +2629,8 @@ def first_of(c, corr):
         return spawn(c, "acceptance-tester", "repair", dict(checks), rule=rule,
                      budget=corr.get("budget"))
     if corr["entry"] == "verify":
-        return spawn(c, "coder", "verify", {"what_changed": REVERIFY_WHY}, rule=corr["rule"])
+        return spawn(c, "coder", "verify", {"what_changed": corr.get("why") or REVERIFY_WHY},
+                     rule=corr["rule"])
     if corr["entry"] == "outside" or not corr.get("file"):
         return DONE_MARK
     return corr_coder(c, corr, corr.get("budget"), corr["rule"])
@@ -2642,6 +2644,25 @@ REVERIFY_RULE = ("the user retried the stop for the running-system evidence: the
                  "observes the running application again (no round)")
 
 
+RESPEC_WHY = ("PLAN.md's conditions changed since your last verification (an edit at "
+              "a stop): SPEC_EVAL.md is for other conditions; judge every condition as "
+              "PLAN.md states it now")
+RESPEC_RULE = ("PLAN.md changed since the coder's evidence was written: the coder "
+               "verifies against it before the run goes on (no round)")
+
+
+def respec_step(c):
+    """The coder in verify mode when PLAN.md changed since its evidence was
+    written and no correction is open to catch it (verify_step catches it
+    inside one): PLAN.md edited by hand at a stop, say, which a retry then
+    hands back to the review. Before any review pass, description or gate."""
+    spec = c.state.get("evidence_spec")
+    if not spec or spec == cmd_work.digest(c.ad / "PLAN.md") or \
+            not (c.ad / "SPEC_EVAL.md").exists():
+        return None
+    return start_correction(c, "verify", None, None, RESPEC_RULE, why=RESPEC_WHY)
+
+
 def reverify_step(c):
     """The correction a retry of the evidence stop asks for (overrides.apply_retry
     notes it as phase6.reverify): the coder verifies again, once per retry."""
@@ -2649,7 +2670,7 @@ def reverify_step(c):
     if not asked or any(k["entry"] == "verify" and k["seq"] > asked
                         for k in c.p6.get("corrections") or []):
         return None
-    return start_correction(c, "verify", None, None, REVERIFY_RULE)
+    return start_correction(c, "verify", None, None, REVERIFY_RULE, why=REVERIFY_WHY)
 
 
 RECONSIDER_RULE = ("the planner revised the plan to reconsider the approach: the coder "
@@ -2741,7 +2762,7 @@ def marked_ready(c):
 
 
 def start_correction(c, entry, file, spend_id, rule, checks=None, why="", since=None,
-                     also=None, red=None, found=False, reconsider=None):
+                     also=None, red=None, found=False, reconsider=None, evidence=False):
     """A Phase 6 correction: the coder gets `file` (when given); `checks` (scope,
     report) sends acceptance checks to the tester's repair mode first. `why`
     goes into the report when no round is left (the red checks, for CI).
@@ -2772,7 +2793,11 @@ def start_correction(c, entry, file, spend_id, rule, checks=None, why="", since=
             f"{file or (checks or {}).get('report') or 'the fixer'})", rule)
     corr = {"entry": entry, "file": file, "checks": checks, "seq": c.seq(),
             "after_commit": after_commit, "rule": rule, "budget": budget,
-            "spend_id": spend_id}
+            "spend_id": spend_id, "report": cmd_work.digest(c.ad / "SPEC_EVAL.md")}
+    if entry == "verify" and why:
+        corr["why"] = why
+    if evidence:  # a review finding asked for evidence: new evidence alone answers it
+        corr["evidence"] = True
     if since:
         corr["since"] = since
     if also:  # red CI folded in: its own correction id is settled by this one
@@ -2813,8 +2838,7 @@ def start_pass(c, scope, files, rule, since=None):
     # HEAD as the pass starts: committed_by_hand compares the HEAD it ends at
     # with it, so only a commit made while the pass was out reads as one.
     p = {"n": n, "scope": scope, "files": files or [], "tree": tree, "seq": c.seq(),
-         "effort": effort, "start_head": git(c.wt, "rev-parse", "HEAD").strip(),
-         "report": cmd_work.digest(c.ad / "SPEC_EVAL.md")}
+         "effort": effort, "start_head": git(c.wt, "rev-parse", "HEAD").strip()}
     if since:
         p["since"] = since
     c.p6["passes"].append(p)
@@ -2996,7 +3020,8 @@ def review_correction(c, p, rows, sec, triage=None):
                     " and ".join(why), checks=carry["checks"], coder=bool(files),
                     security=bool(sec),
                     also=[f"ci-{triage['n']}"] if triage is not None else None,
-                    found=bool(rows or sec))
+                    found=bool(sec) or any(_category(r) != "evidence" for r in rows),
+                    evidence=any(_category(r) == "evidence" for r in rows))
 
 
 PASS_SPEND_RE = re.compile(r"pass-(\d+)(?:-|$)")
@@ -3042,9 +3067,11 @@ def confirmed_security(c):
 
 
 def must_fix(c, file, tag, rule, checks=None, coder=True, security=False, also=None,
-             found=False):
+             found=False, evidence=False):
     """The correction for review pass `tag`'s open items, or the stop when the
-    one before it changed nothing. `found`: the review found must-fix issues;
+    one before it changed nothing. `found`: the review found must-fix issues
+    other than in the coder's evidence alone (`evidence`: it found some there,
+    which new evidence with no code change answers);
     on the REVIEW_PASSES-th such pass in a row, the planner reconsiders the
     approach before the coder goes."""
     spend_id = tag
@@ -3070,7 +3097,7 @@ def must_fix(c, file, tag, rule, checks=None, coder=True, security=False, also=N
         rule += (f"; {REVIEW_PASSES} review passes in a row found must-fix issues, so the "
                  "planner reconsiders the approach first")
     return start_correction(c, "review", file if coder else None, spend_id,
-                            rule, checks=checks, also=also, found=found,
+                            rule, checks=checks, also=also, found=found, evidence=evidence,
                             reconsider=reconsider)
 
 
@@ -3527,6 +3554,21 @@ def reported_again(c, body):
         body["report"] != cmd_work.digest(c.ad / "SPEC_EVAL.md")
 
 
+def code_since(c):
+    """The seq of the first review pass on the code as it is now (the start of
+    the last run of passes whose tree is today's), else the last pass's, else
+    0: a retry of the evidence stop since then was on this code, whatever
+    passes it brought (a review of the new evidence starts one)."""
+    passes = c.p6.get("passes") or []
+    now = cmd_review.print_tree(c.wt)
+    run = []
+    for p in reversed(passes):
+        if p.get("tree") != now:
+            break
+        run.append(p)
+    return run[-1]["seq"] if run else (passes[-1]["seq"] if passes else 0)
+
+
 def evidence_stop(c, problems, bad):
     """The stop for evidence from the running application that the PR
     description would cite and that is missing, changed or not recorded on the
@@ -3539,8 +3581,7 @@ def evidence_stop(c, problems, bad):
     not verified against the running system (cmd_pr.unverified), and the
     sign-off listed in it."""
     from . import cmd_pr
-    passes = c.p6.get("passes") or []
-    since = passes[-1]["seq"] if passes else 0
+    since = code_since(c)
     latest = c.last("coder")
     tree = cmd_pr.report_tree(c.ad)
     # A retry of this stop, for one of these conditions, that the evidence

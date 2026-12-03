@@ -246,20 +246,23 @@ write the code judges that evidence against the diff.
   stops and asks you.
 - **The coder verifies its own work; the reviewer judges it.** Once its code
   is green, the coder **runs** the committed checks and more, judging against
-  PLAN.md's conditions, not its steps, and writes `SPEC_EVAL.md`: the
-  evidence per condition. Its routine steps are one script call
-  (`autodev.py verify prep`). `record` refuses a build without it, with a
-  condition missing, or with evidence for other code than the code it
-  returned. Evidence it can't produce is written as not met or not verified,
-  never inflated: the reviewer reads it against the diff and the checks,
-  re-runs a check or two, and raises an `evidence` finding when a condition's
-  evidence doesn't show it holds (a check that doesn't test the condition, a
-  tier above what ran, a planted bug that survived with no reason, a
-  running-app claim with no record), which goes back to the coder like any
-  must-fix finding. When another worker changes the code after the coder's
-  last verification (the acceptance tester's repair, the fixer at a stop),
-  commits come in from outside the run, or a fix changes PLAN.md's conditions,
-  the coder verifies again before the quality gate. Each condition gets a verdict and an evidence tier:
+  PLAN.md's conditions, not its steps, and writes `SPEC_EVAL.md`: the evidence
+  per condition. Its routine steps are one script call (`autodev.py verify
+  prep`). `record` refuses a build without it, with a condition missing, with
+  evidence for other code than the code it returned, or with no `verify prep`
+  in that job on that code. Evidence it can't produce is written as not met or
+  not verified, never inflated: the reviewer reads it against the diff and the
+  checks, re-runs a check or two, and raises an `evidence` finding when a
+  condition's evidence doesn't show it holds (a check that doesn't test the
+  condition, a tier above what ran, a planted bug that survived with no reason,
+  a running-app claim with no record), which goes back to the coder like any
+  must-fix finding; a condition left unmet is a correctness finding, and a test
+  change left Unjustified a tests finding. When another worker changes the code
+  after the coder's last verification (the acceptance tester's repair, the
+  fixer at a stop), commits come in from outside the run, or PLAN.md's
+  conditions change (a fix, or an edit by hand at a stop), the coder verifies
+  again before the quality gate. Each condition gets a verdict and an evidence
+  tier:
   - **Strong:** the checks pass, cover the example and edge case at the level
     the condition asks, and their run on the old code, saved before the build,
     showed what it should (a check for new behavior failing for the right
@@ -352,7 +355,9 @@ write the code judges that evidence against the diff.
   turns it off there), and only on lines a condition's outcome turns on: each
   planted bug costs one scoped test run, so the cap stays small where the
   risk is ordinary. When the risk re-check raises the tier after the build,
-  the coder verifies once more, at the high-risk cap. A later verification
+  the coder extends its mutation check to the high-risk cap, keeping the rest
+  of its evidence (`autodev.py verify prep --tree-only`: the code is
+  unchanged). A later verification
   runs again the mutants no test caught, those in files changed since the
   last one, and new ones; the rest keep their result, unless an existing
   test was edited or deleted, a skip or focus marker was added, or the runner
@@ -1107,7 +1112,7 @@ so a new release is picked up without editing the plugin.
 | Profiler (first run on a repo)           | `auto-dev:profiler`              | `sonnet` · high   | —        |
 | Planner (also reconsiders the approach after three review passes with must-fix findings) | `auto-dev:planner` | `opus` · high | — |
 | Acceptance tester                        | `auto-dev:acceptance-tester`     | `sonnet` · high   | 120      |
-| Coder (the build, all corrections, each verified by the coder itself) | `auto-dev:coder` | `opus` · medium | 150 |
+| Coder (the build, all corrections, each verified by the coder itself) | `auto-dev:coder` | `opus` · medium | 250 |
 | Reviewer (every risk level: code, security and the coder's evidence) | `auto-dev:reviewer` | `opus` · high | — |
 | Triager (red CI, human PR comments)      | `auto-dev:triager`               | `sonnet` · high   | —        |
 | Orchestrator lookups                     | `auto-dev:lookup`                | `haiku` · medium  | —        |
@@ -1230,7 +1235,7 @@ Autonomous but bounded:
   too: after three review passes in a row each found must-fix issues, the
   next correction first goes to the planner to reconsider the approach,
   instead of asking the coder for one more patch.
-- **A capped worker gets one more go.** The coder (150 turns) and the
+- **A capped worker gets one more go.** The coder (250 turns) and the
   acceptance tester (120) cap their turns, so a spawn that loops ends. One
   that ends without writing its result file is sent out once more, as a new
   brief that tells it to keep the edits its earlier spawn made and finish (in

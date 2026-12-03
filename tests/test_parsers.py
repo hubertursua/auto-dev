@@ -822,16 +822,21 @@ class ReviewAndGateTest(RunCase):
         self.assertEqual([q["header"] for q in out["questions"]], ["Gate"])
         self.assertEqual(out["questions"][0]["options"][0]["label"], "Open PR")
 
-    def test_ready_gate_refuses_stale_results_and_open_integrity_findings(self):
+    def test_ready_gate_refuses_stale_results_and_asks_about_open_integrity_findings(self):
         self.reports()
         (self.worktree / "app.ts").write_text("export const one = 5;\n")
         r = self.lib("gate-summary", "--dir", self.dir, "ready")
         self.assertEqual(r.returncode, 1)
         self.assertIn("stale", r.stderr)
+        # An Unjustified test change still open is the user's to decide at the
+        # gate (its review finding left for want of a round, or signed off):
+        # never a stop with no way past it.
         self.reports(judgment="Unjustified")
-        r = self.lib("gate-summary", "--dir", self.dir, "ready")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("Unjustified", r.stderr)
+        r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        summary = "\n".join(json.loads(r.stdout)["summary"])
+        self.assertIn("Test change not justified, still open:", summary)
+        self.assertIn("ship it anyway?", summary)
 
     def stub_git(self, **env):
         """A `git` ahead of the real one on PATH, for this test's autodev runs:

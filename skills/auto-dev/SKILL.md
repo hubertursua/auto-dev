@@ -201,7 +201,7 @@ worker's model and tools are fixed by its agent file:
 | Profiler (Phase 1, only with no saved profile) | `auto-dev:profiler` | `sonnet` · high | — |
 | Planner (Phase 2; settles a step the coder stopped; reconsiders the approach after three review passes with must-fix findings) | `auto-dev:planner` | `opus` · high | — |
 | Acceptance tester (Phase 3; repairs a check in Phases 4–6) | `auto-dev:acceptance-tester` | `sonnet` · high | 120 |
-| Coder: the build and every correction, each verified by the coder itself | `auto-dev:coder` | `opus` · medium | 150 |
+| Coder: the build and every correction, each verified by the coder itself | `auto-dev:coder` | `opus` · medium | 250 |
 | Reviewer (Phase 6, every risk level: code, security and the coder's evidence) | `auto-dev:reviewer` | `opus` · high | — |
 | Triager: red CI, human PR comments (Phase 6) | `auto-dev:triager` | `sonnet` · high | — |
 | Your read-and-answer lookups | `auto-dev:lookup` | `haiku` · medium | — |

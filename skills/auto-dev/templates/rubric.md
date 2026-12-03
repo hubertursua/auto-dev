@@ -153,9 +153,12 @@ files or your run show instead. Raise one when:
   behavior, or a test the change weakened isn't listed at all;
 - your re-run of a check gives another result than the row says.
 
-A row SPEC_EVAL.md itself leaves `unmet` or `partial` is not an evidence
-finding: the code fails the condition, which is a **correctness** finding on
-that code (unless only a defective check holds it back: then it is an
+An integrity finding SPEC_EVAL.md's Test integrity section leaves judged
+Unjustified (a test deleted, skipped or weakened with no condition that asks
+for it) is a **tests** must-fix finding on that test, whatever the coder
+wrote: the test is restored or strengthened. A row SPEC_EVAL.md itself leaves
+`unmet` or `partial` is not an evidence finding: the code fails the condition,
+which is a **correctness** finding on that code (unless only a defective check holds it back: then it is an
 **acceptance-check** finding, when you agree the check is wrong). Evidence
 that is honest about what it couldn't show (a level marked not verified
 against the running system, with its reason; a `manual` condition with what a

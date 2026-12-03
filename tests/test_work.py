@@ -143,9 +143,12 @@ class WorkCase(RunCase):
             defective=defective))
 
     def evidence(self, v1="met", defective="None.", tree=None):
-        """The coder's SPEC_EVAL.md, on the code as it is now (or `tree`)."""
+        """The coder's SPEC_EVAL.md, on the code as it is now (or `tree`), and
+        the tree `verify prep` noted (evidence/tree-start.txt)."""
+        now = print_tree(self.worktree)
+        self.write("evidence/tree-start.txt", now + "\n")
         self.write("SPEC_EVAL.md", SPEC_EVAL.format(
-            tree=tree or print_tree(self.worktree), v1=v1, v2="met", e2="x",
+            tree=tree or now, v1=v1, v2="met", e2="x",
             judgment="Justified", defective=defective))
 
 
@@ -1533,6 +1536,28 @@ class RecordTest(WorkCase):
         r = self.cmd("record", "coder", "1")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("running system", r.stdout)
+
+    def test_a_coder_s_evidence_needs_verify_prep_on_that_code_in_this_job(self):
+        n = self.job("coder", "build")
+        self.evidence()
+        start = self.dir / "evidence" / "tree-start.txt"
+        start.unlink()
+        self.returned("coder", n, evidence=False, next="BUILT", blocked="0",
+                      test_changes="none")
+        r = self.cmd("record", "coder", str(n))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("`verify prep` did not run in this job", r.stdout)
+        start.write_text("f" * 40 + "\n")  # prep ran, on other code
+        r = self.cmd("record", "coder", str(n))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("but `verify prep` last checked " + "f" * 40, r.stdout)
+        self.evidence()
+        os.utime(start, (1, 1))  # an earlier job's prep
+        r = self.cmd("record", "coder", str(n))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("`verify prep` did not run in this job", r.stdout)
+        self.evidence()
+        self.assertEqual(self.cmd("record", "coder", str(n)).returncode, 0)
 
     def test_a_coder_s_evidence_must_be_written_in_its_own_job(self):
         self.evidence()  # an earlier job's report, on this very code

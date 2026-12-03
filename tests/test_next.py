@@ -201,9 +201,15 @@ class NextCase(RunCase):
                               text=True, check=True).stdout.strip()
 
     def spec_eval(self, v1="met", defective="None."):
+        """The coder's SPEC_EVAL.md on the tree as it is, and the tree `verify
+        prep` noted for it (evidence/tree-start.txt), as its verification
+        leaves them."""
+        tree = self.tree()
         (self.dir / "SPEC_EVAL.md").write_text(SPEC_EVAL.format(
-            tree=self.tree(), v1=v1, v2="met", e2="ran the sort", judgment="Justified",
+            tree=tree, v1=v1, v2="met", e2="ran the sort", judgment="Justified",
             defective=defective))
+        (self.dir / "evidence").mkdir(exist_ok=True)
+        (self.dir / "evidence" / "tree-start.txt").write_text(tree + "\n")
 
     lint_tail = "all good"
     plan_text = PLAN
@@ -1653,7 +1659,7 @@ class BuildTest(NextCase):
     def test_a_coder_ending_with_no_result_file_twice_stops_naming_its_turn_cap(self):
         self.coder_ended_with_no_result_file()
         self.assert_sent_once_more_to_finish("coder", self.next_reissue())
-        self.assert_stopped_after_two_misses("coder", r"\bcoder\b", 150, self.next_reissue())
+        self.assert_stopped_after_two_misses("coder", r"\bcoder\b", 250, self.next_reissue())
 
     def test_explain_previews_the_capped_re_spawn_and_writes_no_brief(self):
         self.coder_ended_with_no_result_file()
@@ -1668,7 +1674,7 @@ class BuildTest(NextCase):
     def test_the_capped_stop_is_asked_again_and_a_retry_sends_one_more_noted_brief(self):
         self.coder_ended_with_no_result_file()
         self.assert_sent_once_more_to_finish("coder", self.next_reissue())
-        self.assert_stopped_after_two_misses("coder", r"\bcoder\b", 150, self.next_reissue())
+        self.assert_stopped_after_two_misses("coder", r"\bcoder\b", 250, self.next_reissue())
         out = self.next(4)  # not waited for: the stop is asked again
         self.assertIn("twice", " ".join(out.get("REPORT", [])))
         stops = json.loads((self.dir / "metrics.json").read_text())["stops"]
@@ -1685,7 +1691,7 @@ class BuildTest(NextCase):
         """Coder #1 and its noted re-spawn #2 both end with no result file: stop 7."""
         self.coder_ended_with_no_result_file()
         self.assert_sent_once_more_to_finish("coder", self.next_reissue())
-        self.assert_stopped_after_two_misses("coder", r"\bcoder\b", 150, self.next_reissue())
+        self.assert_stopped_after_two_misses("coder", r"\bcoder\b", 250, self.next_reissue())
 
     def assert_stops_again_on_the_miss_of(self, n):
         """Coder #n, sent out once more after the stop was lifted, ends with no
@@ -1725,7 +1731,7 @@ class BuildTest(NextCase):
         counted = metrics.read_text() if metrics.exists() else None
         r = self.autodev("next", "--explain", "--reissue", "--dir", self.dir)
         self.assertIn("twice", r.stdout, r.stdout + r.stderr)
-        self.assertIn("150", r.stdout)
+        self.assertIn("250", r.stdout)
         self.assertEqual((self.dir / "state.json").read_text(), before)
         self.assertEqual(self.brief_files(), files)
         self.assertNotIn("stopped_seq", self.brief("coder", 2))
@@ -1881,7 +1887,7 @@ class BuildTest(NextCase):
             deviation + "\n- step 3: kept the old cache: the plan's one is not built yet\n")
         (self.dir / "blocked" / "coder-2.md").write_text(
             stopped + "\n- step 4: the export needs a format the plan does not name\n")
-        self.assert_stopped_after_two_misses("coder", r"\bcoder\b", 150, self.next_reissue())
+        self.assert_stopped_after_two_misses("coder", r"\bcoder\b", 250, self.next_reissue())
         r = self.autodev("override", "retry", "--text", "I fixed the cause", "--dir",
                          self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -3931,6 +3937,29 @@ class LeanTest(NextCase):
         self.assertIn("  #P1  A todo can carry a due date that the list shows next to its "
                       "title", summary)  # in the key
 
+    def test_a_retry_whose_new_evidence_is_reviewed_still_leads_to_a_sign_off(self):
+        # The coder's verification after the retry writes a different report,
+        # on the same code: the stop that follows counts the retry (from the
+        # first pass on this code, whatever passes came since), so the
+        # sign-off is offered.
+        self.draft_pr()
+        ran = self.running_eval()
+        self.solo()
+        Path(ran["files"][0]).unlink()
+        self.assertNotIn("Sign off and go on", self.next(4)["QUESTION"])
+        r = self.autodev("override", "retry", "--text", "observe it again", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+        def observed_again():
+            ran = self.running_eval()
+            path = self.dir / "SPEC_EVAL.md"
+            path.write_text(path.read_text() + "\nObserved again after the retry.\n")
+            return ran
+        _, _, ran = self.verify_again(observed_again)
+        Path(ran["files"][0]).unlink()  # the same again
+        out = self.next(4)
+        self.assertIn("Sign off and go on", out["QUESTION"], json.dumps(out, indent=2))
+
     def test_evidence_rewritten_before_every_publish_stops_instead_of_looping(self):
         self.draft_pr()
         self.running_eval()
@@ -4118,6 +4147,10 @@ class LeanTest(NextCase):
                       "`src/sort.acceptance.test.ts:3` | evidence | Medium | open |",
                       (self.dir / "CODE_REVIEW.md").read_text())
         out, jobs = self.expect("coder")
+        corr = self.state()["phase6"]["corrections"][-1]
+        self.assertTrue(corr.get("evidence"))
+        # Evidence alone never counts toward the planner's reconsidering.
+        self.assertFalse(corr.get("found"))
         self.assertEqual(self.mode(*jobs[0]), "correction")
         corrections = self.sets(*jobs[0])["corrections_file"]
         self.assertEqual(corrections, f"{self.dir}/review/pass-1/corrections.md")
@@ -4254,6 +4287,28 @@ class LeanTest(NextCase):
         r = self.autodev("override", "retry", "--text", "I added it to PLAN.md",
                          "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, again = self.expect("reviewer")
+        self.assertGreater(again[0][1], rev[1])
+
+    def test_a_plan_md_edited_by_hand_at_a_spec_problem_stop_is_verified_again(self):
+        # The user changes PLAN.md themselves and retries: the review's result
+        # is set aside, and the coder verifies against the new conditions
+        # before the reviewer looks again (no round).
+        self.draft_pr()
+        rev = self.solo(problems="- missing: a todo with no due date must sort last\n")
+        self.next(4)
+        plan = self.dir / "PLAN.md"
+        plan.write_text(plan.read_text().replace("earliest first", "earliest first, "
+                                                 "and a todo with no due date last"))
+        r = self.autodev("override", "retry", "--text", "I added it to PLAN.md",
+                         "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out, jobs = self.expect("coder")
+        self.assertEqual(self.mode(*jobs[0]), "verify")
+        self.assertNotIn("BUDGET", out)
+        self.assertIn("PLAN.md's conditions changed since your last verification",
+                      self.sets(*jobs[0])["what_changed"])
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
         _, again = self.expect("reviewer")
         self.assertGreater(again[0][1], rev[1])
 
@@ -5636,12 +5691,12 @@ class PublishTest(NextCase):
         sys.path.insert(0, str(SCRIPTS))
         cmd_next = import_module("lib.cmd_next")
         self.spec_eval()
-        dir_ = self.dir
+        dir_, wt, tree = self.dir, self.worktree, self.tree()
 
         class Run:
             def __init__(self, vrec, retried_for=("1",), retry_seq=6):
-                self.p6 = {"passes": [{"n": 1, "seq": 5}]}
-                self.ad = dir_
+                self.p6 = {"passes": [{"n": 1, "seq": 5, "tree": tree}]}
+                self.ad, self.wt = dir_, wt
                 self.vrec = vrec
                 self.state = {"log": [vrec] if vrec else [], "overrides": [
                     {"choice": "retry", "seq": retry_seq, "stop": {
@@ -7469,7 +7524,9 @@ class HumanAndMainGateTest(NextCase):
         Returns the new HEAD and the review pass."""
         self.sh("git", "merge", "-q", "--ff-only", f"origin/{branch}", cwd=self.worktree)
         head = self.sh("git", "rev-parse", "HEAD", cwd=self.worktree).strip()
+        before = getattr(self, "verified_again", 0)
         out = self.verified_if_asked(self.next(0))  # the coder verifies what came in
+        self.assertEqual(self.verified_again, before + 1)  # once, for the pushed code
         self.assertIn("quality-gate", out["ACTION"])  # then the gate
         self.assertEqual(self.state()["phase6"]["unverified_commit"], head)
         if edit:
@@ -8721,10 +8778,20 @@ class RiskRecheckTest(NextCase):
         self.assertEqual(self.mode(*jobs[0]), "verify")
         self.assertNotIn("BUDGET", out)
         self.assertTrue(self.state()["risk_recheck"]["raised"])
-        self.assertIn("the risk tier rose to high after the build",
-                      self.sets(*jobs[0])["what_changed"])
+        what = self.sets(*jobs[0])["what_changed"]
+        self.assertIn("the risk tier rose to high after the build", what)
+        self.assertIn("the mutation cap, now 20", what)
+        self.assertIn("extend the mutant set to the new cap with the code unchanged", what)
         brief = (self.dir / "briefs" / f"coder-{jobs[0][1]}.md").read_text()
         self.assertIn("mutation_cap: 20", brief.splitlines())
+        # Its instructions say how: keep the evidence that stands, prep the
+        # tree alone, and run only the mutants the larger cap adds.
+        agent = " ".join((SCRIPTS.parents[2] / "agents" / "coder.md").read_text().split())
+        for said in ("When it says the mutation cap rose with the code unchanged",
+                     "verify prep --dir {{artifact_dir}} --tree-only",
+                     "Add mutants to evidence/mutation-set.json up to the new cap",
+                     "`mutants run … --extended`", "Skip the other steps"):
+            self.assertIn(said, agent)
         self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
         out = self.next(0)
         self.assertIn("read references/ship.md", out["ACTION"])  # once, not again
@@ -10074,17 +10141,16 @@ class OverrideShipTest(OverrideCase):
         self.draft_pr()
         _, rev = self.pass_jobs()
         self.reviewer_returns(rev, OPEN_REVIEW)
-        _, jobs = self.expect("coder", "BUILT", blocked="0", test_changes="none")
+        self.expect("coder", "BUILT", blocked="0", test_changes="none")
+        # Its verification rewrote SPEC_EVAL.md, as every correction does: no
+        # code changed, so no new pass starts, and the correction did nothing
+        # for the finding.
         self.flush_eval()
-        r = self.autodev("record", *map(str, jobs[0]), "--dir", self.dir)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        # The correction closed with no change, so no new pass started (as after
-        # the commit, where an unchanged correction keeps the verified commit).
-        state = self.state()
-        state["phase6"]["corrections"][-1]["closed"] = True
-        self.write_state(state)
+        path = self.dir / "SPEC_EVAL.md"
+        path.write_text(path.read_text() + "\nVerified again; nothing changed.\n")
         out = self.next(4)
         self.assertIn("changed nothing", " ".join(out["REPORT"]))
+        self.assertEqual(len(self.state()["phase6"]["passes"]), 1)
         return out
 
     def test_retry_reopens_a_correction_that_changed_nothing_at_no_round(self):

@@ -62,7 +62,8 @@ longer used).
   the pass against the running app; it writes `SPEC_EVAL.md`, the evidence per
   condition. `record` refuses a coder's `BUILT` with no `SPEC_EVAL.md`, with a
   condition missing from it, a verdict that isn't one of `met`, `partial`,
-  `unmet`, `manual`, or a `Tree:` line that isn't the code as returned; the
+  `unmet`, `manual`, a `Tree:` line that isn't the code as returned, or no
+  `verify prep` in that job on that code (`evidence/tree-start.txt`); the
   level and running-system checks `check-artifact` made on the verifier's
   report now apply to the coder's. A condition the code fails is the coder's to
   fix, and so is a fault the running app shows (with a test of its own). The
@@ -71,17 +72,25 @@ longer used).
   stop #10 now, in the Build stage too. A review pass spawns only the reviewer.
   The coder has a new `verify` mode, which `next` spawns at no round when
   another worker (the acceptance tester's repair, the fixer) or an outside
-  commit changed the code since its last verification, or a fix changed
-  PLAN.md's conditions, when the risk re-check
-  raises the tier after the build (for the high-risk mutation cap), and when
-  you retry the stop for missing running-app evidence. If you linked the agents
+  commit changed the code since its last verification, or PLAN.md's
+  conditions changed (a fix, or your own edit at a stop), when the risk
+  re-check raises the tier after the build (to extend its mutation check to
+  the high-risk cap with `autodev.py verify prep --tree-only`, keeping the
+  rest of its evidence), and when you retry the stop for missing running-app
+  evidence. The coder's turn cap is 250 (was 150). An Unjustified test change
+  still open at the ready-for-review gate is now a question there, not a
+  stop. If you linked the agents
   by hand (*Install without the plugin* in `README.md`), remove the stale
   `verifier.md` link.
 - **The reviewer judges the coder's evidence.** It reads `SPEC_EVAL.md`
   against the diff and the checks, re-runs a check or two, and raises a
   finding in the new must-fix category `evidence` when a condition's evidence
   doesn't show it holds; a condition the coder left unmet is a correctness
-  finding. These go to the coder through the usual correction. The reviewer
+  finding, and a test change it left Unjustified a tests finding. These go to
+  the coder through the usual correction; a correction that answers only an
+  `evidence` finding, with new evidence and no code, is reviewed in a pass of
+  its own, and evidence-only passes don't count toward the planner's
+  reconsidering. The reviewer
   also gets the checks you kept at a stop (`checks_kept`).
 - **Mutation runs before the push.** The mutation check now runs inside the
   coder's job, while no other worker reads the tree, so the runner no longer

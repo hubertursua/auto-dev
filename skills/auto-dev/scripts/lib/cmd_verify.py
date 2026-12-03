@@ -3,7 +3,7 @@ command each.
 
 Usage:
     autodev.py verify prep --dir <artifact-dir>
-                           [--wait <seconds>] [--json]
+                           [--wait <seconds>] [--tree-only] [--json]
     autodev.py verify tree --dir <artifact-dir> [--json]
 
 The coder (agents/coder.md, _Verify your work_; before it returns a build or a
@@ -64,6 +64,12 @@ prep
                  seconds; run prep again
       RUN_AGAIN: the acceptance run ran out of time that the wait for an
                  earlier mutation run took; run prep again
+    --tree-only, for a verification of code whose other evidence stands (the
+    mutation cap rose with the code unchanged): steps 1 to 4 only. The
+    earlier acceptance run, its evidence/<id>.txt files and the runs on the
+    old code are kept, and PREPARED says `acceptance: kept`. Refused (exit 2)
+    when the code is not the tree SPEC_EVAL.md's Tree line names: changed
+    code is verified from a whole prep.
 tree
     Compares the tree hash now with evidence/tree-start.txt.
       TREE: <hash> — the code is as it was when prep ran: write this hash on
@@ -83,6 +89,7 @@ Exit codes:
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -113,6 +120,9 @@ def add_arguments(parser):
     parser.add_argument("--budget", type=int, default=BUDGET, help=argparse.SUPPRESS)
     parser.add_argument("--wait", type=int, default=WAIT,
                         help=f"prep: seconds to wait for a live mutation run (default {WAIT})")
+    parser.add_argument("--tree-only", action="store_true",
+                        help="prep: note the tree and the change set only, keeping the "
+                             "earlier acceptance run's evidence (the code is unchanged)")
 
 
 def main(args):
@@ -292,9 +302,19 @@ def prep(args):
     wt = Path(state["worktree"])
     evidence = ad / "evidence"
     evidence.mkdir(parents=True, exist_ok=True)
-    for name in PREP_FILES:  # an earlier pass's, never read as this one's
+    tree_only = bool(getattr(args, "tree_only", False))
+    if tree_only:
+        found = re.search(r"([0-9a-f]{64}|[0-9a-f]{40})", art.header_line(
+            art.read(ad / "SPEC_EVAL.md"), "Tree:") or "") \
+            if (ad / "SPEC_EVAL.md").exists() else None
+        if not found or found.group(1) != cmd_work.print_tree(str(wt)):
+            raise Fail("--tree-only keeps the earlier evidence, so the code must be the "
+                       "tree SPEC_EVAL.md's Tree line names, and it is not: run `verify "
+                       "prep` without it", CANNOT_RUN, "ERROR")
+    for name in (("integrity.txt", "tree-start.txt", "changes.diff") if tree_only
+                 else PREP_FILES):  # an earlier pass's, never read as this one's
         (evidence / name).unlink(missing_ok=True)
-    if not (evidence / "old-code").is_symlink():
+    if not tree_only and not (evidence / "old-code").is_symlink():
         shutil.rmtree(evidence / "old-code", ignore_errors=True)
     old_code.sweep(ad)
     started = time.monotonic()
@@ -308,6 +328,13 @@ def prep(args):
     tree_hash = cmd_work.print_tree(str(wt))
     (evidence / "tree-start.txt").write_text(tree_hash + "\n", encoding="utf-8")
     diff_lines, diff_files = change_set(ad, wt, cut)
+    if tree_only:
+        emit(args.json, "PREPARED", f"audit exit {audit_code}, acceptance run kept",
+             tree=tree_hash, cut=cut,
+             integrity=f"{evidence / 'integrity.txt'} (check-tests.py exit {audit_code})",
+             changes=f"{evidence / 'changes.diff'} ({diff_lines} lines, {diff_files} files)",
+             acceptance="kept: the earlier run's evidence stands (--tree-only)")
+        return OK
     rows, _na = art.manifest(ad / "acceptance" / "MANIFEST.md")
     names = check_names(rows)
     waited = time.monotonic() - started

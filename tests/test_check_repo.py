@@ -425,7 +425,7 @@ class CheckRepoTest(unittest.TestCase):
         errors = self.check_codes(table, codes)
         self.assertEqual(errors, ["scripts/lib/codes.py: the code prefix C is given twice"])
 
-    TURN_CAPS = (("coder", "150"), ("acceptance-tester", "120"))
+    TURN_CAPS = (("coder", "250"), ("acceptance-tester", "120"))
     WORKER_TABLES = ("skills/auto-dev/SKILL.md", "README.md")
 
     def turn_caps(self, path):
@@ -490,7 +490,7 @@ class CheckRepoTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 named = [ln for ln in result.stdout.splitlines()
                          if Path(table).name in ln and "auto-dev:coder" in ln
-                         and value in ln and "150" in ln]
+                         and value in ln and "250" in ln]
                 self.assertTrue(named, result.stdout)
 
     def section(self, path, heading):
@@ -506,7 +506,7 @@ class CheckRepoTest(unittest.TestCase):
         self.assertTrue(label in self.section("README.md", "Human gates & integrations"),
                         f"README.md's Human gates & integrations doesn't name {label!r}")
         safety = self.section("README.md", "Safety")
-        for words in ("150", "120", "result file", "edits"):
+        for words in ("250", "120", "result file", "edits"):
             self.assertTrue(words in safety, f"README.md's Safety doesn't say {words!r}")
         for worker in (r"\bcoder\b", r"acceptance tester"):
             self.assertTrue(re.search(rf"(?i){worker}", safety),

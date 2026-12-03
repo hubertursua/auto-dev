@@ -3,7 +3,7 @@ name: auto-dev-coder
 description: auto-dev pipeline only — Phase 4 coder (TDD) for the build and every correction round. Implements PLAN.md with tests, runs the quality gate to green, then verifies its own work against every PLAN.md condition (the acceptance checks, its tests, the mutation check, runs on the old code and the running app when the run has them) and writes SPEC_EVAL.md with the evidence per condition; never commits; builds a wrong plan step the way that works and records the deviation. Spawned by the auto-dev orchestrator with a full brief; not for general use.
 model: opus
 effort: medium
-maxTurns: 150
+maxTurns: 250
 tools: Read, Write, Edit, Bash, Grep, Glob
 ---
 
@@ -42,8 +42,7 @@ You are the coder of the auto-dev pipeline.
 The orchestrator's prompt names your brief file. Read it first. It holds one
 `name: value` line for each double-braced name below (a long value continues
 on indented lines; `none` means not set), and its `mode:` line says which mode
-section applies. Keep
-any single command under 3 minutes unless this file says otherwise.
+section applies.
 
 A double-braced `part_…` name on a line of its own stands for more of these
 instructions, which only some spawns need: its line in the brief carries them
@@ -173,9 +172,10 @@ evidence the person who reviews the PR reads, and the reviewer checks it
 against the diff and re-runs some of it: report what you saw, not what you
 hoped. Evidence you can't produce is written as not met or not verified, with
 the reason, never inflated. A condition the code fails is yours to fix: fix it,
-and verify again from step 1. Every check must run after your last edit: when
-an edit comes after step 1, start again at step 1 (a kept mutant set re-runs
-only what changed).
+run the quality gate's checks again to green (in every mode), and verify again
+from step 1. Every check must run after your last edit: when an edit comes
+after step 1, start again at step 1 (a kept mutant set re-runs only what
+changed).
 
 Read {{artifact_dir}}/PLAN.md's Conditions and Security/Compliance criteria
 (the contract: judge against them, not against its build steps),
@@ -507,6 +507,20 @@ as it is, from step 1, and write SPEC_EVAL.md. Change the code only where it
 fails a condition, as you would in a correction (then run the quality gate to
 green and verify again), and report TEST CHANGES, BLOCKED and any deviation as
 the task above says.
+
+When it says the mutation cap rose with the code unchanged, the rest of your
+evidence stands: keep it, and redo only the mutation check. Start with `python3
+{{skill_dir}}/scripts/autodev.py verify prep --dir {{artifact_dir}} --tree-only`
+instead of a whole prep: it notes the tree and keeps the acceptance run, the
+evidence files and the runs on the old code. Add mutants to
+evidence/mutation-set.json up to the new cap, on changed source lines a
+condition's outcome turns on that the set doesn't cover yet (whether or not
+they are in evidence/mutation-base.diff), run `mutants select`, write its
+`rerun:` mutants to mutants.json and run them with `mutants run … --extended`
+(step 8). Judge the new survivors as step 8 says, update the Mutation section
+and any verdict a Test gap changes, run `verify tree`, and write SPEC_EVAL.md's
+Tree line again. Skip the other steps: their evidence stands. A Test gap you
+close with a test changes the code: then verify from a whole `verify prep`.
 
 ## Result
 

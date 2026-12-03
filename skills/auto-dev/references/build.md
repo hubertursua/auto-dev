@@ -19,7 +19,8 @@ green, and then verifies its own work in the same job: it runs the acceptance
 checks, its own probes, the mutation check and, with a run recipe, one pass
 against the running app, and writes `SPEC_EVAL.md`. When the risk re-check
 raises the tier after the build, `next` spawns the coder once more in verify
-mode, to run the mutation check at the high-risk cap; spawn it as named. The
+mode, to extend its mutation check to the high-risk cap (the code is
+unchanged, so its other evidence stands); spawn it as named. The
 steps that are yours:
 
 - **The quality gate.** `next` asks **you** to run it as a script, with no

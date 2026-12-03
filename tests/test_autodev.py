@@ -4986,6 +4986,28 @@ class VerifyPrepTest(unittest.TestCase):
         # Each condition's checks run at the level its Verify by asks.
         self.assertIn("  level: P1: unit\n  level: P2: unit\n", r.stdout)
 
+    def test_prep_tree_only_keeps_the_evidence_of_unchanged_code(self):
+        # The mutation cap rose with the code unchanged: prep notes the tree
+        # and keeps the acceptance run, the evidence files and the old-code runs.
+        self.assertEqual(self.verify("prep").returncode, 0)
+        tree = self.evidence("tree-start.txt").strip()
+        self.write(".auto-dev/evidence/P1.txt", "the coder's probe groups too\n")
+        self.write(".auto-dev/evidence/old-code/P1.txt", "a run on the old code\n")
+        self.write(".auto-dev/SPEC_EVAL.md", f"# Acceptance evaluation\nTree: {tree}\n")
+        (self.ad / "evidence" / "tree-start.txt").unlink()
+        r = self.verify("prep", "--tree-only")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("acceptance: kept", r.stdout)
+        self.assertEqual(self.evidence("tree-start.txt").strip(), tree)
+        self.assertEqual(self.evidence("P1.txt"), "the coder's probe groups too\n")
+        self.assertTrue((self.ad / "evidence" / "old-code" / "P1.txt").exists())
+        self.assertTrue((self.ad / "evidence" / "acceptance.txt").exists())
+        # Changed code is never verified on kept evidence.
+        self.write("src/todo.ts", "export const todo = 3;\n")
+        r = self.verify("prep", "--tree-only")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("without it", r.stdout + r.stderr)
+
     def test_prep_leaves_a_file_the_running_app_left_out_of_the_change(self):
         self.write("data/dev.db", "rows the app wrote\n")
         self.write(".auto-dev/app-appeared.json", json.dumps(

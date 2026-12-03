@@ -50,10 +50,12 @@ are yours, besides steps 3–9 below:
   round.
 - **The coder verifies again.** Each correction ends with the coder's own
   verification. When another worker changed the code since (the acceptance
-  tester's repair, the fixer), commits came in from outside the run, or a fix
-  changed PLAN.md's conditions, `next` spawns the coder in verify mode before
-  the quality gate, at no round. You
-  only spawn what `next` names.
+  tester's repair, the fixer), commits came in from outside the run, or
+  PLAN.md's conditions changed (a fix, or your user's own edit at a stop),
+  `next` spawns the coder in verify mode, at no round. When a correction
+  answered an `evidence` finding with new evidence and no code change, the
+  review judges the new evidence in a pass of its own. You only spawn what
+  `next` names.
 - **Evidence from the running application.** The description shows what
   `autodev.py app` recorded for each requirement exercised in the running app,
   and `next` checks that evidence before it generates the description. When it

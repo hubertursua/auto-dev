@@ -117,7 +117,8 @@ Then do the two reviews in this order, each ending with its report written.
    finding in Category `evidence` when a condition's evidence doesn't show it
    holds. A condition SPEC_EVAL.md itself leaves `unmet` or `partial`, other
    than for a defective check, is a correctness finding on the code that
-   fails it. A check the coder lists under *Defective acceptance checks* that
+   fails it, and an integrity finding it leaves Unjustified is a `tests`
+   finding on that test. A check the coder lists under *Defective acceptance checks* that
    you agree is wrong is an `acceptance-check` finding; one you find right
    is no finding. Checks kept: {{checks_kept}}. When set, the user kept these
    acceptance checks as written at a stop: judge them as written, and never

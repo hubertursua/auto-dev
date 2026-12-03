@@ -1325,9 +1325,11 @@ def evidence_issues(state, ad):
 
 
 def evidence_age_issues(state, ad, n):
-    """The coder wrote SPEC_EVAL.md in this job: a report older than the job's
-    brief (the first brief of a refused job's retries, whose files the retry
-    may start from) is an earlier job's, returned as if verified again."""
+    """The coder verified in this job: `verify prep` noted the tree it checked
+    (evidence/tree-start.txt) after the job's brief (the first brief of a
+    refused job's retries, whose files the retry may start from), that tree is
+    SPEC_EVAL.md's, and the report was written after the brief too. Otherwise
+    the report is an earlier job's, or verified other code."""
     briefs_ = {b["n"]: b for b in state.get("briefs") or [] if b.get("worker") == "coder"}
     first, seen = n, set()
     while briefs_.get(first, {}).get("retry") is not None and first not in seen:
@@ -1335,13 +1337,29 @@ def evidence_age_issues(state, ad, n):
         first = briefs_[first]["retry"]
     try:
         briefed = (ad / "briefs" / f"coder-{first}.md").stat().st_mtime_ns
-        written = (ad / "SPEC_EVAL.md").stat().st_mtime_ns
     except OSError:
         return []  # no brief file (a job recorded by hand): nothing to compare
-    if written < briefed:
-        return [("SPEC_EVAL.md is older than this job's brief: it is an earlier job's "
-                 "report. Verify the code as it is (from `verify prep`) and write it again")]
-    return []
+    report, start = ad / "SPEC_EVAL.md", ad / "evidence" / "tree-start.txt"
+    issues = []
+    if report.stat().st_mtime_ns < briefed:
+        issues.append("SPEC_EVAL.md is older than this job's brief: it is an earlier job's "
+                      "report. Verify the code as it is (from `verify prep`) and write it "
+                      "again")
+    try:
+        prepped = start.read_text(encoding="utf-8").strip()
+        fresh = start.stat().st_mtime_ns >= briefed
+    except OSError:
+        prepped, fresh = None, False
+    found = re.search(r"([0-9a-f]{64}|[0-9a-f]{40})",
+                      art.header_line(art.read(report), "Tree:") or "")
+    if not fresh:
+        issues.append("`verify prep` did not run in this job (evidence/tree-start.txt is "
+                      "missing or older than your brief): verify the code from step 1")
+    elif found and prepped != found.group(1):
+        issues.append(f"SPEC_EVAL.md's Tree line is {found.group(1)}, but `verify prep` "
+                      f"last checked {prepped}: run your verification from `verify prep` on "
+                      "the code as it is, and write the hash `verify tree` prints")
+    return issues
 
 
 def derive_reviewer(data, ad, state):

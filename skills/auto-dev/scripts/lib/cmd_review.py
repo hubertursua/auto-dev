@@ -35,9 +35,10 @@ The gate summaries (post-plan, pr, ready, main)
     ready (the ready-for-review gate, on the draft PR once its reviews have
     settled): every report is fresh, one passing lint report per gate command
     (or skipped, for a test check the quality gate left to CI),
-    no submodule holds uncommitted edits (`git submodule foreach` lists them),
-    no Unjustified integrity finding is open; then the draft PR and its CI, the
-    acceptance block (which names each condition SPEC_EVAL.md's Level column
+    no submodule holds uncommitted edits (`git submodule foreach` lists them);
+    then the draft PR and its CI, the acceptance block (which names each
+    Unjustified integrity finding still open, for the user to decide, and
+    each condition SPEC_EVAL.md's Level column
     marks not verified against the running system, with its reason, counts
     those checked against it, says so when the app the run recipe started
     could not be stopped, and names each behavior change no condition asked
@@ -267,12 +268,13 @@ def acceptance_block(ad, state=None, view=None, names=None):
                 named.append(f"{who} Adequate: {row.get('Evidence', '')}")
         else:
             named.append(f"{who} {verdict}: {row.get('Evidence', '')}")
-    unjustified = [f for f in ev["integrity"]
-                   if f.get("Judgment", "").strip().lower() == "unjustified"]
-    if unjustified:
-        raise Fail("SPEC_EVAL.md has an Unjustified integrity finding still open: the "
-                   "review pass did not settle; do not ask the gate", FAILED,
-                   "PRECONDITION")
+    # An Unjustified test change still open (the review's finding for it left
+    # for want of a round, or signed off): the user decides, never a dead end.
+    for f in ev["integrity"]:
+        if f.get("Judgment", "").strip().lower() == "unjustified":
+            view.decide(f"Test change not justified, still open: {f.get('Location', '')} "
+                        f"{f.get('Finding', '')} ({gate_view.short(f.get('Reason', ''), 200)})"
+                        " — ship it anyway?")
     justified = [f"{f.get('Location', '')} {f.get('Finding', '')} ({f.get('Reason', '')})"
                  for f in ev["integrity"]
                  if f.get("Judgment", "").strip().lower() == "justified"]
