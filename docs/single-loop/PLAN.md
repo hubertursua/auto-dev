@@ -63,16 +63,16 @@ conflicting instructions skills can't fix.
 | code-reviewer | `merge:reviewer` | Three independent readers (2), but the standard lane's `reviewer` already does review and judging in one; whether three readers find what one misses is the panel numbers' question. Worklist item 2. | `agents/code-reviewer.md:3`, `agents/reviewer.md:3` | low |
 | review-judge | `merge:reviewer` | Runs after the panel on every pass and exists to judge it, so it goes with the panel (item 2); its security-verify mode goes with item 3. | `agents/review-judge.md:14` | low |
 | security-reviewer | `merge:reviewer` | Runs alongside the panel over the same diff on every high-risk pass, the kit's merge test, and the standard lane's `reviewer` already covers security; no metric decides it yet. Worklist item 3. | `agents/security-reviewer.md:3` | low |
-| triager | `merge:coder` (CI mode) | Neither of what keeps it apart is one of the kit's three reasons: its context is small (10.6k peak in 4.21), and its boundary is a rule, not a tool limit (it has Bash and Write; it may not change source, and `record` reverts any change it made). Its CI result feeds a coder correction, the chain the kit says to merge. Human mode stays as-tool. Worklist item 1, pending the numbers and open question 3. | `agents/triager.md:16`, `lib/tree_guard.py:28` | low |
+| triager | `as-tool` | Untrusted CI logs and PR comments stop at a worker whose job doesn't reward acting on them; the coder, which edits code and runs commands, gets a short required change, never the raw text. Not one of the kit's three reasons (its context is small, 10.6k peak in 4.21), but the maintainer made the boundary a requirement (open question 3). Today the boundary is a rule plus an undo: it has Bash and Write, and `record` reverts any change it made. | `agents/triager.md:16`, `lib/tree_guard.py:28` | medium |
 | lookup | `as-tool` | Keeps source out of the orchestrator and answers facts, never verdicts (1). Its saved-profile question has a fixed form: worklist item 3. | `agents/lookup.md:14`, `lib/cmd_next.py:20-24` | medium |
 | fixer | `as-tool` | May change `PLAN.md` and acceptance checks, which the coder must never touch: one file would hold conflicting instructions (3). | `agents/fixer.md:12` | medium |
 
 No row is `fold` or `keep`. Every worker already has the as-tool shape the
 kit's step 4 builds: one brief, one structured result (the `auto-dev-result`
 block, its tokens fixed in `lib/briefs.py` `RESULTS`), and the orchestrator
-keeps the conversation. No worker talks to the user. The four `merge` rows are
+keeps the conversation. No worker talks to the user. The three `merge` rows are
 candidates at `low` confidence, each waiting on numbers the worklist names;
-the agent each would merge into (`reviewer`, `coder`) stays, so its own row
+the agent each would merge into (`reviewer`) stays, so its own row
 keeps `as-tool`. The one fold is of a question, not an agent: the lookup's
 saved-profile check (item 4).
 
@@ -101,7 +101,6 @@ Glue that goes away as subagents fold (routers, classifiers, planners, context p
   `findings.md`, the re-votes, and `SLOTS` in `lib/cmd_next.py`.
   `lib/judgment.py` stays, since the standard-risk reviewer builds its report
   with it (`review-build --solo`).
-- Item 1 would retire the triage file's hand-off into a coder correction.
 
 ## Prompt notes
 
@@ -195,7 +194,7 @@ thresholds below are the ones the 6.0.0 plan wrote down (W5). Each is also
 held to CLAUDE.md's measured-set rule. There are no as-tool items: every
 worker already is one.
 
-- [ ] 1. `merge: triager (CI mode) into the coder's correction` · expected verdict for the merged agent: `as-tool` (the coder) · try when most triages return `CODE` and the triager's time is a large share of the correction, and open question 3 allows it · variant: · compared with: · result:
+- [x] 1. ~~`merge: triager (CI mode) into the coder's correction`~~ · dropped by the maintainer, 2026-12-03 (open question 3): the saving is one Sonnet spawn on red CI, and the cost is untrusted log text reaching the worker that writes code · variant: none · result: not built
 - [ ] 2. `merge: code-review panel + review-judge into one reviewer with three lenses (high risk)` · expected verdict: `as-tool` (the `reviewer` shape) · try when, over at least 20 high-risk runs, fewer than 1 run in 10 has a finding only one slot raised that the judge kept · variant: · compared with: · result:
 - [ ] 3. `merge: security-reviewer (and the judge's security-verify mode) into that reviewer (high risk)` · expected verdict: `as-tool` · only after item 2 holds; no number decides it yet: `metrics.json` would first need the high-risk security findings kept per run · variant: · compared with: · result:
 - [ ] 4. `fold: the lookup's saved-profile question into a script` · expected: a script step in `next --repo`, no worker · try when that question is most of the lookups and a script can answer it from the profile and the repo's files · variant: · compared with: · result:
@@ -230,11 +229,11 @@ to the estimate.
    tests on the result (closer to the kit's "did the task get done")? Either
    needs a small adapter to the kit's `results.jsonl` before `compare.py` and
    `estimate.py` can read it.
-3. **Is the triager's boundary a requirement?** Today it is a rule plus an
-   undo, not a tool limit: the triager has Bash and Write, and `record`
-   reverts a change after it returns. If untrusted CI log text must never
-   reach a worker whose job is to write source, item 1 is off the list
-   whatever the numbers say.
+3. **Is the triager's boundary a requirement?** Answered 2026-12-03: yes.
+   Untrusted CI log text never reaches a worker whose job is to write source,
+   so item 1 is dropped. The boundary stays as it is (a rule, plus `record`
+   reverting a change); taking Write from the triager was offered and not
+   taken.
 4. **Could the panel's `/code-review` return less?** Its nested subagents were
    12% of subagent time in 4.21 (a correction's re-review already skips the
    skill, `agents/code-reviewer.md:88`). The kit asks this before accepting a
@@ -246,6 +245,8 @@ to the estimate.
 ## Left as it is, and why
 
 - No `keep` rows: no worker talks to the user, and no outside party owns one.
+- The triager, both modes: untrusted text stays out of the coder (open
+  question 3, worklist item 1 dropped).
 - Considered and dropped by the 6.0.0 findings, and the audit agrees: the
   planner into the coder (the checks must come from the plan before the
   build), the fixer into the coder (conflicting instructions), the triager's
