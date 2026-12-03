@@ -45,7 +45,9 @@ it wasn't offered or no line tells. `spawns.continued` counts them.
 Tokens come from the plugin's SubagentStop hook (scripts/spawn-tokens.py),
 which appends one line per stopped auto-dev worker to the run's tokens file,
 beside its metrics copy (tokens_path): the worker's job and the cumulative
-usage in its transcript. Each line counts toward the latest attempt of that
+usage in its transcript and in those of the agents it spawned (a skill's own
+subagents, such as /code-review's; the line's `nested` says how much of it
+theirs is, and metrics.json reads only the sum). Each line counts toward the latest attempt of that
 job sent out no later than the line (and none after the job's last attempt
 ended); a line for an agent seen before counts only what it added since. An
 attempt with no line has `tokens` null, never an estimate: without the plugin
@@ -322,8 +324,8 @@ def seconds_by_worker(attempts_):
 
 def token_lines(state):
     """The run's lines of its tokens file, each with `added`: the counts it
-    adds to what the same agent's earlier line had (a continued agent's
-    transcript holds both jobs). [] when there is no file or it can't be read;
+    adds to the highest the same agent's earlier lines had (a continued
+    agent's transcript holds both jobs). [] when there is no file or it can't be read;
     a line that isn't one the hook writes is skipped."""
     try:
         text = tokens_path(state).read_text(encoding="utf-8")
@@ -346,7 +348,9 @@ def token_lines(state):
         agent = (line.get("session"), line.get("agent"))
         before = seen.get(agent, dict.fromkeys(TOKEN_KEYS, 0))
         line["added"] = {k: max(0, line["usage"][k] - before[k]) for k in TOKEN_KEYS}
-        seen[agent] = line["usage"]
+        # The highest count so far: a line that missed a nested agent (its
+        # meta file read mid-write) must not make the next line count it twice.
+        seen[agent] = {k: max(before[k], line["usage"][k]) for k in TOKEN_KEYS}
     return lines
 
 

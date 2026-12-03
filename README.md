@@ -1114,7 +1114,7 @@ library, except where they read YAML:
 | `check-fresh.py` | checks each report was produced on the code as it is now |
 | `check-tests.py` | the verifier's test-integrity audit, run by `autodev.py verify prep`: it also refuses any change to a line an acceptance tests commit added |
 | `mutate.py` | the verifier's mutation testing, run by `autodev.py mutants run`; restores every file afterwards |
-| `spawn-tokens.py` | the plugin's `SubagentStop` hook (`hooks/hooks.json`): when an auto-dev worker stops, it sums the tokens in the worker's transcript and appends one line of counts to the run's tokens file, for `metrics.json`. It always exits 0, so it never keeps a worker from stopping |
+| `spawn-tokens.py` | the plugin's `SubagentStop` hook (`hooks/hooks.json`): when an auto-dev worker stops, it sums the tokens in the worker's transcript and in those of the agents it spawned (a skill's own subagents, such as `/code-review`'s), and appends one line of counts to the run's tokens file, for `metrics.json`. It always exits 0, so it never keeps a worker from stopping |
 
 ## Models and effort
 

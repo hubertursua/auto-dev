@@ -1357,7 +1357,7 @@ class SpawnTokensTest(unittest.TestCase):
         env = {**os.environ, "AUTO_DEV_METRICS_DIR": str(self.metrics)}
         return subprocess.run([sys.executable, str(SCRIPTS / "spawn-tokens.py")],
                               input=stdin, capture_output=True, text=True, env=env,
-                              check=False)
+                              check=False, timeout=60)  # a walk that loops fails, not hangs
 
     def stop(self, transcript, agent="a1"):
         return self.hook(json.dumps({
@@ -1389,6 +1389,104 @@ class SpawnTokensTest(unittest.TestCase):
         # Counts only: no prompt text, path or code.
         self.assertNotIn(str(self.tmp), lines[0])
         self.assertNotIn("secret", lines[0])
+
+    def test_it_adds_the_agents_the_worker_spawned_at_any_depth(self):
+        # A panelist's /code-review skill spawns an agent (c1), which spawns
+        # another (g1). Claude Code writes them beside the worker's transcript,
+        # each with a meta file naming its parent. An unrelated agent (x1), an
+        # auto-dev worker (w2, which records its own line), what w2 spawned
+        # (w3) and an agent whose transcript isn't written yet (n1) don't count.
+        prompt = f"Your brief is at {self.ad}/briefs/code-reviewer-4.md. Read it first."
+        path = self.transcript(prompt, ("m1", self.usage(1, 2, 3, 4)))
+
+        def agent(name, parent, agent_type, *usages):
+            (self.tmp / f"agent-{name}.meta.json").write_text(json.dumps(
+                {"agentType": agent_type, "parentAgentId": parent}))
+            if name == "a1":
+                return  # the worker: its transcript is already written
+            lines = [{"type": "assistant", "message": {"id": f"{name}-{i}", "usage": u}}
+                     for i, u in enumerate(usages)]
+            (self.tmp / f"agent-{name}.jsonl").write_text(
+                "\n".join(json.dumps(x) for x in lines) + "\n")
+        agent("a1", "zz", "auto-dev:auto-dev-code-reviewer")
+        agent("c1", "a1", "general-purpose", self.usage(10, 20, 30, 40),
+              self.usage(1, 1, 1, 1))
+        agent("g1", "c1", "Explore", self.usage(100, 200, 300, 400))
+        agent("x1", "zz", "general-purpose", self.usage(9999, 9999, 9999, 9999))
+        agent("w2", "a1", "auto-dev:auto-dev-lookup", self.usage(7777, 7777, 7777, 7777))
+        agent("w3", "w2", "general-purpose", self.usage(5555, 5555, 5555, 5555))
+        agent("n1", "c1", "general-purpose")
+        (self.tmp / "agent-n1.jsonl").unlink()
+        (self.tmp / "agent-bad.meta.json").write_text("{not json")
+        r = self.stop(path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        line = json.loads(self.out.read_text().splitlines()[0])
+        self.assertEqual(line["nested"], {"agents": 2, "usage": {
+            "input": 111, "output": 221, "cache_read": 331, "cache_write": 441}})
+        self.assertEqual(line["usage"], {"input": 112, "output": 223, "cache_read": 334,
+                                         "cache_write": 445})
+
+    def nested_agent(self, name, meta, *usages, transcript=None):
+        (self.tmp / f"agent-{name}.meta.json").write_text(json.dumps(meta))
+        if transcript is None:
+            transcript = "\n".join(json.dumps({"type": "assistant", "message": {
+                "id": f"{name}-{i}", "usage": u}}) for i, u in enumerate(usages)) + "\n"
+        (self.tmp / f"agent-{name}.jsonl").write_text(transcript)
+
+    def test_a_loop_in_the_meta_files_counts_each_agent_once(self):
+        # The worker's own meta (no auto-dev type, as a hand-written one might
+        # be) names its grandchild as its parent: the walk comes back to it.
+        prompt = f"Your brief is at {self.ad}/briefs/reviewer-1.md. Read it first."
+        path = self.transcript(prompt, ("m1", self.usage(1, 1, 1, 1)))
+        own = path.read_text()
+        self.nested_agent("a1", {"parentAgentId": "g1"}, transcript=own)
+        self.nested_agent("c1", {"parentAgentId": "a1"}, self.usage(10, 10, 10, 10))
+        self.nested_agent("g1", {"parentAgentId": "c1"}, self.usage(100, 100, 100, 100))
+        r = self.stop(path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        line = json.loads(self.out.read_text().splitlines()[0])
+        self.assertEqual(line["nested"]["agents"], 2)
+        self.assertEqual(line["usage"]["input"], 111)
+
+    def test_a_bad_nested_file_never_costs_the_worker_its_own_line(self):
+        prompt = f"Your brief is at {self.ad}/briefs/code-reviewer-1.md. Read it first."
+        path = self.transcript(prompt, ("m1", self.usage(1, 2, 3, 4)))
+        self.nested_agent("c1", {"parentAgentId": ["a1"]}, self.usage(9, 9, 9, 9))
+        self.nested_agent("c2", {"parentAgentId": "a1"}, transcript=json.dumps(
+            {"type": "assistant", "message": {"id": "x", "usage": {"input_tokens": "n/a"}}}))
+        self.nested_agent("c3", {"parentAgentId": "a1"}, self.usage(10, 20, 30, 40))
+        r = self.stop(path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        line = json.loads(self.out.read_text().splitlines()[0])
+        self.assertEqual(line["nested"], {"agents": 1, "usage": {
+            "input": 10, "output": 20, "cache_read": 30, "cache_write": 40}})
+        self.assertEqual(line["usage"]["input"], 11)
+
+    def test_the_agent_id_comes_from_the_hook_or_else_the_file_name(self):
+        prompt = f"Your brief is at {self.ad}/briefs/code-reviewer-1.md. Read it first."
+        path = self.transcript(prompt, ("m1", self.usage(1, 1, 1, 1)))  # agent-a1.jsonl
+        self.nested_agent("c1", {"parentAgentId": "a1"}, self.usage(10, 10, 10, 10))
+        self.nested_agent("c9", {"parentAgentId": "h9"}, self.usage(100, 100, 100, 100))
+        self.nested_agent("top", {"agentType": "general-purpose"}, self.usage(7, 7, 7, 7))
+        self.stop(path, agent="h9")  # the hook's id wins over the file's
+        self.hook(json.dumps({"session_id": "s1", "agent_type": "auto-dev:auto-dev-coder",
+                              "agent_transcript_path": str(path)}))  # no id: the file's
+        other = self.tmp / "worker.jsonl"
+        other.write_text(path.read_text())
+        self.hook(json.dumps({"session_id": "s1", "agent_type": "auto-dev:auto-dev-coder",
+                              "agent_transcript_path": str(other)}))  # no id at all
+        lines = [json.loads(x) for x in self.out.read_text().splitlines()]
+        self.assertEqual([x["usage"]["input"] for x in lines], [101, 11, 1])
+        self.assertEqual([x["nested"]["agents"] for x in lines], [1, 1, 0])
+
+    def test_a_worker_that_spawned_nothing_has_no_nested_usage(self):
+        prompt = f"Your brief is at {self.ad}/briefs/coder-1.md. Read it first."
+        path = self.transcript(prompt, ("m1", self.usage(1, 2, 3, 4)))
+        self.assertEqual(self.stop(path).returncode, 0)
+        line = json.loads(self.out.read_text().splitlines()[0])
+        self.assertEqual(line["nested"]["agents"], 0)
+        self.assertEqual(line["usage"], {"input": 1, "output": 2, "cache_read": 3,
+                                         "cache_write": 4})
 
     def test_a_continued_worker_s_line_names_its_latest_job(self):
         # `next` sent coder #3, a follow-up, to the agent that did coder #2: its

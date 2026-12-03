@@ -12730,6 +12730,28 @@ class MetricsTest(OverrideCase):
                          {"offered": 2, "continued": 1, "fresh": 1})
         self.assertEqual(data["spawns"]["by_worker"], {"planner": 2, "plan-critic": 2})
 
+    def test_a_line_that_dips_never_makes_the_next_count_twice(self):
+        # A continued worker's three lines; the middle one missed a nested agent
+        # (its meta file read mid-write). The next line adds only what is new.
+        sys.path.insert(0, str(SCRIPTS))
+        try:
+            from lib import metrics as metrics_lib
+        finally:
+            sys.path.remove(str(SCRIPTS))
+        self.expect("planner", "FITS", **PLANNED)
+        state = self.state()
+        key = metrics_lib.run_key(state["artifact_dir"])
+        path = metrics_lib.tokens_path(state)
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+        def line(at, n):
+            return json.dumps({"run": key, "job": "planner-1", "session": "s",
+                               "agent": "a1", "at": at,
+                               "usage": dict.fromkeys(metrics_lib.TOKEN_KEYS, n)})
+        path.write_text("\n".join([line(1.0, 150), line(2.0, 120), line(3.0, 180)]) + "\n")
+        added = [x["added"]["input"] for x in metrics_lib.token_lines(state)]
+        self.assertEqual(added, [150, 0, 30])
+
     def test_a_follow_up_with_no_agent_id_on_either_side_is_not_called_continued(self):
         sys.path.insert(0, str(SCRIPTS))
         try:
