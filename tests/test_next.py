@@ -1414,23 +1414,6 @@ class BuildTest(NextCase):
         self.assertIn("its 2 corrections", " ".join(out["REPORT"]))
         self.assert_counted(9, "the quality gate is red after its correction", 5)
 
-    def test_a_red_gate_gets_a_second_correction_when_the_first_changed_what_fails(self):
-        self.plan_session()
-        self.resume()
-        self.expect("coder", "BUILT", blocked="0", test_changes="none")
-        (self.worktree / "due.ts").write_text("export const due = 1;\n")
-        self.quality_gate(red="echo one unused import; false")
-        out, jobs = self.expect("coder", "BUILT", blocked="0", test_changes="none")
-        self.assertNotIn("BUDGET", out)
-        self.quality_gate(red="echo one type error; false")  # progress: another output
-        out, jobs = self.expect("coder", "BUILT", blocked="0", test_changes="none")
-        self.assertEqual(self.mode(*jobs[0]), "correction")
-        self.assertNotIn("BUDGET", out)  # the second is free too
-        self.quality_gate(red="echo two type errors; false")
-        out = self.next(4)  # two corrections, still red: the user decides
-        self.assertIn("its 2 corrections", " ".join(out["REPORT"]))
-        self.assert_counted(9, "the quality gate is red after its correction", 5)
-
     def test_a_red_gate_goes_to_the_coder_once_then_stops(self):
         self.plan_session()
         self.resume()
