@@ -133,7 +133,8 @@ Orchestrator (main agent) ── runs the `next` loop and the human gates; never
                               writes a check for a fault the verifier saw in the running app,
                               committed before the coder fixes it (Phase 6)
             Lookup .......... reads code, diffs or long files and answers the orchestrator in a line
-            Fixer ........... at a stop, does what you said to fix it, and nothing more (any phase)
+            Fixer ........... at a stop or the ready-for-review gate, does what you said to fix,
+                              and nothing more (any phase)
 ```
 
 One document describes the work. `PLAN.md` holds the conditions, which answer
@@ -477,7 +478,8 @@ The planner says whether the task fits one PR:
   tester's fault mode, before the coder's correction. The profiler runs only when the repo has
   no saved profile (once more for each change you ask for to its draft), the triager only when CI fails or a person comments,
   `lookup` when the orchestrator needs a fact from the code, and the fixer
-  only when you tell a stopped run how to fix it. When `PLAN.md`
+  only when you tell a stopped run how to fix it, or name what to fix at the
+  ready-for-review gate. When `PLAN.md`
   has security criteria, the security reviewer for sensitive paths takes the
   regular one's place.
 - **OVERSIZED** — several independent deliverables or subsystems, or a large
@@ -1106,7 +1108,7 @@ so a new release is picked up without editing the plugin.
 | Security reviewer (`PLAN.md` has security criteria) | `auto-dev:security-reviewer-sensitive` | `opus` · high | —        |
 | Triager (red CI, human PR comments)      | `auto-dev:triager`               | `sonnet` · high   | —        |
 | Orchestrator lookups                     | `auto-dev:lookup`                | `haiku` · medium  | —        |
-| Fixer (your instruction at a stop)       | `auto-dev:fixer`                 | `opus` · high     | —        |
+| Fixer (your instruction at a stop or the ready-for-review gate) | `auto-dev:fixer` | `opus` · high     | —        |
 
 `next` names each type as `auto-dev:<worker>`; a plugin install lists them as
 `auto-dev:auto-dev-<worker>`, and the orchestrator maps one to the other.
@@ -1204,7 +1206,7 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `spec-problems/` | Phase 6 | a condition a later worker found wrong or missing in `PLAN.md` (`<worker>-<n>.md`), for you to decide |
 | `lookups/` | any phase | lookup answers |
 | `tree/` | `autodev.py record` | a repo file a worker that never changes the repo changed anyway, as the worker left it, before `record` put it back (`tree/<worker>-<n>/<path>`) |
-| `override/` | at a stop, the fixer and `autodev.py next` | the fixer's report (`fixer-<n>.md`); the run's `PLAN.md` and checks as they were before it ran (`fixer-<n>.before/`), and, when it ended without fixing, the repo files it changed, as it left them, before they were put back (`fixer-<n>.after/`) |
+| `override/` | at a stop or the ready-for-review gate's fix, the fixer and `autodev.py next` | the fixer's report (`fixer-<n>.md`); the run's `PLAN.md` and checks as they were before it ran (`fixer-<n>.before/`), and, when it ended without fixing, the repo files it changed, as it left them, before they were put back (`fixer-<n>.after/`) |
 
 ## Safety
 

@@ -193,7 +193,7 @@ worker's model and tools are fixed by its agent file:
 | Security reviewer, sensitive paths (Phase 6, high risk) | `auto-dev:security-reviewer-sensitive` | `opus` · high | — |
 | Triager: red CI, human PR comments (Phase 6) | `auto-dev:triager` | `sonnet` · high | — |
 | Your read-and-answer lookups | `auto-dev:lookup` | `haiku` · medium | — |
-| Fixer: the user's instruction at a stop | `auto-dev:fixer` | `opus` · high | — |
+| Fixer: the user's instruction at a stop or the ready-for-review gate | `auto-dev:fixer` | `opus` · high | — |
 
 A worker with a turn cap (`maxTurns` in its frontmatter) that ends with no
 result file is sent out once more, told to keep its edits and finish; a
