@@ -1,9 +1,9 @@
 # Jira
 
 auto-dev only moves a ticket between states. It never comments on a ticket or
-edits its fields. `next` decides when (after the size check, after the PR opens,
-after the merge) and asks the user first; this file says how. What each gate
-option does is in `references/tables.md`.
+edits its fields. `next` decides when (after the size check, after the PR is
+marked ready, after the merge) and asks the user first; this file says how.
+What each gate option does is in `references/tables.md`.
 
 ## MCP tools
 

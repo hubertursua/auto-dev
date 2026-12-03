@@ -219,7 +219,7 @@ When `next` asks for it, write this for the user, filling every line from
 - **Quality gate:** <each check and its final status>
 - **Checked at:** <the verified commit>
 - **Review:** <must-fix fixed and open, from the code and security reviews; pre-existing findings the user ignored>
-- **Jira:** <transitions made | none — no ticket>
+- **Jira:** <transitions made, and the ticket left In Review when `next` says the PR merged off the default branch | none — no ticket>
 - **Iteration budget:** <remaining>/<total>
 
 **Assumptions:** <the ones a reviewer should know about>

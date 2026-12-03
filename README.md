@@ -680,9 +680,10 @@ run on the change, and the gate is asked again. What each option does is in
   else a Summary. A checklist box in the template is ticked only when the
   run's files show it is true. What auto-dev adds is the same in every repo:
   one **evidence block** (the acceptance results with their details folded,
-  the quality gate, the reviews, the assumptions to check and the commit they
-  were checked at) under the template's testing heading, else under
-  `## Verification`, and the closing `Generated with Claude Code` line. Only
+  the quality gate, the reviews, your overrides, the assumptions to check and
+  the commit they were checked at) under the template's testing heading, or
+  the heading the profile names, else under `## Verification`, and the
+  closing `Generated with Claude Code` line. Only
   the evidence block is held to auto-dev's wording checks (no internal IDs or
   pipeline terms); the whole description is checked for secrets and local
   paths, and a refresh replaces only the evidence block, so what you edit on
@@ -707,8 +708,9 @@ run on the change, and the gate is asked again. What each option does is in
   the run stops before its push and asks you to force-push it yourself: auto-dev
   never force-pushes. auto-dev has no staging step; the PR targets the base
   branch.
-- **Jira** only moves the ticket (In Progress → In Review → Done), and is
-  skipped without a ticket. The ticket's text is stored at setup and given to
+- **Jira** only moves the ticket (In Progress → In Review → Done; Done only
+  when the PR merges into the repo's default branch), and is skipped without
+  a ticket. The ticket's text is stored at setup and given to
   the planner and the plan critic, which have no Jira access
   (`skills/auto-dev/references/gates-and-jira.md`).
 - **CI** is watched with a time limit on the draft PR, again once it is marked
