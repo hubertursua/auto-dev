@@ -69,6 +69,7 @@ that a script can check, add it there.
   `tests/test_check_identity.py` (`tools/check-identity.py`),
   `tests/test_check_pr.py` (`tools/check-pr.py`),
   `tests/test_run_tests.py` (`tools/run-tests.py`),
+  `tests/test_compare_metrics.py` (`tools/compare-metrics.py`),
   `tests/test_eval_run.py` (`tools/eval-run.py`) or
   `tests/test_eval_fixtures.py` (the eval fixtures;
   regenerate them with `AUTODEV_WRITE_FIXTURES=1 python3 -m unittest

@@ -1307,5 +1307,102 @@ class ProfilePathTest(GitRepoCase):
         self.assertNotIn("FOUND", r.stdout)
 
 
+class SpawnTokensTest(unittest.TestCase):
+    """spawn-tokens.py, the plugin's SubagentStop hook: run as Claude Code
+    runs it, with the hook's JSON on stdin and a throwaway transcript."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        sys.path.insert(0, str(SCRIPTS))
+        self.addCleanup(sys.path.remove, str(SCRIPTS))
+        from lib import state as st
+        self.ad = self.tmp / "wt" / ".auto-dev"
+        state = st.new_state({"text": "t"}, {"name": "app"}, self.tmp / "wt",
+                             "feat/due-dates", {}, 3)
+        st.save(self.ad, state)
+        self.metrics = self.tmp / "metrics"
+        self.out = self.metrics / "app" / "feat-due-dates.tokens.jsonl"
+
+    def transcript(self, prompt, *usages, extra=""):
+        """A subagent transcript: the brief prompt, then one assistant line per
+        usage (a repeated id is the same request, spread over two lines)."""
+        lines = [{"type": "user", "message": {"role": "user", "content": prompt}}]
+        for msg_id, usage in usages:
+            lines.append({"type": "assistant", "message": {
+                "id": msg_id, "role": "assistant", "usage": usage,
+                "content": [{"type": "text", "text": "secret code"}]}})
+        path = self.tmp / "agent-a1.jsonl"
+        path.write_text("\n".join(json.dumps(x) for x in lines) + "\n" + extra)
+        return path
+
+    def hook(self, stdin):
+        env = {**os.environ, "AUTO_DEV_METRICS_DIR": str(self.metrics)}
+        return subprocess.run([sys.executable, str(SCRIPTS / "spawn-tokens.py")],
+                              input=stdin, capture_output=True, text=True, env=env,
+                              check=False)
+
+    def stop(self, transcript, agent="a1"):
+        return self.hook(json.dumps({
+            "hook_event_name": "SubagentStop", "session_id": "s1", "agent_id": agent,
+            "agent_type": "auto-dev:auto-dev-coder",
+            "agent_transcript_path": str(transcript)}))
+
+    def usage(self, i, o, read, write):
+        return {"input_tokens": i, "output_tokens": o, "cache_read_input_tokens": read,
+                "cache_creation_input_tokens": write}
+
+    def test_it_sums_the_transcript_s_usage_into_one_line(self):
+        prompt = f"Your brief is at {self.ad}/briefs/coder-2.md. Read it first."
+        path = self.transcript(prompt, ("m1", self.usage(2, 1, 10, 100)),
+                               ("m1", self.usage(2, 40, 10, 100)),  # m1 again: counts once
+                               ("m2", self.usage(3, 5, 110, 7)),
+                               extra="{not json\n")
+        r = self.stop(path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = self.out.read_text().splitlines()
+        self.assertEqual(len(lines), 1)
+        line = json.loads(lines[0])
+        from lib import metrics
+        self.assertEqual(line["run"], metrics.run_key(self.ad))
+        self.assertEqual(line["job"], "coder-2")
+        self.assertEqual((line["session"], line["agent"]), ("s1", "a1"))
+        self.assertEqual(line["usage"], {"input": 5, "output": 45, "cache_read": 120,
+                                         "cache_write": 107})
+        # Counts only: no prompt text, path or code.
+        self.assertNotIn(str(self.tmp), lines[0])
+        self.assertNotIn("secret", lines[0])
+
+    def test_a_second_stop_appends_a_line(self):
+        prompt = f"Your brief is at {self.ad}/briefs/plan-critic-1.md. Read it first."
+        path = self.transcript(prompt, ("m1", self.usage(1, 1, 1, 1)))
+        self.stop(path)
+        self.stop(path)
+        lines = [json.loads(x) for x in self.out.read_text().splitlines()]
+        self.assertEqual([x["job"] for x in lines], ["plan-critic-1", "plan-critic-1"])
+
+    def test_it_exits_0_and_writes_nothing_when_it_can_t_read_a_run(self):
+        no_brief = self.transcript("Look up where dates are parsed.",
+                                   ("m1", self.usage(1, 1, 1, 1)))
+        no_run = self.transcript(f"Your brief is at {self.tmp}/elsewhere/briefs/lookup-1.md.",
+                                 ("m1", self.usage(1, 1, 1, 1)))
+        for stdin in ("", "not json", "[]", json.dumps({"agent_id": "a1"}),
+                      json.dumps({"agent_transcript_path": str(self.tmp / "missing.jsonl")})):
+            with self.subTest(stdin=stdin):
+                r = self.hook(stdin)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("nothing written", r.stderr)
+        for path in (no_brief, no_run):
+            with self.subTest(path=path):
+                r = self.stop(path)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("nothing written", r.stderr)
+        malformed = self.tmp / "bad.jsonl"
+        malformed.write_bytes(b"\xff\xfe garbage")
+        r = self.stop(malformed)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(self.out.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

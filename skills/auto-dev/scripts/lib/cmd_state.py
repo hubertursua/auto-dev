@@ -253,6 +253,9 @@ def gate(args):
     reason = args.reason
     entry = {"gate": args.gate, "choice": choice, "reason": reason, "at": st.now(),
              "seq": st.seq(state)}
+    asked = (state.get("asked") or {}).get(args.gate)
+    if asked:  # when `next` asked it: the wait is the person's (metrics.json)
+        entry["asked"] = asked
     key = gate_view.answer_key(reason,
                                gate_view.gate_names(Path(args.dir), state, args.gate))
     if key:
@@ -266,6 +269,10 @@ def gate(args):
     if args.gate == "ready" and choice != "fix":
         overrides.drop_gate_fix(state)  # a later answer replaces a fix not yet made
     number = GATE_PHASE[args.gate]
+    if asked:  # answered: the next ask is timed anew
+        del state["asked"][args.gate]
+        if not state["asked"]:
+            del state["asked"]
     state["gates"].append(entry)
     after = "continue"
     if choice == "hold":

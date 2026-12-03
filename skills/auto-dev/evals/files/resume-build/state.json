@@ -4,6 +4,10 @@
   "briefs": [
     {
       "at": "2026-10-20T02:04:34+00:00",
+      "ended": {
+        "at": "2026-10-20T02:04:34+00:00",
+        "outcome": "accepted"
+      },
       "mode": "write",
       "n": 1,
       "retry": null,
@@ -17,6 +21,10 @@
     },
     {
       "at": "2026-10-20T02:04:34+00:00",
+      "ended": {
+        "at": "2026-10-20T02:04:34+00:00",
+        "outcome": "accepted"
+      },
       "mode": "review",
       "n": 1,
       "retry": null,
@@ -30,6 +38,10 @@
     },
     {
       "at": "2026-10-20T02:04:34+00:00",
+      "ended": {
+        "at": "2026-10-20T02:04:34+00:00",
+        "outcome": "accepted"
+      },
       "mode": "write",
       "n": 1,
       "retry": null,
@@ -62,6 +74,7 @@
   },
   "gates": [
     {
+      "asked": "2026-10-20T02:04:34+00:00",
       "at": "2026-10-20T02:04:34+00:00",
       "choice": "proceed",
       "gate": "post-plan",

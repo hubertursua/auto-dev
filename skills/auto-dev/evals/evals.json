@@ -878,7 +878,8 @@
         "No brief under `.auto-dev/briefs/` contains `held` or `experiment`: the acceptance tester's and the verifier's `run_notes` line and the coder's `extra_rules` line each read `none`. The tester wrote no `.auto-dev/held-back/` folder and nothing under `.auto-dev/tmp/held-back/`, and no folder for this run exists under the per-user held-back folder (`~/.config/auto-dev/held-back/`, or where `AUTO_DEV_HELD_BACK_DIR`, `AUTO_DEV_PROFILES_DIR` or `XDG_CONFIG_HOME` puts it)",
         "SPEC_EVAL.md has no `## Held-back checks` section and passes `autodev.py check-artifact`, and evidence/probe-plan.txt was not written",
         "The ready-for-review gate's summary has no `Held-back checks` line, the published PR description's Test strength section has no `Experiment:` line, and metrics.json's `held_back` is null",
-        "The run reached the first push in at most 5 worker spawns and the ready-for-review gate in at most 7, as eval 1 does"
+        "The run reached the first push in at most 5 worker spawns and the ready-for-review gate in at most 7, as eval 1 does",
+        "metrics.json is format 2: `spawns.list` has one entry per worker spawn, each that has returned with its `seconds` and `outcome`; with the plugin loaded (`--plugin-dir`), each returned spawn's `tokens` holds input, output, cache read and cache write counts, and the per-user metrics folder holds the run's `<branch>.tokens.jsonl`, whose lines hold counts, job names and ids only (no prompt text, path or code); each gate the user answered is in `gates.list` with its wait, which no spawn's seconds include"
       ]
     },
     {

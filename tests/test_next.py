@@ -12197,7 +12197,7 @@ class MetricsTest(OverrideCase):
     def test_a_stop_writes_metrics_json_with_the_run_and_its_events(self):
         self.stopped_after_three_spawns()
         data = self.metrics()
-        self.assertEqual(data["metrics"], 1)
+        self.assertEqual(data["metrics"], 2)
         self.assertEqual(data["run"]["state"], "open")
         self.assertEqual(data["run"]["phase"], 2)
         self.assertEqual(data["events"], self.state()["events"])
@@ -12217,7 +12217,128 @@ class MetricsTest(OverrideCase):
 
     def test_spawns_count_each_time_a_brief_was_sent_out(self):
         self.stopped_after_three_spawns()
-        self.assertEqual(self.metrics()["spawns"], {"total": 3, "by_worker": {"planner": 3}})
+        spawns = self.metrics()["spawns"]
+        self.assertEqual((spawns["total"], spawns["by_worker"]), (3, {"planner": 3}))
+        # One attempt per send: the first two were sent out again with no result.
+        self.assertEqual([(a["worker"], a["brief"], a["attempt"], a["outcome"])
+                          for a in spawns["list"]],
+                         [("planner", 1, 1, "no result"), ("planner", 1, 2, "no result"),
+                          ("planner", 1, 3, "open")])
+        self.assertEqual(len(self.state()["briefs"][0]["resends"]), 2)
+        self.assertIsNone(spawns["list"][2]["seconds"])  # still out
+        for attempt in spawns["list"][:2]:
+            self.assertIsInstance(attempt["seconds"], int)
+
+    def test_every_format_2_key_is_there_and_tokens_are_null_unmeasured(self):
+        self.stopped_after_three_spawns()
+        data = self.metrics()
+        self.assertEqual(set(data["spawns"]), {"total", "by_worker", "list", "seconds"})
+        self.assertEqual(set(data["spawns"]["seconds"]), {"total", "by_worker"})
+        for attempt in data["spawns"]["list"]:
+            self.assertEqual(set(attempt), {"worker", "mode", "brief", "attempt",
+                                            "started", "seconds", "outcome", "tokens"})
+            self.assertIsNone(attempt["tokens"])  # no hook ran: never an estimate
+        self.assertEqual(data["tokens"], {"measured": 0, "unmeasured": 3, "total": None,
+                                          "by_worker": None})
+        self.assertEqual(data["gates"], {"total": 0, "seconds": 0, "list": []})
+        self.assertEqual(set(data["time"]), {"run_seconds", "worker_seconds",
+                                             "gate_seconds", "run_seconds_without_gates"})
+        self.assertEqual(data["time"]["gate_seconds"], 0)
+
+    def ago(self, seconds):
+        return (datetime.now(timezone.utc).replace(microsecond=0)
+                - timedelta(seconds=seconds)).isoformat()
+
+    def test_a_recorded_result_stamps_its_time_and_the_spawn_s_seconds(self):
+        (self.dir / "PLAN.md").write_text(self.plan_text)
+        self.expect("planner")
+        state = self.state()
+        state["briefs"][0]["at"] = self.ago(300)  # sent out five minutes ago
+        self.write_state(state)
+        self.answer("planner", 1, "FITS", **PLANNED)
+        self.critic()
+        self.stopped_at_the_post_plan_gate()
+        planner = self.state()["briefs"][0]
+        self.assertEqual(planner["ended"]["outcome"], "accepted")
+        attempt = self.metrics()["spawns"]["list"][0]
+        self.assertEqual((attempt["worker"], attempt["attempt"], attempt["outcome"]),
+                         ("planner", 1, "accepted"))
+        self.assertGreaterEqual(attempt["seconds"], 300)
+        self.assertLess(attempt["seconds"], 400)
+        self.assertEqual(self.metrics()["spawns"]["seconds"]["by_worker"]["planner"],
+                         attempt["seconds"])
+
+    def test_a_gate_s_wait_is_kept_apart_from_the_workers(self):
+        (self.dir / "PLAN.md").write_text(self.plan_text)
+        self.expect("planner", "FITS", **PLANNED)
+        self.critic()
+        out = self.next(5)
+        self.assertIn("post-plan gate", out["QUESTION"])
+        asked = self.state()["asked"]["post-plan"]
+        self.next(5)  # asked again before the answer: the first ask stands
+        self.assertEqual(self.state()["asked"]["post-plan"], asked)
+        state = self.state()
+        state["asked"]["post-plan"] = self.ago(600)  # the person took ten minutes
+        self.write_state(state)
+        self.after(out, "Stop")
+        self.next(4)
+        state = self.state()
+        self.assertNotIn("post-plan", state.get("asked", {}))
+        self.assertIn("asked", state["gates"][-1])
+        data = self.metrics()
+        [gate] = data["gates"]["list"]
+        self.assertEqual((gate["gate"], gate["choice"]), ("post-plan", "stop"))
+        self.assertGreaterEqual(gate["seconds"], 600)
+        self.assertEqual(data["gates"]["seconds"], gate["seconds"])
+        self.assertEqual(data["time"]["gate_seconds"], gate["seconds"])
+        self.assertLess(data["spawns"]["seconds"]["total"], 600)  # not the workers'
+        self.assertEqual(data["time"]["run_seconds_without_gates"],
+                         max(0, data["time"]["run_seconds"] - gate["seconds"]))
+
+    def test_tokens_come_from_the_hook_s_lines_for_the_run(self):
+        self.stopped_after_three_spawns()
+        state = self.state()
+        brief = state["briefs"][0]
+        # Sent out at 300, 200 and 100 seconds ago.
+        brief["at"], brief["resends"] = self.ago(300), [self.ago(200), self.ago(100)]
+        self.write_state(state)
+        sends = [brief["at"]] + brief["resends"]
+        start = datetime.fromisoformat(sends[0]).timestamp()
+        third = datetime.fromisoformat(sends[2]).timestamp()
+        sys.path.insert(0, str(SCRIPTS))
+        try:
+            from lib import metrics as metrics_lib
+        finally:
+            sys.path.remove(str(SCRIPTS))
+        key = metrics_lib.run_key(state["artifact_dir"])
+        usage = {"input": 10, "output": 20, "cache_read": 300, "cache_write": 40}
+        later = {"input": 15, "output": 30, "cache_read": 400, "cache_write": 40}
+        lines = [
+            # The first attempt's agent; then the same agent continued in the
+            # third attempt's window: only what it added counts there.
+            {"run": key, "job": "planner-1", "session": "s", "agent": "a1",
+             "at": start, "usage": usage},
+            {"run": key, "job": "planner-1", "session": "s", "agent": "a1",
+             "at": third + 0.5, "usage": later},
+            # Another run's line, and a line that isn't the hook's: skipped.
+            {"run": "0" * 16, "job": "planner-1", "session": "s", "agent": "a2",
+             "at": start, "usage": usage},
+            {"run": key, "job": "planner-1"},
+        ]
+        path = self.metrics_dir / "app" / "feat-due-dates.tokens.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(json.dumps(x) for x in lines) + "\nnot json\n")
+        self.next_reissue(4)  # the same stop, reported again: metrics written again
+        data = self.metrics()
+        first, second, third_ = (a["tokens"] for a in data["spawns"]["list"])
+        self.assertEqual(first, {**usage, "total": 370})
+        self.assertIsNone(second)  # no line in its window
+        self.assertEqual(third_, {"input": 5, "output": 10, "cache_read": 100,
+                                  "cache_write": 0, "total": 115})
+        self.assertEqual(data["tokens"]["measured"], 2)
+        self.assertEqual(data["tokens"]["unmeasured"], 1)
+        self.assertEqual(data["tokens"]["total"]["total"], 485)
+        self.assertEqual(data["tokens"]["by_worker"]["planner"]["total"], 485)
 
     def test_a_refused_planner_and_its_retry_each_count_as_a_spawn_and_one_refusal(self):
         (self.dir / "PLAN.md").write_text(self.plan_text)
@@ -12233,6 +12354,12 @@ class MetricsTest(OverrideCase):
         self.assertEqual(data["spawns"]["by_worker"]["planner"], 2)
         self.assertEqual(data["refused"], {"total": 1, "by_worker": {"planner": 1},
                                            "by_token": {"MALFORMED": 1}})
+        # The refused result and its retry: two attempts of one job.
+        self.assertEqual([(a["brief"], a["attempt"], a["outcome"])
+                          for a in data["spawns"]["list"] if a["worker"] == "planner"],
+                         [(1, 1, "refused"), (2, 2, "accepted")])
+        ended = self.state()["briefs"][0]["ended"]
+        self.assertEqual((ended["outcome"], ended["token"]), ("refused", "MALFORMED"))
 
     def test_rounds_count_what_was_spent_left_and_added(self):
         state = self.state()
