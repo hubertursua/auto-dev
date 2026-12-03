@@ -25,9 +25,10 @@ Each of these spends one round: the planner's one revision for the plan
 critic's blockers, and each correction after a review pass (one round for everything the pass left open: the verifier's
 items, the review's findings, a repair of the checks either calls wrong, a
 check the acceptance tester writes for a fault the verifier saw in the running
-application before the coder fixes it, and
-red CI on the pushed commit, which joins it), for people's comments on the PR,
-or for red CI alone.
+application before the coder fixes it, the planner's revision that
+reconsiders the approach once three review passes in a row have each found
+must-fix issues, and red CI on the pushed commit, which joins it), for
+people's comments on the PR, or for red CI alone.
 
 When none is left, `next` stops and its `REPORT` names what is still open, one
 item at a time, and `autodev.py budget raise --by <n>`. One exception: a review
@@ -80,14 +81,14 @@ it (_Overriding a stop_, below).
 | 10 | the mutation step may have left a planted change in the source | verifier returns `MUTATION_LEFT_CHANGES` |
 | 11 | the budget ran out (a review pass's correction before the PR is marked ready goes to the ready-for-review gate instead, which offers "Add a round and fix it"). Lifted when the user adds rounds (`budget raise`, above) | `next` |
 | 12 | a report is stale again right after its own re-run (lifted by `auto-dev continue`) | `check-fresh`, inside `next` |
-| 13 | no code reviewer of the panel wrote a usable report, twice; or the pass's verifier or reviewer did not return ok twice running (lifted by `auto-dev continue`) | `next` |
+| 13 | the pass's verifier or reviewer did not return ok twice running (lifted by `auto-dev continue`) | `next` |
 | 14 | the commit failed, or does not carry the checked code; or a file the running app left in the worktree (`app down`'s `appeared:`, recorded in `.auto-dev/app-appeared.json`) is still there when a commit is due: the report names each one, and the user deletes it or lists it in the repository's local exclude file, never `.gitignore`, which is part of the change (an index entry is unstaged first; the report gives the command), and fixes the recipe; or keeps it in the change only by naming it: the fix option, whose fixer names it in its Changed list. A worker's own run rewriting the file takes nothing in: the stop still asks. Lifted by `auto-dev continue` | `commit` exit 1 or 3, then `next`; for a file the app left, `next` before the commit (`commit` refuses it too, exit 2) |
 | 15 | CI is red for a reason the code can't fix: a secret or credential (`SECRET`), infrastructure (`INFRA`), a flaky test (`FLAKY`) or no clear cause (`UNKNOWN`). Reported before Jira moves to In Review. Lifted by `auto-dev continue` once the cause is fixed and CI re-run: CI is watched again | triager's CI mode |
 | 16 | someone pushed commits to the PR branch the pipeline didn't check, seen before a CI watch, a push or a gate (and at the main gate). Lifted once the user brings `origin/<branch>` into the worktree with the command the report names (`git merge --ff-only`; a `git merge` and a push when the run's own unpushed commit diverged from it; with an uncommitted correction set aside in a stash first and popped after) and says `auto-dev continue`: the commits are re-checked, an uncommitted correction with them, then the run goes on. A head pushed from the worktree is re-checked with no stop. When no one pushed but the user rebased or amended the branch in the worktree and didn't push it (the PR branch still at the commit the run verified and pushed), the report instead asks the user to push the rewritten branch themselves (`git push --force-with-lease`; the run never force-pushes) and say `auto-dev continue`: the run goes on from the push | `next` (the PR branch fetched; `check-fresh --ref` at the main gate) |
 | 17 | CI is red at the main gate | `next` |
 | 18 | GitHub refused or only queued the merge | `merge-pr` exit 3 or 4, then `next` |
 | 19 | the user chose Stop at a gate or pause | `gate … stop` |
-| 20 | a later worker found a PLAN.md condition or criterion wrong or missing (the verifier, the reviewer, the review judge, a security reviewer, or the triager from a PR comment): the report names each item from `spec-problems/<worker>-<n>.md`. Workers never change the plan's conditions; the user decides, and a sign-off keeps it as written | `next`, on a result with `spec_problems` |
+| 20 | a later worker found a PLAN.md condition or criterion wrong or missing (the verifier, the reviewer, or the triager from a PR comment): the report names each item from `spec-problems/<worker>-<n>.md`. Workers never change the plan's conditions; the user decides, and a sign-off keeps it as written | `next`, on a result with `spec_problems` |
 | 21 | the acceptance tester ruled a check right as written (STANDS) that the verifier, a review finding or a PR comment called wrong: the report names both sides. A sign-off keeps the check as written | `next` |
 | 22 | a free step came round a second time: the acceptance checks still have gaps after the tester's one more go, a condition still reads two ways after the planner's decision, or the coder stopped a step again after the planner's decision in the same change | `next` |
 | 23 | a CI watch run since the pushed commit was made reported on another commit (`ci-watch` run without `--sha`, so it watched an unpushed tests commit on top), so CI never reported on the commit that ships. The report names both commits. Lifted by `auto-dev continue` or _I fixed it myself_: CI is watched on the pushed commit again. No sign-off | `next` |
@@ -192,7 +193,9 @@ what they said, then run `next`.
 | | Stop | `gate main stop --reason "<why>"` | the run stops; the PR stays open |
 | Worktree (after the final report) | Remove it / Keep it | `gate cleanup proceed` / `keep` | the worktree (and `.auto-dev/`) is removed or kept |
 
-The ready-for-review gate may add a question per pre-existing security finding (the two most
+The ready-for-review gate lists each pre-existing code finding (on code the
+change didn't touch) with no question: it never blocks, and this PR never fixes
+it. It may add a question per pre-existing security finding (the two most
 severe on their own, the rest grouped as `Others`, once there are more than
 three; three or fewer get a question each): `Separate PR (note it as a
 follow-up)` · `Ignore it`. This PR never fixes a pre-existing finding. Each
@@ -279,9 +282,7 @@ without the `#`.
 | P1 | a plan condition | PLAN.md |
 | PS1 | a plan security/compliance criterion | PLAN.md |
 | B1 | a blocker the plan critic raised | plan-review/<n>.md |
-| R1 | a code-review panel slot (its lens) | review/pass-<n>/R<k>.md |
-| F1 | a panel finding, as merged for the judge | review/pass-<n>/findings.md |
-| J1 | the judge's call on one or more panel findings | review/pass-<n>/JUDGMENT.md |
+| J1 | the reviewer's call on one of its findings | review/pass-<n>/JUDGMENT.md |
 | C1 | a code-review finding | CODE_REVIEW.md |
 | S1 | a security-review finding | SECURITY_REVIEW.md |
 | M1 | a planted mutant | SPEC_EVAL.md |

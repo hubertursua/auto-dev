@@ -1,10 +1,9 @@
-<!-- auto-dev template: JUDGMENT.md (strict) — review/pass-<n>/JUDGMENT.md, the review judge's calls on the panel's merged findings (review/pass-<n>/findings.md). `autodev.py review-build` builds CODE_REVIEW.md and the pass's corrections.md from it. One `## J<k>` block per finding you judge, numbered from J1: one block can merge several F findings (`From:`), and every F finding is in exactly one `From:` line. Each line stays on one line. `Holds:` is `yes`, `no — <why the path fails or the code already handles it>`, or `pre-existing — <why>`. The six lines from `Trigger path:` on are required when it holds and its Category is correctness, tests or acceptance-check, and may be left out otherwise. `review-build` copies `Required change:`, `Where:`, `Trigger path:` and `Test:` into the coder's corrections.md as the finding's entry: keep them as small as `templates/corrections.md` says in its first comment line. With no findings (findings.md says so), write no `## J<k>` block. `## Earlier must-fix` names every earlier must-fix finding findings.md lists as open, or `none`. `## Security leads` copies each lead findings.md gives word for word, ending `→ passed to the security review` or `→ covered by S<n>`, or `none`. Filled-in values are an example in TypeScript. Copy everything below this comment, filling in every <...>. -->
+<!-- auto-dev template: JUDGMENT.md (strict) — review/pass-<n>/JUDGMENT.md, the reviewer's calls on its own code findings. `autodev.py review-build` builds CODE_REVIEW.md and the pass's corrections.md from it. One `## J<k>` block per finding, numbered from J1, merging duplicates (the same root cause at the same place is one finding). Each line stays on one line. `Holds:` is `yes`, `no — <why the path fails or the code already handles it>`, or `pre-existing — <why: the code is in lines this change neither adds nor modifies, and the change doesn't cause it>`; a pre-existing finding is listed for the user and never blocks. The six lines from `Trigger path:` on are required when it holds and its Category is correctness, tests or acceptance-check, and may be left out otherwise. `review-build` copies `Required change:`, `Where:`, `Trigger path:` and `Test:` into the coder's corrections.md as the finding's entry: keep them as small as `templates/corrections.md` says in its first comment line. With no findings, write no `## J<k>` block. `## Earlier must-fix` names every must-fix finding CODE_REVIEW.md lists as open, or `none`. Filled-in values are an example in TypeScript. Copy everything below this comment, filling in every <...>. -->
 # Judgment — pass <n>
 
 ## J1
-- From: <F1, F3>
 - Finding: <title>
-- Location: `<path:line>`
+- Location: `src/todos/list.ts:42`
 - Category: <correctness | tests | acceptance-check | scope | performance | design | conventions | style>
 - Holds: <yes | no — <why> | pre-existing — <why>>
 - Trigger path: <entry point `file:line` → … → failure, as you confirmed it>
@@ -16,6 +15,3 @@
 
 ## Earlier must-fix
 - <C2>: <fixed | open>
-
-## Security leads
-- `src/todos/export.ts:31` — <lead> (raised by R<k>) → <passed to the security review | covered by S<n>>

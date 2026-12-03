@@ -1391,12 +1391,12 @@ class SpawnTokensTest(unittest.TestCase):
         self.assertNotIn("secret", lines[0])
 
     def test_it_adds_the_agents_the_worker_spawned_at_any_depth(self):
-        # A panelist's /code-review skill spawns an agent (c1), which spawns
+        # The reviewer's /code-review skill spawns an agent (c1), which spawns
         # another (g1). Claude Code writes them beside the worker's transcript,
         # each with a meta file naming its parent. An unrelated agent (x1), an
         # auto-dev worker (w2, which records its own line), what w2 spawned
         # (w3) and an agent whose transcript isn't written yet (n1) don't count.
-        prompt = f"Your brief is at {self.ad}/briefs/code-reviewer-4.md. Read it first."
+        prompt = f"Your brief is at {self.ad}/briefs/reviewer-4.md. Read it first."
         path = self.transcript(prompt, ("m1", self.usage(1, 2, 3, 4)))
 
         def agent(name, parent, agent_type, *usages):
@@ -1408,7 +1408,7 @@ class SpawnTokensTest(unittest.TestCase):
                      for i, u in enumerate(usages)]
             (self.tmp / f"agent-{name}.jsonl").write_text(
                 "\n".join(json.dumps(x) for x in lines) + "\n")
-        agent("a1", "zz", "auto-dev:auto-dev-code-reviewer")
+        agent("a1", "zz", "auto-dev:auto-dev-reviewer")
         agent("c1", "a1", "general-purpose", self.usage(10, 20, 30, 40),
               self.usage(1, 1, 1, 1))
         agent("g1", "c1", "Explore", self.usage(100, 200, 300, 400))
@@ -1449,7 +1449,7 @@ class SpawnTokensTest(unittest.TestCase):
         self.assertEqual(line["usage"]["input"], 111)
 
     def test_a_bad_nested_file_never_costs_the_worker_its_own_line(self):
-        prompt = f"Your brief is at {self.ad}/briefs/code-reviewer-1.md. Read it first."
+        prompt = f"Your brief is at {self.ad}/briefs/reviewer-1.md. Read it first."
         path = self.transcript(prompt, ("m1", self.usage(1, 2, 3, 4)))
         self.nested_agent("c1", {"parentAgentId": ["a1"]}, self.usage(9, 9, 9, 9))
         self.nested_agent("c2", {"parentAgentId": "a1"}, transcript=json.dumps(
@@ -1463,7 +1463,7 @@ class SpawnTokensTest(unittest.TestCase):
         self.assertEqual(line["usage"]["input"], 11)
 
     def test_the_agent_id_comes_from_the_hook_or_else_the_file_name(self):
-        prompt = f"Your brief is at {self.ad}/briefs/code-reviewer-1.md. Read it first."
+        prompt = f"Your brief is at {self.ad}/briefs/reviewer-1.md. Read it first."
         path = self.transcript(prompt, ("m1", self.usage(1, 1, 1, 1)))  # agent-a1.jsonl
         self.nested_agent("c1", {"parentAgentId": "a1"}, self.usage(10, 10, 10, 10))
         self.nested_agent("c9", {"parentAgentId": "h9"}, self.usage(100, 100, 100, 100))

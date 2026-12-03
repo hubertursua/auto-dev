@@ -51,40 +51,39 @@ def plan_review(verdict="APPROVE", risk="high", blockers=1, kind="review"):
                    f"- Change: add a step for case {i}\n\n" for i in range(1, blockers + 1))
     return (f"# Plan review — {kind}\n\nVerdict: REVISE\nRisk: {risk} — right\n\n"
             f"## Blockers\n{rows}## Notes\nnone\n")
-CLEAN_REVIEW = CODE_REVIEW.split("## Must-fix")[0].replace(
-    "provisional (re-votes pending)", "High").replace("1 open", "0 open") + """\
+CLEAN_REVIEW = CODE_REVIEW.split("## Must-fix")[0].replace("1 open", "0 open") + """\
 ## Must-fix
-| ID | Finding | Location | Category | Votes | Confidence | Status |
-|----|---------|----------|----------|-------|------------|--------|
-
-## Pending re-vote
-| ID | Finding | Location | Category | Raised by | Re-voters | Votes |
-|----|---------|----------|----------|-----------|-----------|-------|
+| ID | Finding | Location | Category | Confidence | Status |
+|----|---------|----------|----------|------------|--------|
 
 ## Advisory
-| ID | Finding | Location | Category | Votes | Confidence | Why advisory |
-|----|---------|----------|----------|-------|------------|--------------|
+| ID | Finding | Location | Category | Confidence | Why advisory |
+|----|---------|----------|----------|------------|--------------|
 
 ## Noise
 none
 
-## Security leads
-none
+## Pre-existing
+| Finding | Location | Category | Why pre-existing |
+|---------|----------|----------|------------------|
 
 ## Passes
-| Pass | Scope | Reviewers finished | Must-fix found | Re-votes |
-|------|-------|--------------------|----------------|----------|
-| 1 | whole change | 3/3 | 0 | 0 |
+| Pass | Scope | Must-fix found | Pre-existing found |
+|------|-------|----------------|--------------------|
+| 1 | whole change | 0 | 0 |
 """
 OPEN_REVIEW = CLEAN_REVIEW.replace("0 open", "1 open").replace(
-    "|----|---------|----------|----------|-------|------------|--------|\n",
-    "|----|---------|----------|----------|-------|------------|--------|\n"
-    "| C1 | null due date crashes sort | `src/sort.ts:4` | correctness | 3/3 | High | open |\n",
+    "|----|---------|----------|----------|------------|--------|\n",
+    "|----|---------|----------|----------|------------|--------|\n"
+    "| C1 | null due date crashes sort | `src/sort.ts:4` | correctness | Medium | open |\n",
     1)
 CHECK_REVIEW = OPEN_REVIEW.replace(
     "| C1 | null due date crashes sort | `src/sort.ts:4` | correctness |",
     "| C1 | the due-date check passes on the old code | `src/due.acceptance.test.ts:3` | "
     "acceptance-check |")
+# The reviewer's required change for OPEN_REVIEW's C1.
+C1_CORRECTION = ("# Required changes\n1. C1: guard the sort in src/sort.ts against a "
+                 "missing due date\n")
 SECURITY_MUST_FIX = SECURITY_REVIEW.replace(
     "| S2 | session token not rotated |",
     "| S3 | any user can set another user's due date | `src/due.ts:9` | introduced | High "
@@ -93,21 +92,8 @@ SECURITY_MUST_FIX = SECURITY_REVIEW.replace(
 # The keys a worker's result block holds that most tests leave at their
 # default: a count of nothing found.
 DEFAULT_KEYS = {"coder": {"deviations": "0"}, "verifier": {"spec_problems": "0"},
-                "reviewer": {"spec_problems": "0"},
-                "review-judge": {"spec_problems": "0"},
-                "security-reviewer": {"spec_problems": "0"},
+                "reviewer": {"spec_problems": "0", "pre_existing": "0"},
                 "triager": {"spec_problems": "0"}}
-
-
-def r_report(findings):
-    """A code reviewer's report, with the sections its template requires. A
-    finding given as a title alone is written in the template's shape."""
-    if findings != "none" and not findings.startswith("1. "):
-        findings = (f"1. **{findings.lstrip('- ')}** — `src/sort.ts:4` — correctness\n"
-                    "   Trigger path: sorting a todo with no due date\n"
-                    "   Why it is wrong: it throws")
-    return (f"## Findings\n{findings}\n\n## Security leads\nnone\n\n"
-            "## Pre-existing\nnone\n")
 
 
 class NextCase(RunCase):
@@ -175,12 +161,13 @@ class NextCase(RunCase):
                 if not check.exists():
                     check.parent.mkdir(parents=True, exist_ok=True)
                     check.write_text("test")
-        if worker == "review-judge" and nxt != "VERIFIED" and status == "ok":
-            # The simulated judge's calls; the test writes CODE_REVIEW.md itself.
+        if worker == "reviewer" and status == "ok":
+            # The simulated reviewer's calls; the test writes CODE_REVIEW.md itself.
             judged = (self.dir / "review" /
                       f"pass-{self.state()['phase6'].get('review_pass') or 1}" / "JUDGMENT.md")
             judged.parent.mkdir(parents=True, exist_ok=True)
-            judged.write_text("# Judgment\n")
+            if not judged.exists():
+                judged.write_text("# Judgment\n")
         path = self.dir / "returns" / f"{worker}-{n}.json"
         path.parent.mkdir(exist_ok=True)
         path.write_text(json.dumps({"worker": worker, "status": status, "next": nxt,
@@ -344,14 +331,6 @@ class NextCase(RunCase):
         return " ".join(shlex.quote(str(w)) for w in (
             "python3", SCRIPTS / "autodev.py", "next", "--dir", self.dir))
 
-    def verifier_first(self, nxt="ALL_MET"):
-        """A high-risk pass starts with the verifier alone: answer it `nxt`."""
-        out = self.next(0)
-        jobs = self.spawned(out)
-        self.assertEqual([w for w, _ in jobs], ["verifier"], json.dumps(out, indent=2))
-        self.verifier_answer(jobs[0], nxt)
-        return jobs[0]
-
     def verifier_answer(self, job, nxt="ALL_MET", **kw):
         """Answer the pass's verifier: SPEC_EVAL.md on the tree as it is."""
         if nxt == "CORRECT" and not kw:
@@ -366,70 +345,72 @@ class NextCase(RunCase):
             data["corrections"] = "1"
         self.answer(*job, nxt, **data)
 
-    def reviewers(self, security=None, count=3, problems=None, verifier="ALL_MET"):
-        """A high-risk pass: the verifier first (its mutants are planted in the
-        tree), answered `verifier`; then the panel (`count` code reviewers) and
-        the security reviewer, spawned in one message. Answer the security
-        reviewer with `security` (text, next, must_fix, pre_existing; clean by
-        default), reporting `problems` (a spec-problems file's text) when
-        given, and return the panel's jobs. With `count` 0 (a security run on
-        leads), no verifier runs."""
-        out = self.next(0)
-        jobs = self.spawned(out)
-        self.verifier_job = None
-        if count:
-            self.assertEqual([w for w, _ in jobs], ["verifier"], json.dumps(out))
-            self.verifier_job = jobs[0]
-            self.verifier_answer(jobs[0], verifier)
-            if verifier == "MUTATION_LEFT_CHANGES":
-                return out, []
-            out = self.next(0)
-            jobs = self.spawned(out)
-        sec = [j for j in jobs if j[0].startswith("security-reviewer")]
-        panel = [j for j in jobs if j[0] == "code-reviewer"]
-        self.assertEqual((len(panel), len(sec), len(jobs)), (count, 1, count + 1),
-                         json.dumps(out))
-        self.security_job = sec[0]
-        text, nxt, must_fix, pre = security or (SECURITY_REVIEW, "CLEAN", "0", "0")
-        (self.dir / "SECURITY_REVIEW.md").write_text(text.format(tree=self.tree()))
-        extra = {}
-        if problems is not None:
-            path = self.dir / "spec-problems" / f"{sec[0][0]}-{sec[0][1]}.md"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(problems)
-            extra["spec_problems"] = str(sum(1 for ln in problems.splitlines()
-                                             if ln.startswith("- ")))
-        self.answer(*sec[0], nxt, must_fix=must_fix, pre_existing=pre, **extra)
-        return out, panel
-
     def mode(self, worker, n):
         return next(b for b in self.state()["briefs"]
                     if b["worker"] == worker and b["n"] == n).get("mode")
 
-    def panel(self, review=None, judged="CLEAN", corrections=None, security=None,
-              count=3, verifier="ALL_MET"):
-        """The verifier (answered `verifier`), the three reviewers and the
-        security reviewer, then the judge, who writes `review`. Returns the
-        judge's security-verify job, if spawned."""
-        _, jobs = self.reviewers(security, count, verifier=verifier)
-        pass_dir = self.dir / "review" / f"pass-{self.state()['phase6']['review_pass']}"
-        for w, n in jobs:
-            slot = self.sets(w, n)["reviewer"]
-            (pass_dir / f"{slot}.md").write_text(r_report("none"))
-            self.answer(w, n, "REVIEWED", findings="0", leads="0")
+    def pass_jobs(self, verifier="ALL_MET"):
+        """A review pass's spawn: the verifier and the one reviewer, in one
+        message, at every risk level. Answer the verifier `verifier` (None:
+        leave it out). Returns (out, verifier job, reviewer job), kept as
+        self.verifier_job and self.reviewer_job too."""
+        out = self.next(0)
+        jobs = self.spawned(out)
+        self.assertEqual(sorted(w for w, _ in jobs), ["reviewer", "verifier"],
+                         json.dumps(out, indent=2))
+        ver = next(j for j in jobs if j[0] == "verifier")
+        rev = next(j for j in jobs if j[0] == "reviewer")
+        self.verifier_job, self.reviewer_job = ver, rev
+        if verifier is not None:
+            self.verifier_answer(ver, verifier)
+        return out, ver, rev
+
+    def reviewer_returns(self, rev, review=None, corrections=None, security=None,
+                         problems=None, status="ok"):
+        """Answer reviewer `rev` as `review-build` and its security review would
+        leave it: CODE_REVIEW.md `review` (CLEAN_REVIEW, or self.review_text),
+        the pass's corrections.md for its open rows (`corrections`, else
+        C1_CORRECTION), SECURITY_REVIEW.md from `security` (text, next or None,
+        must_fix, pre_existing; clean by default) with its security
+        corrections, and `problems`, a spec-problems file's text, when given.
+        Its `next` follows the reports."""
+        folder = self.dir / "review" / f"pass-{self.state()['phase6']['review_pass']}"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "JUDGMENT.md").write_text("# Judgment\n")
         review = review or getattr(self, "review_text", CLEAN_REVIEW)
         (self.dir / "CODE_REVIEW.md").write_text(review.format(tree=self.tree()))
-        if corrections is not None:
-            (pass_dir / "corrections.md").write_text(corrections)
-        is_open = judged == "MUST_FIX"
-        _, jobs = self.expect("review-judge")
-        consolidate = [j for j in jobs if self.mode(*j) == "consolidate"]
-        self.assertEqual(len(consolidate), 1, jobs)
-        self.answer(*consolidate[0], judged, must_fix_open=str(int(is_open)), revote="0")
-        return [j for j in jobs if j not in consolidate]
+        open_rows = len(re.findall(r"^\| C\d+ \|.*\| open \|\s*$", review, re.MULTILINE))
+        if corrections is not None or open_rows:
+            (folder / "corrections.md").write_text(corrections or C1_CORRECTION)
+        text, nxt, must_fix, pre = security or (SECURITY_REVIEW, None, "0", "0")
+        (self.dir / "SECURITY_REVIEW.md").write_text(text.format(tree=self.tree()))
+        if must_fix != "0":
+            (self.dir / "review" / "security-corrections.md").write_text(
+                "# Required changes\n1. S3: in src/due.ts, check the caller owns the todo\n")
+        extra = {}
+        if problems is not None:
+            path = self.dir / "spec-problems" / f"reviewer-{rev[1]}.md"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(problems)
+            extra["spec_problems"] = str(sum(1 for ln in problems.splitlines()
+                                             if ln.startswith("- ")))
+        nxt = nxt or ("MUST_FIX" if open_rows or must_fix != "0" else "CLEAN")
+        self.answer(*rev, nxt, status=status, must_fix_open=str(open_rows),
+                    must_fix=must_fix, pre_existing=pre, **extra)
 
-    def review_clean(self, count=3):
-        self.assertEqual(self.panel(count=count), [])
+    def review_pass(self, review=None, judged=None, corrections=None, security=None,
+                    verifier="ALL_MET", problems=None):
+        """A whole review pass: the verifier (answered `verifier`) and the
+        reviewer, which writes `review` (see reviewer_returns). `judged` is
+        unused: the reviewer's `next` follows its reports."""
+        _, _, rev = self.pass_jobs(verifier)
+        if verifier == "MUTATION_LEFT_CHANGES":
+            return rev
+        self.reviewer_returns(rev, review, corrections, security, problems)
+        return rev
+
+    def review_clean(self):
+        self.review_pass()
 
     def write_return(self, worker, n, data):
         (self.dir / "returns" / f"{worker}-{n}.json").write_text(json.dumps(
@@ -1982,85 +1963,79 @@ class ShipTest(NextCase):
         # 5.0: the first push and the draft PR come before any review.
         self.draft_pr()
         state = self.state()
-        self.assertFalse([b for b in state["briefs"] if b["worker"] in (
-            "code-reviewer", "review-judge", "security-reviewer")])
+        self.assertFalse([b for b in state["briefs"] if b["worker"] in ("reviewer",
+                                                                        "verifier")])
         pushed = state["marks"]["pushed"]["seq"]
         published = state["phase6"]["body"]["published_seq"]
         log = [json.loads(ln) for ln in (self.tmp / "gh.log").read_text().splitlines()]
         self.assertTrue(any(e["args"][:3] == ["pr", "create", "--draft"] for e in log))
-        _, jobs = self.reviewers()  # the review is spawned only now, on the draft
-        first = min(b["seq"] for b in self.state()["briefs"]
-                    if b["worker"] == "code-reviewer")
+        _, _, rev = self.pass_jobs()  # the review is spawned only now, on the draft
+        first = min(b["seq"] for b in self.state()["briefs"] if b["worker"] == "reviewer")
         self.assertLess(pushed, first)
         self.assertLess(published, first)
-        self.assertEqual(self.sets(*jobs[0])["scope"], "first")
+        self.assertEqual(self.sets(*rev)["scope"], "first")
 
-    def test_next_records_the_panel_s_parallel_results_in_spawn_order(self):
+    def test_a_high_risk_pass_spawns_one_reviewer_beside_the_verifier_at_xhigh(self):
+        # 6.0: no panel, judge or separate security reviewer on a high-risk run;
+        # depth follows risk through the reviewer's effort.
         self.draft_pr()
-        self.verifier_first()
-        out = self.next(0)
-        jobs = self.spawned(out)
-        self.assertEqual(len(jobs), 4, out)
-        (self.dir / "SECURITY_REVIEW.md").write_text(SECURITY_REVIEW.format(tree=self.tree()))
-        for w, n in jobs:  # every result written, none recorded by hand
-            if w == "code-reviewer":
-                (self.dir / "review" / "pass-1" / f"{self.sets(w, n)['reviewer']}.md"
-                 ).write_text(r_report("none"))
-                self.write_return(w, n, {"next": "REVIEWED", "findings": "0",
-                                         "leads": "0"})
-            else:
-                self.write_return(w, n, {"next": "CLEAN", "must_fix": "0",
-                                         "pre_existing": "0"})
+        self.assertTrue(self.state()["high_risk"])
+        out, _ver, rev = self.pass_jobs()
+        self.assertEqual(out["AGENT"], ["auto-dev:verifier", "auto-dev:reviewer"])
+        self.assertEqual(out["EFFORT"], ["", "xhigh"])
+        self.assertIn("passing its EFFORT", out["ACTION"])
+        self.assertEqual(self.sets(*rev)["review_effort"], "xhigh")
+        self.assertEqual(self.state()["phase6"]["passes"][-1]["effort"], "xhigh")
+        self.reviewer_returns(rev)
+        self.refresh_body()
+        self.assertIn("ready gate", self.next(5)["QUESTION"])
+        workers = {b["worker"] for b in self.state()["briefs"]}
+        self.assertFalse(workers & {"code-reviewer", "review-judge", "security-reviewer"})
+
+    def test_a_high_risk_happy_path_takes_the_standard_path_s_spawns(self):
+        # 6.0: the panel's three code reviewers, the judge and the security
+        # reviewer (5 or 6 spawns a pass) became one reviewer: 4 spawns to the
+        # first push and 6 to ready-for-review, as on a standard-risk run.
+        self.draft_pr()
+        self.assertTrue(self.state()["high_risk"])
+        at_push = len(self.state()["briefs"])
+        self.review_pass()
+        self.refresh_body()
+        self.assertIn("ready gate", self.next(5)["QUESTION"])
+        self.assertEqual((at_push, len(self.state()["briefs"])), (4, 6))
+
+    def test_next_records_the_pass_s_parallel_results_in_spawn_order(self):
+        self.draft_pr()
+        out, ver, rev = self.pass_jobs(verifier=None)
+        self.spec_eval()
+        self.write_return(*ver, {"next": "ALL_MET", "tree": "x", "corrections": "0"})
+        self.reviewer_returns(rev)
         out = self.next(0)
         self.assertEqual([line.split(":")[0] for line in out["RECORDED"]],
-                         [f"{w}-{n}" for w, n in jobs])
-        self.assertEqual([w for w, _ in self.spawned(out)], ["review-judge"])
-        # The judge's brief comes with the panel's findings merged.
-        findings = (self.dir / "review" / "pass-1" / "findings.md").read_text()
-        self.assertIn("Reviewers finished: R1, R2, R3 (3/3)", findings)
-        self.assertIn("No findings:", findings)
+                         [f"{w}-{n}" for w, n in (ver, rev)])
         state = self.state()
-        seqs = [e["seq"] for e in state["log"][-4:]]
+        seqs = [e["seq"] for e in state["log"][-2:]]
         self.assertEqual(seqs, sorted(set(seqs)))  # each its own event
-        judge = state["briefs"][-1]
-        self.assertGreater(judge["seq"], seqs[-1])
 
-    def test_a_judge_result_with_no_judgment_is_refused(self):
+    def test_a_reviewer_result_with_no_judgment_is_refused(self):
         self.draft_pr()
-        _, jobs = self.reviewers(None, 3)
-        for w, n in jobs:
-            (self.dir / "review" / "pass-1" / f"{self.sets(w, n)['reviewer']}.md").write_text(
-                r_report("none"))
-            self.answer(w, n, "REVIEWED", findings="0", leads="0")
-        _, jobs = self.expect("review-judge")
-        judge = next(j for j in jobs if self.mode(*j) == "consolidate")
-        # The judge wrote CODE_REVIEW.md by hand, with no JUDGMENT.md.
+        _, _, rev = self.pass_jobs()
+        # The reviewer wrote CODE_REVIEW.md by hand, with no JUDGMENT.md.
         (self.dir / "CODE_REVIEW.md").write_text(CLEAN_REVIEW.format(tree=self.tree()))
-        path = self.dir / "returns" / f"review-judge-{judge[1]}.json"
-        path.write_text(json.dumps({"worker": "review-judge", "status": "ok", "next": "CLEAN",
-                                    "must_fix_open": "0", "revote": "0", "spec_problems": "0"}))
+        (self.dir / "SECURITY_REVIEW.md").write_text(SECURITY_REVIEW.format(tree=self.tree()))
+        self.write_return(*rev, {"next": "CLEAN", "must_fix_open": "0", "must_fix": "0"})
         out = self.next(refused_ok=True)
         self.assertTrue(any("refused" in ln for ln in out["RECORDED"]), json.dumps(out))
-        brief = (self.dir / "briefs" / f"review-judge-{self.spawned(out)[0][1]}.md").read_text()
+        brief = (self.dir / "briefs" / f"reviewer-{self.spawned(out)[0][1]}.md").read_text()
         self.assertIn("JUDGMENT.md: write your calls there", brief)
 
     def correction_re_review(self):
         """Pass 1 (on the draft PR) finds must-fix C1; its one-line correction
-        runs on top of the commit, then pass 2 is spawned: the whole panel on the
-        uncommitted correction, and a security reviewer focused on it."""
+        runs on top of the commit, then pass 2 is spawned: the reviewer on the
+        uncommitted correction alone, beside the verifier's re-check."""
         self.draft_pr()
-        out, jobs = self.reviewers()
-        for w, n in jobs:
-            (self.dir / "review" / "pass-1" / f"{self.sets(w, n)['reviewer']}.md").write_text(
-                r_report("- null due date crashes sort"))
-            self.answer(w, n, "REVIEWED", findings="1", leads="0")
-        (self.dir / "CODE_REVIEW.md").write_text(OPEN_REVIEW.format(tree=self.tree()))
-        (self.dir / "review" / "pass-1" / "corrections.md").write_text(
-            "# Required changes\n1. C1: guard the sort in src/sort.ts against a "
-            "missing due date\n")
-        _, jobs = self.expect("review-judge", "MUST_FIX", must_fix_open="1", revote="0")
-        self.assertEqual(self.sets(*jobs[0])["tree"],  # the tree the panel reviewed
-                         self.state()["phase6"]["passes"][0]["tree"])
+        _, _, rev = self.pass_jobs()
+        self.reviewer_returns(rev, OPEN_REVIEW)
         out, jobs = self.expect("coder")
         self.assertEqual(self.sets(*jobs[0])["corrections_file"],
                          f"{self.dir}/review/pass-1/corrections.md")
@@ -2068,13 +2043,14 @@ class ShipTest(NextCase):
         (self.worktree / "sort.ts").write_text("export const sort = 1;\n")
         self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
         self.quality_gate()  # a script, no worker
-        out, jobs = self.reviewers()  # a one-line correction: still the whole panel
-        self.assertEqual(self.sets(*jobs[0])["scope"], "after-commit")
-        self.assertEqual(self.sets(*self.verifier_job)["mode"], "re-check")
-        self.assertNotIn("files", self.sets(*jobs[0]))
-        self.assertEqual(self.sets(*self.security_job)["focus"],
-                         "the uncommitted correction (the working tree against HEAD)")
+        _, ver, rev = self.pass_jobs()  # a later pass reviews only the new diff
+        self.assertEqual(self.sets(*rev)["scope"], "after-commit")
+        self.assertEqual(self.sets(*ver)["mode"], "re-check")
+        self.assertNotIn("files", self.sets(*rev))
         self.assertEqual(self.state()["phase6"]["review_pass"], 2)
+        brief = (self.dir / "briefs" / f"reviewer-{rev[1]}.md").read_text()
+        self.assertIn("scope: after-commit", brief)
+        self.assertIn("files: none", brief)
 
     def to_body(self, extra=(), first=(), answers=(), started=False):
         """Run S3 to the draft PR's first body, before any review: returns
@@ -2318,16 +2294,8 @@ class ShipTest(NextCase):
         state = self.state()
         state["budget"]["remaining"] = 0
         self.write_state(state)
-        _, jobs = self.reviewers()
-        for w, n in jobs:
-            (self.dir / "review" / "pass-1" / f"{self.sets(w, n)['reviewer']}.md").write_text(
-                r_report("- null due date crashes sort"))
-            self.answer(w, n, "REVIEWED", findings="1", leads="0")
-        (self.dir / "CODE_REVIEW.md").write_text(OPEN_REVIEW.format(tree=self.tree()))
-        (self.dir / "review" / "pass-1" / "corrections.md").write_text(
-            "# Required changes\n1. C1: guard the sort in src/sort.ts against a "
-            "missing due date\n")
-        self.expect("review-judge", "MUST_FIX", must_fix_open="1", revote="0")
+        _, _, rev = self.pass_jobs()
+        self.reviewer_returns(rev, OPEN_REVIEW)
         self.refresh_body()  # the description names the open finding
         out = self.next(5)
         self.assertIn("ready gate", out["QUESTION"])
@@ -2340,15 +2308,9 @@ class ShipTest(NextCase):
         state = self.state()
         state["budget"]["remaining"] = 1  # the review correction's round, no more
         self.write_state(state)
-        _, jobs = self.reviewers()
-        for w, n in jobs:
-            (self.dir / "review" / "pass-1" / f"{self.sets(w, n)['reviewer']}.md").write_text(
-                r_report("- null due date crashes sort"))
-            self.answer(w, n, "REVIEWED", findings="1", leads="0")
-        (self.dir / "CODE_REVIEW.md").write_text(OPEN_REVIEW.format(tree=self.tree()))
-        (self.dir / "review" / "pass-1" / "corrections.md").write_text(
-            "# Required changes\n1. C1: guard the sort in src/sort.ts\n")
-        self.expect("review-judge", "MUST_FIX", must_fix_open="1", revote="0")
+        _, _, rev = self.pass_jobs()
+        self.reviewer_returns(rev, OPEN_REVIEW, corrections="# Required changes\n1. C1: "
+                                                            "guard the sort in src/sort.ts\n")
         _, jobs = self.expect("coder")
         (self.worktree / "sort.ts").write_text("export const sort = 1;\n")
         self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
@@ -2357,7 +2319,7 @@ class ShipTest(NextCase):
         # no round is left for another correction: not a stop, before the PR is
         # ready. It goes to the ready-for-review gate.
         self.review_text = CLEAN_REVIEW
-        self.panel(verifier="CORRECT")
+        self.review_pass(verifier="CORRECT")
         p6 = self.state()["phase6"]
         self.assertEqual(p6["passes"][-1]["scope"], "after-commit")
         self.assertIn("commit: run", self.next(0)["ACTION"])
@@ -2367,16 +2329,9 @@ class ShipTest(NextCase):
         self.test_no_budget_for_a_review_fix_goes_to_the_ready_gate()
         (self.worktree / "due.ts").write_text("export const due = 2;\n")  # outside edit
         self.quality_gate()  # the gate's checks found it stale: it runs again
-        _, jobs = self.reviewers()
-        pass_dir = self.dir / "review" / f"pass-{self.state()['phase6']['review_pass']}"
-        self.assertEqual(self.sets(*jobs[0])["scope"], "after-commit")
-        for w, n in jobs:
-            (pass_dir / f"{self.sets(w, n)['reviewer']}.md").write_text(
-                r_report("- null due date crashes sort"))
-            self.answer(w, n, "REVIEWED", findings="1", leads="0")
-        (self.dir / "CODE_REVIEW.md").write_text(OPEN_REVIEW.format(tree=self.tree()))
-        (pass_dir / "corrections.md").write_text("# Required changes\n1. C1: guard\n")
-        self.expect("review-judge", "MUST_FIX", must_fix_open="1", revote="0")
+        _, _, rev = self.pass_jobs()
+        self.assertEqual(self.sets(*rev)["scope"], "after-commit")
+        self.reviewer_returns(rev, OPEN_REVIEW, corrections="# Required changes\n1. C1: guard\n")
         self.assertIn("commit: run", self.next(0)["ACTION"])  # on top, no round left
         r = self.autodev("commit", "--message", "chore: due", "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -2539,87 +2494,66 @@ class ShipTest(NextCase):
         self.assertNotIn("cleanup", [g["gate"] for g in self.state()["gates"]])
         self.assertEqual(self.state()["phases"]["6"]["status"], "done")
 
-    def test_a_high_risk_pass_runs_the_panel_after_the_verifier(self):
-        # The verifier's mutants are planted in the worktree: no reviewer may
-        # read the tree while they are.
+    def test_a_high_risk_pass_spawns_the_reviewer_with_the_verifier_and_re_spawns_one(self):
+        # The verifier's mutants wait for the reviewer (lib/mutation_run.py):
+        # they are spawned together at every risk level, and a failed one of
+        # the two gets one re-spawn of its own.
         self.draft_pr()
-        out = self.next(0)
-        self.assertEqual([w for w, _ in self.spawned(out)], ["verifier"])
+        _out, ver, rev = self.pass_jobs(verifier=None)
         waiting = self.next(0)  # not returned yet: waited for, not spawned again
         self.assertTrue(waiting["ACTION"].startswith("wait"), waiting)
-        self.assertIn(f"verifier #{self.spawned(out)[0][1]}", waiting["ACTION"])
         self.assertNotIn("BRIEF", waiting)
-        self.answer(*self.spawned(out)[0], None, status="failed")
+        self.answer(*ver, None, status="failed")
+        self.reviewer_returns(rev)
         again = self.spawned(self.next(0))
-        self.assertEqual([w for w, _ in again], ["verifier"])  # still alone
+        self.assertEqual([w for w, _ in again], ["verifier"])  # the reviewer is done
         self.verifier_answer(again[0])
-        out = self.next(0)
-        self.assertEqual(sorted({w for w, _ in self.spawned(out)}),
-                         ["code-reviewer", "security-reviewer"])
-        sec = next(j for j in self.spawned(out) if j[0].startswith("security"))
-        # The panel of this pass has written nothing yet: no stale leads.
-        self.assertEqual(self.sets(*sec)["leads"], "none")
+        self.refresh_body()
+        self.assertIn("ready gate", self.next(5)["QUESTION"])
 
-    def security_brief(self, criteria=True):
-        """The panel's spawn on a high-risk pass: (the security reviewer's
-        agent type, its brief values). Without `criteria`, PLAN.md loses its
-        Security/Compliance criteria before the pass starts."""
+    def reviewer_brief(self, plan=None, recheck=None):
+        """The first pass's reviewer brief values on this high-risk run, with
+        PLAN.md `plan` (the fixture's when None) and the risk re-check's
+        reasons `recheck` (none when None) set before the pass starts."""
         self.draft_pr()
-        if not criteria:
-            plan = self.dir / "PLAN.md"
-            text = plan.read_text()
-            plan.write_text(text.split("## Security/Compliance criteria")[0]
-                            + "## Size check" + text.split("## Size check")[1])
-        self.verifier_first()
-        out = self.next(0)
-        jobs = self.spawned(out)
-        sec = next(j for j in jobs if j[0].startswith("security"))
-        values = {}
-        for line in (self.dir / "briefs" / f"{sec[0]}-{sec[1]}.md"
-                     ).read_text().splitlines()[1:]:
-            if not line.startswith("  "):
-                name, _, value = line.partition(": ")
-                values[name] = value
-        return out["AGENT"][jobs.index(sec)], values
+        if plan is not None:
+            (self.dir / "PLAN.md").write_text(plan)
+        state = self.state()
+        state["risk_recheck"] = {**(state.get("risk_recheck") or {}), "why": recheck or []}
+        self.write_state(state)
+        _, _, rev = self.pass_jobs(verifier=None)
+        return (self.dir / "briefs" / f"reviewer-{rev[1]}.md").read_text()
+
+    NO_CRITERIA = (PLAN.split("## Security/Compliance criteria")[0] + "## Size check"
+                   + PLAN.split("## Size check")[1])
 
     def test_security_criteria_weight_the_sensitive_paths_in_the_one_reviewer(self):
-        agent, values = self.security_brief()
-        self.assertEqual(agent, "auto-dev:security-reviewer")
-        self.assertEqual(values["sensitive_weight"],
-                         "Weight the sensitive paths `PLAN.md` names hardest.")
+        brief = self.reviewer_brief()
+        self.assertIn("part_sensitive: This change touches sensitive paths", brief)
+        self.assertIn("Weight them hardest, in both reviews.", brief)
 
-    def test_a_plan_without_security_criteria_gets_none_for_the_weight(self):
-        agent, values = self.security_brief(criteria=False)
-        self.assertEqual(agent, "auto-dev:security-reviewer")
-        self.assertEqual(values["sensitive_weight"], "none")
+    def test_a_sensitive_path_in_the_diff_weights_them_too(self):
+        brief = self.reviewer_brief(self.NO_CRITERIA, ["it touches src/auth/session.ts"])
+        self.assertIn("part_sensitive: This change touches sensitive paths", brief)
 
-    def test_a_security_must_fix_is_verified_then_corrected(self):
+    def test_a_high_risk_change_on_no_sensitive_path_gets_none_for_the_weight(self):
+        brief = self.reviewer_brief(self.NO_CRITERIA, [("it is large (30 files, 900 lines "
+                                                       "changed)")])
+        self.assertIn("part_sensitive: none\n", brief)
+        self.assertNotIn("Weight them hardest", brief)
+
+    def test_a_security_must_fix_is_corrected_from_the_reviewer_s_file(self):
         self.draft_pr()
-        jobs = self.panel(security=(SECURITY_MUST_FIX, "MUST_FIX", "1", "0"))
-        self.assertEqual(len(jobs), 1)  # spawned with the consolidating judge
-        self.assertEqual(self.sets(*jobs[0]), {})
-        self.assertIn("mode: security-verify",
-                      (self.dir / "briefs" / f"review-judge-{jobs[0][1]}.md").read_text())
-        (self.dir / "review" / "security-corrections.md").write_text(
-            "# Required changes\n1. S3: in src/due.ts, check that the caller owns the todo "
-            "before its date is stored\n")
-        self.answer(*jobs[0], "VERIFIED", must_fix_open="1", revote="0")
+        self.review_pass(security=(SECURITY_MUST_FIX, "MUST_FIX", "1", "0"))
         out, jobs = self.expect("coder")
         self.assertEqual(self.sets(*jobs[0])["corrections_file"],
                          f"{self.dir}/review/security-corrections.md")
         self.assertIn("spent `pass-1`", out["BUDGET"])  # one id per pass
 
-    def test_panel_and_security_findings_share_one_correction(self):
+    def test_code_and_security_findings_share_one_correction(self):
         self.draft_pr()
         remaining = self.state()["budget"]["remaining"]
-        corrections = ("# Required changes\n1. C1: guard the sort in src/sort.ts against "
-                       "a missing due date\n")
-        jobs = self.panel(OPEN_REVIEW, "MUST_FIX", corrections=corrections,
-                          security=(SECURITY_MUST_FIX, "MUST_FIX", "1", "0"))
-        (self.dir / "review" / "security-corrections.md").write_text(
-            "# Required changes\n1. S3: in src/due.ts, check that the caller owns the todo "
-            "before its date is stored\n")
-        self.answer(*jobs[0], "VERIFIED", must_fix_open="1", revote="0")
+        self.review_pass(OPEN_REVIEW, security=(SECURITY_MUST_FIX, "MUST_FIX", "1", "0"))
         out, jobs = self.expect("coder")
         self.assertEqual(self.sets(*jobs[0])["corrections_file"],
                          f"{self.dir}/review/pass-1/corrections.md and "
@@ -2627,162 +2561,46 @@ class ShipTest(NextCase):
         self.assertIn("spent `pass-1`", out["BUDGET"])
         self.assertEqual(self.state()["budget"]["remaining"], remaining - 1)
 
-    def test_a_lead_the_security_review_has_not_seen_gets_a_security_run(self):
-        self.draft_pr()
-        lead = ("- `src/due.ts:9` — the owner is not checked (raised by R2) → passed to "
-                "the security review")
-        covered = "- `src/due.ts:3` — dates are not escaped (raised by R1) → covered by S2"
-        review = CLEAN_REVIEW.replace("## Security leads\nnone",
-                                      f"## Security leads\n{lead}\n{covered}")
-        self.assertEqual(self.panel(review), [])
-        _, jobs = self.expect("security-reviewer")
-        self.assertEqual(self.sets(*jobs[0])["leads"], lead)
-        self.assertEqual(self.state()["phase6"]["security_run"], 2)
-        self.answer(*jobs[0], "CLEAN", must_fix="0", pre_existing="0")
-        self.lint()
-        self.spec_eval()
-        self.refresh_body()
-        self.assertIn("ready gate", self.next(5)["QUESTION"])  # seen now: no third run
+    PRE_EXISTING_ROW = ("| export drops the trailing newline | `src/export.ts:12` | "
+                        "correctness | the line is older than the change |\n")
 
-    def test_a_pass_started_without_the_security_review_runs_it_before_the_judge(self):
-        self.draft_pr()  # as a run started before 4.4.0 left it
-        _, jobs = self.reviewers()
-        state = self.state()
-        sec = [e for e in state["log"] if e["worker"].startswith("security-reviewer")]
-        state["log"] = [e for e in state["log"] if e not in sec]
-        state["briefs"] = [b for b in state["briefs"]
-                           if not b["worker"].startswith("security-reviewer")]
-        self.write_state(state)
-        for w, n in jobs:
-            (self.dir / "review" / "pass-1" / f"{self.sets(w, n)['reviewer']}.md"
-             ).write_text(r_report("none"))
-            self.answer(w, n, "REVIEWED", findings="0", leads="0")
-        (self.dir / "CODE_REVIEW.md").write_text(CLEAN_REVIEW.format(tree=self.tree()))
-        _, jobs = self.expect("security-reviewer")
-        self.assertEqual(self.sets(*jobs[0])["leads"], "none")
-
-    def test_with_no_round_left_open_findings_go_to_the_gate_after_the_leads_run(self):
+    def test_a_pre_existing_finding_starts_no_correction_and_the_gate_lists_it(self):
         self.draft_pr()
-        state = self.state()
-        state["budget"]["remaining"] = 0
-        self.write_state(state)
-        lead = ("- `src/due.ts:9` — the owner is not checked (raised by R2) → passed to "
-                "the security review")
-        review = OPEN_REVIEW.replace("## Security leads\nnone", f"## Security leads\n{lead}")
-        jobs = self.panel(review, "MUST_FIX",
-                          corrections="# Required changes\n1. C1: guard the sort in "
-                                      "src/sort.ts against a missing due date\n",
-                          security=(SECURITY_MUST_FIX, "MUST_FIX", "1", "0"))
-        (self.dir / "review" / "security-corrections.md").write_text(
-            "# Required changes\n1. S3: in src/due.ts, check that the caller owns the todo "
-            "before its date is stored\n")
-        self.answer(*jobs[0], "VERIFIED", must_fix_open="1", revote="0")
-        # No round for the correction, but the lead still gets its security run:
-        # the gate can only name what someone checked.
-        _, jobs = self.expect("security-reviewer")
-        self.assertEqual(self.sets(*jobs[0])["leads"], lead)
-        (self.dir / "SECURITY_REVIEW.md").write_text(SECURITY_MUST_FIX.format(
-            tree=self.tree()))
-        self.answer(*jobs[0], "MUST_FIX", must_fix="1", pre_existing="0")
-        self.expect("review-judge", "VERIFIED", must_fix_open="1", revote="0")
-        self.lint()
-        self.spec_eval()
-        self.refresh_body()
+        review = CLEAN_REVIEW.replace(
+            "|---------|----------|----------|------------------|\n",
+            "|---------|----------|----------|------------------|\n" + self.PRE_EXISTING_ROW)
+        self.review_pass(review)
+        self.refresh_body()  # no coder: the finding is on code the change didn't touch
         out = self.next(5)
         self.assertIn("ready gate", out["QUESTION"])
-        self.assertIn("Budget exhausted", " ".join(out["SUMMARY"]))
+        self.assertFalse([b for b in self.state()["briefs"] if b["worker"] == "coder"
+                          and b.get("mode") == "correction"])
+        self.assertEqual(self.state()["budget"]["spends"], [])
+        listed = [ln for ln in out["SUMMARY"] if "Pre-existing code finding" in ln]
+        self.assertEqual(len(listed), 1, out["SUMMARY"])
+        self.assertIn("src/export.ts:12: export drops the trailing newline", listed[0])
 
-    def test_a_wrapped_lead_is_sent_whole_and_a_placeholder_is_not_a_lead(self):
+    def test_a_reviewer_that_fails_beside_the_verifier_is_respawned_once(self):
         self.draft_pr()
-        leads = ("- `src/due.ts:9` — the owner is not checked when a todo's date\n"
-                 "  is moved (raised by R2) → passed to the security review\n"
-                 "- `path:line` — <lead> (raised by R<k>) → passed to the security review\n"
-                 "- `src/due.ts:3` — dates are not escaped (raised by R1) → covered by S2")
-        refuted = SECURITY_REVIEW.replace("| Medium | confirmed |", "| Medium | refuted |")
-        self.panel(CLEAN_REVIEW.replace("## Security leads\nnone",
-                                        f"## Security leads\n{leads}"),
-                   security=(refuted, "CLEAN", "0", "0"))
-        _, jobs = self.expect("security-reviewer")
-        sent = self.sets(*jobs[0])["leads"]
-        self.assertIn("`src/due.ts:9` — the owner is not checked when a todo's date", sent)
-        self.assertIn("is moved (raised by R2)", sent)
-        self.assertIn("covered by S2", sent)  # S2 was refuted: the lead stands
-        self.assertNotIn("<lead>", sent)
-
-    def test_a_run_on_leads_alone_is_focused_on_them_and_so_is_its_re_spawn(self):
-        self.draft_pr()
-        lead = ("- `src/due.ts:9` — the owner is not checked (raised by R2) → passed to "
-                "the security review")
-        self.panel(CLEAN_REVIEW.replace("## Security leads\nnone",
-                                        f"## Security leads\n{lead}"))
-        _, jobs = self.expect("security-reviewer")
-        sets = self.sets(*jobs[0])
-        # The pass's first run covered the whole change: this one skips
-        # /security-review and follows the leads.
-        self.assertIn("leads", sets["focus"])
-        self.assertNotEqual(sets["focus"], "none")
-        self.answer(*jobs[0], "", status="failed")
-        _, again = self.expect("security-reviewer", "", status="failed")
-        self.assertEqual(self.sets(*again[0])["focus"], sets["focus"])
-        self.assertEqual(self.sets(*again[0])["leads"], sets["leads"])
-
-    def test_the_judge_s_two_modes_fail_apart(self):
-        self.draft_pr()
-        _, jobs = self.reviewers(security=(SECURITY_MUST_FIX, "MUST_FIX", "1", "0"))
-        for w, n in jobs:
-            (self.dir / "review" / "pass-1" / f"{self.sets(w, n)['reviewer']}.md"
-             ).write_text(r_report("none"))
-            self.answer(w, n, "REVIEWED", findings="0", leads="0")
-        (self.dir / "CODE_REVIEW.md").write_text(CLEAN_REVIEW.format(tree=self.tree()))
-        _, jobs = self.expect("review-judge")
-        verify = next(j for j in jobs if self.mode(*j) == "security-verify")
-        consolidate = next(j for j in jobs if j != verify)
-        self.answer(*verify, "", status="blocked")
-        self.answer(*consolidate, "CLEAN", must_fix_open="0", revote="0")
-        _, jobs = self.expect("review-judge")
-        brief = (self.dir / "briefs" / f"review-judge-{jobs[0][1]}.md").read_text()
-        self.assertIn("mode: security-verify", brief)
-        self.assertIn("returned `blocked`, and the run spawned you again once", brief)
-        self.answer(*jobs[0], "", status="blocked")
-        out = self.next(4)
-        self.assertIn("stopped on purpose twice running", " ".join(out["REPORT"]))
-
-    def test_a_security_reviewer_that_fails_beside_the_panel_is_respawned_once(self):
-        self.draft_pr()
-        self.verifier_first()
-        out = self.next(0)
-        jobs = self.spawned(out)
-        sec = next(j for j in jobs if j[0].startswith("security-reviewer"))
-        self.answer(*sec, "", status="failed")
-        for w, n in jobs:  # the panel's results come after the failure
-            if w == "code-reviewer":
-                (self.dir / "review" / "pass-1" / f"{self.sets(w, n)['reviewer']}.md"
-                 ).write_text(r_report("none"))
-                self.answer(w, n, "REVIEWED", findings="0", leads="0")
-        _, again = self.expect("security-reviewer", "", status="failed")
+        _, _ver, rev = self.pass_jobs()
+        self.answer(*rev, "", status="failed")
+        _, again = self.expect("reviewer", "", status="failed")
         self.assertEqual(len(again), 1)
-        self.assertEqual(self.sets(*again[0])["leads"], "none")
+        self.assertEqual(self.sets(*again[0])["scope"], "first")
         out = self.next(4)
-        self.assertIn("failed twice running", " ".join(out["REPORT"]))
+        self.assertIn("did not return ok twice running", " ".join(out["REPORT"]))
 
-    def test_a_security_reviewer_blocked_beside_the_panel_is_told_why(self):
+    def test_a_reviewer_blocked_beside_the_verifier_is_told_why(self):
         self.draft_pr()
-        self.verifier_first()
-        jobs = self.spawned(self.next(0))
-        sec = next(j for j in jobs if j[0].startswith("security-reviewer"))
-        self.answer(*sec, "", status="blocked")
-        for w, n in jobs:
-            if w == "code-reviewer":
-                (self.dir / "review" / "pass-1" / f"{self.sets(w, n)['reviewer']}.md"
-                 ).write_text(r_report("none"))
-                self.answer(w, n, "REVIEWED", findings="0", leads="0")
-        _, again = self.expect("security-reviewer")
-        brief = (self.dir / "briefs" / f"{again[0][0]}-{again[0][1]}.md").read_text()
+        _, _ver, rev = self.pass_jobs()
+        self.answer(*rev, "", status="blocked")
+        _, again = self.expect("reviewer")
+        brief = (self.dir / "briefs" / f"reviewer-{again[0][1]}.md").read_text()
         self.assertIn("returned `blocked`, and the run spawned you again once", brief)
 
     def test_an_acceptance_check_finding_goes_to_the_tester(self):
         self.draft_pr()
-        self.panel(CHECK_REVIEW, "MUST_FIX", corrections="# Required changes\nNone.\n")
+        self.review_pass(CHECK_REVIEW, "MUST_FIX", corrections="# Required changes\nNone.\n")
         out, jobs = self.expect("acceptance-tester")
         sets = self.sets(*jobs[0])
         self.assertTrue(sets["scope"].startswith("ONLY conditions P1, PS1:"), sets)
@@ -2801,7 +2619,7 @@ class ShipTest(NextCase):
         # commit, and `commit` verifies HEAD instead of finding nothing.
         self.draft_pr()
         verified = self.state()["phase6"]["verified_sha"]
-        self.panel(CHECK_REVIEW, "MUST_FIX", corrections="# Required changes\nNone.\n")
+        self.review_pass(CHECK_REVIEW, "MUST_FIX", corrections="# Required changes\nNone.\n")
         _, jobs = self.expect("acceptance-tester")
         (self.worktree / "src" / "due.acceptance.test.ts").write_text("test, repaired")
         self.answer(*jobs[0], "REPAIRED", checks="1", ambiguous="none")
@@ -2839,17 +2657,9 @@ class ShipTest(NextCase):
         self.sign_off(out, "the spec is right")
         self.assertIn("main gate", self.next(5)["QUESTION"])  # nothing else open
 
-    def test_a_security_reviewer_that_finds_a_criterion_missing_stops_after_the_pass(self):
+    def test_a_reviewer_that_finds_a_criterion_missing_stops_after_the_pass(self):
         self.draft_pr()
-        _, jobs = self.reviewers(problems="- missing: the due date must be the owner's to "
-                                          "set\n")
-        for w, n in jobs:
-            (self.dir / "review" / "pass-1" / f"{self.sets(w, n)['reviewer']}.md").write_text(
-                r_report("none"))
-            self.answer(w, n, "REVIEWED", findings="0", leads="0")
-        (self.dir / "CODE_REVIEW.md").write_text(CLEAN_REVIEW.format(tree=self.tree()))
-        _, jobs = self.expect("review-judge")
-        self.answer(*jobs[0], "CLEAN", must_fix_open="0", revote="0")
+        self.review_pass(problems="- missing: the due date must be the owner's to set\n")
         out = self.next(4)
         report = " ".join(out["REPORT"])
         self.assertIn("in review pass 1", report)
@@ -2857,28 +2667,6 @@ class ShipTest(NextCase):
         self.sign_off(out)
         self.refresh_body()
         self.assertIn("ready gate", self.next(5)["QUESTION"])
-
-    def test_a_retry_at_a_judge_s_spec_problem_applies_the_re_votes_again(self):
-        self.draft_pr()
-        _, jobs = self.reviewers()
-        for w, n in jobs:
-            (self.dir / "review" / "pass-1" / f"{self.sets(w, n)['reviewer']}.md").write_text(
-                r_report("none"))
-            self.answer(w, n, "REVIEWED", findings="0", leads="0")
-        (self.dir / "CODE_REVIEW.md").write_text(CLEAN_REVIEW.format(tree=self.tree()))
-        _, jobs = self.expect("review-judge")
-        (self.dir / "spec-problems").mkdir(exist_ok=True)
-        (self.dir / "spec-problems" / f"review-judge-{jobs[0][1]}.md").write_text(
-            "- condition 1: the panel shows the order is backwards\n")
-        self.answer(*jobs[0], "CLEAN", must_fix_open="0", revote="0", spec_problems="1")
-        self.next(4)
-        state = self.state()
-        state["phase6"]["votes"] = {"1": 5}  # as if the pass's re-votes were applied
-        self.write_state(state)
-        r = self.autodev("override", "retry", "--dir", self.dir)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertNotIn("1", self.state()["phase6"].get("votes", {}))
-        self.expect("review-judge")  # it consolidates the pass again
 
     def test_the_pr_gate_lists_the_coder_s_deviations_from_the_plan(self):
         self.plan_session()
@@ -3463,16 +3251,8 @@ class ShipTest(NextCase):
         state = self.state()
         state["budget"].update(total=4, remaining=0)
         self.write_state(state)
-        _, jobs = self.reviewers()
-        for w, n in jobs:
-            (self.dir / "review" / "pass-1" / f"{self.sets(w, n)['reviewer']}.md").write_text(
-                r_report("- null due date crashes sort"))
-            self.answer(w, n, "REVIEWED", findings="1", leads="0")
-        (self.dir / "CODE_REVIEW.md").write_text(OPEN_REVIEW.format(tree=self.tree()))
-        (self.dir / "review" / "pass-1" / "corrections.md").write_text(
-            "# Required changes\n1. C1: guard the sort in src/sort.ts against a "
-            "missing due date\n")
-        self.expect("review-judge", "MUST_FIX", must_fix_open="1", revote="0")
+        _, _, rev = self.pass_jobs()
+        self.reviewer_returns(rev, OPEN_REVIEW)
         self.refresh_body()
         out = self.next(5)
         self.assertIn("ready gate", out["QUESTION"])
@@ -3532,21 +3312,15 @@ class ShipTest(NextCase):
         working tree, review pass 2 checks it there, and `next` asks for
         `commit`. Returns the verified commit before the correction."""
         self.draft_pr()
-        _, jobs = self.reviewers()
-        for w, n in jobs:
-            (self.dir / "review" / "pass-1" / f"{self.sets(w, n)['reviewer']}.md").write_text(
-                r_report("- null due date crashes sort"))
-            self.answer(w, n, "REVIEWED", findings="1", leads="0")
-        (self.dir / "CODE_REVIEW.md").write_text(OPEN_REVIEW.format(tree=self.tree()))
-        (self.dir / "review" / "pass-1" / "corrections.md").write_text(
-            "# Required changes\n1. C1: guard the sort in src/sort.ts\n")
-        self.expect("review-judge", "MUST_FIX", must_fix_open="1", revote="0")
+        _, _, rev = self.pass_jobs()
+        self.reviewer_returns(rev, OPEN_REVIEW, corrections="# Required changes\n1. C1: "
+                                                            "guard the sort in src/sort.ts\n")
         _, jobs = self.expect("coder")
         (self.worktree / "sort.ts").write_text("export const sort = 1;\n")
         self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
         self.quality_gate()
         self.review_text = CLEAN_REVIEW
-        self.panel()
+        self.review_pass()
         self.assertEqual(self.state()["phase6"]["review_pass"], 2)
         self.assertIn("commit: run", self.next(0)["ACTION"])
         return self.state()["phase6"]["verified_sha"]
@@ -3611,15 +3385,9 @@ class HandCommitTest(NextCase):
         tree; `before_gate` runs after `next` records the coder and before the
         quality gate. Returns the verified commit before the correction."""
         self.draft_pr()
-        _, jobs = self.reviewers()
-        for w, n in jobs:
-            (self.dir / "review" / "pass-1" / f"{self.sets(w, n)['reviewer']}.md").write_text(
-                r_report("- null due date crashes sort"))
-            self.answer(w, n, "REVIEWED", findings="1", leads="0")
-        (self.dir / "CODE_REVIEW.md").write_text(OPEN_REVIEW.format(tree=self.tree()))
-        (self.dir / "review" / "pass-1" / "corrections.md").write_text(
-            "# Required changes\n1. C1: guard the sort in src/sort.ts\n")
-        self.expect("review-judge", "MUST_FIX", must_fix_open="1", revote="0")
+        _, _, rev = self.pass_jobs()
+        self.reviewer_returns(rev, OPEN_REVIEW, corrections="# Required changes\n1. C1: "
+                                                            "guard the sort in src/sort.ts\n")
         _, jobs = self.expect("coder")
         (self.worktree / "sort.ts").write_text("export const sort = 1;\n")
         self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
@@ -3662,7 +3430,7 @@ class HandCommitTest(NextCase):
             (self.worktree / "src" / "due.acceptance.test.ts").write_text("weakened\n")
         earlier = self.correction_made(before_gate=weaken)
         self.review_text = CLEAN_REVIEW
-        self.panel()
+        self.review_pass()
         self.assertIn("commit: run", self.next(0)["ACTION"])
         head = self.commit_and_push_by_hand("fix: guard sort")
         self.assertNotEqual(head, earlier)
@@ -3717,31 +3485,16 @@ class HandCommitTest(NextCase):
     def committed_while_the_pass_is_out(self, before_gate=None, scope="after-commit"):
         """Pass 2 (`scope`) starts on the uncommitted correction; before its
         workers read it the user commits and pushes the working tree by hand,
-        and the pass's workers then return clean, the judge last (answered, not
-        recorded). `before_gate` is correction_made's. Returns (the verified
-        commit, the hand commit, the judge's job)."""
+        and the pass's workers then return clean, the reviewer last (answered,
+        not recorded). `before_gate` is correction_made's. Returns (the verified
+        commit, the hand commit, the reviewer's job)."""
         earlier = self.correction_made(before_gate=before_gate)
-        out = self.next(0)  # pass 2 on the uncommitted correction: the verifier first
-        shown = json.dumps(out, indent=2)
-        (vjob,) = self.spawned(out)
-        self.assertEqual(vjob[0], "verifier", shown)
+        _, vjob, rev = self.pass_jobs(verifier=None)  # pass 2, on the uncommitted correction
         self.assertEqual(self.state()["phase6"]["passes"][-1]["scope"], scope)
         head = self.commit_and_push_by_hand("fix: guard sort")  # before the pass reads it
         self.verifier_answer(vjob)
-        out = self.next(0)
-        jobs = self.spawned(out)
-        sec = [j for j in jobs if j[0].startswith("security-reviewer")]
-        panel = [j for j in jobs if j[0] == "code-reviewer"]
-        self.assertEqual((len(sec), len(panel)), (1, 3), json.dumps(out, indent=2))
-        (self.dir / "SECURITY_REVIEW.md").write_text(SECURITY_REVIEW.format(tree=self.tree()))
-        self.answer(*sec[0], "CLEAN", must_fix="0", pre_existing="0")
-        for w, n in panel:
-            (self.dir / "review" / "pass-2" / f"{self.sets(w, n)['reviewer']}.md").write_text(
-                r_report("none"))
-            self.answer(w, n, "REVIEWED", findings="0", leads="0")
-        (self.dir / "CODE_REVIEW.md").write_text(CLEAN_REVIEW.format(tree=self.tree()))
-        _, (judge,) = self.expect("review-judge", "CLEAN", must_fix_open="0", revote="0")
-        return earlier, head, judge
+        self.reviewer_returns(rev)
+        return earlier, head, rev
 
     def test_a_correction_committed_while_its_review_pass_is_out_is_re_checked(self):
         earlier, head, _ = self.committed_while_the_pass_is_out()
@@ -3754,7 +3507,8 @@ class HandCommitTest(NextCase):
         last = phase6["passes"][-1]
         self.assertEqual((last["n"], last.get("since")), (3, earlier), shown)
         self.assertIn("sort.ts", last["files"])
-        self.assertEqual([w for w, _ in self.spawned(out)], ["verifier"], shown)
+        self.assertEqual(sorted(w for w, _ in self.spawned(out)), ["reviewer", "verifier"],
+                         shown)
 
     def drop_start_head(self):
         """The last pass as a `next` from before start_pass stamped its HEAD saved it."""
@@ -3772,7 +3526,8 @@ class HandCommitTest(NextCase):
         last = phase6["passes"][-1]
         self.assertEqual((last["n"], last["scope"], last.get("since")),
                          (3, "outside", earlier), shown)
-        self.assertEqual([w for w, _ in self.spawned(out)], ["verifier"], shown)
+        self.assertEqual(sorted(w for w, _ in self.spawned(out)), ["reviewer", "verifier"],
+                         shown)
 
     def assert_recorded_without_a_new_pass(self, out, earlier, head):
         """`out` records hand commit `head` as the verified commit (not `earlier`)
@@ -3813,7 +3568,7 @@ class HandCommitTest(NextCase):
         earlier = self.correction_made(before_gate=self.merge_base_by_hand)
         merged = self.sh("git", "rev-parse", "HEAD", cwd=self.worktree).strip()
         self.review_text = CLEAN_REVIEW
-        self.panel()
+        self.review_pass()
         self.assertIn("commit: run", self.next(0)["ACTION"])
         last = self.state()["phase6"]["passes"][-1]
         self.assertEqual((last["scope"], last.get("since"), last["end_head"]),
@@ -3824,9 +3579,10 @@ class HandCommitTest(NextCase):
 
     def test_explain_on_a_correction_committed_while_its_pass_is_out_previews_the_re_check(
             self):
-        _, _, judge = self.committed_while_the_pass_is_out()
-        r = self.autodev("record", *map(str, judge), "--dir", self.dir)  # as `next` would
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, _, rev = self.committed_while_the_pass_is_out()
+        for job in (self.verifier_job, rev):  # as `next` would
+            r = self.autodev("record", *map(str, job), "--dir", self.dir)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         files = [(self.dir / name).read_text() for name in ("state.json", "WORK_LOG.md")]
         index = [self.sh("git", *args, cwd=self.worktree)
                  for args in (("diff", "--cached"), ("status", "--porcelain"))]
@@ -3862,7 +3618,7 @@ class HandCommitTest(NextCase):
         merged = self.sh("git", "rev-parse", "HEAD", cwd=self.worktree).strip()
         self.assertNotEqual(merged, earlier)
         self.review_text = CLEAN_REVIEW
-        self.panel()  # pass 2 reads the working tree against the verified commit
+        self.review_pass()  # pass 2 reads the working tree against the verified commit
         phase6 = self.state()["phase6"]
         last = phase6["passes"][-1]
         self.assertEqual((last["n"], last["scope"], last.get("since")),
@@ -3883,14 +3639,14 @@ class HandCommitTest(NextCase):
     def test_a_hand_commit_after_a_pass_that_settled_at_a_checkpoint_is_verified(self):
         earlier = self.correction_made()
         self.review_text = CLEAN_REVIEW
-        self.panel()  # pass 2's judge answers: the next `next` records it
+        self.review_pass()  # pass 2's reviewer answers: the next `next` records it
         state = self.state()
         state["settings"]["checkpoint_events"] = 1  # due in the `next` that records it
         self.write_state(state)
         out = self.next(6)
         shown = json.dumps(out, indent=2)
         self.assertIn("checkpoint", out["ACTION"], shown)
-        self.assertTrue([ln for ln in out["RECORDED"] if ln.startswith("review-judge")],
+        self.assertTrue([ln for ln in out["RECORDED"] if ln.startswith("reviewer")],
                         shown)
         self.after(out)  # the handoff; the session ends
         head = self.commit_and_push_by_hand("fix: guard sort")  # between sessions
@@ -3907,83 +3663,24 @@ class HandCommitTest(NextCase):
         self.assertEqual((phase6["review_pass"], len(phase6["passes"])), (2, 2), shown)
         self.assertFalse((self.dir / "review" / "pass-3").exists())
 
-    def test_a_hand_commit_after_re_votes_recorded_at_a_checkpoint_is_verified(self):
+    def test_a_hand_commit_during_a_reviewer_s_spec_problem_stop_signed_off_is_verified(self):
         earlier = self.correction_made()
-        _, jobs = self.reviewers()  # pass 2, on the uncommitted correction
-        for w, n in jobs:
-            (self.dir / "review" / "pass-2" / f"{self.sets(w, n)['reviewer']}.md").write_text(
-                r_report("x"))
-            self.answer(w, n, "REVIEWED", findings="1", leads="0")
-        lone = CODE_REVIEW.replace("1 open", "0 open").replace(
-            "| C1 | null due date crashes sort | `src/sort.ts:4` | correctness | 3/3 | High "
-            "| open |\n", "")  # lone findings only, nothing must-fix
-        (self.dir / "CODE_REVIEW.md").write_text(lone.format(tree=self.tree()))
-        self.expect("review-judge", "REVOTE", must_fix_open="0", revote="2")
-        _, jobs = self.expect("code-reviewer")  # the re-votes
-        for w, n in jobs:
-            slot = self.sets(w, n)["reviewer"]
-            rows = "".join(f"| {fid} | disagree | not reachable |\n" for fid in ("C4", "C6")
-                           if fid in self.sets(w, n)["findings"])
-            (self.dir / "review" / "pass-2" / f"VOTES-{slot}.md").write_text(
-                "| Finding | Vote | Reason |\n|---|---|---|\n" + rows)
-            self.answer(w, n, "VOTED", findings="1", leads="0")
-        state = self.state()
-        state["settings"]["checkpoint_events"] = 1  # due in the `next` that records them
-        self.write_state(state)
-        out = self.next(6)
-        shown = json.dumps(out, indent=2)
-        self.assertIn("checkpoint", out["ACTION"], shown)
-        self.assertTrue([ln for ln in out["RECORDED"] if ln.startswith("code-reviewer")],
-                        shown)
-        self.assertEqual(self.state()["phase6"]["passes"][-1].get("end_head"), earlier)
-        self.after(out)  # the handoff; the session ends
-        head = self.commit_and_push_by_hand("fix: guard sort")  # between sessions
-        self.resume()
-        state = self.state()
-        state["settings"]["checkpoint_events"] = 1000
-        self.write_state(state)
-        out = self.next(0)  # applies the re-votes: nothing is left open
-        self.assert_recorded_without_a_new_pass(out, earlier, head)
-        self.assertIn("lone finding; re-vote", (self.dir / "CODE_REVIEW.md").read_text())
-
-    def test_a_hand_commit_during_a_judge_s_spec_problem_stop_signed_off_is_verified(self):
-        earlier = self.correction_made()
-        _, jobs = self.reviewers()  # pass 2, on the uncommitted correction
-        for w, n in jobs:
-            (self.dir / "review" / "pass-2" / f"{self.sets(w, n)['reviewer']}.md").write_text(
-                r_report("none"))
-            self.answer(w, n, "REVIEWED", findings="0", leads="0")
-        (self.dir / "CODE_REVIEW.md").write_text(CLEAN_REVIEW.format(tree=self.tree()))
-        _, (judge,) = self.expect("review-judge")
-        (self.dir / "spec-problems").mkdir(exist_ok=True)
-        (self.dir / "spec-problems" / f"review-judge-{judge[1]}.md").write_text(
-            "- condition 1: the panel shows the order is backwards\n")
-        self.answer(*judge, "CLEAN", must_fix_open="0", revote="0", spec_problems="1")
+        self.review_pass(problems="- condition 1: the review shows the order is backwards\n")
         out = self.next(4)
         self.assertIn("in review pass 2", " ".join(out["REPORT"]))
         head = self.commit_and_push_by_hand("fix: guard sort")  # during the stop
         self.sign_off(out)
         self.assert_recorded_without_a_new_pass(self.next(0), earlier, head)
 
-    # A step of a high-risk pass that sends a worker out after `next` stamped
-    # the pass's end HEAD drops the stamp: a commit made while that worker is
-    # out is re-checked, never recorded. One test per place review_step (or
-    # the re-votes) sends a worker out again.
+    # A step of a pass that sends a worker out after `next` stamped the pass's
+    # end HEAD drops the stamp: a commit made while that worker is out is
+    # re-checked, never recorded. One test per worker review_step sends out
+    # again.
 
     def write_spec_problem(self, worker, n, text):
         path = self.dir / "spec-problems" / f"{worker}-{n}.md"
         path.parent.mkdir(exist_ok=True)
         path.write_text(text)
-
-    def panel_returns(self, jobs, review=CLEAN_REVIEW, findings="none"):
-        """Pass 2's code reviewers return with `findings` and the judge's
-        CODE_REVIEW.md is `review`."""
-        for w, n in jobs:
-            (self.dir / "review" / "pass-2" / f"{self.sets(w, n)['reviewer']}.md").write_text(
-                r_report(findings))
-            self.answer(w, n, "REVIEWED", findings="0" if findings == "none" else "1",
-                        leads="0")
-        (self.dir / "CODE_REVIEW.md").write_text(review.format(tree=self.tree()))
 
     def retried_at_the_stamped_stop(self, earlier, out):
         """At pass 2's spec-problem stop `out`, stamped at the verified commit,
@@ -3994,103 +3691,26 @@ class HandCommitTest(NextCase):
                          self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_a_hand_commit_while_a_high_risk_retried_verifier_is_out_is_re_checked(self):
+    def test_a_hand_commit_while_a_retried_verifier_is_out_is_re_checked(self):
         earlier = self.correction_made()
-        out = self.next(0)  # pass 2, on the uncommitted correction: the verifier first
-        (ver,) = self.spawned(out)
-        self.assertEqual(ver[0], "verifier", json.dumps(out, indent=2))
+        _, ver, rev = self.pass_jobs(verifier=None)  # pass 2, on the uncommitted correction
         self.write_spec_problem(*ver, "- missing: a todo with no due date must sort last\n")
         self.spec_eval()
         self.answer(*ver, "ALL_MET", tree="x", corrections="0", spec_problems="1")
-        jobs = self.spawned(self.next(0))
-        sec = [j for j in jobs if j[0].startswith("security-reviewer")]
-        (self.dir / "SECURITY_REVIEW.md").write_text(SECURITY_REVIEW.format(tree=self.tree()))
-        self.answer(*sec[0], "CLEAN", must_fix="0", pre_existing="0")
-        self.panel_returns([j for j in jobs if j[0] == "code-reviewer"])
-        self.expect("review-judge", "CLEAN", must_fix_open="0", revote="0")
+        self.reviewer_returns(rev)
         self.retried_at_the_stamped_stop(earlier, self.next(4))
         _, (again,) = self.expect("verifier")  # the pass's verifier, out again
         head = self.commit_and_push_by_hand("fix: guard sort")  # before it reads it
         self.verifier_answer(again)
         self.assert_re_checks_since(self.next(0), earlier, head)
 
-    def test_a_hand_commit_while_a_retried_security_reviewer_is_out_is_re_checked(self):
+    def test_a_hand_commit_while_a_retried_reviewer_is_out_is_re_checked(self):
         earlier = self.correction_made()
-        _, panel = self.reviewers(problems="- missing: the due date must be the owner's to "
-                                           "set\n")
-        self.panel_returns(panel)
-        self.expect("review-judge", "CLEAN", must_fix_open="0", revote="0")
+        self.review_pass(problems="- missing: the due date must be the owner's to set\n")
         self.retried_at_the_stamped_stop(earlier, self.next(4))
-        _, (sec,) = self.expect("security-reviewer")  # out again
+        _, (again,) = self.expect("reviewer")  # out again
         head = self.commit_and_push_by_hand("fix: guard sort")  # before it reads it
-        (self.dir / "SECURITY_REVIEW.md").write_text(SECURITY_REVIEW.format(tree=self.tree()))
-        self.answer(*sec, "CLEAN", must_fix="0", pre_existing="0")
-        self.assert_re_checks_since(self.next(0), earlier, head)
-
-    def test_a_hand_commit_while_a_retried_judge_is_out_is_re_checked(self):
-        earlier = self.correction_made()
-        _, panel = self.reviewers()  # pass 2, on the uncommitted correction
-        self.panel_returns(panel)
-        _, (judge,) = self.expect("review-judge")
-        self.write_spec_problem(*judge, "- condition 1: the panel shows the order is "
-                                        "backwards\n")
-        self.answer(*judge, "CLEAN", must_fix_open="0", revote="0", spec_problems="1")
-        self.retried_at_the_stamped_stop(earlier, self.next(4))
-        _, (again,) = self.expect("review-judge")  # it consolidates the pass again
-        self.assertEqual(self.mode(*again), "consolidate")
-        head = self.commit_and_push_by_hand("fix: guard sort")  # before it reads it
-        self.answer(*again, "CLEAN", must_fix_open="0", revote="0")
-        self.assert_re_checks_since(self.next(0), earlier, head)
-
-    def test_a_hand_commit_while_a_leads_security_run_is_out_is_re_checked(self):
-        earlier = self.correction_made()
-        lead = ("- `src/due.ts:9` — the owner is not checked (raised by R2) → passed to "
-                "the security review")
-        _, panel = self.reviewers()  # pass 2, on the uncommitted correction
-        self.panel_returns(panel, CLEAN_REVIEW.replace("## Security leads\nnone",
-                                                       f"## Security leads\n{lead}"))
-        self.expect("review-judge", "CLEAN", must_fix_open="0", revote="0")
-        # The `next` that finds the pass returned stamps its end, then sends
-        # the leads out.
-        _, (sec,) = self.expect("security-reviewer")
-        self.assertEqual(self.sets(*sec)["leads"], lead)
-        head = self.commit_and_push_by_hand("fix: guard sort")  # while it is out
-        (self.dir / "SECURITY_REVIEW.md").write_text(SECURITY_REVIEW.format(tree=self.tree()))
-        self.answer(*sec, "CLEAN", must_fix="0", pre_existing="0")
-        self.assert_re_checks_since(self.next(0), earlier, head)
-
-    def test_a_hand_commit_while_a_re_spawned_security_verify_is_out_is_re_checked(self):
-        earlier = self.correction_made()
-        # A pre-existing finding: the judge verifies it beside its consolidate.
-        pending = SECURITY_REVIEW.replace("| Medium | confirmed |", "| Medium | pending |")
-        _, panel = self.reviewers(security=(pending, "CLEAN", "0", "1"))
-        lone = CODE_REVIEW.replace("1 open", "0 open").replace(
-            "| C1 | null due date crashes sort | `src/sort.ts:4` | correctness | 3/3 | High "
-            "| open |\n", "")  # lone findings only, nothing must-fix
-        self.panel_returns(panel, lone, findings="x")
-        _, jobs = self.expect("review-judge")
-        verify = next(j for j in jobs if self.mode(*j) == "security-verify")
-        consolidate = next(j for j in jobs if j != verify)
-        self.answer(*verify, "", status="blocked")
-        self.answer(*consolidate, "REVOTE", must_fix_open="0", revote="2")
-        _, jobs = self.expect("code-reviewer")  # the re-votes
-        for w, n in jobs:
-            slot = self.sets(w, n)["reviewer"]
-            rows = "".join(f"| {fid} | disagree | not reachable |\n" for fid in ("C4", "C6")
-                           if fid in self.sets(w, n)["findings"])
-            (self.dir / "review" / "pass-2" / f"VOTES-{slot}.md").write_text(
-                "| Finding | Vote | Reason |\n|---|---|---|\n" + rows)
-            self.answer(w, n, "VOTED", findings="1", leads="0")
-        # The `next` that applies the re-votes stamps the pass's end, then
-        # sends the security-verify judge out again.
-        _, (again,) = self.expect("review-judge")
-        self.assertEqual(self.mode(*again), "security-verify")
-        self.assertIn("lone finding; re-vote", (self.dir / "CODE_REVIEW.md").read_text())
-        head = self.commit_and_push_by_hand("fix: guard sort")  # while it is out
-        (self.dir / "SECURITY_REVIEW.md").write_text(SECURITY_REVIEW.format(tree=self.tree()))
-        (self.dir / "review" / "security-corrections.md").write_text(
-            "# Required changes\nNone.\n")
-        self.answer(*again, "VERIFIED", must_fix_open="0", revote="0")
+        self.reviewer_returns(again)
         self.assert_re_checks_since(self.next(0), earlier, head)
 
 # A standard-risk plan: no Security/Compliance criteria, so no S1 check.
@@ -4114,7 +3734,7 @@ SOLO_FINDING = """\
 - In plain words: a todo with no due date no longer breaks the list
 
 """
-SOLO_SECURITY = SECURITY_REVIEW.replace("reviewer: security-reviewer", "reviewer: reviewer")
+SOLO_SECURITY = SECURITY_REVIEW
 
 
 class LeanTest(NextCase):
@@ -4139,7 +3759,7 @@ class LeanTest(NextCase):
                                 if not ln.startswith("| S1 ")))
 
     def plan_session(self, verdict="APPROVE"):
-        (self.dir / "PLAN.md").write_text(STANDARD_PLAN)
+        (self.dir / "PLAN.md").write_text(self.plan_text)
         self.expect("planner", "FITS", **{**PLANNED, "risk": "standard"})
         if verdict == "REVISE":
             self.critic("REVISE", risk="standard")
@@ -4177,7 +3797,7 @@ class LeanTest(NextCase):
         (folder / "JUDGMENT.md").write_text(f"# Judgment — pass {n}\n\n"
                                             + (SOLO_FINDING if finding else "")
                                             + f"## Earlier must-fix\n{earlier}\n")
-        r = self.autodev("review-build", "--solo", "--dir", self.dir)
+        r = self.autodev("review-build", "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         text, nxt, must_fix = security or (SOLO_SECURITY, None, "0")
         (self.dir / "SECURITY_REVIEW.md").write_text(text.format(tree=self.tree()))
@@ -4226,6 +3846,28 @@ class LeanTest(NextCase):
         self.assertLessEqual(at_push, 5)
         self.assertLessEqual(at_ready, 7)
         self.assertEqual((at_push, at_ready), (4, 6))  # planner, critic, tester, coder
+
+    def standard_effort(self, effort):
+        """The first pass's spawn on this standard-risk run, with PLAN.md's
+        `Review effort:` at `effort`: the reviewer runs at it."""
+        self.plan_text = STANDARD_PLAN.replace("Review effort: high",
+                                               f"Review effort: {effort}")
+        self.ship_ready()
+        self.draft_pr(started=True)
+        self.assertFalse(self.state()["high_risk"])
+        out = self.next(0)
+        self.assertEqual(sorted(zip(out["AGENT"], out.get("EFFORT", ["", ""]))),
+                         [("auto-dev:reviewer", effort), ("auto-dev:verifier", "")])
+        # No sensitive weighting on a standard-risk run.
+        rev = next(j for j in self.spawned(out) if j[0] == "reviewer")
+        brief = (self.dir / "briefs" / f"reviewer-{rev[1]}.md").read_text()
+        self.assertIn("part_sensitive: none", brief)
+
+    def test_a_standard_risk_reviewer_runs_at_the_plan_s_high_effort(self):
+        self.standard_effort("high")
+
+    def test_a_standard_risk_reviewer_runs_at_the_plan_s_xhigh_effort(self):
+        self.standard_effort("xhigh")
 
     def test_one_plan_revision_adds_the_revision_and_the_critic_s_re_check(self):
         at_push, at_ready = self.walk_to_ready("REVISE")
@@ -4666,7 +4308,7 @@ class LeanTest(NextCase):
         left = self.state()["budget"]["remaining"]
         self.solo(verifier="CORRECT", finding=True)
         self.assertIn("| C1 | null due date crashes sort | `src/sort.ts:4` | correctness | "
-                      "1/1 | Medium | open |", (self.dir / "CODE_REVIEW.md").read_text())
+                      "Medium | open |", (self.dir / "CODE_REVIEW.md").read_text())
         out, jobs = self.expect("coder")
         self.assertEqual(self.sets(*jobs[0])["corrections_file"],
                          f"{self.dir}/evidence/corrections.md and "
@@ -5385,8 +5027,7 @@ class ContinueTest(NextCase):
             cmd_next = import_module("lib.cmd_next")
         finally:
             sys.path.remove(str(SCRIPTS))
-        judges = {"verifier", "reviewer", "code-reviewer", "review-judge",
-                  "security-reviewer", "triager", "fixer", "lookup"}
+        judges = {"verifier", "reviewer", "triager", "fixer", "lookup"}
         self.assertFalse({w for w, _ in cmd_next.FOLLOW_UPS} & judges)
         self.assertNotIn(("acceptance-tester", "repair"), cmd_next.FOLLOW_UPS)
         self.assertNotIn(("acceptance-tester", "fault"), cmd_next.FOLLOW_UPS)
@@ -5479,16 +5120,16 @@ class PublishTest(NextCase):
         self.assertNotIn("old", merged)
         self.assertIn("- [x] **Looks right on a phone**", merged)
 
-    def test_the_review_line_names_one_reviewer_or_the_panel(self):
+    def test_the_review_line_names_one_reviewer_or_an_earlier_release_s_panel(self):
         sys.path.insert(0, str(SCRIPTS))
         cmd_pr = import_module("lib.cmd_pr")
         (self.dir / "CODE_REVIEW.md").write_text(CLEAN_REVIEW.format(tree="x"))
         lines = " ".join(cmd_pr.review_lines(self.dir, self.state()))
-        self.assertIn("Code review (3 independent reviewers)", lines)
-        (self.dir / "CODE_REVIEW.md").write_text(CLEAN_REVIEW.format(tree="x").replace(
-            "reviewers finished: 3/3", "reviewers finished: 1/1"))
-        lines = " ".join(cmd_pr.review_lines(self.dir, self.state()))
         self.assertIn("Code review (one reviewer)", lines)
+        (self.dir / "CODE_REVIEW.md").write_text(CLEAN_REVIEW.format(tree="x").replace(
+            "reviewers finished: 1/1", "reviewers finished: 3/3"))
+        lines = " ".join(cmd_pr.review_lines(self.dir, self.state()))
+        self.assertIn("Code review (3 independent reviewers)", lines)
 
     def test_a_refresh_keeps_a_checklist_a_person_edited_on_github(self):
         cmd_pr = self.cmd_pr()
@@ -5665,7 +5306,7 @@ class PublishTest(NextCase):
             "| 1 (Edge) | an invalid date is rejected | the formatter, not a test, judges it "
             "| `npm run format:check` must exit 0 and list no file outside `.auto-dev/` |\n"))
         (self.dir / "CODE_REVIEW.md").write_text(OPEN_REVIEW.format(tree=self.tree()).replace(
-            "must-fix decided 2–1: none", "must-fix decided 2–1: C1").replace(
+            "coverage: full", "coverage: full (C1 traced)").replace(
             "null due date crashes sort |", "null due date crashes sort, as S1 did |"))
         (self.dir / "SECURITY_REVIEW.md").write_text(SECURITY_REVIEW.format(
             tree=self.tree()).replace("High/Medium verified: 1/1",
@@ -5690,7 +5331,7 @@ class PublishTest(NextCase):
                       "and list no file outside `.auto-dev/`", text)  # no doubled marks
         self.assertIn("- [ ] **an invalid date is rejected → 400** <!-- auto-dev:quoted -->",
                       text)
-        self.assertIn("must-fix decided 2–1: C1", text)
+        self.assertIn("coverage: full (C1 traced)", text)
         self.assertIn("(S2 confirmed)", text)
         self.assertIn("the date shows; S1 still holds", text)
         self.assertIn("1. see S1 in `.auto-dev/x`", text)
@@ -5708,12 +5349,12 @@ class PublishTest(NextCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_a_finding_s_plain_words_stay_in_its_own_block(self):
-        review = OPEN_REVIEW.replace("## Pending re-vote", (
+        review = OPEN_REVIEW.replace("## Advisory", (
             "### C1 — null due date crashes sort\nTrigger path: sorting a todo with no date\n"
             "Required change: in src/sort.ts, order a missing date last\n"
             "In plain words: sorting crashed on a todo with no due date.\n\n"
             "### C2 — blank title\nIn plain words: a blank title was saved.\n\n"
-            "## Pending re-vote"), 1)
+            "## Advisory"), 1)
         sha = self.sh("git", "rev-parse", "HEAD", cwd=self.worktree).strip()
         state = self.state()
         state["phase6"]["verified_sha"] = sha
@@ -7072,10 +6713,10 @@ class ReviewFindingsTest(unittest.TestCase):
         cmd_pr = import_module("lib.cmd_pr")
         tmp = Path(os.path.realpath(tempfile.mkdtemp()))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
-        review = OPEN_REVIEW.replace("## Pending re-vote", (
+        review = OPEN_REVIEW.replace("## Advisory", (
             "### C1 — null due date crashes sort\n"
             "In plain words: sorting crashed on a todo with no due date.\n\n"
-            "## Pending re-vote"), 1)
+            "## Advisory"), 1)
         (tmp / "CODE_REVIEW.md").write_text(review.format(tree="0" * 40))
         found = cmd_pr.review_findings(tmp, {"marks": {}})
         self.assertIn("sorting crashed on a todo with no due date", found[0]["text"])
@@ -7349,10 +6990,10 @@ class InlineCommentsTest(NextCase):
     mark_ready = ShipTest.mark_ready
     published = ShipTest.published
     review_text = CLEAN_REVIEW.replace(
-        "|----|---------|----------|----------|-------|------------|--------------|\n",
-        "|----|---------|----------|----------|-------|------------|--------------|\n"
-        "| C5 | magic number | `due.ts:1` | style | 1/3 | Low | style only |\n"
-        "| C6 | slow loop | `app.ts:40` | performance | 1/3 | Medium | not on a hot path |\n")
+        "|----|---------|----------|----------|------------|--------------|\n",
+        "|----|---------|----------|----------|------------|--------------|\n"
+        "| C5 | magic number | `due.ts:1` | style | Low | style only |\n"
+        "| C6 | slow loop | `app.ts:40` | performance | Medium | not on a hot path |\n")
 
     inline = True
 
@@ -7538,10 +7179,8 @@ class CiTest(NextCase):
                          f"{self.dir}/triage/ci-1.md")
         self.assertIn("ci-1", out["BUDGET"])
         self.quality_gate()
-        out, jobs = self.reviewers()
-        self.assertEqual(self.sets(*jobs[0])["scope"], "after-commit")
-        self.assertEqual(self.sets(*self.security_job)["focus"],
-                         "the uncommitted correction (the working tree against HEAD)")
+        _, _, rev = self.pass_jobs()
+        self.assertEqual(self.sets(*rev)["scope"], "after-commit")
 
     def test_a_pending_watch_goes_back_through_next(self):
         state = self.state()
@@ -8023,11 +7662,10 @@ class HumanAndMainGateTest(NextCase):
             (self.worktree / edit).write_text("export const tidy = 1;\n")
         r = self.autodev("quality-gate", "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.panel()  # the verifier, three reviewers and the security reviewer
+        self.review_pass()  # the verifier and the reviewer
         p = self.state()["phase6"]["passes"][-1]
         self.assertEqual((p["scope"], p["since"]), ("outside", old))
-        sets = self.sets("code-reviewer", max(n for w, n in (
-            (b["worker"], b["n"]) for b in self.state()["briefs"]) if w == "code-reviewer"))
+        sets = self.sets(*self.reviewer_job)
         self.assertEqual((sets["scope"], sets["files"], sets["since"]),
                          ("outside", ", ".join(p["files"]), old))
         self.assertIn("commit: run", self.next(0)["ACTION"])
@@ -8171,12 +7809,11 @@ class OutsidePushTest(NextCase):
 
     def re_check(self, review=None, judged="CLEAN", corrections=None):
         """Run the quality gate the re-check asks for, then its review pass.
-        Returns what the last code reviewer was told to review."""
+        Returns what the reviewer was told to review."""
         r = self.autodev("quality-gate", "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.panel(review=review, judged=judged, corrections=corrections)
-        n = max(b["n"] for b in self.state()["briefs"] if b["worker"] == "code-reviewer")
-        return self.sets("code-reviewer", n)
+        self.review_pass(review=review, judged=judged, corrections=corrections)
+        return self.sets(*self.reviewer_job)
 
     def watched(self, out, sha):
         return re.search(rf"ci-watch[^`]*--sha[= ]'?{sha[:12]}", out.get("ACTION", ""))
@@ -8236,14 +7873,8 @@ class OutsidePushTest(NextCase):
         Returns (the pushed commit, the new commit)."""
         self.github_ci()
         pushed, _ = self.draft_pr(extra=self.GREEN)
-        _, jobs = self.reviewers()
-        for w, n in jobs:
-            (self.dir / "review" / "pass-1" / f"{self.sets(w, n)['reviewer']}.md").write_text(
-                r_report("- null due date crashes sort"))
-            self.answer(w, n, "REVIEWED", findings="1", leads="0")
-        (self.dir / "CODE_REVIEW.md").write_text(OPEN_REVIEW.format(tree=self.tree()))
-        (self.dir / "review" / "pass-1" / "corrections.md").write_text(self.FIX)
-        self.expect("review-judge", "MUST_FIX", must_fix_open="1", revote="0")
+        _, _, rev = self.pass_jobs()
+        self.reviewer_returns(rev, OPEN_REVIEW, corrections=self.FIX)
         self.assertIn("ci-watch", self.next(0)["ACTION"])
         r = self.autodev("ci-watch", "--dir", self.dir, "--max-wait", "0")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -8421,14 +8052,8 @@ class MovedHeadTest(NextCase):
     def test_a_push_from_another_clone_stops_the_ci_fold_before_its_watch(self):
         self.github_ci()
         self.draft_pr(extra=self.GREEN)
-        _, jobs = self.reviewers()
-        for w, n in jobs:
-            (self.dir / "review" / "pass-1" / f"{self.sets(w, n)['reviewer']}.md").write_text(
-                r_report("- null due date crashes sort"))
-            self.answer(w, n, "REVIEWED", findings="1", leads="0")
-        (self.dir / "CODE_REVIEW.md").write_text(OPEN_REVIEW.format(tree=self.tree()))
-        (self.dir / "review" / "pass-1" / "corrections.md").write_text(self.FIX)
-        self.expect("review-judge", "MUST_FIX", must_fix_open="1", revote="0")
+        _, _, rev = self.pass_jobs()
+        self.reviewer_returns(rev, OPEN_REVIEW, corrections=self.FIX)
         branch = self.push_outside("export const one = 1; // reworded\n")
         out = self.next(4)
         report = " ".join(out["REPORT"])
@@ -8440,15 +8065,8 @@ class MovedHeadTest(NextCase):
 
     def pass_must_fix(self):
         """The pass the panel is spawned for leaves C1 (in sort.ts) open."""
-        _, jobs = self.reviewers()
-        pass_dir = self.dir / "review" / f"pass-{self.state()['phase6']['review_pass']}"
-        for w, n in jobs:
-            (pass_dir / f"{self.sets(w, n)['reviewer']}.md").write_text(
-                r_report("- null due date crashes sort"))
-            self.answer(w, n, "REVIEWED", findings="1", leads="0")
-        (self.dir / "CODE_REVIEW.md").write_text(OPEN_REVIEW.format(tree=self.tree()))
-        (pass_dir / "corrections.md").write_text(self.FIX)
-        self.expect("review-judge", "MUST_FIX", must_fix_open="1", revote="0")
+        _, _, rev = self.pass_jobs()
+        self.reviewer_returns(rev, OPEN_REVIEW, corrections=self.FIX)
 
     def correction_left_uncommitted(self, extra=()):
         """Pass 1 on the draft (CI on GitHub, green) leaves C1 open; the coder
@@ -8467,7 +8085,7 @@ class MovedHeadTest(NextCase):
             (self.worktree / rel).write_text("export const more = 1;\n")
         self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
         self.quality_gate()
-        self.panel(OPEN_REVIEW, "MUST_FIX", self.FIX)
+        self.review_pass(OPEN_REVIEW, "MUST_FIX", self.FIX)
         return verified
 
     def base_merge_fast_forwarded(self):
@@ -8753,14 +8371,13 @@ class MovedHeadTest(NextCase):
         merged = self.base_merged_and_pushed()
         self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
         self.quality_gate()
-        self.panel()
+        self.review_pass()
         p = self.state()["phase6"]["passes"][-1]
         self.assertEqual(p["scope"], "outside", json.dumps(p, indent=2))
         self.assertEqual(p.get("since"), verified)
         self.assertIn("base.ts", p["files"])
         self.assertIn("sort.ts", p["files"])
-        n = max(b["n"] for b in self.state()["briefs"] if b["worker"] == "code-reviewer")
-        self.assertIn("base.ts", self.sets("code-reviewer", n)["files"])
+        self.assertIn("base.ts", self.sets(*self.reviewer_job)["files"])
         self.committed_on_top_of(merged)
 
     def test_a_base_merged_during_a_correction_with_nothing_left_to_commit_is_verified(
@@ -8777,7 +8394,7 @@ class MovedHeadTest(NextCase):
         merged = self.base_merged_and_pushed()
         self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
         self.quality_gate()
-        self.panel()
+        self.review_pass()
         p = self.state()["phase6"]["passes"][-1]
         self.assertEqual(p["scope"], "outside", json.dumps(p, indent=2))
         self.assertIn("base.ts", p["files"])
@@ -8827,7 +8444,7 @@ class MovedHeadTest(NextCase):
         """The pass since `verified` leaves a must-fix open: the next step is
         the coder for it, with no second re-check and no watch of `verified`.
         The merge is recorded as the commit under re-check."""
-        self.panel(OPEN_REVIEW, "MUST_FIX", self.FIX)
+        self.review_pass(OPEN_REVIEW, "MUST_FIX", self.FIX)
         p6 = self.state()["phase6"]
         self.assertEqual(p6.get("unverified_commit"), merged)
         p = p6["passes"][-1]
@@ -8865,7 +8482,7 @@ class MovedHeadTest(NextCase):
         (self.worktree / "sort.ts").write_text("export const sort = 1;\n")
         self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
         self.quality_gate()
-        self.panel()  # the after-commit pass, its reports on the tree before the merge
+        self.review_pass()  # the after-commit pass, its reports on the tree before the merge
         self.assertEqual(self.state()["phase6"]["passes"][-1]["scope"], "after-commit")
         # The pass staged sort.ts as intent-to-add: git merges only with it set
         # aside, as stop 16's report says.
@@ -8892,7 +8509,7 @@ class MovedHeadTest(NextCase):
 
     def test_a_base_merged_in_and_not_pushed_during_a_correction_is_re_checked(self):
         verified, merged = self.merged_during_the_correction(edit=True, push=False)
-        self.panel()
+        self.review_pass()
         p = self.state()["phase6"]["passes"][-1]
         self.assertEqual((p["scope"], p.get("since")), ("outside", verified),
                          json.dumps(p, indent=2))
@@ -8910,7 +8527,7 @@ class MovedHeadTest(NextCase):
         # commits the run did not make.
         self.github_ci()
         verified, _ = self.draft_pr(extra=self.GREEN)
-        self.panel(CHECK_REVIEW, "MUST_FIX", corrections="# Required changes\nNone.\n")
+        self.review_pass(CHECK_REVIEW, "MUST_FIX", corrections="# Required changes\nNone.\n")
         self.assertTrue(self.watched(self.next(0), verified))
         r = self.autodev("ci-watch", "--sha", verified, "--max-wait", "0", "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -8963,7 +8580,7 @@ class MovedHeadTest(NextCase):
         self.seen = []
         self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
         self.quality_gate()
-        self.panel()
+        self.review_pass()
         p = self.state()["phase6"]["passes"][-1]
         self.assertEqual((p["scope"], p.get("since")), ("outside", verified),
                          json.dumps(p, indent=2))
@@ -8991,7 +8608,7 @@ class MovedHeadTest(NextCase):
         self.assertNotEqual(r.returncode, 0)  # the pushed commit was rewritten
         self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
         self.quality_gate()
-        self.panel()
+        self.review_pass()
         p = self.state()["phase6"]["passes"][-1]
         self.assertEqual((p["scope"], p.get("since")), ("outside", verified),
                          json.dumps(p, indent=2))
@@ -9075,7 +8692,7 @@ class MovedHeadTest(NextCase):
                        cwd=self.worktree, env=self.env, capture_output=True, check=True)
         self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
         self.quality_gate()
-        self.panel(OPEN_REVIEW, "MUST_FIX", self.FIX)
+        self.review_pass(OPEN_REVIEW, "MUST_FIX", self.FIX)
         self.push_outside("export const one = 1; // reworded\n")
         # Without --json, the REPORT goes to a strict UTF-8 stdout.
         r = subprocess.run([sys.executable, str(AUTODEV), "next", "--dir", str(self.dir)],
@@ -9106,7 +8723,7 @@ class MovedHeadTest(NextCase):
                          verified)
         self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
         self.quality_gate()
-        self.panel(OPEN_REVIEW, "MUST_FIX", self.FIX)
+        self.review_pass(OPEN_REVIEW, "MUST_FIX", self.FIX)
         branch = self.push_outside("export const one = 1; // reworded\n")
         report = " ".join(self.next(4)["REPORT"])
         self.assertIn("correction is uncommitted (sort.ts)", report)
@@ -9150,62 +8767,82 @@ class MovedHeadTest(NextCase):
         self.assert_counted(16, "the PR head moved", 6)
 
 
-class ReVoteTest(NextCase):
+class ReviewRoundsTest(NextCase):
+    """Review rounds are capped in kind: after REVIEW_PASSES review passes in a
+    row each found must-fix issues, the next correction goes to the planner
+    (revise mode) to reconsider the approach, then to the coder against the
+    revised plan, in the same round."""
     ship_ready = ShipTest.ship_ready
     to_body = ShipTest.to_body
     draft_pr = ShipTest.draft_pr
     published = ShipTest.published
 
-    def test_lone_findings_are_re_voted_then_applied(self):
-        self.draft_pr()
-        _out, jobs = self.reviewers()
-        for w, n in jobs:
-            slot = self.sets(w, n)["reviewer"]
-            (self.dir / "review" / "pass-1" / f"{slot}.md").write_text(r_report("x"))
-            self.answer(w, n, "REVIEWED", findings="1", leads="0")
-        (self.dir / "CODE_REVIEW.md").write_text(CODE_REVIEW.format(tree=self.tree()))
-        self.expect("review-judge", "REVOTE", must_fix_open="1", revote="2")
-        _, jobs = self.expect("code-reviewer")
-        voters = sorted(self.sets(w, n)["reviewer"] for w, n in jobs)
-        self.assertEqual(voters, ["R1", "R2", "R3"])
-        for w, n in jobs:
-            slot = self.sets(w, n)["reviewer"]
-            self.assertIn("C", self.sets(w, n)["findings"])
-            rows = "".join(f"| {fid} | disagree | not reachable |\n" for fid in ("C4", "C6")
-                           if fid in self.sets(w, n)["findings"])
-            (self.dir / "review" / "pass-1" / f"VOTES-{slot}.md").write_text(
-                "| Finding | Vote | Reason |\n|---|---|---|\n" + rows)
-            self.answer(w, n, "VOTED", findings="1", leads="0")
-        _, jobs = self.expect("coder")  # C1 is still open: a correction
-        text = (self.dir / "CODE_REVIEW.md").read_text()
-        self.assertNotIn("| C4 | empty list indexed | `src/list.ts:42` | correctness | R1", text)
-        self.assertIn("lone finding; re-vote 1/3", text)
+    def corrected(self, k):
+        """The coder's correction `k`, then the quality gate."""
+        _, jobs = self.expect("coder")
+        (self.worktree / "sort.ts").write_text(f"export const sort = {k};\n")
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
+        self.quality_gate()
+        return jobs[0]
 
-    def test_a_re_voter_that_fails_twice_stops(self):
+    def test_three_passes_with_must_fix_send_the_next_correction_to_the_planner_first(self):
         self.draft_pr()
-        _out, jobs = self.reviewers()
-        for w, n in jobs:
-            slot = self.sets(w, n)["reviewer"]
-            (self.dir / "review" / "pass-1" / f"{slot}.md").write_text(r_report("x"))
-            self.answer(w, n, "REVIEWED", findings="1", leads="0")
-        (self.dir / "CODE_REVIEW.md").write_text(CODE_REVIEW.format(tree=self.tree()))
-        self.expect("review-judge", "REVOTE", must_fix_open="1", revote="2")
-        _, jobs = self.expect("code-reviewer")
-        for w, n in jobs:
-            slot = self.sets(w, n)["reviewer"]
-            if slot == "R3":
-                self.answer(w, n, "", status="failed")
-                continue
-            rows = "".join(f"| {fid} | disagree | not reachable |\n" for fid in ("C4", "C6")
-                           if fid in self.sets(w, n)["findings"])
-            (self.dir / "review" / "pass-1" / f"VOTES-{slot}.md").write_text(
-                "| Finding | Vote | Reason |\n|---|---|---|\n" + rows)
-            self.answer(w, n, "VOTED", findings="1", leads="0")
-        _, jobs = self.expect("code-reviewer", "", status="failed")  # one more try
-        self.assertEqual([self.sets(*j)["reviewer"] for j in jobs], ["R3"])
-        out = self.next(4)
-        self.assertIn("R3 (failed twice)", " ".join(out["REPORT"]))
-        self.assert_counted(None, "a re-voter gave no usable vote twice", 6)
+        for k in (1, 2):  # two passes find must-fix: the coder corrects each
+            self.review_pass(OPEN_REVIEW)
+            self.corrected(k)
+        self.review_pass(OPEN_REVIEW)  # the third in a row
+        out, (planner,) = self.expect("planner")
+        self.assertEqual(self.mode(*planner), "revise")
+        self.assertIn("spent `pass-3`", out["BUDGET"])  # the round is the correction's
+        direction = self.sets(*planner)["direction"]
+        self.assertIn("3 review passes in a row still found must-fix issues", direction)
+        self.assertIn(f"{self.dir}/review/pass-3/corrections.md", direction)
+        self.assertIn("reconsider the approach in PLAN.md", direction)
+        self.answer(*planner, "REVISED", **PLANNED)
+        out, jobs = self.expect("coder")  # then the coder, against the revised plan
+        self.assertEqual(self.sets(*jobs[0])["corrections_file"],
+                         f"{self.dir}/review/pass-3/corrections.md")
+        self.assertNotIn("BUDGET", out)  # the same round
+        (self.worktree / "sort.ts").write_text("export const sort = 3;\n")
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
+        self.quality_gate()
+        _, ver, rev = self.pass_jobs()
+        # The plan changed: the verifier judges every condition again.
+        self.assertEqual(self.sets(*ver)["mode"], "first pass")
+        self.assertEqual(self.sets(*rev)["scope"], "after-commit")
+        self.reviewer_returns(rev, OPEN_REVIEW)  # still must-fix: the count started again
+        _, jobs = self.expect("coder")
+        self.assertEqual([s["id"] for s in self.state()["budget"]["spends"]],
+                         ["pass-1", "pass-2", "pass-3", "pass-4"])
+
+    def test_a_revision_that_changes_an_entry_point_has_the_checks_repaired_first(self):
+        self.draft_pr()
+        for k in (1, 2):
+            self.review_pass(OPEN_REVIEW)
+            self.corrected(k)
+        self.review_pass(OPEN_REVIEW)
+        _, (planner,) = self.expect("planner")
+        self.answer(*planner, "REVISED", **{**PLANNED, "entry_points_changed": "yes"})
+        _, (tester,) = self.expect("acceptance-tester")
+        self.assertEqual(self.mode(*tester), "repair")
+        self.assertIn("ALL CONDITIONS whose checks call an entry point",
+                      self.sets(*tester)["scope"])
+        (self.worktree / "src" / "due.acceptance.test.ts").write_text("test, repaired")
+        self.answer(*tester, "REPAIRED", checks="1", ambiguous="none")
+        _, jobs = self.expect("coder")
+        self.assertEqual(self.sets(*jobs[0])["corrections_file"],
+                         f"{self.dir}/review/pass-3/corrections.md")
+
+    def test_a_pass_with_only_the_verifier_s_items_breaks_the_row(self):
+        self.draft_pr()
+        self.review_pass(OPEN_REVIEW)
+        self.corrected(1)
+        self.review_pass(verifier="CORRECT")  # nothing the review found must-fix
+        self.corrected(2)
+        self.review_pass(OPEN_REVIEW)
+        self.corrected(3)
+        self.assertFalse([b for b in self.state()["briefs"] if b["worker"] == "planner"
+                          and b.get("mode") == "revise"])
 
 
 class RiskRecheckTest(NextCase):
@@ -9876,100 +9513,62 @@ class ReviewEffortTest(NextCase):
     plan_text = PLAN.replace("Review effort: high — a small change",
                              "Review effort: xhigh — a state machine across three modules")
 
-    def to_panel(self):
+    def test_the_plan_s_xhigh_effort_reaches_the_reviewer_spawn(self):
         self.draft_pr()  # the review runs on the draft PR
-
-    def test_the_plan_s_xhigh_effort_reaches_every_code_reviewer_spawn(self):
-        self.to_panel()
-        out, jobs = self.reviewers()  # the security reviewer spawns at its own effort
-        self.assertEqual(out["EFFORT"], ["xhigh"] * 3 + [""])
+        out, ver, rev = self.pass_jobs(verifier=None)  # the verifier at its own effort
+        self.assertEqual(out["EFFORT"], ["", "xhigh"])
         self.assertIn("passing its EFFORT as the Agent tool's `effort`", out["ACTION"])
         self.assertEqual(self.state()["phase6"]["passes"][0]["effort"], "xhigh")
-        self.assertIn("review pass 1: the panel runs at effort xhigh",
+        self.assertIn("review pass 1: one reviewer (code and security) at effort xhigh",
                       (self.dir / "WORK_LOG.md").read_text())
-        # Re-issued (not recorded yet), in text: each PROMPT is followed by its EFFORT.
+        # Re-issued (not recorded yet), in text: the reviewer's PROMPT is followed
+        # by its EFFORT, the verifier's by none.
         r = self.autodev("next", "--reissue", "--dir", self.dir)
         lines = r.stdout.splitlines()
         prompts = [i for i, ln in enumerate(lines) if ln.startswith("PROMPT: ")]
-        self.assertEqual(len(prompts), 3, r.stdout)
-        for i in prompts:
-            self.assertEqual(lines[i + 1], "EFFORT: xhigh", r.stdout)
+        self.assertEqual(len(prompts), 2, r.stdout)
+        self.assertEqual([lines[i + 1] if i + 1 < len(lines) else "" for i in prompts
+                          if "reviewer-" in lines[i]], ["EFFORT: xhigh"], r.stdout)
+        self.verifier_answer(ver)
+        self.answer(*rev, "", status="failed")
+        out, _ = self.expect("reviewer")  # the failed one's one re-spawn
+        self.assertEqual(out["EFFORT"], ["xhigh"])
         # The plan changing mid-pass (high now) does not change the pass's effort.
         (self.dir / "PLAN.md").write_text(PLAN)
-        for w, n in jobs:
-            slot = self.sets(w, n)["reviewer"]
-            if slot == "R3":
-                self.answer(w, n, "", status="failed")
-                continue
-            (self.dir / "review" / "pass-1" / f"{slot}.md").write_text(r_report("x"))
-            self.answer(w, n, "REVIEWED", findings="1", leads="0")
-        out, jobs = self.expect("code-reviewer")  # the failed one's one re-spawn
-        self.assertEqual(out["EFFORT"], ["xhigh"])
-        (self.dir / "review" / "pass-1" / "R3.md").write_text(r_report("x"))
-        self.answer(*jobs[0], "REVIEWED", findings="1", leads="0")
-        (self.dir / "CODE_REVIEW.md").write_text(CODE_REVIEW.format(tree=self.tree()))
-        out, _ = self.expect("review-judge", "REVOTE", must_fix_open="1", revote="2")
-        self.assertNotIn("EFFORT", out)  # only code reviewers get one
-        out, _ = self.expect("code-reviewer")  # the re-votes
-        self.assertEqual(out["EFFORT"], ["xhigh"] * 3)
+        self.assertEqual(self.next(0, reissue=True)["EFFORT"], ["xhigh"])
 
     def test_the_nested_code_review_gets_the_pass_s_effort_and_the_changed_files(self):
-        self.to_panel()
-        _, jobs = self.reviewers()
-        for w, n in jobs:
-            sets = self.sets(w, n)
-            self.assertEqual(sets["review_effort"], "xhigh")
-            files = sets["files"].split(", ")
-            self.assertIn("due.ts", files)  # the branch's change, as committed
-            self.assertFalse([f for f in files if f.startswith(".auto-dev/")], files)
-            brief = (self.dir / "briefs" / f"{w}-{n}.md").read_text()
-            self.assertIn("review_effort: xhigh", brief)
+        self.draft_pr()
+        _, _ver, rev = self.pass_jobs()
+        sets = self.sets(*rev)
+        self.assertEqual(sets["review_effort"], "xhigh")
+        files = sets["files"].split(", ")
+        self.assertIn("due.ts", files)  # the branch's change, as committed
+        self.assertFalse([f for f in files if f.startswith(".auto-dev/")], files)
+        brief = (self.dir / "briefs" / f"reviewer-{rev[1]}.md").read_text()
+        self.assertIn("review_effort: xhigh", brief)
         # A failed reviewer's re-spawn gets the same effort and files.
-        for w, n in jobs:
-            slot = self.sets(w, n)["reviewer"]
-            if slot == "R2":
-                self.answer(w, n, "", status="failed")
-                failed = self.sets(w, n)
-                continue
-            (self.dir / "review" / "pass-1" / f"{slot}.md").write_text(r_report("x"))
-            self.answer(w, n, "REVIEWED", findings="1", leads="0")
-        _, again = self.expect("code-reviewer")
-        self.assertEqual(self.sets(*again[0]), failed)
+        self.answer(*rev, "", status="failed")
+        _, again = self.expect("reviewer")
+        self.assertEqual(self.sets(*again[0]), sets)
 
-    def test_a_plan_at_high_effort_runs_the_reviewers_at_high(self):
-        self.plan_text = PLAN
-        self.to_panel()
-        out, jobs = self.reviewers()
-        self.assertEqual(out["EFFORT"], ["high"] * 3 + [""])
-        self.assertEqual(self.state()["phase6"]["passes"][0]["effort"], "high")
-        self.assertEqual({self.sets(*j)["review_effort"] for j in jobs}, {"high"})
+    def test_a_high_risk_run_reviews_at_xhigh_whatever_the_plan_says(self):
+        self.plan_text = PLAN  # `Review effort: high`
+        self.draft_pr()
+        self.assertTrue(self.state()["high_risk"])
+        out, _, rev = self.pass_jobs()
+        self.assertEqual(out["EFFORT"], ["", "xhigh"])
+        self.assertEqual(self.state()["phase6"]["passes"][0]["effort"], "xhigh")
+        self.assertEqual(self.sets(*rev)["review_effort"], "xhigh")
 
     def test_a_pass_started_before_4_3_reads_the_plan(self):
-        self.to_panel()
-        self.reviewers()
+        self.draft_pr()
+        self.pass_jobs(verifier=None)
         state = json.loads((self.dir / "state.json").read_text())
         del state["phase6"]["passes"][0]["effort"]  # as an older `next` saved it
         (self.dir / "state.json").write_text(json.dumps(state))
         self.assertEqual(self.next(0, reissue=True)["EFFORT"],  # the plan, not the default
-                         ["xhigh"] * 3)
-
-    def test_a_failed_reviewer_is_re_spawned_under_its_own_reviewer_slot(self):
-        self.to_panel()
-        _, jobs = self.reviewers()
-        self.assertEqual(sorted(self.sets(w, n)["reviewer"] for w, n in jobs),
-                         ["R1", "R2", "R3"])
-        for w, n in jobs:
-            slot = self.sets(w, n)["reviewer"]
-            if slot == "R2":
-                self.answer(w, n, "", status="failed")
-                continue
-            (self.dir / "review" / "pass-1" / f"{slot}.md").write_text(r_report("x"))
-            self.answer(w, n, "REVIEWED", findings="1", leads="0")
-        _, again = self.expect("code-reviewer")
-        self.assertEqual(len(again), 1, again)
-        self.assertEqual(self.sets(*again[0])["reviewer"], "R2")
-        brief = (self.dir / "briefs" / f"{again[0][0]}-{again[0][1]}.md").read_text()
-        self.assertIn("reviewer: R2", brief.splitlines())
+                         ["", "xhigh"])
 
 
 class QuoteTest(RunCase):
@@ -10471,11 +10070,8 @@ class OverrideTest(OverrideCase):
         self.resume()
         self.build_session()
         self.draft_pr(started=True)
-        _, panel = self.reviewers(verifier="MUTATION_LEFT_CHANGES")
-        for w, n in panel:
-            (self.dir / "review" / "pass-1" / f"{self.sets(w, n)['reviewer']}.md"
-             ).write_text(r_report("none"))
-            self.answer(w, n, "REVIEWED", findings="0", leads="0")
+        self.review_pass(verifier="MUTATION_LEFT_CHANGES")
+        self.reviewer_returns(self.reviewer_job)
         out = self.next(4)
         self.assertNotIn("Sign off and go on", self.labels(out))
         self.assertIn("planted change", " ".join(out["SUMMARY"]))
@@ -10583,16 +10179,8 @@ class OverrideShipTest(OverrideCase):
     def unchanged_correction(self):
         """Pass 1's must-fix C1, and a correction that changes nothing."""
         self.draft_pr()
-        _, jobs = self.reviewers()
-        for w, n in jobs:
-            (self.dir / "review" / "pass-1" / f"{self.sets(w, n)['reviewer']}.md").write_text(
-                r_report("- null due date crashes sort"))
-            self.answer(w, n, "REVIEWED", findings="1", leads="0")
-        (self.dir / "CODE_REVIEW.md").write_text(OPEN_REVIEW.format(tree=self.tree()))
-        (self.dir / "review" / "pass-1" / "corrections.md").write_text(
-            "# Required changes\n1. C1: guard the sort in src/sort.ts against a "
-            "missing due date\n")
-        self.expect("review-judge", "MUST_FIX", must_fix_open="1", revote="0")
+        _, _, rev = self.pass_jobs()
+        self.reviewer_returns(rev, OPEN_REVIEW)
         _, jobs = self.expect("coder", "BUILT", blocked="0", test_changes="none")
         r = self.autodev("record", *map(str, jobs[0]), "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -10788,9 +10376,9 @@ class OverrideShipTest(OverrideCase):
                          "stdout": json.dumps({"number": 12, "url": "https://x/pull/12",
                                                "body": f"Checked at commit {sha}"})}] + gh)
         self.after(out)
-        _, jobs = self.reviewers()  # the whole change, the fix with it
-        self.assertEqual(self.sets(*jobs[0])["scope"], "first")
-        self.assertIn("sort.ts", self.sets(*jobs[0])["files"])
+        _, _, rev = self.pass_jobs()  # the whole change, the fix with it
+        self.assertEqual(self.sets(*rev)["scope"], "first")
+        self.assertIn("sort.ts", self.sets(*rev)["files"])
         self.assertEqual([p["scope"] for p in self.state()["phase6"]["passes"]], ["first"])
 
     def test_a_fix_in_phase_6_is_gated_verified_and_reviewed(self):
@@ -10801,20 +10389,14 @@ class OverrideShipTest(OverrideCase):
         self.answer("fixer", n, "FIXED", fix_report="x", changed="1")
         self.quality_gate()
         self.assertEqual(self.state()["phase6"]["corrections"][-1]["entry"], "fix")
-        out, jobs = self.reviewers()  # the fix, on top of the commit
-        self.assertEqual(self.sets(*jobs[0])["scope"], "after-commit")
+        _, _, rev = self.pass_jobs()  # the fix, on top of the commit
+        self.assertEqual(self.sets(*rev)["scope"], "after-commit")
 
     def test_a_fix_inside_an_open_correction_is_reviewed_with_it(self):
         self.draft_pr()
-        _, jobs = self.reviewers()
-        for w, n in jobs:
-            (self.dir / "review" / "pass-1" / f"{self.sets(w, n)['reviewer']}.md").write_text(
-                r_report("- null due date crashes sort"))
-            self.answer(w, n, "REVIEWED", findings="1", leads="0")
-        (self.dir / "CODE_REVIEW.md").write_text(OPEN_REVIEW.format(tree=self.tree()))
-        (self.dir / "review" / "pass-1" / "corrections.md").write_text(
-            "# Required changes\n1. C1: guard the sort in src/sort.ts\n")
-        self.expect("review-judge", "MUST_FIX", must_fix_open="1", revote="0")
+        _, _, rev = self.pass_jobs()
+        self.reviewer_returns(rev, OPEN_REVIEW, corrections="# Required changes\n1. C1: "
+                                                            "guard the sort in src/sort.ts\n")
         _, jobs = self.expect("coder")
         (self.worktree / "coder.ts").write_text("export const c = 1;\n")
         self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
@@ -10828,8 +10410,8 @@ class OverrideShipTest(OverrideCase):
         self.quality_gate()
         self.assertEqual([k["entry"] for k in self.state()["phase6"]["corrections"]],
                          ["review"])  # no second correction beside the open one
-        _, jobs = self.reviewers()  # one pass on both, uncommitted on top of HEAD
-        self.assertEqual(self.sets(*jobs[0])["scope"], "after-commit")
+        _, _, rev = self.pass_jobs()  # one pass on both, uncommitted on top of HEAD
+        self.assertEqual(self.sets(*rev)["scope"], "after-commit")
         self.assertEqual(sorted(self.sh("git", "diff", "--name-only", "HEAD",
                                         cwd=self.worktree).split() + self.sh(
             "git", "ls-files", "--others", "--exclude-standard",
@@ -12838,46 +12420,44 @@ class MetricsTest(OverrideCase):
         code = """\
 # Code review — feat/due-dates
 
-**Overall confidence: High** — reviewers finished: 3/3; coverage: full; must-fix decided 2–1: none
+**Overall confidence: Medium** — reviewers finished: 1/1; coverage: full
 Latest pass: 2 — scope: the correction
 Tree: {tree}
-Must-fix: 1 open · 1 fixed   ·   Advisory: 1   ·   Noise: 2   ·   Dropped (pre-existing): 1
+Must-fix: 1 open · 1 fixed   ·   Advisory: 1   ·   Noise: 2   ·   Pre-existing: 1
 
 ## Must-fix
-| ID | Finding | Location | Category | Votes | Confidence | Status |
-|----|---------|----------|----------|-------|------------|--------|
-| C1 | null due date crashes sort | `src/sort.ts:4` | correctness | 3/3 | High | open |
-| C2 | blank title saved | `src/save.ts:18` | tests | 2/3 (re-vote) | Medium | fixed (pass 2) |
-
-## Pending re-vote
-| ID | Finding | Location | Category | Raised by | Re-voters | Votes |
-|----|---------|----------|----------|-----------|-----------|-------|
+| ID | Finding | Location | Category | Confidence | Status |
+|----|---------|----------|----------|------------|--------|
+| C1 | null due date crashes sort | `src/sort.ts:4` | correctness | Medium | open |
+| C2 | blank title saved | `src/save.ts:18` | tests | Medium | fixed (pass 2) |
 
 ## Advisory
-| ID | Finding | Location | Category | Votes | Confidence | Why advisory |
-|----|---------|----------|----------|-------|------------|--------------|
-| C3 | the sort could be cached | `src/sort.ts:9` | performance | 2/3 | Low | no user impact |
+| ID | Finding | Location | Category | Confidence | Why advisory |
+|----|---------|----------|----------|------------|--------------|
+| C3 | the sort could be cached | `src/sort.ts:9` | performance | Low | no user impact |
 
 ## Noise
-| ID | Finding | Raised by | Why dismissed |
-|----|---------|-----------|---------------|
-| C4 | a due date in the past | R1 | allowed by the spec |
-| C5 | a long title | R2 | the field has a limit |
+| ID | Finding | Why dismissed |
+|----|---------|---------------|
+| C4 | a due date in the past | allowed by the spec |
+| C5 | a long title | the field has a limit |
 
-## Security leads
-none
+## Pre-existing
+| Finding | Location | Category | Why pre-existing |
+|---------|----------|----------|------------------|
+| export drops a newline | `src/export.ts:12` | correctness | older than the change |
 
 ## Passes
-| Pass | Scope | Reviewers finished | Must-fix found | Re-votes |
-|------|-------|--------------------|----------------|----------|
-| 1 | whole change | 3/3 | 2 | 1 |
-| 2 | the correction | 3/3 | 0 | 0 |
+| Pass | Scope | Must-fix found | Pre-existing found |
+|------|-------|----------------|--------------------|
+| 1 | whole change | 2 | 1 |
+| 2 | the correction | 0 | 0 |
 """.format(tree="0" * 40)
         security = """\
 # Security review — feat/due-dates
 
 **Overall confidence: High** — finished: yes; coverage: full; High/Medium verified: 2/2
-Run 1 — reviewer: security-reviewer — scope: the whole change since `abc`
+Run 1 — reviewer: reviewer — scope: the whole change since `abc`
 Tree: {tree}
 Must-fix: 1 open · 0 fixed   ·   For the user (pre-existing): 1   ·   Advisory: 0
 
@@ -12904,7 +12484,7 @@ Every changed file.
         self.next_reissue(4)  # the same stop, reported again: metrics written again
         data = self.metrics()
         self.assertEqual(data["code_review"], {
-            "passes": 2, "must_fix": 2, "advisory": 1, "pending": 0, "noise": 2,
+            "passes": 2, "must_fix": 2, "advisory": 1, "noise": 2,
             "pre_existing": 1, "kept": 3, "dropped": 3})
         self.assertEqual(data["security_review"],
                          {"findings": 3, "refuted": 1, "kept": 2, "dropped": 1})
@@ -13108,9 +12688,9 @@ class MetricsFileTest(OverrideCase):
         self.assertIsNone(data["code_review"])
         self.assertIsNone(data["security_review"])
 
-    def test_a_run_with_no_panel_triage_or_lookup_has_the_keys_empty(self):
+    def test_a_run_with_no_triage_or_lookup_has_the_keys_empty(self):
         data, _ = self.metrics()
-        self.assertIsNone(data["panel"])
+        self.assertNotIn("panel", data)  # the panel went in 6.0
         self.assertEqual(data["ci_triage"], {
             "total": 0, "list": [],
             "by_class": {"CODE": 0, "INFRA": 0, "FLAKY": 0, "SECRET": 0, "UNKNOWN": 0,
@@ -13173,23 +12753,6 @@ class MetricsFileTest(OverrideCase):
         self.assertIn("still red", " ".join(out["REPORT"]))
         stops = json.loads((self.dir / "metrics.json").read_text())["stops"]
         self.assertEqual(stops["by_number"], {"9": 2})
-
-    def test_pending_re_votes_are_counted_apart_from_kept_and_dropped(self):
-        MetricsTest.review_files(self)
-        path = self.dir / "CODE_REVIEW.md"
-        text = path.read_text().replace(
-            "| ID | Finding | Location | Category | Raised by | Re-voters | Votes |\n"
-            "|----|---------|----------|----------|-----------|-----------|-------|\n",
-            "| ID | Finding | Location | Category | Raised by | Re-voters | Votes |\n"
-            "|----|---------|----------|----------|-----------|-----------|-------|\n"
-            "| C6 | a lone finding | `src/a.ts:1` | correctness | R1 | R2, R3 | 1/3 |\n"
-            "| C7 | another lone one | `src/b.ts:2` | tests | R2 | R1, R3 | 1/3 |\n")
-        self.assertIn("| C7 |", text)
-        path.write_text(text)
-        data, _ = self.metrics()
-        self.assertEqual(data["code_review"], {
-            "passes": 0, "must_fix": 2, "advisory": 1, "pending": 2, "noise": 2,
-            "pre_existing": 1, "kept": 3, "dropped": 3})
 
     def test_a_stop_reported_again_at_once_after_a_retry_counts_twice(self):
         out = self.refused_commit()
@@ -13307,22 +12870,14 @@ class MetricsStopsTest(OverrideCase):
         self.assertIn("still a draft", " ".join(out["REPORT"]))
         self.assert_counted(None, "a main gate precondition failed", 6)
 
-    def test_a_panel_with_no_usable_report_is_stop_13(self):
+    def test_a_pass_s_reviewer_that_fails_twice_is_stop_13(self):
         self.draft_pr()
-        _out, jobs = self.reviewers()
-        for w, n in jobs:
-            slot = self.sets(w, n)["reviewer"]
-            (self.dir / "review" / "pass-1" / f"{slot}.md").write_text(r_report("none"))
-            self.answer(w, n, "REVIEWED", findings="0", leads="0")
-        for w, n in [*jobs, self.security_job]:
-            r = self.autodev("record", w, n, "--dir", self.dir)
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        for w, n in jobs:  # the reports lost after they were recorded
-            slot = self.sets(w, n)["reviewer"]
-            (self.dir / "review" / "pass-1" / f"{slot}.md").write_text("cut short\n")
+        _, _, rev = self.pass_jobs()
+        self.answer(*rev, "", status="failed")
+        self.expect("reviewer", "", status="failed")
         out = self.next(4)
-        self.assertIn("No code reviewer wrote a usable report", " ".join(out["REPORT"]))
-        self.assert_counted(13, "the panel produced nothing", 6)
+        self.assertIn("did not return ok twice running", " ".join(out["REPORT"]))
+        self.assert_counted(13, "the pass's reviewer returned status failed twice", 6)
 
     def test_a_result_stale_again_after_its_re_check_is_stop_12(self):
         self.ship_ready()
@@ -14240,9 +13795,9 @@ class HeldBackRunTest(NextCase):
                                         if k == "changed_by" and jobs[0][1] in v])
 
 
-class HeldBackPanelTest(NextCase):
-    """The repair of a held-back check on a high-risk run: the verifier goes
-    first, then the panel; the repaired check sends the verifier out once more."""
+class HeldBackHighRiskTest(NextCase):
+    """The repair of a held-back check on a high-risk run: the verifier and the
+    reviewer; the repaired check sends the verifier out once more."""
     to_body = ShipTest.to_body
     draft_pr = ShipTest.draft_pr
     ship_ready = ShipTest.ship_ready
@@ -14265,7 +13820,7 @@ class HeldBackPanelTest(NextCase):
         self.rows = (*HeldBackRunTest.WRONG, ("S1", "passed", "passed", "matched"))
         self.eval_kw = {"v1": "partial", "defective": HeldBackRunTest.WRONG_WHY}
         self.draft_pr()
-        self.assertEqual(self.panel(verifier="REPAIR"), [])
+        self.review_pass(verifier="REPAIR")
         first = self.verifier_job
         out, jobs = self.expect("acceptance-tester")
         self.assertIn("spent `pass-1`", out["BUDGET"])
@@ -14280,5 +13835,5 @@ class HeldBackPanelTest(NextCase):
         self.rows = tuple((cid, "passed", "passed", "matched") for cid in self.ids)
         self.eval_kw = {}
         self.verifier_answer(again, "ALL_MET")
-        out = self.next(0)  # the panel's reports stand: on to the description
+        out = self.next(0)  # the review stands: on to the description
         self.assertIn("pr publish", out["ACTION"], json.dumps(out, indent=2))

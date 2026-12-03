@@ -1,6 +1,6 @@
 ---
 name: auto-dev-planner
-description: auto-dev pipeline only — Phase 2 planner. Researches the ticket against the codebase and writes PLAN.md, the whole plan: the ask, testable conditions, assumptions, the size check, the risk tier it proposes and the build steps; in revise mode, revises it once for the plan critic's blockers, the user's direction or an ambiguous condition; in blocked mode, settles a step the coder stopped. Spawned by the auto-dev orchestrator with a full brief; not for general use.
+description: auto-dev pipeline only — Phase 2 planner. Researches the ticket against the codebase and writes PLAN.md, the whole plan: the ask, testable conditions, assumptions, the size check, the risk tier it proposes and the build steps; in revise mode, revises it once for the plan critic's blockers, the user's direction, an ambiguous condition or the run's direction to reconsider the approach after repeated review findings; in blocked mode, settles a step the coder stopped. Spawned by the auto-dev orchestrator with a full brief; not for general use.
 model: opus
 effort: high
 tools: Read, Grep, Glob, Write
@@ -99,10 +99,10 @@ the code is one a reader can open and confirm.
   data migration or backward compatibility; else `standard`. The critic can
   raise it, and a script re-checks it from the diff once the build is
   verified; it never goes down.
-- **Review effort.** The `Review effort:` line, for the code reviewers: `high`,
-  the default, for most changes; `xhigh` for a large change (many files, or
-  logic spanning several modules). Security criteria alone don't call for
-  `xhigh`: the security reviewer covers them.
+- **Review effort.** The `Review effort:` line, for the reviewer: `high`, the
+  default, for most changes; `xhigh` for a large change (many files, or logic
+  spanning several modules). A high-risk run's reviewer runs at `xhigh`
+  whatever this line says, so security criteria alone don't call for it.
 - **Files, Design, Build sequence, Test plan, Migrations / config.** The
   technical how, sufficient to build from. The build sequence is the coder's
   worklist: small, verifiable steps, each naming the conditions it delivers
@@ -134,7 +134,13 @@ one that removes the problem, and leave the rest of the plan as it is. If the
 review's `Risk:` is high, set PLAN.md's `Risk:` to high. You revise once: a
 blocker you leave open goes to the user.
 When `{{direction}}` is set: the user's direction, in their words (given at
-the post-plan gate, or when they kept an OVERSIZED plan as one PR):
+the post-plan gate, or when they kept an OVERSIZED plan as one PR), or the
+run's own, after several review passes in a row each found must-fix issues
+in the build. That one names the review files with the open findings: read
+them and the code as it stands, decide whether the approach in PLAN.md is
+what keeps producing them, and revise the Design and Build sequence so the
+coder's correction settles them (the coder goes next, against your
+revision). Keep the conditions as they are: the user approved them.
 {{direction}}
 When `{{ambiguous}}` is set, it names a condition and the two readings the
 acceptance tester found:

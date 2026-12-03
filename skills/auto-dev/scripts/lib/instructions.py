@@ -55,6 +55,25 @@ def _recheck(s):
     return _mutation_on(s) and str(s.sets.get("mode", "")).strip() != "first pass"
 
 
+def _sensitive(s):
+    """A high-risk run whose change touches sensitive paths: PLAN.md has
+    Security/Compliance criteria (the planner writes them only for a
+    sensitive path), or the risk re-check found a sensitive path or word in
+    the build's diff (cmd_next.risk_recheck)."""
+    if not s.state or not s.state.get("high_risk"):
+        return False
+    why = (s.state.get("risk_recheck") or {}).get("why") or []
+    if any(w.startswith(("it touches ", "it adds lines naming a sensitive area"))
+           for w in why):
+        return True
+    from . import artifacts as art
+    from . import cmd_checks
+    try:
+        return bool(cmd_checks.security_criteria(s.ad))
+    except (art.ArtifactError, TypeError):  # no PLAN.md to read: none named
+        return False
+
+
 PARTS = (
     Part("acceptance-tester", "repair", "part_mode", lambda s: s.mode == "repair"),
     Part("acceptance-tester", "fault", "part_mode", lambda s: s.mode == "fault"),
@@ -62,6 +81,7 @@ PARTS = (
     Part("verifier", "mutation", "part_mutation", _mutation_on),
     Part("verifier", "mutation-recheck", "part_mutation_recheck", _recheck),
     Part("verifier", "running-system", "part_running_system", _recipe_on),
+    Part("reviewer", "sensitive", "part_sensitive", _sensitive),
 )
 
 

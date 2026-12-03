@@ -592,8 +592,9 @@ def lint_report(path):
 
 
 # PLAN.md's `Review effort:` line: the effort the planner recommends for
-# the Phase 6 code reviewers (`record` requires it on a FITS plan; anything
-# else read there, after a fix at a stop say, means high).
+# the Phase 6 reviewer (`record` requires it on a FITS plan; anything else
+# read there, after a fix at a stop say, means high). A high-risk run's
+# reviewer runs at xhigh whatever it says (cmd_next.review_effort).
 REVIEW_EFFORTS = ("high", "xhigh")
 DEFAULT_REVIEW_EFFORT = "high"
 REVIEW_EFFORT_RE = re.compile(r"^[-*_\s]*review effort[*_\s]*:[*_\s]*([^\s—–]*)",

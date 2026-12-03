@@ -291,7 +291,7 @@ against origin/{{base}} directly — it moves when anything fetches.
    Edge's neighbor), through the project's runner or a direct observation,
    with the outcome you expect written down first. Keep every file a probe
    needs in a folder of its own, {{artifact_dir}}/tmp/probes/, never in the
-   worktree: on a standard-risk run the reviewer reads the same tree while you
+   worktree: the reviewer reads the same tree while you
    run. Before your first probe, delete any file already in that folder (an
    earlier spawn that was cut short left it). Save each probe as one more
    Expected / Command / Result / Output group in evidence/<id>.txt. Before you
@@ -421,7 +421,7 @@ against origin/{{base}} directly — it moves when anything fetches.
    condition's stated outcome turns on (the comparison, guard, boundary or
    returned value its Example or Edge names), never on a line no condition
    depends on, and give each condition one mutant before any gets a second.
-   On such a run the reviewer reads the same tree while you run, so the
+   On every run the reviewer reads the same tree while you run, so the
    runner plants nothing until the reviewer has returned: `mutants run` and
    `mutants wait` print `RUNNING` meanwhile, and `NOT_RUN` when the reviewer
    is still out after 20 minutes.
@@ -499,7 +499,7 @@ against origin/{{base}} directly — it moves when anything fetches.
    up` only after every `run … --old-code` has printed its result, and start
    no old-code run while the app is up. Both would reach the same services
    and ports, and each script refuses while the other is going.
-   On a standard-risk run the reviewer may still be reading the same tree:
+   The reviewer may still be reading the same tree:
    the recipe's commands must leave every tracked file as it is, which `app
    down` checks, and you write nothing into the worktree for this step.
    When the run recipe above starts with `none`, skip this step: the pass is

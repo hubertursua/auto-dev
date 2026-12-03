@@ -12,10 +12,10 @@ detached runner (`autodev.py _mutants-runner <dir>`), then waits for it up to
      evidence/mutation-cmd.txt;
   3. with mutants to run, refuses more than the run's cap (lib/state.py
      `mutation_cap`) as MALFORMED, then waits for the reviewer briefed last
-     (a standard-lane pass's, spawned with the verifier) to write its result
-     file: it reads the same tree, and a mutant must never be planted under
-     its eyes. It waits up to `mutants run`'s --reviewer-wait seconds; still
-     out then, the run is NOT_RUN;
+     (spawned with the verifier) to write its result file: it reads the
+     same tree, and a mutant must never be planted under its eyes. It waits
+     up to `mutants run`'s --reviewer-wait seconds; still out then, the run
+     is NOT_RUN;
   4. with mutants to run, sizes the run by one cold run (a pass that chose the
      set always measures; a kept set reuses evidence/mutation-cold-run.txt
      when it holds a number above 0), the timeout 3 x that, and runs mutate.py
@@ -63,7 +63,7 @@ WAIT = 170
 POLL = 2
 YOUNG = 30          # seconds a lock without a pid yet counts as a runner starting
 LIVE_CAP = 4 * 3600  # the longest the runner waits on another live mutate.py run
-REVIEWER_WAIT = 1200  # the longest it waits for a standard-risk run's reviewer to return
+REVIEWER_WAIT = 1200  # the longest it waits for the pass's reviewer to return
 TIMED_OUT = re.compile(r"timed out after \d+(\.\d+)?s")
 
 # Tokens `run` and `wait` print, and their exit codes.
@@ -363,12 +363,10 @@ def mutate_until_done(ad, wt, command, cap, timeout):
 
 
 def reviewer_out(ad, state):
-    """The result file a standard-lane pass's reviewer has yet to write, or None.
-    That reviewer is spawned with the verifier and reads the same tree, so no
-    mutant goes in before it returns. The reviewer briefed last is the one
-    that may be out, whatever the tier is now: a tier raised while its pass
-    is open leaves it reading. A high-risk run's panel is spawned only after
-    the verifier, and such a run has no reviewer brief."""
+    """The result file the pass's reviewer has yet to write, or None. The
+    reviewer is spawned with the verifier at every risk level and reads the
+    same tree, so no mutant goes in before it returns. The reviewer briefed
+    last is the one that may be out."""
     briefs = [b for b in state.get("briefs", [])
               if b.get("worker") == "reviewer" and not b.get("retried_as")]
     if not briefs:

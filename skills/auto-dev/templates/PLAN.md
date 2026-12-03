@@ -2,7 +2,7 @@
 # Plan — <task>
 
 Risk: <standard | high> — <one line: why>
-Review effort: <high | xhigh> — <one line: why the code reviewers need that depth>
+Review effort: <high | xhigh> — <one line: why the reviewer needs that depth>
 
 ## Context
 <the ask restated, links, and the research findings needed to act on it: where

@@ -53,23 +53,29 @@ revision or a correction, checks the acceptance tester's manifest and commits
 its checks as their own commit (again after a repair, or a fix that edited a
 check file), has the orchestrator run the quality gate as a script (no
 worker) before anything is pushed, re-checks the risk tier from the diff, reads
-the verifier's verdicts, plans and applies the code-review re-votes, takes the
-review snapshot, and generates the PR body.
+the verifier's verdicts, takes the review snapshot, and generates the PR body.
 
 Once the build's quality gate is green, the change is committed, pushed and
 opened as a draft PR; the verifier and the review then run together, alongside
-CI. On a standard-risk run the review is one reviewer (code and security); a
-high-risk run adds the panel of three with the judge and the separate security
-reviewer, and gets the full mutation cap where a standard-risk run plants a
-few mutants. The verifier runs its own probes on every run. One
-correction, one round, takes what a pass left open and red CI on the pushed
-commit together.
+CI. The review is one reviewer at every risk level (code and security), spawned
+with the Agent tool's `effort`: the plan's `Review effort:` on a standard-risk
+run, at least xhigh on a high-risk one, whose reviewer also weights sensitive
+paths hardest when the change touches them. A high-risk run gets the full
+mutation cap where a standard-risk run plants a few mutants. The verifier runs
+its own probes on every run. One correction, one round, takes what a pass left
+open and red CI on the pushed commit together. A finding on code the change
+didn't touch is pre-existing: it never starts a correction, and the
+ready-for-review gate lists it. A later pass reviews only the correction. Once
+three review passes in a row have each found must-fix issues, the next
+correction goes to the planner's revise mode first, to reconsider the approach
+with the open findings, and then to the coder against the revised plan, in the
+same round.
 
 Workers never negotiate the contract between themselves. A coder that finds
 a plan step wrong builds it the way that works and lists the deviation
 (deviations/coder-<n>.md); the ready-for-review gate summary names each one. A later worker
 that finds a PLAN.md criterion wrong or missing (the verifier, the reviewer,
-the review judge, a security reviewer, the triager from a PR comment) lists it in
+the triager from a PR comment) lists it in
 spec-problems/<worker>-<n>.md, and `next` stops and asks the user before it
 acts on that result. A check the verifier, the code review or a PR comment
 questions goes to the acceptance tester's repair mode; if it rules the check
@@ -107,10 +113,9 @@ false): the planner's revision, the plan critic's re-check of it, the coder's
 correction, a job `record` refused and a capped worker's re-spawn. It is
 offered only when the earlier job was sent out in this session (a checkpoint
 or `resume` since then means its worker is gone), and never for a judge's
-later look: a later pass of the verifier, the reviewers, the panel, the
-judge, the security reviewer, and the acceptance tester's repair and fault
-modes are always fresh. A judge's refused or capped retry of the same job is
-continued, as any worker's is. `next` writes the whole brief as usual and,
+later look: a later pass of the verifier, the reviewer, and the acceptance
+tester's repair and fault modes are always fresh. A judge's refused or capped
+retry of the same job is continued, as any worker's is. `next` writes the whole brief as usual and,
 beside it, briefs/<worker>-<n>.continue.md: the job's mode and own lines, and
 the other lines that changed since that job's brief; the PROMPT names both,
 so the same step works whether the job goes to that worker or to a fresh
@@ -139,7 +144,7 @@ re-checks everything since the verified commit in a new pass instead.
 Output lines (only the ones that apply):
     ACTION:   what to do, in one line
     AGENT:    an agent to spawn (several AGENT lines: spawn them all in one
-              message, in parallel); its BRIEF, PROMPT and (for a code
+              message, in parallel); its BRIEF, PROMPT and (for the
               reviewer) EFFORT follow it
     CONTINUE: after an AGENT whose job is a follow-up the worker that did an
               earlier job of this session may take, that job,
@@ -150,10 +155,11 @@ Output lines (only the ones that apply):
               and left out when no agent has one
     BRIEF:    the brief file written for it
     PROMPT:   the one-line prompt to give the Agent tool (no `model` parameter)
-    EFFORT:   for a code reviewer only, after its PROMPT: the Agent tool's
+    EFFORT:   for the reviewer only, after its PROMPT: the Agent tool's
               `effort` parameter to spawn it with, `high` or `xhigh`: the
               effort its review pass started at, which is the plan's
-              `Review effort:` line (high when the plan has none). In --json,
+              `Review effort:` line (high when the plan has none), and xhigh
+              on a high-risk run whatever the plan says. In --json,
               EFFORT is a list parallel to AGENT, "" for an agent with none,
               and left out when no agent has one
     BUDGET:   the round this action spent, and what is left
@@ -309,12 +315,15 @@ from .proc import git, run
 SCRIPTS = Path(__file__).resolve().parent.parent
 AUTODEV = SCRIPTS / "autodev.py"
 MAX_EMITS = 3
+# The least effort a high-risk run's reviewer runs at (review_effort).
+HIGH_RISK_EFFORT = "xhigh"
+# Review passes in a row that each found must-fix issues, after which the next
+# correction goes to the planner first (reconsider_due).
+REVIEW_PASSES = 3
 # A brief sent out this long ago with no result is sent out again unasked: a
 # backstop for a worker lost without a notification.
 IN_FLIGHT_HOURS = 3
 CHECKPOINT_EVENTS = 80  # about 35 workers; tune on the fixture repo
-SLOTS = ("R1", "R2", "R3")
-SECURITY = ("security-reviewer",)
 JIRA_DEFAULTS = {"in_progress": "In Progress", "in_review": "In Review", "done": "Done"}
 # Workers whose results make a change (Phases 4-6); the quality gate follows.
 LOOP = ("coder", "acceptance-tester", "planner")
@@ -562,8 +571,8 @@ def spawn_many(c, jobs, rule, budget=None):
 # The follow-up jobs `next` offers to the worker that did the job they build on
 # (`continue_workers`, on unless .auto-dev.yml turns it off), as (worker, mode).
 # A judge's later look is never one: the verifier's later passes, the
-# reviewers, the panel, the judge, the security reviewer and the acceptance
-# tester's repair and fault modes always go to a fresh spawn. pending_briefs
+# reviewer and the acceptance tester's repair and fault modes always go to a
+# fresh spawn. pending_briefs
 # offers the rest, for any worker, a judge too: a job `record` refused, and a
 # capped worker's re-spawn. Each is the same job again, so it goes back to the
 # worker that did it, never to an earlier pass's.
@@ -651,7 +660,7 @@ def spawn_lines(agents, briefs_, prompts, rule, budget=None, efforts=None,
 
 
 def plan_effort(c):
-    """The code reviewers' effort the plan recommends; high when it names
+    """The reviewer's effort the plan recommends; high when it names
     something else (a fix at a stop may have edited the line)."""
     try:
         value = art.review_effort(art.read(c.ad / "PLAN.md"))
@@ -660,14 +669,25 @@ def plan_effort(c):
     return value if value in art.REVIEW_EFFORTS else art.DEFAULT_REVIEW_EFFORT
 
 
+def review_effort(c):
+    """The effort a review pass starts at: the plan's `Review effort:`, and at
+    least HIGH_RISK_EFFORT on a high-risk run. Depth is matched to risk by
+    effort, never by more reviewers."""
+    effort = plan_effort(c)
+    if c.state.get("high_risk") and \
+            art.REVIEW_EFFORTS.index(effort) < art.REVIEW_EFFORTS.index(HIGH_RISK_EFFORT):
+        return HIGH_RISK_EFFORT
+    return effort
+
+
 def effort_for(c, worker):
-    """The Agent tool's `effort` for a spawn: a code reviewer runs at its review
-    pass's effort (the plan's, noted when the pass started); every other worker
-    at its agent file's, so ""."""
-    if worker != "code-reviewer":
+    """The Agent tool's `effort` for a spawn: the reviewer runs at its review
+    pass's effort (review_effort, noted when the pass started); every other
+    worker at its agent file's, so ""."""
+    if worker != "reviewer":
         return ""
     passes = c.p6.get("passes") or []
-    return (passes[-1].get("effort") if passes else None) or plan_effort(c)
+    return (passes[-1].get("effort") if passes else None) or review_effort(c)
 
 
 def ask(c, gate, summary, questions, answers, rule, key=None):
@@ -1462,17 +1482,15 @@ def not_ok(c):
 
     Only results since the last `resume` count: once the user has fixed the
     cause and resumed, the step spawns the worker again."""
-    # A pass's workers run in parallel (the verifier with the reviewer, or the
-    # panel with the security reviewer): review_step re-spawns a failed one,
-    # and their results would hide the security reviewer's.
+    # A pass's workers run in parallel (the verifier with the reviewer):
+    # review_step re-spawns a failed one.
     log = [e for e in c.log if e.get("seq", 0) > c.resumed()
-           and e["worker"] not in ("code-reviewer", "fixer", "verifier", "reviewer")]
+           and e["worker"] not in ("fixer", "verifier", "reviewer")]
     if not log:
         return None
     latest = log[-1]
     if latest.get("status") == "ok":
         return None
-    # By mode too: the judge's consolidate and security-verify run in parallel.
     same = [e for e in log if e["worker"] == latest["worker"]
             and e.get("mode") == latest.get("mode")]
     twice = len(same) >= 2 and same[-2].get("status") != "ok"
@@ -2124,12 +2142,16 @@ def change_step(c, start, first):
     if worker == "coder":
         return blocked_step(c, latest, start) if nxt == "BLOCKED" else DONE_MARK
     if worker == "planner":
+        if latest.get("mode") == "revise":  # a correction that reconsiders the approach
+            return reconsidered_step(c)
         coder = c.last("coder", after=start, before=latest["seq"])
         return blocked_step(c, coder, start)
     # the acceptance tester
     trigger = next((r for r in reversed(recs[:-1])
                     if r["worker"] != "acceptance-tester"), None)
     if trigger and trigger["worker"] == "planner":
+        if trigger.get("mode") == "revise":
+            return reconsidered_step(c)
         coder = c.last("coder", after=start, before=trigger["seq"])
         return blocked_step(c, coder, start)
     if nxt == "STANDS" and questioned(latest) and not latest.get("signed_off"):
@@ -2139,6 +2161,16 @@ def change_step(c, start, first):
         return disputed_stop(c, latest, who, str(((corr or {}).get("checks") or {})
                                                  .get("report") or c.ad))
     return DONE_MARK
+
+
+def reconsidered_step(c):
+    """The step after the planner revised the plan in a correction that
+    reconsiders the approach (corr_coder): the tester for changed entry
+    points, then the coder."""
+    corr = (c.p6.get("corrections") or [None])[-1]
+    if not corr or not corr.get("file"):
+        return DONE_MARK
+    return corr_coder(c, corr, None, RECONSIDER_RULE)
 
 
 def gate_runs(c, after):
@@ -2286,10 +2318,7 @@ def blocked_step(c, coder, start):
 
 # The workers told what the user kept, by the slot each is told it in.
 KEPT_SLOTS = {"verifier": ("spec_kept", "checks_kept"),
-              "review-judge": ("spec_kept", "checks_kept"),
               "reviewer": ("spec_kept",),
-              "code-reviewer": ("spec_kept",),
-              "security-reviewer": ("spec_kept",),
               "triager": ("spec_kept", "checks_kept")}
 
 
@@ -2317,7 +2346,7 @@ def spec_problems(rec):
     return _int(rec.get("data", {}).get("spec_problems"))
 
 
-def spec_stop(c, recs, where, review_pass=None):
+def spec_stop(c, recs, where):
     """The stop for the results in `recs` that found a criterion wrong or
     missing, or None. Retrying sets them aside, so their step runs again;
     signing off keeps PLAN.md as written and acts on them as if they found
@@ -2342,10 +2371,7 @@ def spec_stop(c, recs, where, review_pass=None):
                   "plan and checks when they say so); signing off keeps PLAN.md as written. "
                   f"State and artifacts: {c.ad}")],
                 "a worker found a criterion wrong",
-                # A judge set aside consolidates again: its pass's re-votes too.
-                retry={"aside": [job_of(r) for r in found],
-                       **({"revote": review_pass} if review_pass is not None and
-                          any(r["worker"] == "review-judge" for r in found) else {})},
+                retry={"aside": [job_of(r) for r in found]},
                 signoff={"rewrites": [[r["worker"], r["n"], r["next"], {"spec_problems": "0"}]
                                       for r in found],
                          "kept": kept},
@@ -2599,7 +2625,34 @@ def first_of(c, corr):
         return fault_spawn(c, corr, corr.get("budget"))
     if corr["entry"] == "outside" or not corr.get("file"):
         return DONE_MARK
-    return coder_correction(c, corr["file"], corr.get("budget"), corr["rule"])
+    return corr_coder(c, corr, corr.get("budget"), corr["rule"])
+
+
+RECONSIDER_RULE = ("the planner revised the plan to reconsider the approach: the coder "
+                   "corrects against the revised plan (the same round)")
+
+
+def corr_coder(c, corr, budget, rule):
+    """The coder's part of correction `corr`. On a correction that reconsiders
+    the approach (corr["reconsider"]), the planner's revise mode goes first,
+    with the open findings and the direction to reconsider; when its revision
+    changed an entry point a check calls, the tester repairs those checks;
+    then the coder corrects against the revised plan. All in the correction's
+    one round."""
+    if corr.get("reconsider"):
+        planner = c.last("planner", after=corr["seq"], mode="revise")
+        if planner is None:
+            return spawn(c, "planner", "revise", {"direction": corr["reconsider"]},
+                         rule=rule, budget=budget)
+        if planner["data"].get("entry_points_changed") == "yes" and \
+                c.last("acceptance-tester", after=planner["seq"]) is None:
+            return spawn(c, "acceptance-tester", "repair", {
+                "scope": ENTRY_POINT_SCOPE,
+                "report": f"the plan was revised to reconsider the approach: see "
+                          f"{c.ad}/PLAN.md"},
+                rule="the revised plan changed the checks' entry points (the same round)")
+        budget, rule = None, RECONSIDER_RULE
+    return coder_correction(c, corr["file"], budget, rule)
 
 
 FAULT_RULE = ("the running application showed a fault no committed check catches: the "
@@ -2631,8 +2684,8 @@ def after_tester(c, corr):
             c.last("acceptance-tester", after=corr["seq"], mode="fault") is None:
         # With no questioned check, first_of starts it (and shows the round).
         return fault_spawn(c, corr) if corr.get("checks") else None
-    return coder_correction(c, corr["file"], None, "the checks are settled; now the "
-                            "code's part of the correction (the same round)")
+    return corr_coder(c, corr, None, "the checks are settled; now the code's part of "
+                      "the correction (the same round)")
 
 
 def closed_correction(c, spend_id):
@@ -2682,7 +2735,7 @@ def marked_ready(c):
 
 
 def start_correction(c, entry, file, spend_id, rule, checks=None, why="", since=None,
-                     also=None, fault=None):
+                     also=None, fault=None, found=False, reconsider=None):
     """A Phase 6 correction: the coder gets `file` (when given); `checks` (scope,
     report) sends acceptance checks to the tester's repair mode first, and
     `fault` (scope, report) a fault the running system showed to its fault
@@ -2690,6 +2743,9 @@ def start_correction(c, entry, file, spend_id, rule, checks=None, why="", since=
     goes into the report when no round is left (the red checks, for CI).
     `since` (an outside correction only): the outside changes are the commits
     after it, so the review pass that follows reviews `git diff <since>`.
+    `found` (a review correction): the review found must-fix issues, which
+    reconsider_due counts. `reconsider`: the planner's direction, sent to its
+    revise mode before the coder (corr_coder).
 
     With no round left, a review pass's correction before the ready-for-review
     gate is not a stop: its open findings go to that gate, which names them.
@@ -2719,6 +2775,10 @@ def start_correction(c, entry, file, spend_id, rule, checks=None, why="", since=
         corr["also"] = also
     if fault:
         corr["fault"] = fault
+    if found:
+        corr["found"] = True
+    if reconsider:
+        corr["reconsider"] = reconsider
     c.p6["corrections"].append(corr)
     c.dirty = True
     return open_correction(c)  # its first step: a worker, or the gate
@@ -2733,24 +2793,22 @@ def check_fresh(c, *extra):
 
 
 def start_pass(c, scope, files, rule, since=None):
-    """A review pass: the verifier and the code review, on the draft PR while
-    CI runs. On a standard-risk run the verifier and one reviewer (code and
-    security) are spawned together (the verifier's mutation runner plants
-    nothing until that reviewer has returned: lib/mutation_run.py); on a
-    high-risk one the verifier goes first
-    (its mutants are planted in the tree), then the panel of three and the
-    security reviewer, then the judge."""
+    """A review pass: the verifier and the one reviewer (code and security),
+    spawned together on the draft PR while CI runs, at every risk level (the
+    verifier's mutation runner plants nothing until that reviewer has
+    returned: lib/mutation_run.py). The reviewer runs at the pass's effort
+    (review_effort): depth is matched to risk by effort, not by more workers."""
     n = c.p6.get("review_pass", 0) + 1
     high = bool(c.state.get("high_risk"))
-    c.would(f"start review pass {n} ({scope}) and spawn the verifier and "
-            + ("the panel and the security reviewer" if high else "the reviewer"), rule)
+    c.would(f"start review pass {n} ({scope}) and spawn the verifier and the reviewer",
+            rule)
     c.p6["review_pass"] = n
     (c.ad / "review" / f"pass-{n}").mkdir(parents=True, exist_ok=True)
     cmd_checks.git_add_intent(c.wt, c.ad)
     tree = cmd_review.print_tree(c.wt)
     if scope == "first":
         files = first_pass_files(c)
-    effort = plan_effort(c)
+    effort = review_effort(c)
     # HEAD as the pass starts: committed_by_hand compares the HEAD it ends at
     # with it, so only a commit made while the pass was out reads as one.
     p = {"n": n, "scope": scope, "files": files or [], "tree": tree, "seq": c.seq(),
@@ -2759,20 +2817,12 @@ def start_pass(c, scope, files, rule, since=None):
     if since:
         p["since"] = since
     c.p6["passes"].append(p)
-    st.add_note(c.state, f"review pass {n}: " + (
-        f"the panel runs at effort {effort}, with the security reviewer" if high else
-        "one reviewer (code and security)") + ", alongside the verifier")
+    st.add_note(c.state, f"review pass {n}: one reviewer (code and security) at effort "
+                f"{effort}, alongside the verifier")
     c.dirty = True
-    jobs = [verifier_job(c, p)]
-    if not high:
-        judgment.snapshot_before(c.ad, n)  # the report as it stood, for review-build
-        jobs.append(("reviewer", None, solo_sets(c, p)))
-        return spawn_many(c, jobs, rule + "; the verifier and the reviewer run together")
-    # The verifier's mutation run plants code in the worktree: the panel and
-    # the security reviewer follow it, so they never read a planted mutant.
-    return spawn_many(c, jobs, rule + "; on a high-risk run the verifier goes first (its "
-                      "mutants are planted in the tree), then the panel and the security "
-                      "reviewer")
+    judgment.snapshot_before(c.ad, n)  # the report as it stood, for review-build
+    jobs = [verifier_job(c, p), ("reviewer", None, reviewer_sets(c, p))]
+    return spawn_many(c, jobs, rule + "; the verifier and the reviewer run together")
 
 
 def verifier_job(c, p):
@@ -2787,31 +2837,18 @@ def verifier_job(c, p):
 
 def spec_changed(c):
     """Whether a fix changed PLAN.md, a retry at a spec-problem stop, or a
-    planner revision (a blocked step settled) came after the last verifier was
+    planner revision (a blocked step settled, or the approach reconsidered
+    after REVIEW_PASSES review passes) came after the last verifier was
     briefed: it judges every condition again."""
     changed = [f.get("done_seq") for f in overrides.fixes(c.state) if f.get("spec_changed")]
     changed += [o["seq"] for o in c.state.get("overrides") or []
                 if o["choice"] == "retry" and o["stop"].get("kind") == "spec-problem"]
     changed += [r["seq"] for r in c.recs("planner", mode="blocked")
                 if r["next"] in ("PLAN_REVISED", "UPDATE_OLD_TEST")]
+    changed += [r["seq"] for r in c.recs("planner", mode="revise")]
     last = max([e.get("seq", 0) for e in c.state.get("briefs", [])
                 if e["worker"] == "verifier"] + [0])
     return any(done is not None and done >= last for done in changed)
-
-
-def solo_sets(c, p):
-    """The one reviewer's brief: as a panelist's, plus the tree it reviews."""
-    sets = {k: v for k, v in reviewer_sets(c, p, "R1").items() if k != "reviewer"}
-    sets["tree"] = p["tree"]
-    return sets
-
-
-def focus_text(p):
-    """The security reviewer's focus: the correction a re-review pass covers, or
-    `none` (the whole change, with /security-review) on a first or outside pass."""
-    if p["scope"] == "after-commit":
-        return "the uncommitted correction (the working tree against HEAD)"
-    return "none"
 
 
 def first_pass_files(c):
@@ -2832,12 +2869,13 @@ def utf8(text):
     return True
 
 
-def reviewer_sets(c, p, slot):
-    """A panelist's brief: its pass's scope, the files it names, and the effort
-    its /code-review runs at (the pass's, which the plan set)."""
+def reviewer_sets(c, p):
+    """The reviewer's brief: its pass's scope, the files it names, the tree it
+    reviews (review-build reads it from the brief) and the effort its
+    /code-review runs at (the pass's)."""
     scope = p["scope"]
-    sets = {"reviewer": slot, "scope": scope,
-            "review_effort": p.get("effort") or plan_effort(c)}
+    sets = {"scope": scope, "tree": p["tree"],
+            "review_effort": p.get("effort") or review_effort(c)}
     if scope in ("first", "outside"):
         sets["files"] = ", ".join(p["files"]) or "none"
     if scope == "outside":
@@ -2846,104 +2884,13 @@ def reviewer_sets(c, p, slot):
 
 
 def review_step(c, p):
-    """Pass p: the verifier and the review, then one correction for whatever
-    they left open. On a high-risk run the review is
-    the panel and the security review, the judge (with its check of the
-    security findings), the re-votes, or a security run on leads it has not
-    seen."""
+    """Pass p: the verifier and the reviewer, then one correction for whatever
+    they left open. A pass started by an earlier release's high-risk lane (a
+    panel) settles the same way: its reviewer is spawned now."""
     vjobs, vrec, vstop = verifier_part(c, p)
     if vstop is not None:
         return vstop
-    if p.get("lane") == "standard":
-        return solo_step(c, p, vjobs, vrec)
-    if vjobs:  # the panel waits for the verifier (mutation plants code in the tree)
-        return out_again(c, p, spawn_many(
-            c, vjobs, HELD_BACK_RULE if vjobs == [("verifier", None, HELD_BACK_RECHECK)]
-            else "the verifier goes first on a high-risk run: it gets one re-spawn"
-            if c.recs("verifier", after=p["seq"], ok=False)
-            else "the verifier goes first on a high-risk run"))
-    reviews = c.recs("code-reviewer", after=p["seq"], mode="review", ok=False)
-    respawn, usable = [], []
-    for slot in SLOTS:
-        mine = [r for r in reviews if r.get("sets", {}).get("reviewer") == slot]
-        if any(r["status"] == "ok" for r in mine):
-            if "## Findings" in _read(c.ad / "review" / f"pass-{p['n']}" / f"{slot}.md"):
-                usable.append(slot)
-        elif len(mine) <= 1:  # none: a retry at a stop set the slot's results aside
-            respawn.append(slot)
-    jobs = [("code-reviewer", "review", reviewer_sets(c, p, slot)) for slot in respawn]
-    secs = c.recs(SECURITY, after=p["seq"], ok=False)
-    if not secs or secs[-1]["status"] != "ok":
-        # It failed once (or a retry at a stop set it aside): not_ok stops the
-        # run when it fails twice running.
-        last = secs[-1].get("sets", {}) if secs else {}
-        # The pass's first security run comes before this pass's panel has
-        # written anything: its leads reach a later run (unreviewed_leads).
-        leads = last.get("leads") if secs else "none"
-        first = not secs and not reviews
-        return out_again(c, p, spawn_security(
-            c, jobs, leads or "none",
-            "the verifier is done: the panel and the security reviewer review the same "
-            "tree" if first else
-            "a worker of the pass failed: it gets one re-spawn" if secs or jobs else
-            "the security review covers the whole change",
-            focus=last.get("focus") or focus_text(p)))
-    if jobs:
-        return out_again(c, p, spawn_many(c, jobs,
-                                          "a code reviewer failed: it gets one re-spawn"))
-    sec = secs[-1]
-    data = sec["data"]
-    verify = _int(data.get("must_fix")) or _int(data.get("pre_existing"))
-    verified = c.last("review-judge", after=sec["seq"], mode="security-verify")
-    judge = c.last("review-judge", after=p["seq"], mode="consolidate")
-    if judge is None:
-        if not usable:
-            return stop([("No code reviewer wrote a usable report, twice. Tell the user; "
-                         f"see {c.ad}/review/pass-{p['n']}/.")], "the panel produced nothing",
-                        retry={"aside": [job_of(r) for r in reviews]},
-                        no_signoff="no review was written to accept", number=13)
-        if not c.readonly:  # the panel's findings, merged for the judge
-            judgment.write_findings(c.ad, p["n"], usable)
-        jobs = [("review-judge", "consolidate", {
-            "reviewers": ", ".join(usable), "scope": scope_text(p), "tree": p["tree"]})]
-        if verify and verified is None:
-            jobs.append(("review-judge", "security-verify", {}))
-        return out_again(c, p, spawn_many(
-            c, jobs, "the panel and the security review are done: the judge "
-            "consolidates the panel's reports" +
-            (", and in parallel verifies every High or Medium security finding"
-             if len(jobs) > 1 else "")))
-    if judge["next"] == "REVOTE":
-        result = revotes(c, p, judge)
-        if result is not None:
-            return result
-    if verify and verified is None:
-        return out_again(c, p, spawn(
-            c, "review-judge", "security-verify",
-            rule="the judge verifies every High or Medium security finding"))
-    # With no round left before the ready-for-review gate, open findings go to
-    # that gate. After it, that covers only the passes the user marked the PR
-    # ready with: once they add rounds, a later pass's findings get their
-    # correction.
-    spent_out = spent_before(c, p)
-    rows = open_must_fix(art.read(c.ad / "CODE_REVIEW.md"))
-    security_open = bool(verify) and bool(confirmed_security(c))
-    pass_ended(c, p)  # every worker of the pass has returned: before any stop
-    spec = spec_stop(c, [vrec, judge] + c.recs(SECURITY, after=p["seq"]),
-                     f"in review pass {p['n']}", review_pass=p["n"])
-    if spec is not None:
-        return spec
-    settled = settle_pass(c, p, vrec, rows, sec if security_open else None, spent_out)
-    if settled is not DONE_MARK and settled is not None:
-        return settled
-    # Even with no round left for a correction, the leads get their security
-    # run: a lead nobody checked is not something the gate can name.
-    leads = unreviewed_leads(c, p)
-    if leads:
-        return out_again(c, p, spawn_security(
-            c, [], leads, "the panel passed the security review leads it had not seen: "
-            "it checks them", focus=LEADS_FOCUS))
-    return None
+    return solo_step(c, p, vjobs, vrec)
 
 
 def spent_before(c, p):
@@ -2997,8 +2944,8 @@ def failed_twice(c, recs, who):
 
 
 def solo_step(c, p, vjobs, vrec):
-    """A standard-risk pass: the verifier and the one reviewer, then the
-    correction for what they left open."""
+    """The verifier and the reviewer of pass p, then the correction for what
+    they left open."""
     recs = c.recs("reviewer", after=p["seq"], ok=False)
     rec = recs[-1] if recs and recs[-1]["status"] == "ok" else None
     rjobs = []
@@ -3006,7 +2953,7 @@ def solo_step(c, p, vjobs, vrec):
         twice = failed_twice(c, recs, "reviewer")
         if twice is not None:
             return twice
-        rjobs = [("reviewer", None, solo_sets(c, p))]
+        rjobs = [("reviewer", None, reviewer_sets(c, p))]
     if vjobs or rjobs:
         again = vjobs == [("verifier", None, HELD_BACK_RECHECK)] and not rjobs
         return out_again(c, p, spawn_many(
@@ -3160,117 +3107,33 @@ def review_correction(c, p, rows, sec, vrec=None, triage=None):
     return must_fix(c, " and ".join(files) or f"{c.ad}/CODE_REVIEW.md", f"pass-{p['n']}",
                     " and ".join(why), checks=spec, coder=bool(files), security=bool(sec),
                     also=[f"ci-{triage['n']}"] if triage is not None else None,
-                    fault=carry["fault"])
+                    fault=carry["fault"], found=bool(rows or sec))
 
 
-def panel_leads(c):
-    """CODE_REVIEW.md's security leads, for the security reviewer's brief."""
-    return (art.find_section(_read(c.ad / "CODE_REVIEW.md"), "Security leads")
-            or "").strip() or "none"
-
-
-PASSED_LEAD = "passed to the security review"
-# A run on leads alone: the pass's earlier security run covered the change, so
-# this one skips /security-review and follows only the leads.
-LEADS_FOCUS = "only the code review panel's leads (the brief's `leads`)"
-
-
-def unreviewed_leads(c, p):
-    """The leads CODE_REVIEW.md passes to the security review that no security
-    run of pass p was given, as one text; "" when there are none. A lead marked
-    covered by a finding the judge refuted counts as passed on."""
-    given = " ".join(" ".join(str(r.get("sets", {}).get("leads", "")).split())
-                     for r in c.recs(SECURITY, after=p["seq"], ok=False))
-    refuted = refuted_security(c)
-    items = []
-    for item in judgment.lead_items(panel_leads(c)):
-        covered = re.search(r"covered by (S\d+)", item)
-        if PASSED_LEAD not in item and not (covered and covered.group(1) in refuted):
+def reconsider_due(c):
+    """Whether a review correction started now follows REVIEW_PASSES review
+    passes in a row that each found must-fix issues (this one too): it then
+    goes to the planner first, to reconsider the approach. The count starts
+    again after such a correction, and a pass whose correction was for the
+    verifier's items alone breaks the row."""
+    streak = 0
+    for k in c.p6.get("corrections") or []:
+        if k["entry"] != "review" or k.get("aside"):
             continue
-        if "<lead>" in item or " ".join(item.split()) in given:
-            continue  # the template's placeholder, or seen already
-        items.append(item)
-    return "\n".join(items)
+        if k.get("reconsider"):
+            streak = 0
+        elif k.get("found"):
+            streak += 1
+        else:
+            streak = 0
+    return streak + 1 >= REVIEW_PASSES
 
 
-def refuted_security(c):
-    """The IDs of SECURITY_REVIEW.md's findings the judge refuted."""
-    try:
-        _, rows = art.first_table(art.find_section(_read(c.ad / "SECURITY_REVIEW.md"),
-                                                   "Findings") or "",
-                                  ("ID", "Verified"), "SECURITY_REVIEW.md")
-    except art.ArtifactError:
-        return set()
-    return {r["ID"].strip() for r in rows if r["Verified"].strip().lower() == "refuted"}
-
-
-def spawn_security(c, jobs, leads, rule, focus="none"):
-    """Spawn `jobs` and the security reviewer, given `leads` and `focus`, in one
-    message."""
-    jobs = jobs + [(SECURITY[0], None, {"leads": leads, "focus": focus},
-                    cmd_checks.SECURITY_AGENT)]
-    result = spawn_many(c, jobs, rule)
-    c.p6["security_run"] = c.p6.get("security_run", 0) + 1
-    return result
-
-
-def revotes(c, p, judge):
-    pass_dir = c.ad / "review" / f"pass-{p['n']}"
-    votes = c.p6.setdefault("votes", {})
-    if str(p["n"]) in votes:
-        return None
-    text = art.read(c.ad / "CODE_REVIEW.md")
-    pending = cmd_review.pending_rows(text)
-    plan = cmd_review.vote_plan(pass_dir, pending)
-    cast = c.recs("code-reviewer", after=judge["seq"], mode="re-vote", ok=False)
-    jobs, gave_up = [], []
-    for slot, ids in sorted(plan.items()):
-        mine = [r for r in cast if r.get("sets", {}).get("reviewer") == slot]
-        tries = [r for r in mine if r.get("seq", 0) > c.resumed()]
-        if any(r["status"] == "ok" for r in mine):
-            missing = unvoted(pass_dir, slot, ids)
-            if not missing:
-                continue
-            if len(tries) >= 2:  # voted, but not on everything, twice
-                gave_up.append(f"{slot} (no vote on {', '.join(missing)})")
-                continue
-        elif len(tries) >= 2:
-            gave_up.append(f"{slot} (failed twice)")
-            continue
-        rows = [r for r in pending if r["ID"].strip() in ids]
-        findings = "\n".join(f"- {r['ID'].strip()}: {r.get('Finding', '')} at "
-                             f"{r.get('Location', '')} ({r.get('Category', '')})"
-                             for r in rows)
-        jobs.append(("code-reviewer", "re-vote", {"reviewer": slot, "findings": findings}))
-    if jobs:
-        return out_again(c, p, spawn_many(c, jobs, "lone findings go to the other "
-                                          "reviewers for a re-vote"))
-    if gave_up:
-        return stop([("The code-review re-vote can't finish: re-voter "
-                     f"{'; '.join(gave_up)}. The lone findings stay pending in "
-                     f"{c.ad}/CODE_REVIEW.md. Tell the user; once the cause is fixed, "
-                     "`auto-dev continue` spawns those re-voters again.")],
-                    "a re-voter gave no usable vote twice", retry={"lift": True},
-                    no_signoff="a lone finding's vote is still open", number=None)
-    if pending:  # with no plan (under two usable reports) each stays advisory
-        # Every re-voter has returned: stamped before the preview, so a
-        # checkpoint's probe stamps it too (keep_pass_ends).
-        pass_ended(c, p)
-        c.would("apply the re-votes to CODE_REVIEW.md", "every re-voter has voted")
-        cmd_review.apply_vote_files(c.ad / "CODE_REVIEW.md", text, pass_dir, pending,
-                                    votes_expected=bool(plan))
-    votes[str(p["n"])] = c.seq()
-    c.dirty = True
-    return None
-
-
-def unvoted(pass_dir, slot, ids):
-    """The findings `slot` was given that its VOTES-<slot>.md has no vote on."""
-    try:
-        _, missing = cmd_review.read_votes(pass_dir, {slot: ids})
-    except art.ArtifactError:
-        return list(ids)  # a malformed votes file counts as no vote
-    return [m.split()[0] for m in missing]
+def reconsider_text(file):
+    """The planner's direction for a correction after REVIEW_PASSES passes."""
+    return (f"{REVIEW_PASSES} review passes in a row still found must-fix issues: "
+            f"{file}; reconsider the approach in PLAN.md, so that the coder's "
+            "correction against the revised plan settles them")
 
 
 def confirmed_security(c):
@@ -3283,7 +3146,11 @@ def confirmed_security(c):
 
 
 def must_fix(c, file, tag, rule, checks=None, coder=True, security=False, also=None,
-             fault=None):
+             fault=None, found=False):
+    """The correction for review pass `tag`'s open items, or the stop when the
+    one before it changed nothing. `found`: the review found must-fix issues
+    (not the verifier's items alone); on the REVIEW_PASSES-th such pass in a
+    row, the planner reconsiders the approach before the coder goes."""
     spend_id = tag
     if overrides.signed_off(c.state, spend_id):
         return None  # the user signed the open findings off: the gate names them
@@ -3305,8 +3172,14 @@ def must_fix(c, file, tag, rule, checks=None, coder=True, security=False, also=N
                     signoff=None if security else {"drop": spend_id},
                     no_signoff="a confirmed security finding is open" if security else None,
                     kind="open-findings", number=None)
+    reconsider = None
+    if coder and found and reconsider_due(c):
+        reconsider = reconsider_text(file)
+        rule += (f"; {REVIEW_PASSES} review passes in a row found must-fix issues, so the "
+                 "planner reconsiders the approach first")
     return start_correction(c, "review", file if coder else None, spend_id,
-                            rule, checks=checks, also=also, fault=fault if coder else None)
+                            rule, checks=checks, also=also, fault=fault if coder else None,
+                            found=found, reconsider=reconsider)
 
 
 def kept_checks(c, corr):
@@ -3345,16 +3218,6 @@ def check_ids(c, rows):
     return sorted(ids, key=cmd_checks.sort_key)
 
 
-def scope_text(p):
-    if p["scope"] == "outside":
-        return (f"the commits pushed to the PR branch outside the pipeline (`git diff "
-                f"{p.get('since', 'HEAD')}`): " + (", ".join(p["files"]) or "none"))
-    return {"first": "the whole change, as committed on the branch: "
-                     + (", ".join(p["files"]) or "none"),
-            "after-commit": "the uncommitted correction (the working tree against HEAD)",
-            }.get(p["scope"], p["scope"])
-
-
 # ---------------------------------------------------------------- Phase 6: shipping
 
 def pass_ended(c, p):
@@ -3362,7 +3225,7 @@ def pass_ended(c, p):
     returned (saved, not an event of its own): committed_by_hand reads whether
     the pass's workers read the correction against the verified commit, with
     HEAD still there. review_step stamps it before any step that can preview
-    or stop (the re-votes' apply, a spec-problem stop), so a checkpoint's
+    or stop (a spec-problem stop), so a checkpoint's
     probe stamps it too and a commit made during a stop reads as made after
     the pass."""
     if "end_head" not in p:
