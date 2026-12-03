@@ -513,14 +513,14 @@ def pr_summary(state, ad, args, reviewed=True):
     fresh_or_fail(wt, ad, "results are stale; re-run them first, never ask this gate "
                   "on them:", *(() if reviewed else ("--phase", "5")))
     missing, gate_entries, green = [], [], True
-    base_signed = overrides.base_same(state, None)
+    base_signed = overrides.base_same(state)
     for check in state["settings"].get("gate", []):
         name = check.get("report", "")
         found = art.lint_report(ad / "lint" / name)
         if found["status"] not in ("pass", "skipped"):
             missing.append(name)
-            gate_entries.append(f"{name} failing as on the base branch before this change, "
-                                "signed off by the user" if name in base_signed else
+            gate_entries.append(f"{name} failing, {overrides.base_label(state)} by the user"
+                                if name in base_signed else
                                 f"{name} failing, signed off by the user")
             green = False
         elif found["status"] == "skipped":

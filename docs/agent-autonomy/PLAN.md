@@ -154,14 +154,18 @@ inventory rows it touches, since line numbers move.
      asks for it at the start of Phase 2, before the planner, and again only
      when the gate changes before the planner is briefed. One question per
      red check (`gate base fix|signoff|stop --report <REPORT>`); "the same
-     way" is the output digest item 1 added, numbers left out. A broken
-     command (exit 126/127, or output naming the command itself as wrong)
+     way" is a line-set rule on the whole output (every normalized line was
+     in the base run's; item 1's digest stays for the no-progress rule), and
+     a check that failed only on `.auto-dev/` files is the coder's, unasked.
+     A broken command (exit 126/127, or output tied to the command itself)
      goes to the profiler, briefed in the run with the run's profile file
-     and the output; the user confirms its fix as at setup (`gate profile
-     save|run-only|change|keep|stop`), which becomes the run's profile (setup
-     runs again only if it changed), and the gate runs again. A gate from
-     the repo's `.auto-dev.yml` skips the profiler. No worker on the happy
-     path.
+     and the output; the user confirms its fix, as a diff, as at setup
+     (`gate profile save|run-only|change|keep|stop`), which becomes the
+     run's profile (setup runs again only if it changed), and only the checks
+     it changed run again. A gate from the repo's `.auto-dev.yml` skips the
+     profiler. A green base run is cached per commit beside the saved
+     profile. No worker on the happy path; every run now pays for one whole
+     gate run up front.
 3. **The coder owns the contract changes the build reveals** (replaces B5). The
    coder has the most context on what the build really needs, so it acts on
    what it finds instead of handing it on:

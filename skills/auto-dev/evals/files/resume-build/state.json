@@ -3,14 +3,19 @@
   "base_gate": {
     "at": "2026-10-20T02:04:34+00:00",
     "broken": {},
+    "checks": {
+      "TEST.md": "06428bb91e37bd10"
+    },
     "commands": {
       "TEST.md": "true"
     },
     "failing": [],
     "gate": "132ae93bd59751fc",
-    "outputs": {},
     "result": "GREEN",
+    "scratch": [],
+    "scratch_lines": {},
     "seq": 4,
+    "setup": "cba28d9ee1049b3b",
     "tree": "fbd4b670c17fad277d0e5740eea4cdc7ad1a769c"
   },
   "branch": "feat/allowed-set-guard",

@@ -294,50 +294,64 @@ def signed_reports(state):
 
 
 def base_answers(state):
-    """{report: fix | signoff | stop}: the user's answer for each check red on
-    the untouched code (state.json's base_gate, `autodev.py quality-gate
-    --base`), from `gate base`; the latest answer for a check counts. Answers
-    given for an earlier base run (another gate) don't count."""
+    """{report: fix | signoff}: the user's answer for each check red on the
+    untouched code (state.json's base_gate, `autodev.py quality-gate --base`),
+    from `gate base`; the latest answer for a check counts. An answer given
+    for an earlier base run counts only for a check that run's result was
+    carried from. A Stop is never an answer here: it stops the run. A check
+    that failed there only on the run's own files under .auto-dev/ is the
+    coder's to fix (`fix`) without asking."""
     base = state.get("base_gate") or {}
-    out = {}
+    carried = base.get("carried") or {}
+    out = {r: "fix" for r in base.get("scratch") or []}
     for g in state.get("gates") or []:
-        if g.get("gate") == "base" and g.get("base") == base.get("seq"):
-            for report in g.get("reports") or base.get("failing") or []:
+        if g.get("gate") != "base" or g.get("choice") not in ("fix", "signoff"):
+            continue
+        for report in g.get("reports") or []:
+            if report in (base.get("failing") or []) and g.get("base") in (
+                    base.get("seq"), carried.get(report)):
                 out[report] = g["choice"]
     return out
 
 
 def base_signed(state):
-    """{report: its output digest on the untouched code} for each check the
-    user signed off as already red on the base branch."""
-    outputs = (state.get("base_gate") or {}).get("outputs") or {}
-    return {r: outputs.get(r) for r, choice in base_answers(state).items()
-            if choice == "signoff"}
+    """The checks the user signed off as already red on the base branch."""
+    return {r for r, choice in base_answers(state).items() if choice == "signoff"}
 
 
 def base_fixes(state):
-    """The checks red on the untouched code that the user chose to fix in this
-    run: the coder's build gets them (its brief's base_red line)."""
+    """The checks red on the untouched code that the coder fixes in this run:
+    the user's choice, or failing there only on the run's own files."""
     return sorted(r for r, choice in base_answers(state).items() if choice == "fix")
+
+
+def latest_gate_run(state):
+    runs = [g for g in state.get("gate_runs") or [] if not g.get("aside")]
+    return runs[-1] if runs else {}
+
+
+def base_same(state, run=None):
+    """The checks signed off as red on the base branch that gate run `run`
+    (the latest one when None) fails only the way they failed there: every
+    line of its output is one the base run's had (lib/base_gate.py)."""
+    run = latest_gate_run(state) if run is None else run
+    return base_signed(state) & set(run.get("base_same") or [])
 
 
 def accepted_reports(state, run):
     """The failing reports of gate run `run` that don't block it: signed off at
-    a red-gate stop, or signed off as red on the base branch and failing the
-    same way as there (the same output digest, numbers left out). One that
-    fails differently is red as usual."""
+    a red-gate stop, or signed off as red on the base branch and failing only
+    the way they did there. One with new failures is red as usual."""
     return set(signed_reports(state)) | base_same(state, run)
 
 
-def base_same(state, run):
-    """The checks signed off as red on the base branch that gate run `run`
-    (the latest one when None) fails the same way as there."""
-    if run is None:
-        runs = [g for g in state.get("gate_runs") or [] if not g.get("aside")]
-        run = runs[-1] if runs else {}
-    outputs = run.get("outputs") or {}
-    return {r for r, digest in base_signed(state).items()
-            if digest and outputs.get(r) == digest}
+def base_label(state):
+    """How the PR and the gate name a check signed off as red before the
+    change: on the base branch, or before this change when the run's branch
+    already held commits of its own (an adopted worktree)."""
+    if state["repo"].get("ahead"):
+        return "red before this change, signed off"
+    return "red on the base branch before this change, signed off"
 
 
 # ---------------------------------------------------------------- the fixer's watch

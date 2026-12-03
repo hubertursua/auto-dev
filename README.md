@@ -842,24 +842,39 @@ worker to spawn or the question to ask) gets one in this order:
 `.auto-dev.yml` is applied on top in every case. The schema is in
 `skills/auto-dev/references/profiles.md`.
 
-**The profile is tested once, before the plan.** Once the worktree is set
-up, `next` has the orchestrator run every check of the gate once, whole (the
-test check too, even when CI is watched), on the untouched code
-(`autodev.py quality-gate --base`, a script, no worker). All green: the plan
+**The profile is tested once, before the plan.** Every run now runs the
+whole gate once before anything is planned, the whole test suite included even
+when CI is watched, so a run takes that much longer up front: once the
+worktree is set up, `next` has the orchestrator run every check once, whole,
+on the untouched code (`autodev.py quality-gate --base`, a script, no worker).
+A green result is cached per commit beside the repo's saved profile, so the
+next run on the same base commit, gate and setup skips it. All green: the plan
 starts and nothing is asked. A check red there is shown to you before
-anything is planned, with its output: **fix it in this run** (the coder's
-build fixes it and lists it as a deviation, so the PR grows past its task
-only when you say so), **sign it off as already red** (it never blocks the
-run while it fails the same way as on the base branch, numbers in its output
-aside, and the PR's quality-gate section names it; one that fails
-differently is red as usual), or **stop**. A check whose command can't run at
-all (not found, a usage error) goes back to the `profiler` first, with its
-output, to fix the profile; you confirm the fixed profile as at setup (save
+anything is planned, with its output, one question per check:
+
+- **Fix it in this run:** the planner plans its fix and the coder's build
+  makes it, listed as a deviation, so the PR grows past its task only when
+  you say so.
+- **Sign it off as already red:** it doesn't block the quality gate while it
+  fails only the way it did there (every line of its output is one the run
+  before the change had, positions, timings and counts that fell aside), and
+  the PR's quality-gate section names it. New failures in it are the coder's
+  to fix. CI that runs the check stays red, and comes to you when CI is
+  checked.
+- **Stop.**
+
+A check that failed there only on the run's own files under `.auto-dev/` (a
+tool that walks the whole tree) isn't asked about: the coder adds
+`.auto-dev/` to that tool's ignore file, as it would for any check. A check
+whose command can't run at all (not found, a missing script or module, a
+usage error) goes back to the `profiler` first, with its output, to fix the
+profile; you confirm the fixed profile as at setup, shown as a diff (save
 it, use it for this run only, change something, or keep the profile as it
-is), and the gate runs again on it. A gate from the repo's own `.auto-dev.yml`
-is the repo's to fix, so such a check is asked about as a red check. The base
-run is recorded in the run's state: a resumed run doesn't run it again
-unless the gate changed.
+is), and only the checks it changed run again. A gate from the repo's own
+`.auto-dev.yml` is the repo's to fix, so such a check is asked about as a red
+check, as is one still broken after the profiler's fix; neither can be
+"fixed in this run". The base run is recorded in the run's state: a resumed
+run doesn't run it again unless the gate changed.
 
 Workers run the profile's checks through `autodev.py run gate|test`, which runs
 the command exactly as the profile lists it, in the run's worktree, and saves
@@ -1229,7 +1244,7 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `PLAN.md` | Phase 2 | the plan: the conditions (the testable contract), size check, risk tier and build steps |
 | `acceptance/` | Phase 3 (the tester; its repairs in Phases 4–6) | the checks' `MANIFEST.md` (the checks themselves are ordinary test files in the worktree, committed before the build), their runs on the old code (`base-run/`), and `AMBIGUOUS.md`, a condition the tester found reads two ways |
 | `blocked/` | Phases 4–6, coder | build steps the coder stopped on, for the planner |
-| `base-gate/` | `autodev.py quality-gate --base` (Phase 1, before the plan) | one report per quality-gate check, run whole on the untouched code; a file a check rewrote there, as it left it, before it was put back (`rewritten-<n>/`) |
+| `base-gate/` | `autodev.py quality-gate --base` (Phase 1, before the plan) | one report per quality-gate check, run whole on the untouched code, and a failing check's whole output beside it (`<REPORT>.txt`), which later gate runs compare with; a file a check wrote there, as it left it, before it was put back (`rewritten-<n>/`) |
 | `profile-fix/` | the profiler (Phase 1, before the plan) | its fix to the run's profile for a gate check whose command could not run on the untouched code (`draft-<n>.yml`) and its report (`profiler-<n>-answer.md`), for you to confirm |
 | `lint/` | `autodev.py quality-gate` (Phases 5–6) | one report per quality-gate check |
 | `SPEC_EVAL.md`, `evidence/` | Phases 4–6, the coder, at the end of every build, correction and verification | the coder's evidence: its verdicts, with the level each condition was checked at and the behavior changes no condition asked for, and what it ran: `verify prep`'s audit, change set, acceptance run, its exit code and starting tree (`evidence/integrity.txt`, `changes.diff`, `acceptance.txt`, `prep.json`, `tree-start.txt`) and one evidence file per condition (`evidence/<id>.txt`, such as `evidence/P1.txt`); its probes' runs on the old code (`evidence/old-code/`); the mutants it chose (`evidence/mutation-set.json`) and runs this time (`mutants.json`); and the files `autodev.py mutants` writes and keeps across verifications (`mutation-*`, `mutate.*`). The reviewer judges it |

@@ -157,6 +157,7 @@ from . import (
 )
 from . import artifacts as art
 from . import state as st
+from .base_gate import BASE_DIR
 from .output import CANNOT_RUN, FAILED, Fail, emit
 from .testfiles import test_keys
 
@@ -472,18 +473,26 @@ def auto_values(worker, n, state, ad, mode):
 
 
 def base_red(state, ad):
-    """The base_red slot: each check red on the untouched code (`quality-gate
-    --base`) the user answered, with their answer, or `none`."""
+    """The base_red slot: how the gate did on the untouched code before the
+    plan (`quality-gate --base`), with the user's answer for each check red
+    there."""
+    base = state.get("base_gate")
+    if not base:
+        return "not run (the run started before this step)"
+    if base.get("result") == "GREEN":
+        return "every check passed there"
     answers = overrides.base_answers(state)
-    commands = (state.get("base_gate") or {}).get("commands") or {}
+    commands = base.get("commands") or {}
     lines = []
-    for report, choice in answers.items():
-        what = {"fix": "the user chose to fix it in this run",
-                "signoff": "the user signed it off as red on the base branch"}.get(choice)
-        if what:
-            lines.append(f"- `{commands.get(report, report)}` (its run there: "
-                         f"{ad}/base-gate/{report}): {what}")
-    return "\n".join(lines) if lines else "none"
+    for report in base.get("failing") or []:
+        what = ("it failed only on the run's own files under .auto-dev/, so it is the "
+                "coder's to fix in this run" if report in (base.get("scratch") or []) else
+                {"fix": "the user chose to fix it in this run",
+                 "signoff": "the user signed it off as red on the base branch"}.get(
+                    answers.get(report), "not answered"))
+        lines.append(f"- `{commands.get(report, report)}` (its run there: "
+                     f"{ad}/{BASE_DIR}/{report}): {what}")
+    return "\n".join(lines)
 
 
 # After every `run` line a brief gives: the Bash tool's default 120 s would cut

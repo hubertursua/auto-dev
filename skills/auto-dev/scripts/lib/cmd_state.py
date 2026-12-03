@@ -52,9 +52,10 @@ run ends).
 
 `base` answers the question about the checks red on the untouched code
 (`quality-gate --base`, before the plan), for each --report it names (every
-red check without one): fix (the coder fixes it in this run), signoff (it is
-already red on the base branch: it never blocks the gate while it fails the
-same way, and the PR body names it) or stop. `profile` answers the question
+red check without one): fix (the coder fixes it in this run; refused for a
+check whose command could not run), signoff (it is already red on the base
+branch: it doesn't block the quality gate while it fails only the way it did
+there, and the PR body names it) or stop. `profile` answers the question
 about the profiler's fix to a check whose command could not run there: save
 (use it and save it as the repo's profile), run-only (use it for this run
 only), change (the profiler redoes it as --reason says, which it needs), keep
@@ -66,7 +67,9 @@ Exit codes:
        that is not one of those above (or a triage answer not separate/ignore),
        or a `budget raise` when the run is not stopped on the budget (nor at
        the ready-for-review gate with findings open for want of a round) or
-       <n> is not 1 to 10
+       <n> is not 1 to 10; a `base` answer with no check red on the untouched
+       code, a --report that isn't one, or `fix` for a check whose command
+       could not run; a `profile` answer with no profiler fix waiting for one
     2  could not run (no state.json, unreadable) — not a pass
     3  `budget spend` only: the budget is exhausted; nothing was spent
 """
@@ -277,7 +280,7 @@ def gate(args):
     if args.report and args.gate != "base":
         raise Fail("--report is for `gate base` only", FAILED, "ERROR")
     if args.gate == "base":
-        entry.update(base_entry(state, args.report))
+        entry.update(base_entry(state, args.report, choice))
     if args.gate == "profile":
         entry.update(profile_entry(state, choice, reason))
     if args.gate == "ready" and choice == "fix" and not reason.strip():
@@ -334,7 +337,7 @@ def gate(args):
     return 0
 
 
-def base_entry(state, reports):
+def base_entry(state, reports, choice):
     """What a `gate base` answer is for: the base run (its seq) and the red
     checks it names. Refused when there is no red check to answer."""
     base = state.get("base_gate") or {}
@@ -346,7 +349,12 @@ def base_entry(state, reports):
     if unknown:
         raise Fail(f"{', '.join(unknown)}: not red on the untouched code (red there: "
                    f"{', '.join(failing)})", FAILED, "ERROR")
-    return {"base": base.get("seq"), "reports": list(dict.fromkeys(reports)) or failing}
+    named = list(dict.fromkeys(reports)) or failing
+    broken = [r for r in named if r in (base.get("broken") or {})]
+    if choice == "fix" and broken:
+        raise Fail(f"{', '.join(broken)}: its command could not run, which no code change "
+                   "fixes; sign it off or stop", FAILED, "ERROR")
+    return {"base": base.get("seq"), "reports": named}
 
 
 def profile_entry(state, choice, reason):
