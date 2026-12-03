@@ -273,14 +273,18 @@ inventory rows it touches, since line numbers move.
       standard-risk reviewer does today, with `review-build --solo`). It also
       judges the coder's evidence and contract changes (items 3 and 12).
     - **Depth matched to risk** by the skills' effort level, not by more
-      workers: the plan's review effort (default on standard risk, deepest on
-      high risk, the security-sensitive weighting on sensitive paths).
+      workers: the reviewer is spawned at the plan's review effort on standard
+      risk and at least `xhigh` on high risk; on a high-risk change that
+      touches sensitive paths, its brief carries the sensitive-path weighting
+      (an instructions part, `templates/instructions/reviewer/sensitive.md`).
     - **Findings on code the PR didn't change** are tagged pre-existing and
       never block; the ready-for-review gate lists them.
-    - **Rounds:** after the first pass, re-review only the new diff. After three
-      review rounds that still found must-fix issues, the reviewer stops asking
-      for fixes and the coder steps back to reconsider the approach, with the
-      planner's revise mode or a question to the user. The iteration budget
+    - **Rounds:** after the first pass, re-review only the new diff (the
+      `after-commit` scope, which skips both skills). After three review passes
+      in a row that each found must-fix issues, the next correction goes to the
+      planner's revise mode first, with the open findings and the direction to
+      reconsider the approach, and then to the coder against the revised plan,
+      in the same round; the count starts again after it. The iteration budget
       stays the hard cap.
     - **The reviewer writes its files before running anything else at the end:**
       on 5.3.0 a reviewer ended its turn on `/security-review`'s report without
@@ -288,8 +292,9 @@ inventory rows it touches, since line numbers move.
       result first, and item 6 asks it again by message before a re-spawn.
     - The `code-reviewer`, `review-judge` and `security-reviewer` workers go,
       with the panel's slots and lenses, re-votes, `votes`, the judge's
-      bookkeeping (`findings.md`, `JUDGMENT.md`, `review-build` without
-      `--solo`) and `metrics.json`'s `panel` block.
+      bookkeeping (`findings.md`, the panel's `JUDGMENT.md`, `review-build`
+      without `--solo`, and then the flag itself, since one mode is left) and
+      `metrics.json`'s `panel` block.
 
 Order: 1 first (it unblocks the benchmark's gate), then the rest in any order;
 7 and 8 are the safest, and 3, 12 and 16 go together (the one reviewer must

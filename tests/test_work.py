@@ -38,8 +38,6 @@ PLANNED = {"risk": "high", "reading": "none", "entry_points_changed": "no"}
 
 # The result keys most tests leave at their default: nothing found.
 DEFAULT_KEYS = {"coder": {"deviations": "0"}, "verifier": {"spec_problems": "0"},
-                "review-judge": {"spec_problems": "0"},
-                "security-reviewer": {"spec_problems": "0"},
                 "triager": {"spec_problems": "0"}}
 CORRECTION = ("# Required changes\n1. Show the due date next to the title in src/list.ts\n"
               "   Where: `src/list.ts:12` — the row renderer\n")
@@ -228,11 +226,15 @@ class BriefTest(WorkCase):
         self.assertIn("Once PLAN.md is written, and not before", write)
         self.assertNotIn("critic", agent.lower())
         self.assertIn("Edit", agent.split("---")[1].split("tools:")[1].splitlines()[0])
-        # In revise mode only the revision that writes a kept OVERSIZED plan's
-        # steps reviews the plan: the one `next` sends with FITS_DIRECTION.
+        # In revise mode the revision that writes a kept OVERSIZED plan's steps
+        # (the one `next` sends with FITS_DIRECTION) reviews the whole plan; the
+        # one that reconsiders the approach after three review passes runs only
+        # the checks on the steps, since the conditions and size stay.
         revise = next(sec for sec in sections if sec.startswith("Mode: revise"))
         self.assertIn("When it has you write the plan's steps (an OVERSIZED plan kept as "
                       "one PR),\nreview the whole plan once they are written", revise)
+        self.assertIn("run only its checks 3 and 4 (grounded in the code, covered both "
+                      "ways) on the steps you changed", " ".join(revise.split()))
         sys.path.insert(0, str(SCRIPTS))
         try:
             from lib import cmd_next
@@ -285,12 +287,12 @@ class BriefTest(WorkCase):
                          'src/sort.acceptance.test.ts (tests: "sorts earliest first")')
 
     def test_missing_caller_slots_are_refused(self):
-        r = self.cmd("brief", "code-reviewer", "--mode", "review")
+        r = self.cmd("brief", "reviewer")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("--set reviewer=...", r.stderr)
         self.assertIn("--set scope=...", r.stderr)
+        self.assertIn("--set tree=...", r.stderr)
         self.assertFalse((self.dir / "briefs").exists() and
-                         list((self.dir / "briefs").glob("code-reviewer-*")))
+                         list((self.dir / "briefs").glob("reviewer-*")))
 
     def test_mode_and_unknown_slots_are_checked(self):
         self.assertEqual(self.cmd("brief", "planner").returncode, 1)
@@ -419,15 +421,14 @@ class BriefTest(WorkCase):
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("merge-base origin/main HEAD", r.stdout + r.stderr)
 
-    def test_judge_tree_comes_from_the_caller(self):
-        args = ("brief", "review-judge", "--mode", "consolidate",
-                "--set", "reviewers=R1, R2, R3", "--set", "scope=whole change")
+    def test_the_reviewer_s_tree_comes_from_the_caller(self):
+        args = ("brief", "reviewer", "--set", "scope=first")
         r = self.cmd(*args)
         self.assertEqual(r.returncode, 1)
         self.assertIn("--set tree=...", r.stderr)
         r = self.cmd(*args, "--set", "tree=" + "a" * 40)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        values = self.brief_values(self.dir / "briefs" / "review-judge-1.md")
+        values = self.brief_values(self.dir / "briefs" / "reviewer-1.md")
         self.assertEqual(values["tree"], "a" * 40)
 
     def test_refused_issues_reach_only_that_jobs_retry(self):
@@ -453,34 +454,28 @@ class BriefTest(WorkCase):
         self.assertIn("refused no return for planner-1", r.stderr)
 
     def test_sibling_jobs_keep_their_own_issues(self):
-        # Three reviewers in parallel: R1 wrote nothing, R2 is fine, R3 left a key out.
-        self.returned("code-reviewer", 2, next="REVIEWED", findings="2", leads="0")
-        self.returned("code-reviewer", 3, next="REVIEWED", findings="1")
-        self.assertEqual(self.cmd("record", "code-reviewer", "1").returncode, 1)
-        self.assertEqual(self.cmd("record", "code-reviewer", "2").returncode, 0)
-        self.assertEqual(self.cmd("record", "code-reviewer", "3").returncode, 1)
+        # Three jobs of one worker: #1 wrote nothing, #2 stopped on purpose (no
+        # issues), #3 left a key out.
+        self.returned("reviewer", 2, status="blocked", next="CLEAN", must_fix_open="0",
+                      must_fix="0", spec_problems="0")
+        self.returned("reviewer", 3, next="CLEAN", must_fix_open="0", spec_problems="0")
+        self.assertEqual(self.cmd("record", "reviewer", "1").returncode, 1)
+        self.assertEqual(self.cmd("record", "reviewer", "2").returncode, 0)
+        self.assertEqual(self.cmd("record", "reviewer", "3").returncode, 1)
 
-        def retry(n, slot):
-            r = self.cmd("brief", "code-reviewer", "--mode", "review", "--retry", str(n),
-                         "--set", f"reviewer={slot}", "--set", "scope=whole change")
+        def retry(n):
+            r = self.cmd("brief", "reviewer", "--retry", str(n),
+                         "--set", "scope=first", "--set", "tree=" + "0" * 40)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             return Path(r.stdout.split("BRIEF: ", 1)[1].splitlines()[0]).read_text()
-        self.assertIn("you wrote no result file", retry(1, "R1"))
-        self.assertNotIn("`leads`", retry(1, "R1"))
-        self.assertIn("`leads`", retry(3, "R3"))
-        # Only a return there is to fix up gets the fix-up line: R1 returned nothing.
-        self.assertNotIn("still in place", retry(1, "R1"))
-        self.assertIn("refused your last return for this job, and the files", retry(3, "R3"))
-        self.assertEqual(self.cmd("brief", "code-reviewer", "--mode", "review", "--retry",
-                                  "2", "--set", "reviewer=R2", "--set", "scope=x")
-                         .returncode, 1)
-        # A judge's refused consolidate return never reaches a security-verify brief.
-        self.returned("review-judge", 1, next="CLEAN", must_fix_open="0", revote="0")
-        self.write("CODE_REVIEW.md", CODE_REVIEW.format(tree="0" * 40))
-        self.assertEqual(self.cmd("record", "review-judge", "1").returncode, 1)
-        self.cmd("brief", "review-judge", "--mode", "security-verify")
-        values = self.brief_values(self.dir / "briefs" / "review-judge-1.md")
-        self.assertEqual(values["previous_issues"], "none")
+        self.assertIn("you wrote no result file", retry(1))
+        self.assertNotIn("`must_fix`", retry(1))
+        self.assertIn("`must_fix`", retry(3))
+        # Only a return there is to fix up gets the fix-up line: #1 returned nothing.
+        self.assertNotIn("still in place", retry(1))
+        self.assertIn("refused your last return for this job, and the files", retry(3))
+        self.assertEqual(self.cmd("brief", "reviewer", "--retry", "2", "--set", "scope=x",
+                                  "--set", "tree=" + "0" * 40).returncode, 1)
 
     def test_profiler_brief_needs_no_run(self):
         out = self.tmp / "prof"
@@ -1121,7 +1116,7 @@ class BriefTest(WorkCase):
         _, coder = self.brief_of("coder", "--mode", "build")
         self.assertEqual(self.assert_run_lines_set_the_bash_timeout(coder, "coder"), 0)
 
-    SECURITY_REVIEWING = ("reviewer", "security-reviewer")
+    SECURITY_REVIEWING = ("reviewer",)
 
     def agent_flat(self, worker):
         """The worker's agent file, whitespace collapsed to single spaces."""
@@ -1178,8 +1173,7 @@ class BriefTest(WorkCase):
                 self.assertEqual(re.findall(r"(?<!origin/)\{\{base\}\}", step), [], step)
 
     def test_each_reviewer_brief_fills_the_cut_diff_file_s_path_under_tmp(self):
-        for worker, sets in (("security-reviewer", {"leads": "none"}),
-                             ("reviewer", {"scope": "first", "tree": "0" * 40})):
+        for worker, sets in (("reviewer", {"scope": "first", "tree": "0" * 40}),):
             with self.subTest(worker=worker):
                 named = re.search(self.CUT_DIFF_FILE, self.whole_security_review_step(worker))
                 self.assertIsNotNone(named, f"{worker} names no cut-diff file in tmp/")
@@ -1279,8 +1273,7 @@ class BriefTest(WorkCase):
         self.sh("git", "-C", wt, "add", "committed.txt")
         self.sh("git", "-C", wt, "commit", "-q", "-m", "committed")
         (self.worktree / "committed.txt").write_text("one\nuncommitted\n")
-        for worker, sets in (("security-reviewer", {"leads": "none"}),
-                             ("reviewer", {"scope": "first", "tree": "0" * 40})):
+        for worker, sets in (("reviewer", {"scope": "first", "tree": "0" * 40}),):
             with self.subTest(worker=worker):
                 n = self.job(worker, **sets)
                 values = self.brief_values(self.dir / "briefs" / f"{worker}-{n}.md")
@@ -1447,6 +1440,37 @@ class InstructionsOnDemandTest(WorkCase):
                                 if len(ln.strip()) > 40)
                     self.assertEqual(line in text, slot in want, (slot, line))
                 self.assert_as_whole("verifier", values)
+
+    def test_the_reviewer_gets_the_sensitive_weighting_only_on_a_sensitive_high_risk_change(self):
+        cases = (
+            # (what, high risk, PLAN.md, the risk re-check's reasons, carried)
+            ("high risk, security criteria", True, PLAN, [], True),
+            ("high risk, no criteria, a sensitive path in the diff", True,
+             PLAN_NO_SECURITY, ["it touches src/auth/session.ts"], True),
+            ("high risk, no criteria, a sensitive word on an added line", True,
+             PLAN_NO_SECURITY, ["it adds lines naming a sensitive area: src/a.ts (token)"],
+             True),
+            ("high risk only for its size", True, PLAN_NO_SECURITY,
+             ["it is large (30 files, 900 lines changed)"], False),
+            ("standard risk, security criteria", False, PLAN, [], False),
+            ("standard risk, nothing sensitive", False, PLAN_NO_SECURITY, [], False),
+        )
+        clean = self.state()
+        for what, high, plan, why, want in cases:
+            with self.subTest(what):
+                state = dict(clean, high_risk=high)
+                if why:
+                    state["risk_recheck"] = {"high": True, "why": why}
+                self.write_state(state)
+                self.write("PLAN.md", plan)
+                values, text = self.brief("reviewer", scope="first", tree="0" * 40)
+                self.assertEqual([k for k in values if k.startswith("part_")],
+                                 ["part_sensitive"])
+                self.assertEqual(values["part_sensitive"] != "none", want,
+                                 values["part_sensitive"])
+                self.assertEqual("Weight them hardest" in text, want)
+                self.assertEqual(sum(self.applied("reviewer", values).values()), int(want))
+                self.assert_as_whole("reviewer", values)
 
     def test_a_caller_can_never_set_a_part(self):
         # A part carries rules: the script decides which apply, never a caller.
@@ -2202,7 +2226,8 @@ class VerifierMutationBriefTest(VerifierBriefCase):
         self.assertIn("never on a line no condition depends on", step)
         self.assertIn("each condition one mutant before any gets a second", step)
         # The reviewer reads the same tree: the runner holds the mutants for it.
-        self.assertIn("plants nothing until the reviewer has returned", step)
+        self.assertIn("Whatever the risk tier, the reviewer reads the same tree while you "
+                      "run, so the runner plants nothing until it has returned", step)
 
     def test_the_verifier_s_wait_for_the_reviewer_is_the_runner_s(self):
         lib = SCRIPTS / "lib"
@@ -2427,33 +2452,54 @@ class RecordTest(WorkCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("PLAN.md", r.stdout)
 
-    def test_a_review_report_must_follow_its_template(self):
+    def reviewer_returns(self, review, security=None, pass_n=1, **data):
+        """A reviewer's result over CODE_REVIEW.md `review` and a JUDGMENT.md,
+        on review pass `pass_n`."""
         state = self.state()
-        state["phase6"] = {"review_pass": 1}
+        state["phase6"] = {"review_pass": pass_n}
         self.write_state(state)
-        self.assertEqual(self.cmd("brief", "code-reviewer", "--mode", "review", "--set",
-                                  "reviewer=R2", "--set", "scope=first").returncode, 0)
-        report = self.dir / "review" / "pass-1" / "R2.md"
-        report.parent.mkdir(parents=True, exist_ok=True)
-        report.write_text("## Findings\nnone\n")
-        self.returned("code-reviewer", 1, next="REVIEWED", findings="0", leads="0")
-        r = self.cmd("record", "code-reviewer", "1")
+        self.write(f"review/pass-{pass_n}/JUDGMENT.md",
+                   "# Judgment — pass 1\n\n## Earlier must-fix\nnone\n")
+        self.write("CODE_REVIEW.md", review.format(tree="0" * 40))
+        self.write("SECURITY_REVIEW.md", (security or SECURITY_REVIEW).format(tree="0" * 40))
+        self.returned("reviewer", 1, **{"next": "CLEAN", "must_fix_open": "0", "must_fix": "0",
+                                        "spec_problems": "0", **data})
+        return self.cmd("record", "reviewer", "1")
+
+    def test_a_review_report_must_follow_its_template(self):
+        from test_next import CLEAN_REVIEW
+        broken = CLEAN_REVIEW.replace("## Noise", "## Not noise")
+        r = self.reviewer_returns(broken)
         self.assertEqual(r.returncode, 1)
-        self.assertIn("R2.md: no `## Security leads` section", r.stdout)
-        report.write_text("## Findings\nnone\n\n## Security leads\nnone\n\n"
-                          "## Pre-existing\nnone\n")
-        self.assertEqual(self.cmd("record", "code-reviewer", "1").returncode, 0)
+        self.assertIn("CODE_REVIEW.md: no `## Noise` section", r.stdout)
+        self.assertEqual(self.reviewer_returns(CLEAN_REVIEW).returncode, 0)
+
+    def test_a_reviewer_that_ended_before_review_build_is_refused(self):
+        # 5.3.0: a reviewer wrote its JUDGMENT.md, then ended its turn on a
+        # skill's report: CODE_REVIEW.md is still the earlier pass's.
+        from test_next import CLEAN_REVIEW
+        r = self.reviewer_returns(CLEAN_REVIEW, pass_n=2)  # stamped `Latest pass: 1`
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("CODE_REVIEW.md is pass 1's, not this pass's (2): run `autodev.py "
+                      "review-build`", r.stdout)
+        r = self.reviewer_returns(CLEAN_REVIEW.replace("Latest pass: 1", "Latest pass: 2"),
+                                  pass_n=2)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_a_must_fix_verdict_needs_its_corrections_file(self):
         from test_next import OPEN_REVIEW
-        state = self.state()
-        state["phase6"] = {"review_pass": 1}
-        self.write_state(state)
-        (self.dir / "CODE_REVIEW.md").write_text(OPEN_REVIEW.format(tree="0" * 40))
-        self.returned("review-judge", 1, next="MUST_FIX", must_fix_open="1", revote="0")
-        r = self.cmd("record", "review-judge", "1")
+        r = self.reviewer_returns(OPEN_REVIEW, next="MUST_FIX", must_fix_open="1")
         self.assertEqual(r.returncode, 1)
         self.assertIn("pass-1/corrections.md does not exist", r.stdout)
+
+    def test_the_reviewer_s_counts_must_match_its_reports(self):
+        from test_next import CLEAN_REVIEW, OPEN_REVIEW
+        r = self.reviewer_returns(OPEN_REVIEW)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("must_fix_open is 0 but CODE_REVIEW.md has 1", r.stdout)
+        r = self.reviewer_returns(CLEAN_REVIEW, next="MUST_FIX")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("which is CLEAN", r.stdout)
 
     def test_a_triaged_blocker_needs_a_required_change(self):
         self.assertEqual(self.cmd("brief", "triager", "--mode", "human").returncode, 0)
@@ -2487,48 +2533,10 @@ class RecordTest(WorkCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("not this triage's file", r.stdout)
 
-    def review_brief(self, mode="review", **sets):
-        state = self.state()
-        state["phase6"] = {"review_pass": 1}
-        self.write_state(state)
-        args = [a for k, v in sets.items() for a in ("--set", f"{k}={v}")]
-        r = self.cmd("brief", "code-reviewer", "--mode", mode, *args)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        (self.dir / "review" / "pass-1").mkdir(parents=True, exist_ok=True)
-
-    def test_a_missing_review_report_is_refused(self):
-        self.review_brief(reviewer="R2", scope="first")
-        self.returned("code-reviewer", 1, next="REVIEWED", findings="0", leads="0")
-        r = self.cmd("record", "code-reviewer", "1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("R2.md does not exist", r.stdout)
-
-    def test_a_re_vote_is_checked_in_its_votes_file(self):
-        self.review_brief("re-vote", reviewer="R2", findings="C1")
-        votes = self.dir / "review" / "pass-1" / "VOTES-R2.md"
-        votes.write_text("| Finding | Vote | Reason |\n|---|---|---|\n| C1 | agree | x |\n")
-        self.returned("code-reviewer", 1, next="VOTED", findings="1", leads="0")
-        r = self.cmd("record", "code-reviewer", "1")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        votes.write_text("no table\n")
-        r = self.cmd("record", "code-reviewer", "1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("VOTES-R2.md", r.stdout)
-
     def test_a_security_review_must_follow_its_template(self):
-        broken = SECURITY_REVIEW.format(tree="0" * 40).split("## Coverage")[0]
-        (self.dir / "SECURITY_REVIEW.md").write_text(broken)
-        self.returned("security-reviewer", 1, next="CLEAN", must_fix="0", pre_existing="1")
-        r = self.cmd("record", "security-reviewer", "1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("SECURITY_REVIEW.md: no `## Coverage` section", r.stdout)
-
-    def test_the_judge_s_security_verdict_checks_security_review(self):
-        from test_next import SECURITY_REVIEW
-        broken = SECURITY_REVIEW.format(tree="0" * 40).split("## Coverage")[0]
-        (self.dir / "SECURITY_REVIEW.md").write_text(broken)
-        self.returned("review-judge", 1, next="VERIFIED", must_fix_open="0", revote="0")
-        r = self.cmd("record", "review-judge", "1")
+        from test_next import CLEAN_REVIEW
+        broken = SECURITY_REVIEW.split("## Coverage")[0]
+        r = self.reviewer_returns(CLEAN_REVIEW, security=broken)
         self.assertEqual(r.returncode, 1)
         self.assertIn("SECURITY_REVIEW.md: no `## Coverage` section", r.stdout)
 
@@ -2594,28 +2602,6 @@ class RecordTest(WorkCase):
         self.returned("verifier", 1, next="CORRECT", tree="x", corrections="1")
         r = self.cmd("record", "verifier", "1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-
-    def judge(self, nxt, must_fix_open, revote, review=CODE_REVIEW):
-        self.write("CODE_REVIEW.md", review.format(tree="0" * 40))
-        self.returned("review-judge", 1, next=nxt, must_fix_open=must_fix_open,
-                      revote=revote)
-        return self.cmd("record", "review-judge", "1")
-
-    def test_judge_next_must_match_the_review(self):
-        # The fixture has one open must-fix row and two pending re-votes.
-        r = self.judge("CLEAN", "1", "2")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("which is REVOTE", r.stdout)
-        self.assertEqual(self.judge("REVOTE", "1", "2").returncode, 0)
-        no_pending = "\n".join(ln for ln in CODE_REVIEW.splitlines()
-                               if not ln.startswith(("| C4", "| C6")))
-        r = self.judge("REVOTE", "1", "0", no_pending)
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("which is MUST_FIX", r.stdout)
-        r = self.judge("CLEAN", "1", "0", no_pending)
-        self.assertEqual(r.returncode, 1)
-        r = self.judge("REVOTE", "1", "1")
-        self.assertIn("revote is 1", r.stdout)
 
     def test_triager_check_comments_go_to_the_checks_file(self):
         triage = self.dir / "triage" / "human-1.md"
@@ -3040,21 +3026,18 @@ class RecordTest(WorkCase):
         self.assertIn("is not one of PLAN_REVISED, SPEC_IMPOSSIBLE, UPDATE_OLD_TEST "
                       "(in blocked mode)", r.stdout)
 
-    def test_a_security_reviewer_whose_counts_disagree_is_refused(self):
-        n = self.job("security-reviewer", leads="none")
-        (self.dir / "SECURITY_REVIEW.md").write_text(SECURITY_REVIEW.format(tree="0" * 40)
-                                                     .replace(
+    def test_a_reviewer_whose_security_counts_disagree_is_refused(self):
+        from test_next import CLEAN_REVIEW
+        security = SECURITY_REVIEW.replace(
             "| S2 | session token not rotated |",
             "| S3 | any user can set the date | `src/due.ts:9` | introduced | High "
-            "| pending | must-fix | open |\n| S2 | session token not rotated |"))
-        self.returned("security-reviewer", n, next="CLEAN", must_fix="0", pre_existing="0",
-                      spec_problems="0")
-        r = self.cmd("record", "security-reviewer", str(n))
+            "| confirmed | must-fix | open |\n| S2 | session token not rotated |")
+        r = self.reviewer_returns(CLEAN_REVIEW, security=security)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("must_fix is 0 but SECURITY_REVIEW.md has 1 open must-fix", r.stdout)
-        self.returned("security-reviewer", n, next="MUST_FIX", must_fix="1",
-                      pre_existing="0", spec_problems="0")
-        r = self.cmd("record", "security-reviewer", str(n))
+        self.write("review/security-corrections.md", CORRECTION)
+        r = self.reviewer_returns(CLEAN_REVIEW, security=security, next="MUST_FIX",
+                                  must_fix="1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_a_coder_that_breaks_a_committed_check_is_refused_once_it_was_whole(self):
@@ -3314,7 +3297,6 @@ class TreeGuardTest(WorkCase):
 
     def test_each_worker_that_never_changes_the_repo_is_checked(self):
         guarded = [("planner", "write", {}),
-                   ("review-judge", "security-verify", {}),
                    ("triager", "ci", {"failing": "test"})]
         for worker, as_mode, sets in guarded:
             n = self.job(worker, as_mode, **sets)
@@ -4079,22 +4061,12 @@ class CheckArtifactTest(WorkCase):
         self.assertEqual(self.check("CODE_REVIEW.md", review.replace("## Noise", "## Junk"))
                          .returncode, 1)
 
-    def test_a_code_review_report_stating_its_lens_in_its_header_passes(self):
-        report = ("# Code review R3 — pass 1\n\n"
-                  "Scope: first\n"
-                  "Lens: callers and compatibility\n"
-                  "/code-review high: ran   ·   Coverage: full\n\n"
-                  "## Findings\n"
-                  "1. **A caller still reads the old exit code** — `src/run.ts:12` — "
-                  "correctness\n"
-                  "   Trigger path: `main` (`src/cli.ts:4`) runs a failing step; "
-                  "`src/run.ts:12` treats exit 1 as success\n"
-                  "   Why it is wrong: the failure is reported as a pass.\n\n"
-                  "## Security leads\nnone\n\n"
-                  "## Spec problems\nnone\n\n"
-                  "## Pre-existing\n0 problems seen in code this change did not introduce.\n")
-        r = self.check("review/pass-1/R3.md", report)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+    def test_a_panel_report_has_no_template_any_more(self):
+        # The panel's R<k>.md and VOTES-R<k>.md went with the panel (6.0).
+        for rel in ("review/pass-1/R3.md", "review/pass-1/VOTES-R1.md"):
+            r = self.check(rel, "## Findings\nnone\n")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("no template is known", r.stdout)
 
 
 class AmendManifestTest(WorkCase):
@@ -4190,7 +4162,7 @@ class WorkerWaitRuleTest(unittest.TestCase):
 
     def test_no_worker_file_says_5_minutes(self):
         names = sorted(p.stem for p in self.AGENTS.glob("*.md"))
-        self.assertGreaterEqual(len(names), 12, names)
+        self.assertGreaterEqual(len(names), 9, names)
         for name in names:
             text = self.text(name)
             self.assertIn("under 3 minutes", text, name)
@@ -4330,8 +4302,7 @@ class StaleLocalBaseWorkTest(WorkCase):
     def test_every_reviewer_brief_cuts_where_the_branch_left_origin_not_the_local_base(
             self):
         local, upstream = self.base_shas()
-        for worker, sets in (("security-reviewer", {"leads": "none"}),
-                             ("reviewer", {"scope": "first", "tree": "0" * 40})):
+        for worker, sets in (("reviewer", {"scope": "first", "tree": "0" * 40}),):
             with self.subTest(worker=worker):
                 n = self.job(worker, **sets)
                 values = self.brief_values(self.dir / "briefs" / f"{worker}-{n}.md")

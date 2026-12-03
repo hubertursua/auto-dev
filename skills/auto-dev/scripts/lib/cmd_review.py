@@ -1,63 +1,32 @@
-"""autodev.py votes / review-build, and the gate summaries `next` asks with.
+"""autodev.py review-build, and the gate summaries `next` asks with.
 
 Each takes `--dir <artifact-dir>` (default `./.auto-dev`) and `--json`.
 
-votes --plan
-    Reads CODE_REVIEW.md's `Pending re-vote` table and the latest pass's
-    R<k>.md reports, and prints which re-voter to spawn for which findings: one
-    per reviewer slot that wrote a usable report and did not raise the finding.
-    Exit: 0 (`NONE` when there is nothing to re-vote).
-
-votes --apply
-    Reads review/pass-<n>/VOTES-R<k>.md and moves each pending finding in
-    CODE_REVIEW.md: the reviewer who raised it plus every `agree` reaching 2 is
-    must-fix, Medium; fewer is advisory, Low. Then recomputes the header counts
-    and the overall confidence (High: 3/3 reviewers, full coverage, nothing
-    decided 2-1; Low: fewer than 2 reviewers; Medium otherwise), and appends
-    each new must-fix finding to review/pass-<n>/corrections.md, numbered after
-    the entries already there: its `Required change:` line, then the `Where:`
-    (else the row's Location), `Now:` (its `Trigger path:`) and `Test:` lines
-    from its `### <id>` block. A new must-fix finding whose Category is
-    `acceptance-check` is not added there: it is printed on the
-    `acceptance_check:` line, for the acceptance tester's repair mode;
-    `must_fix:` lists the ones added for the coder. Each slot --plan names must
-    have voted, in its VOTES-R<k>.md, on every finding it was given. One vote
-    per slot and finding counts; a vote on a finding the slot was not given
-    (the raiser's own) is ignored.
-    Exit: 0 applied; 1 a planned re-voter's file or vote is missing, a new
-    must-fix finding for the coder has no `Required change:` line, or an empty
-    one (re-spawn the judge), or an
-    artifact is malformed (a vote not agree/disagree, a finding voted both
-    ways, an `**Overall confidence` line without `reviewers finished: <n>/3`
-    and `coverage:`); nothing is written.
-
-review-build [--solo]
-    The review judge runs it once it has written review/pass-<n>/JUDGMENT.md
-    (templates/JUDGMENT.md) for the panel's pass <n>, from the merged
-    findings `next` wrote to review/pass-<n>/findings.md (lib/judgment.py).
-    It applies the rubric's fixed table: a judged finding that holds in a
-    must-fix category is must-fix (High with 3 votes, Medium with 2) or, with
-    one vote, pending a re-vote by the other reviewers who finished; one in an
-    advisory category is advisory; one that doesn't hold is noise; a
-    pre-existing one is counted only. It carries the earlier passes' rows,
-    detail blocks, security leads and Passes rows forward (from the report
-    as it stood before this pass, kept in review/pass-<n>/CODE_REVIEW.before.md,
-    which `next` takes when it briefs the judge),
-    marks each earlier must-fix finding fixed or open as JUDGMENT.md says,
-    writes the Tree line (the panel's tree when the code is unchanged, else
-    `changed during the run`), the counts and the overall confidence, then
-    CODE_REVIEW.md and review/pass-<n>/corrections.md (an entry per open
-    must-fix finding that is not acceptance-check).
-    Prints `BUILT` with `next:` (REVOTE, MUST_FIX or CLEAN), `must_fix_open:`
-    and `revote:`, the values for the judge's result.
+review-build [--pass <n>]
+    The reviewer runs it once it has written review/pass-<n>/JUDGMENT.md
+    (templates/JUDGMENT.md), its calls on its own findings (lib/judgment.py).
+    It applies the rubric's fixed table: a finding that holds in a must-fix
+    category is must-fix; one in an advisory category is advisory; one that
+    doesn't hold is noise; a pre-existing one (on code the change didn't
+    touch) is listed under `## Pre-existing`, for the ready-for-review gate,
+    and never must-fix. It carries the earlier passes' rows, detail blocks,
+    pre-existing findings and Passes rows forward (from the report as it
+    stood before this pass, kept in review/pass-<n>/CODE_REVIEW.before.md,
+    which `next` takes when it starts the pass), marks each earlier must-fix
+    finding fixed or open as JUDGMENT.md says, writes the Tree line (the
+    reviewer's tree when the code is unchanged, else `changed during the
+    run`), the scope from the reviewer's brief, the counts and the overall
+    confidence (Medium; Low when JUDGMENT.md's `Coverage:` line, or an
+    earlier pass's, says the review was partial: a gap one pass could not
+    cover stays, since a later pass reviews only its own scope), then
+    CODE_REVIEW.md and
+    review/pass-<n>/corrections.md (an entry per open must-fix finding that
+    is not acceptance-check).
+    Prints `BUILT` with `next:` (MUST_FIX or CLEAN) and `must_fix_open:`,
+    the values for the reviewer's result.
     Exit: 0 built; 1 JUDGMENT.md can't be used (`MALFORMED`, a `problem:`
-    line each; nothing is written); 2 no findings.md, judgment or judge brief,
-    or CODE_REVIEW.md already holds this pass with no snapshot from before it.
-    --solo: a standard-risk pass's one reviewer runs it on the JUDGMENT.md it
-    wrote for its own findings (no findings.md, no `From:` lines, no security
-    leads): each that holds in a must-fix category is must-fix (Medium, 1/1)
-    and the overall confidence is Medium at best; the scope and tree come from
-    the reviewer's brief, and nothing is ever pending a re-vote.
+    line each; nothing is written); 2 no judgment or reviewer brief, or
+    CODE_REVIEW.md already holds this pass with no snapshot from before it.
 
 The gate summaries (post-plan, pr, ready, main)
     `next` builds one when it asks a gate: it checks the gate's
@@ -74,7 +43,8 @@ The gate summaries (post-plan, pr, ready, main)
     could not be stopped, and names each behavior change no condition asked
     for that the verifier's probes on the old code showed, for the user to
     confirm) and the
-    two reviews, and one triage question per
+    two reviews (each pre-existing code finding listed: it never blocks),
+    and one triage question per
     pre-existing security finding whose Verdict is `for the user`, most severe
     first (with more than three, the two most severe and one question for the
     rest, headed `Others`). Each answer is recorded with `mark triage-<ID or
@@ -109,9 +79,6 @@ from .output import CANNOT_RUN, FAILED, Fail, emit
 from .proc import git, run
 
 SCRIPTS = Path(__file__).resolve().parent.parent
-PASS_RE = re.compile(r"Latest pass:\s*(\d+)")
-REVIEWERS_RE = re.compile(r"reviewers finished:\s*([0-3])/3")
-COVERAGE_RE = re.compile(r"coverage:\s*(full|partial)")
 GATE_OPTIONS = {
     "post-plan": ["Approve & build", "Revise plan (tell me what to change)", "Stop"],
     "pr": ["Open PR", "Hold (don't push yet)", "Stop"],
@@ -149,14 +116,8 @@ TRIAGE = list(TRIAGE_VALUES)
 def add_arguments(parser, name):
     parser.add_argument("--dir", default=".auto-dev", help="the run's .auto-dev/")
     if name == "review-build":
-        parser.add_argument("--solo", action="store_true",
-                            help="the one reviewer's own judgment (a standard-risk pass)")
         parser.add_argument("--pass", dest="pass_n", type=int,
                             help="the pass (default: the run's current pass)")
-    if name == "votes":
-        mode = parser.add_mutually_exclusive_group(required=True)
-        mode.add_argument("--plan", action="store_true")
-        mode.add_argument("--apply", action="store_true")
 
 
 def wrap(fn):
@@ -172,164 +133,7 @@ def wrap(fn):
     return run_it
 
 
-# ---------------------------------------------------------------- votes
-
-def latest_pass(text):
-    match = PASS_RE.search(text)
-    if not match:
-        raise art.ArtifactError("CODE_REVIEW.md: no `Latest pass: <n>` line")
-    return int(match.group(1))
-
-
-def pending_rows(text):
-    body = art.find_section(text, "Pending re-vote")
-    if body is None:
-        raise art.ArtifactError("CODE_REVIEW.md: no `## Pending re-vote` section")
-    for header, rows in art.tables(body):
-        if "ID" in header:
-            return [r for r in rows if r.get("ID", "").strip()]
-    return []
-
-
-def raisers(cell):
-    return set(re.findall(r"R\d", cell))
-
-
-@wrap
-def votes(args):
-    ad = Path(args.dir)
-    path = ad / "CODE_REVIEW.md"
-    text = art.read(path)
-    n = latest_pass(text)
-    pass_dir = ad / "review" / f"pass-{n}"
-    pending = pending_rows(text)
-    if args.plan:
-        return plan_votes(args, pass_dir, pending)
-    return apply_votes(args, path, text, pass_dir, pending)
-
-
-def usable(path):
-    try:
-        return "## Findings" in path.read_text(encoding="utf-8")
-    except OSError:
-        return False
-
-
-def vote_plan(pass_dir, pending):
-    """{reviewer slot: [finding ids]}: who re-votes on what."""
-    slots = [f"R{k}" for k in (1, 2, 3) if usable(pass_dir / f"R{k}.md")]
-    plan = {}
-    if len(slots) >= 2:
-        for row in pending:
-            for slot in slots:
-                if slot not in raisers(row.get("Raised by", "")):
-                    plan.setdefault(slot, []).append(row["ID"].strip())
-    return plan
-
-
-def plan_votes(args, pass_dir, pending):
-    plan = vote_plan(pass_dir, pending)
-    if not plan:
-        emit(args.json, "NONE", "no re-votes: nothing pending, or fewer than two "
-             "usable reports (every lone finding stays advisory)")
-        return 0
-    emit(args.json, "REVOTE", f"spawn {len(plan)} auto-dev:code-reviewer(s) in "
-         f"re-vote mode, in parallel, writing {pass_dir}/VOTES-R<k>.md",
-         spawn=[f"{slot}: {', '.join(ids)}" for slot, ids in sorted(plan.items())])
-    return 0
-
-
-def read_votes(pass_dir, plan):
-    """{finding id: {slot: agree?}}: each planned slot's one vote per finding.
-
-    A vote on a finding not planned for that slot (the raiser's own, or one it
-    was not asked about) is ignored."""
-    found, missing = {}, []
-    for slot, ids in sorted(plan.items()):
-        path = pass_dir / f"VOTES-{slot}.md"
-        if not path.exists():
-            missing += [f"{fid} ({slot}: no {path.name})" for fid in ids]
-            continue
-        _, rows = art.first_table(art.read(path), ("Finding", "Vote"), str(path))
-        mine = {}
-        for row in rows:
-            fid, vote = row["Finding"].strip(), row["Vote"].strip().lower()
-            if vote not in ("agree", "disagree"):
-                raise art.ArtifactError(f"{path}: vote `{row['Vote']}` is not "
-                                        "agree/disagree")
-            if fid not in ids:
-                continue
-            if mine.get(fid, vote == "agree") != (vote == "agree"):
-                raise art.ArtifactError(f"{path}: {fid} is voted both agree and disagree")
-            mine[fid] = vote == "agree"
-        missing += [f"{fid} ({slot})" for fid in ids if fid not in mine]
-        for fid, agree in mine.items():
-            found.setdefault(fid, {})[slot] = agree
-    return found, missing
-
-
-def apply_votes(args, path, text, pass_dir, pending):
-    if not pending:
-        emit(args.json, "NONE", "no pending re-votes")
-        return 0
-    must, advisory, tester = apply_vote_files(path, text, pass_dir, pending)
-    of_them = f" ({len(tester)} acceptance-check)" if tester else ""
-    emit(args.json, "APPLIED", f"{len(must) + len(tester)} must-fix{of_them}, "
-         f"{advisory} advisory",
-         must_fix=", ".join(must) or "none", acceptance_check=", ".join(tester))
-    return 0
-
-
-def apply_vote_files(path, text, pass_dir, pending, votes_expected=True):
-    """Move each pending finding by its votes.
-
-    Returns (new must-fix ids for the coder, advisory count, new must-fix ids
-    whose Category is acceptance-check, for the acceptance tester). Every slot
-    vote_plan names must have voted on each finding it was given.
-
-    With votes_expected False (fewer than two usable reports, so nobody re-voted)
-    every pending finding counts its raiser alone and stays advisory."""
-    if not votes_expected:
-        cast, missing = {}, []
-    else:
-        plan = vote_plan(pass_dir, pending)
-        cast, missing = read_votes(pass_dir, plan)
-        if not plan:
-            missing = [r["ID"].strip() for r in pending]
-    if missing:
-        raise art.ArtifactError(f"no re-vote recorded for {', '.join(missing)} in "
-                                f"{pass_dir}: re-spawn those re-voters")
-    must, advisory, decided_2_1 = [], [], []
-    coder, tester, where = [], [], {}
-    for row in pending:
-        fid = row["ID"].strip()
-        count = 1 + sum(1 for agree in cast.get(fid, {}).values() if agree)
-        cells = (fid, row.get("Finding", ""), row.get("Location", ""),
-                 row.get("Category", ""))
-        if count >= 2:
-            must.append(f"| {' | '.join(cells)} | {count}/3 (re-vote) | Medium | open |")
-            if row.get("Category", "").strip().strip("`").lower() == "acceptance-check":
-                tester.append(fid)
-            else:
-                coder.append(fid)
-                where[fid] = row.get("Location", "").strip()
-            if count == 2:
-                decided_2_1.append(fid)
-        else:
-            advisory.append(f"| {' | '.join(cells)} | {count}/3 (re-vote) | Low | "
-                            f"lone finding; re-vote {count}/3 |")
-    text = add_rows(text, "Must-fix", must)
-    text = add_rows(text, "Advisory", advisory)
-    text = clear_pending(text)
-    text = recount(text, decided_2_1)
-    # Corrections first: it raises before writing if a Required change is missing,
-    # so a failure leaves both files as they were.
-    add_corrections(text, pass_dir / "corrections.md", coder, where)
-    tmp = path.with_name(".CODE_REVIEW.md.votes")
-    tmp.write_text(text, encoding="utf-8")
-    tmp.replace(path)
-    return coder, len(advisory), tester
-
+# ---------------------------------------------------------------- corrections
 
 def detail_line(block, key):
     """The non-empty value of a `<key>: <value>` line in a finding's block, or None."""
@@ -337,11 +141,11 @@ def detail_line(block, key):
     return match.group(1).strip() if match else None
 
 
-def add_corrections(text, path, ids, where=None):
+def add_corrections(text, path, ids):
     """Append each new must-fix finding's Required change to corrections.md.
 
-    Each entry also carries the finding's Where (else `where[id]`, the row's
-    Location), Now (its Trigger path) and Test lines, when it has them."""
+    Each entry also carries the finding's Where, Now (its Trigger path) and
+    Test lines, when it has them."""
     if not ids:
         return
     entries = []
@@ -352,10 +156,9 @@ def add_corrections(text, path, ids, where=None):
         change = detail_line(block, "Required change")
         if not change:
             raise art.ArtifactError(f"CODE_REVIEW.md: {fid} has no `Required change:` "
-                                    "line under its heading; re-spawn the judge")
+                                    "line under its heading")
         lines = [f"{fid}: {change}"]
-        for label, value in (("Where", detail_line(block, "Where")
-                              or (where or {}).get(fid)),
+        for label, value in (("Where", detail_line(block, "Where")),
                              ("Now", detail_line(block, "Trigger path")),
                              ("Test", detail_line(block, "Test"))):
             if value:
@@ -369,84 +172,6 @@ def add_corrections(text, path, ids, where=None):
         existing += f"{i}. {entry}\n"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(existing, encoding="utf-8")
-
-
-def section_span(lines, name):
-    start = next((i for i, ln in enumerate(lines) if ln.startswith(f"## {name}")), None)
-    if start is None:
-        raise art.ArtifactError(f"CODE_REVIEW.md: no `## {name}` section")
-    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")),
-               len(lines))
-    return start, end
-
-
-def add_rows(text, name, rows):
-    if not rows:
-        return text
-    lines = text.split("\n")
-    start, end = section_span(lines, name)
-    # Drop a lone `none` line the judge wrote for an empty section.
-    lines = [ln for i, ln in enumerate(lines)
-             if not (start < i < end and ln.strip().lower() == "none")]
-    start, end = section_span(lines, name)
-    table = [i for i in range(start, end) if lines[i].lstrip().startswith("|")]
-    if not table:
-        raise art.ArtifactError(f"CODE_REVIEW.md: `## {name}` has no table")
-    lines[table[-1] + 1:table[-1] + 1] = rows
-    return "\n".join(lines)
-
-
-def clear_pending(text):
-    lines = text.split("\n")
-    start, end = section_span(lines, "Pending re-vote")
-    table = [i for i in range(start, end) if lines[i].lstrip().startswith("|")]
-    keep = set(table[:2])  # the header and separator
-    lines = [ln for i, ln in enumerate(lines) if not (i in table and i not in keep)]
-    return "\n".join(lines)
-
-
-def count_rows(text, name, status=None):
-    body = art.find_section(text, name) or ""
-    for header, rows in art.tables(body):
-        if "ID" in header:
-            rows = [r for r in rows if r.get("ID", "").strip()]
-            if status:
-                rows = [r for r in rows if r.get("Status", "").startswith(status)]
-            return len(rows)
-    return 0
-
-
-def recount(text, decided_2_1):
-    open_, fixed = count_rows(text, "Must-fix", "open"), count_rows(text, "Must-fix", "fixed")
-    advisory, noise = count_rows(text, "Advisory"), count_rows(text, "Noise")
-    head = art.header_line(text, "**Overall confidence")
-    reviewers = REVIEWERS_RE.search(head)
-    coverage = COVERAGE_RE.search(head)
-    if not reviewers or not coverage:
-        raise art.ArtifactError("CODE_REVIEW.md: the `**Overall confidence` line does "
-                                "not say `reviewers finished: <n>/3` and `coverage: "
-                                "full|partial`; re-spawn the judge")
-    finished = int(reviewers.group(1))
-    full = coverage.group(1) == "full"
-    prior = re.search(r"must-fix decided 2[–-]1:\s*([^>*\n]*)", head)
-    earlier = [x.strip() for x in (prior.group(1) if prior else "").split(",")
-               if x.strip() and x.strip() != "none"]
-    two_one = earlier + [x for x in decided_2_1 if x not in earlier]
-    if finished < 2:
-        level = "Low"
-    elif finished == 3 and full and not two_one:
-        level = "High"
-    else:
-        level = "Medium"
-    new_head = (f"**Overall confidence: {level}** — reviewers finished: {finished}/3; "
-                f"coverage: {'full' if full else 'partial'}; must-fix decided 2–1: "
-                f"{', '.join(two_one) or 'none'}")
-    text = text.replace(head, new_head, 1)
-    dropped = re.search(r"Dropped \(pre-existing\):\s*(\d+)", text)
-    counts = (f"Must-fix: {open_} open · {fixed} fixed   ·   Advisory: {advisory}   ·   "
-              f"Noise: {noise}   ·   Dropped (pre-existing): "
-              f"{dropped.group(1) if dropped else 0}")
-    return re.sub(r"^Must-fix: \d+ open.*$", counts, text, count=1, flags=re.MULTILINE)
 
 
 def print_tree(wt):
@@ -615,6 +340,11 @@ def review_block(ad, view=None, names=None, triage=True, state=None):
             else:
                 view.decide(f"{item}: it ships listed in the PR description unless it "
                             "is fixed")
+    for row in pre_existing_code(art.read(ad / "CODE_REVIEW.md")):
+        view.checks.append(f"  Pre-existing code finding at "
+                           f"{row.get('Location', '').strip('`')}: {row.get('Finding', '')}"
+                           " (on code this change didn't touch: it never blocks; fix it in "
+                           "a separate PR if you want it fixed)")
     pre = for_the_user(art.read(ad / "SECURITY_REVIEW.md"))
     if not triage:
         marks = (state or {}).get("marks") or {}
@@ -666,6 +396,17 @@ def open_must_fix(text):
             if status.startswith("open") and verdict == "must-fix":
                 rows.append(row)
     return rows
+
+
+def pre_existing_code(text):
+    """CODE_REVIEW.md's `## Pre-existing` rows: findings on code the change
+    didn't touch, listed for the user and never must-fix ([] in a report
+    written before 6.0, which had no such section)."""
+    body = art.find_section(text, "Pre-existing") or ""
+    for header, rows in art.tables(body):
+        if "Finding" in header:
+            return [r for r in rows if r.get("Finding", "").strip()]
+    return []
 
 
 SEVERITY = {"high": 0, "medium": 1, "low": 2}
@@ -748,7 +489,9 @@ def ready_summary(state, ad, args):
     recheck = state.get("risk_recheck") or {}
     if recheck.get("high"):
         view.decide("Risk: high after the build (" + "; ".join(recheck.get("why") or [])
-                    + "): the panel and the security reviewer checked it")
+                    + "): the reviewer checked it at effort "
+                    + str(review_effort_of(state)) + ", sensitive paths weighted hardest"
+                    + " when the change touches them")
     left = appeared.current(ad, state["worktree"], write=False)
     if left:
         view.decide(f"Left in the worktree by the running app ({len(left)}, not part of "
@@ -758,6 +501,12 @@ def ready_summary(state, ad, args):
     if p6.get("pr_url"):
         view.details.insert(0, f"the PR description, written for people: {p6['pr_url']}")
     return view.lines(), view.questions, view.codes()
+
+
+def review_effort_of(state):
+    """The effort the latest review pass ran its reviewer at."""
+    passes = (state.get("phase6") or {}).get("passes") or []
+    return (passes[-1].get("effort") if passes else None) or "not recorded"
 
 
 def pr_summary(state, ad, args, reviewed=True):
@@ -921,14 +670,14 @@ def main_summary(state, ad, args):
 
 # ---------------------------------------------------------------- review-build
 
-# A solo reviewer's scope, as CODE_REVIEW.md says it (the judge's brief holds
-# the same text, which `next` writes for a panel's pass).
-SOLO_SCOPES = {
+# The reviewer's scope, as CODE_REVIEW.md says it, from its brief's scope name.
+SCOPES = {
     "first": "the whole change, as committed on the branch: {files}",
     "after-commit": "the uncommitted correction (the working tree against HEAD)",
     "outside": ("the commits pushed to the PR branch outside the pipeline "
                 "(`git diff {since}`): {files}"),
 }
+
 
 @wrap
 def review_build(args):
@@ -937,16 +686,11 @@ def review_build(args):
     state = st.load(ad)
     n = args.pass_n or (state.get("phase6") or {}).get("review_pass") or 1
     folder = ad / "review" / f"pass-{n}"
-    solo = bool(getattr(args, "solo", False))
     brief = next((b for b in reversed(state.get("briefs") or [])
-                  if (b.get("worker") == "reviewer" if solo else
-                      b.get("worker") == "review-judge" and b.get("mode") == "consolidate")),
-                 None)
+                  if b.get("worker") == "reviewer"), None)
     if brief is None:
-        raise Fail("no reviewer brief in state.json" if solo else
-                   "no review-judge consolidate brief in state.json", CANNOT_RUN, "ERROR")
+        raise Fail("no reviewer brief in state.json", CANNOT_RUN, "ERROR")
     sets = brief.get("sets") or {}
-    findings = "" if solo else art.read(folder / "findings.md")
     judgment_md = art.read(folder / "JUDGMENT.md")
     report = ad / "CODE_REVIEW.md"
     earlier = judgment.snapshot_before(ad, n)
@@ -955,18 +699,16 @@ def review_build(args):
                    f"before pass {n} was taken ({folder / 'CODE_REVIEW.before.md'}), so "
                    "the earlier passes' rows can't be carried: tell the user",
                    CANNOT_RUN, "ERROR")
-    panel_tree = str(sets.get("tree") or "").strip()
-    tree = panel_tree if panel_tree and print_tree(state["worktree"]) == panel_tree \
+    reviewed = str(sets.get("tree") or "").strip()
+    tree = reviewed if reviewed and print_tree(state["worktree"]) == reviewed \
         else "changed during the run"
     scope = sets.get("scope") or ""
-    if solo:  # the reviewer's brief holds the scope's name: the report says what it is
-        scope = SOLO_SCOPES.get(scope, scope).format(
-            files=sets.get("files") or "none", since=sets.get("since") or "HEAD")
+    scope = SCOPES.get(scope, scope).format(files=sets.get("files") or "none",
+                                            since=sets.get("since") or "HEAD")
     try:
         text, result = judgment.build(
             branch=state.get("branch", ""), pass_n=n, scope=scope,
-            tree=tree, findings_md=findings, judgment_md=judgment_md,
-            earlier_md=earlier, solo=solo)
+            tree=tree, judgment_md=judgment_md, earlier_md=earlier)
     except judgment.JudgmentError as exc:
         emit(args.json, "MALFORMED", f"{folder / 'JUDGMENT.md'} can't be used; fix it and "
              "run review-build again", problem=str(exc).splitlines())
@@ -987,5 +729,5 @@ def review_build(args):
         staged.unlink(missing_ok=True)
         tmp.unlink(missing_ok=True)
     emit(args.json, "BUILT", f"{report} and {corrections}", next=result["next"],
-         must_fix_open=result["must_fix_open"], revote=result["revote"])
+         must_fix_open=result["must_fix_open"])
     return 0

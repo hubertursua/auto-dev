@@ -18,8 +18,8 @@
    condition's stated outcome turns on (the comparison, guard, boundary or
    returned value its Example or Edge names), never on a line no condition
    depends on, and give each condition one mutant before any gets a second.
-   On such a run the reviewer reads the same tree while you run, so the
-   runner plants nothing until the reviewer has returned: `mutants run` and
+   Whatever the risk tier, the reviewer reads the same tree while you
+   run, so the runner plants nothing until it has returned: `mutants run` and
    `mutants wait` print `RUNNING` meanwhile, and `NOT_RUN` when the reviewer
    is still out after 20 minutes.
    Write the mutants to run to {{artifact_dir}}/evidence/mutants.json (a JSON

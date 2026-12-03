@@ -222,8 +222,6 @@ def apply_retry(state, retry, seq):
     p6 = state.setdefault("phase6", {})
     for key in retry.get("clear") or []:
         p6.pop(key, None)
-    if retry.get("revote") is not None:
-        p6.get("votes", {}).pop(str(retry["revote"]), None)
     if retry.get("reopen"):
         for corr in p6.get("corrections") or []:
             if corr.get("spend_id") == retry["reopen"] and corr.get("closed"):

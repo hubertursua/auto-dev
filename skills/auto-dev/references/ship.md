@@ -32,12 +32,20 @@ are yours, besides steps 3–9 below:
 - **The ready-for-review gate (exit 5).** With pre-existing security findings
   it asks one more question per finding (_What each gate option does_ in
   `references/tables.md`): run the `mark triage-<ID>` line for each answer.
+  Pre-existing code findings (on code the change didn't touch) are listed in
+  its summary with no question: they never block.
   Then `gh pr ready`, as printed. On `Fix these first (say what)`, run its
   `AFTER` line with the user's words as they typed them, codes and all, then
   `next`, which spawns the fixer. When a pass left findings open for want of
   a round, it also offers `Add a round and fix it`: for that answer run its
   `AFTER` line (it adds the round), then `next`, which starts the correction.
 
+- **The review.** One reviewer reviews each pass, at every risk level, beside
+  the verifier: spawn it with its `EFFORT` line (rule 3 in `SKILL.md`). A
+  later pass reviews only the correction. When three review passes in a row
+  have each found must-fix issues, `next` spawns the planner (revise mode)
+  before the coder in the next correction, to reconsider the approach; the
+  coder then corrects against the revised plan, in the same round.
 - **A fault the running application showed.** When the verifier saw a fault
   there that no committed check caught, `next` spawns the acceptance tester
   (fault mode) before the coder, in the correction's one round, and commits

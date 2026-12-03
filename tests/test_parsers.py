@@ -1,5 +1,5 @@
-"""Tests for autodev.py's artifact parsers (check-manifest, eval-status,
-votes, and the gate summaries through tests/lib_cli.py).
+"""Tests for autodev.py's artifact parsers (check-manifest, eval-status, and
+the gate summaries through tests/lib_cli.py).
 
 Run: python3 -m unittest discover -s tests -v   (from the repo root)
 
@@ -860,235 +860,6 @@ class EvalStatusTest(ArtifactCase):
         self.assertIn("no row for condition(s) PS1", r.stderr)
 
 
-class SecurityReviewerTest(ArtifactCase):
-    def test_no_spec_cannot_run(self):
-        (self.dir / "PLAN.md").unlink()
-        r = self.cmd("security-reviewer")
-        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertIn("PLAN.md does not exist", r.stderr)
-
-    def test_a_spec_without_conditions_is_malformed(self):
-        (self.dir / "PLAN.md").write_text("# Spec\n\nNo conditions here.\n")
-        r = self.cmd("security-reviewer")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("MALFORMED", r.stderr)
-
-    def test_one_reviewer_with_or_without_security_criteria(self):
-        r = self.cmd("security-reviewer")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("AGENT: auto-dev:security-reviewer\n", r.stdout)
-        self.assertIn("criteria: 1", r.stdout)
-        spec = self.dir / "PLAN.md"
-        spec.write_text(spec.read_text().split("## Security/Compliance criteria")[0])
-        r = self.cmd("security-reviewer")
-        self.assertIn("AGENT: auto-dev:security-reviewer\n", r.stdout)
-        self.assertIn("criteria: 0", r.stdout)
-
-
-class VotesTest(ArtifactCase):
-    def setUp(self):
-        super().setUp()
-        self.write("CODE_REVIEW.md", CODE_REVIEW.format(tree="0" * 40))
-        for k in (1, 2, 3):
-            self.write(f"review/pass-1/R{k}.md", f"# Code review R{k}\n\n## Findings\nnone\n")
-
-    def test_plan_names_each_slot_that_did_not_raise_the_finding(self):
-        r = self.cmd("votes", "--plan")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("spawn: R1: C6", r.stdout)
-        self.assertIn("spawn: R2: C4", r.stdout)
-        self.assertIn("spawn: R3: C4, C6", r.stdout)
-
-    def test_a_failed_slot_never_votes(self):
-        (self.dir / "review" / "pass-1" / "R3.md").unlink()
-        r = self.cmd("votes", "--plan")
-        self.assertNotIn("R3", r.stdout)
-
-    def test_apply_moves_findings_and_recounts(self):
-        table = "| Finding | Vote | Reason |\n|---|---|---|\n"
-        self.write("review/pass-1/VOTES-R1.md", table + "| C6 | disagree | schema rejects it |\n")
-        self.write("review/pass-1/VOTES-R2.md", table + "| C4 | agree | unguarded |\n")
-        self.write("review/pass-1/VOTES-R3.md", table + "| C4 | disagree | guarded |\n"
-                                                        "| C6 | disagree | fine |\n")
-        r = self.cmd("votes", "--apply")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        text = (self.dir / "CODE_REVIEW.md").read_text()
-        self.assertIn("| C4 | empty list indexed | `src/list.ts:42` | correctness | 2/3 "
-                      "(re-vote) | Medium | open |", text)
-        self.assertIn("| C6 | blank title saved | `src/save.ts:18` | tests | 1/3 (re-vote) "
-                      "| Low |", text)
-        self.assertIn("**Overall confidence: Medium**", text)
-        self.assertIn("must-fix decided 2–1: C4", text)
-        self.assertIn("Must-fix: 2 open · 0 fixed   ·   Advisory: 1", text)
-        pending = text.split("## Pending re-vote")[1].split("### C4")[0]
-        self.assertNotIn("| C4 |", pending)
-        corrections = (self.dir / "review" / "pass-1" / "corrections.md").read_text()
-        self.assertIn("1. C4: in `src/list.ts`, return an empty page", corrections)
-        self.assertNotIn("C6", corrections)
-
-    def test_apply_needs_a_required_change_for_new_must_fix(self):
-        path = self.dir / "CODE_REVIEW.md"
-        path.write_text(path.read_text().replace(
-            "Required change: in `src/list.ts`", "Note: in `src/list.ts`"))
-        corrections = self.write("review/pass-1/corrections.md",
-                                 "# Required changes\n1. C1: guard the null due date\n")
-        before = path.read_bytes(), corrections.read_bytes()
-        self.promote_c4()
-        r = self.cmd("votes", "--apply")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("no `Required change:` line", r.stderr)
-        # Nothing is written: neither file changes.
-        self.assertEqual((path.read_bytes(), corrections.read_bytes()), before)
-
-    def test_an_empty_required_change_does_not_take_the_next_line(self):
-        path = self.dir / "CODE_REVIEW.md"
-        path.write_text(path.read_text().replace(
-            "Required change: in `src/list.ts`, return an empty page when there are no "
-            "todos instead of reading the first item", "Required change:"))
-        before = path.read_bytes()
-        self.promote_c4()
-        r = self.cmd("votes", "--apply")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("no `Required change:` line", r.stderr)
-        self.assertEqual(path.read_bytes(), before)
-        self.assertFalse((self.dir / "review" / "pass-1" / "corrections.md").exists())
-
-    def promote_c4(self):
-        """Votes that make C4 must-fix and leave C6 advisory."""
-        self.votes(R1=[("C6", "disagree")], R2=[("C4", "agree")],
-                   R3=[("C4", "agree"), ("C6", "disagree")])
-
-    def corrections(self):
-        return (self.dir / "review" / "pass-1" / "corrections.md").read_text()
-
-    def test_apply_continues_an_existing_corrections_file(self):
-        for name, existing, number in (
-                ("numbered", ("# Required changes\n1. C1: guard the null due date\n"
-                              "   Where: `src/sort.ts:4`\n"), 2),
-                ("indented numbered", "# Required changes\n  1. C1: guard it\n", 2),
-                ("None.", "# Required changes\nNone.\n", 1),
-                ("indented None.", "# Required changes\n  None.\n", 1)):
-            with self.subTest(name):
-                self.write("CODE_REVIEW.md", CODE_REVIEW.format(tree="0" * 40))
-                self.write("review/pass-1/corrections.md", existing)
-                self.promote_c4()
-                r = self.cmd("votes", "--apply")
-                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-                text = self.corrections()
-                self.assertIn(f"\n{number}. C4: in `src/list.ts`", text)
-                self.assertNotIn("None.", text)
-                self.assertTrue(text.startswith(existing.replace("None.", "").rstrip()))
-
-    def test_entry_copies_where_now_and_test(self):
-        path = self.dir / "CODE_REVIEW.md"
-        path.write_text(path.read_text().replace(
-            "Judge: confirmed; nothing guards the empty list.",
-            "Judge: confirmed; nothing guards the empty list.\n"
-            "Where: `src/list.ts:40-44`\n"
-            "Test: listing with no todos returns an empty page"))
-        self.promote_c4()
-        r = self.cmd("votes", "--apply")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("1. C4: in `src/list.ts`, return an empty page when there are no "
-                      "todos instead of reading the first item\n"
-                      "   Where: `src/list.ts:40-44`\n"
-                      "   Now: `GET /todos` with no todos → `src/list.ts:42` reads "
-                      "`items[0].id`\n"
-                      "   Test: listing with no todos returns an empty page\n",
-                      self.corrections())
-
-    def test_entry_falls_back_to_the_rows_location(self):
-        self.promote_c4()
-        self.assertEqual(self.cmd("votes", "--apply").returncode, 0)
-        self.assertIn("   Where: `src/list.ts:42`\n", self.corrections())
-
-    def test_a_promoted_acceptance_check_goes_to_the_tester(self):
-        path = self.dir / "CODE_REVIEW.md"
-        path.write_text(path.read_text().replace(
-            "| C4 | empty list indexed | `src/list.ts:42` | correctness | R1 |",
-            "| C4 | check asserts the wrong status | `src/list.acceptance.test.ts:9` | "
-            "acceptance-check | R1 |"))
-        self.votes(R1=[("C6", "agree")], R2=[("C4", "agree")],
-                   R3=[("C4", "agree"), ("C6", "disagree")])
-        r = self.cmd("votes", "--apply")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("2 must-fix (1 acceptance-check), 0 advisory", r.stdout)
-        self.assertIn("must_fix: C6\n", r.stdout)
-        self.assertIn("acceptance_check: C4\n", r.stdout)
-        text = self.corrections()
-        self.assertIn("1. C6: in `src/save.ts`", text)
-        self.assertNotIn("C4", text)
-        self.assertIn("| C4 | check asserts the wrong status | "
-                      "`src/list.acceptance.test.ts:9` | acceptance-check | 3/3 (re-vote) "
-                      "| Medium | open |", path.read_text())
-
-    def test_apply_refuses_a_missing_vote(self):
-        r = self.cmd("votes", "--apply")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("no re-vote recorded", r.stderr)
-
-
-    def votes(self, **files):
-        table = "| Finding | Vote | Reason |\n|---|---|---|\n"
-        for slot, rows in files.items():
-            self.write(f"review/pass-1/VOTES-{slot}.md", table + "".join(
-                f"| {fid} | {vote} | why |\n" for fid, vote in rows))
-
-    def test_apply_refuses_a_missing_planned_votes_file(self):
-        # R3 voted on C6, but R1 (also planned for C6) wrote nothing.
-        self.votes(R2=[("C4", "agree")], R3=[("C4", "disagree"), ("C6", "agree")])
-        before = (self.dir / "CODE_REVIEW.md").read_text()
-        r = self.cmd("votes", "--apply")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("C6 (R1: no VOTES-R1.md)", r.stderr)
-        self.assertEqual((self.dir / "CODE_REVIEW.md").read_text(), before)
-
-    def test_a_duplicate_agree_counts_once(self):
-        self.votes(R1=[("C6", "disagree")], R2=[("C4", "agree"), ("C4", "agree")],
-                   R3=[("C4", "disagree"), ("C6", "disagree")])
-        r = self.cmd("votes", "--apply")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("| C4 | empty list indexed | `src/list.ts:42` | correctness | 2/3 "
-                      "(re-vote) | Medium | open |", (self.dir / "CODE_REVIEW.md").read_text())
-
-    def test_the_raisers_own_vote_is_ignored(self):
-        # R1 raised C4; its agree must not count as a second vote.
-        self.votes(R1=[("C4", "agree"), ("C6", "disagree")], R2=[("C4", "disagree")],
-                   R3=[("C4", "disagree"), ("C6", "disagree")])
-        r = self.cmd("votes", "--apply")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("0 must-fix, 2 advisory", r.stdout)
-
-    def test_a_bad_vote_value_is_malformed(self):
-        self.votes(R1=[("C6", "disagree")], R2=[("C4", "maybe")],
-                   R3=[("C4", "disagree"), ("C6", "disagree")])
-        r = self.cmd("votes", "--apply")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("MALFORMED", r.stderr)
-
-    def all_disagree(self):
-        self.votes(R1=[("C6", "disagree")], R2=[("C4", "disagree")],
-                   R3=[("C4", "disagree"), ("C6", "disagree")])
-
-    def test_an_unparseable_confidence_line_is_malformed(self):
-        self.write("CODE_REVIEW.md", CODE_REVIEW.format(tree="0" * 40).replace(
-            "reviewers finished: 3/3; coverage: full", "three reviewers, all files"))
-        self.all_disagree()
-        before = (self.dir / "CODE_REVIEW.md").read_text()
-        r = self.cmd("votes", "--apply")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("reviewers finished", r.stderr)
-        self.assertEqual((self.dir / "CODE_REVIEW.md").read_text(), before)
-
-    def test_a_hyphen_in_decided_2_1_keeps_the_earlier_ids(self):
-        self.write("CODE_REVIEW.md", CODE_REVIEW.format(tree="0" * 40).replace(
-            "must-fix decided 2–1: none", "must-fix decided 2-1: C1"))
-        self.all_disagree()
-        r = self.cmd("votes", "--apply")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("must-fix decided 2–1: C1", (self.dir / "CODE_REVIEW.md").read_text())
-
-
 # The codes a run knows, and what each is, for CodeTagTest.
 KNOWN_CODES = {"C1": "null due date crashes sort", "P2": "the list sorts by due date",
                "D1": "a deviation", "C4": "the export drops a newline"}
@@ -1496,6 +1267,40 @@ class ReviewAndGateTest(RunCase):
         found = [ln for ln in out["summary"] if "Pre-existing security finding" in ln]
         self.assertEqual([re.search(r"finding #(S\d)", ln).group(1) for ln in found],
                          ["S4", "S2", "S6", "S7"])  # the most severe first, each a decision
+
+    def test_ready_gate_flags_a_code_review_whose_coverage_was_partial(self):
+        self.reports()
+        path = self.dir / "CODE_REVIEW.md"
+        path.write_text(path.read_text().replace(
+            "**Overall confidence: Medium** — reviewers finished: 1/1; coverage: full",
+            "**Overall confidence: Low** — reviewers finished: 1/1; coverage: partial — "
+            "/code-review did not finish (pass 1)"))
+        r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        decide = "\n".join(json.loads(r.stdout)["summary"]).split("Checks:", 1)[0]
+        self.assertIn("Code review has Low confidence, which is not a clean pass", decide)
+
+    def test_ready_gate_lists_each_pre_existing_code_finding_and_asks_nothing(self):
+        # A finding on code the change didn't touch never blocks: the gate
+        # lists it, with no question and no decision, and nothing else changes.
+        self.reports()
+        path = self.dir / "CODE_REVIEW.md"
+        path.write_text(path.read_text().replace(
+            "|---------|----------|----------|------------------|\n",
+            "|---------|----------|----------|------------------|\n"
+            "| export drops the trailing newline | `src/export.ts:12` | correctness | "
+            "the line is older than the change |\n"))
+        r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = json.loads(r.stdout)
+        found = [ln for ln in out["summary"] if "Pre-existing code finding" in ln]
+        self.assertEqual(len(found), 1, out["summary"])
+        self.assertIn("src/export.ts:12: export drops the trailing newline", found[0])
+        self.assertIn("it never blocks", found[0])
+        self.assertNotIn("Pre-existing code finding", " ".join(
+            q["question"] for q in out["questions"]))
+        decide = "\n".join(out["summary"]).split("Checks", 1)[0]
+        self.assertNotIn("export drops the trailing newline", decide)
 
     def test_the_main_gate_asks_only_what_is_new_and_lists_the_triage_answers(self):
         self.reports()

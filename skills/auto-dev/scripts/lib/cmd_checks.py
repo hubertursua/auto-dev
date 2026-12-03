@@ -1,4 +1,4 @@
-"""autodev.py check-manifest / eval-status / security-reviewer.
+"""autodev.py check-manifest / eval-status.
 
 Mechanical reads of the workers' artifacts, so the orchestrator acts on a
 printed decision instead of judging the files itself. Each takes `--dir
@@ -69,15 +69,6 @@ eval-status [--mutation-left-changes]
     the coder's correction).
     Exit: 0 a decision; 1 SPEC_EVAL.md is malformed or misses a condition
     (re-spawn the verifier).
-
-security-reviewer
-    Prints the security reviewer to spawn, `auto-dev:security-reviewer`, and
-    `criteria:`, the number of criteria PLAN.md's Security/Compliance criteria
-    section lists (the planner writes it only for a sensitive path). With any,
-    the reviewer's brief tells it, in `sensitive_weight`, to weight the
-    sensitive paths PLAN.md names hardest.
-    Exit: 0 printed; 1 PLAN.md is malformed (no `## Conditions` section or no
-    numbered condition); 2 PLAN.md is missing or unreadable.
 
 All exit 2 when they could not run (a file missing, unreadable) — never a pass.
 """
@@ -374,25 +365,6 @@ def defective_conditions(ad, section):
 def security_criteria(ad):
     """PLAN.md's Security/Compliance criteria (`PS<n>.` conditions)."""
     return [c for c in art.spec_conditions(Path(ad) / "PLAN.md") if art.is_security(c["id"])]
-
-
-SECURITY_AGENT = "auto-dev:security-reviewer"
-# The security reviewer's `sensitive_weight` slot when PLAN.md lists any
-# Security/Compliance criterion.
-SENSITIVE_WEIGHT = "Weight the sensitive paths `PLAN.md` names hardest."
-
-
-def sensitive_weight(ad):
-    """The `sensitive_weight` slot: SENSITIVE_WEIGHT when PLAN.md lists any
-    Security/Compliance criterion, else `none`."""
-    return SENSITIVE_WEIGHT if security_criteria(ad) else "none"
-
-
-@wrap
-def security_reviewer(args):
-    emit(args.json, "AGENT", SECURITY_AGENT,
-         criteria=len(security_criteria(args.dir)))
-    return 0
 
 
 def git_add_intent(worktree, ad=None):

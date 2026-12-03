@@ -14,14 +14,16 @@ brief lookup --out <dir> --set worktree=<repo> --set question='<question>'
     the acceptance tester; `none`, with what to do, when the profile names
     none), the run's further instructions (`run_notes` for the acceptance
     tester and the verifier, `extra_rules` for the coder, the fixer and the
-    standard-risk reviewer: `none`, except on a run that holds checks back,
+    reviewer: `none`, except on a run that holds checks back,
     where they carry that worker's instructions from templates/held-back/,
     for the verifier with the checks' conditions and the one `run test` line
     that runs them), the acceptance checks' files and
     test names, the
     last survivors, the next review pass, the result file) and takes the rest
-    from --set. The review judge's `tree` is the tree the panel reviewed, so
-    the caller passes it (`--set tree=<hash noted before the panel>`). `--retry N` marks the brief
+    from --set. The reviewer's `tree` is the tree its pass started on, so the
+    caller passes it (`--set tree=<hash noted as the pass started>`); its
+    instructions part for sensitive paths is filled as lib/instructions.py
+    says. `--retry N` marks the brief
     as a re-spawn of job <worker>-N, which `record` refused: its
     `previous_issues` slot carries the issues saved for that job, after a line
     telling the worker to fix up its refused return rather than redo the job
@@ -29,12 +31,11 @@ brief lookup --out <dir> --set worktree=<repo> --set question='<question>'
     overrides), and job N is marked replaced, so `next` never re-spawns it
     too. Without --retry it is `none`. It refuses when a slot the worker needs has no value.
     A brief for a worker that judges against PLAN.md and may report it wrong
-    (the verifier, the reviewer, the review judge, the security reviewer,
-    the triager)
+    (the verifier, the reviewer, the triager)
     keeps PLAN.md's digest on its state entry (a --retry keeps the first
     brief's): `record` refuses a return that changed PLAN.md.
-    A brief for a worker that never changes the repo (the planner, the review
-    judge, the triager)
+    A brief for a worker that never changes the repo (the planner, the
+    triager)
     keeps the worktree's HEAD and the content of every file `git status` lists
     outside the artifact dir on its state entry, for `record`. A retry takes
     its own, and so does a brief `next` sends out again.
@@ -74,10 +75,10 @@ record <worker> <n>
     every key of the worker's `auto-dev-result` block is present. Then, for an
     ok return, it re-derives the same decision from the artifacts the worker
     wrote: the verifier's `next` against `eval-status`, and its required
-    changes (one entry at least for CORRECT); the judge's
-    `next`, must-fix and re-vote counts against CODE_REVIEW.md; the
-    reviewer's (a standard-risk pass) against CODE_REVIEW.md and
-    SECURITY_REVIEW.md; the triager's class and counts
+    changes (one entry at least for CORRECT); the reviewer's `next` and
+    must-fix counts against CODE_REVIEW.md (which must be this pass's, as its
+    `Latest pass:` line says) and SECURITY_REVIEW.md; the
+    triager's class and counts
     against its triage files (blockers in `triage_file`, acceptance check
     comments in `checks_file`); the lookup's answer at lookups/<n>.md; for
     the acceptance tester, that each file MANIFEST.md names is in the
@@ -92,7 +93,7 @@ record <worker> <n>
     return is refused when it changed or removed a line of the committed
     acceptance checks (lib/protected.py) that was whole at its brief.
     A required-changes file that reaches the coder unedited (the verifier's,
-    the judge's, the triager's) must follow its template, and on a run that
+    the reviewer's, the triager's) must follow its template, and on a run that
     holds checks back it names no held-back check's file or test name. On
     such a run a verifier's return is also held to what a script can see: its
     Held-back checks rows may not report a check as passed or failed when no
@@ -109,11 +110,11 @@ record <worker> <n>
     The planner's result must agree with PLAN.md (its size check and its
     `Risk:` tier, which is high when it has Security/Compliance criteria).
     Every other file the return says the worker wrote must pass
-    check-artifact: SPEC_EVAL.md, a code reviewer's report or votes,
-    CODE_REVIEW.md and SECURITY_REVIEW.md. Each must exist.
+    check-artifact: SPEC_EVAL.md, CODE_REVIEW.md and SECURITY_REVIEW.md. Each
+    must exist.
     Spec problems (spec-problems/<worker>-<n>.md, counted by the result's
-    `spec_problems` key): only the verifier, the reviewer, the review judge in consolidate
-    mode, the security reviewer and the triager in human mode may report one;
+    `spec_problems` key): only the verifier, the reviewer and the triager in
+    human mode may report one;
     the count must match the file's `- condition <id>: <why>` and `- missing:
     <why>` lines, and each id must be a condition or criterion PLAN.md has.
     Such a worker's return is refused, whatever its status, when PLAN.md
@@ -165,8 +166,7 @@ check-artifact <file>
     held-back/HELD_BACK.md (its table, a failure as each Base run, and its
     `## Not written` section),
     CODE_REVIEW.md, SECURITY_REVIEW.md (neither names a held-back check on a
-    run that holds checks back), review/pass-<n>/R<k>.md and
-    VOTES-R<k>.md, lint/<CHECK>.md, a required-changes file (corrections.md,
+    run that holds checks back), lint/<CHECK>.md, a required-changes file (corrections.md,
     triage/*.md; on a run that holds checks back it may not name a held-back
     check's file or test name), a spec-problems file
     (spec-problems/<worker>-<n>.md, held to the run's PLAN.md), the coder's
@@ -200,7 +200,6 @@ from . import (
 )
 from . import artifacts as art
 from . import state as st
-from .cmd_review import pending_rows
 from .output import CANNOT_RUN, FAILED, Fail, emit
 from .testfiles import test_keys
 
@@ -216,8 +215,7 @@ STEP_HEADINGS = ("## Files", "## Design", "## Build sequence", "## Test plan",
 VERDICTS = {"met", "partial", "unmet", "manual"}
 # The workers that judge against PLAN.md and may report a criterion wrong or
 # missing (spec-problems/<worker>-<n>.md); they never edit PLAN.md.
-SPEC_JUDGES = ("verifier", "reviewer", "review-judge", "security-reviewer",
-               "triager")
+SPEC_JUDGES = ("verifier", "reviewer", "triager")
 # The planner's keys `next` acts on, compared word for word.
 PLANNER_VALUES = {"reading": {"none", "tester", "other"},
                   "entry_points_changed": {"none", "yes", "no"}}
@@ -662,7 +660,6 @@ def auto_values(worker, n, state, ad, mode):
         "result_file": str(ad / "returns" / f"{worker}-{n}.json"),
         "pr": str(phase6.get("pr") or "none"),
         "pass": str(phase6.get("review_pass") or 1),
-        "run": str(phase6.get("security_run", 0) + 1),
         "triage_file": str(ad / "triage" / f"{mode or 'triage'}-{n}.md"),
         "checks_file": str(ad / "triage" / f"{mode or 'triage'}-{n}-checks.md"),
         "answer_file": str(ad / "lookups" / f"{n}.md"),
@@ -809,17 +806,10 @@ BLOCKED_ONCE = ("Your last spawn for this job returned `blocked`, and the run sp
 
 def blocked_last(state, worker, mode=None):
     """Whether the newest result since the last resume is this worker's (in
-    `mode`), blocked. Never for the code reviewers, who run in parallel: the
-    newest result may be another slot's. Their results are skipped for the
-    others too, so the security reviewer spawned beside them is told, and so
-    are the same worker's results in another mode (the judge's two modes run
-    in parallel)."""
-    if worker == "code-reviewer":
-        return False
+    `mode`), blocked. The same worker's results in another mode are skipped."""
     lifted = max(state.get("resumed_seq", 0), state.get("lifted_seq", 0))
     log = [e for e in state.get("log") or []
            if e.get("seq", 0) > lifted
-           and e.get("worker") != "code-reviewer"
            and not (e.get("worker") == worker and e.get("mode") != mode)]
     return bool(log) and log[-1].get("worker") == worker and \
         log[-1].get("status") == "blocked"
@@ -869,16 +859,9 @@ def run_recipe(ad):
     return recipe.brief_text(st.load(ad), ad)
 
 
-def sensitive_weight(ad):
-    """The security reviewer's `sensitive_weight` line: what to weight hardest
-    when PLAN.md has Security/Compliance criteria, else `none`."""
-    from . import cmd_checks
-    return cmd_checks.sensitive_weight(ad)
-
-
 LAZY = {"acceptance_paths": acceptance_paths, "survivors": survivors,
         "symbol_lookup": symbol_lookup, "property_testing": property_testing,
-        "run_recipe": run_recipe, "sensitive_weight": sensitive_weight}
+        "run_recipe": run_recipe}
 
 
 def brief(args):
@@ -1308,8 +1291,7 @@ def spec_problem_issues(worker, mode, data, ad, n):
     count = as_int(data, "spec_problems")
     if count == 0:
         return []
-    if worker not in SPEC_JUDGES or (worker, mode) in (("review-judge", "security-verify"),
-                                                         ("triager", "ci")):
+    if worker not in SPEC_JUDGES or (worker, mode) == ("triager", "ci"):
         return [(f"spec_problems is {count}, but {worker} ({mode or 'no mode'}) never "
                  "reports a spec problem: return 0")]
     path = ad / "spec-problems" / f"{worker}-{n}.md"
@@ -1349,21 +1331,9 @@ def written_files(worker, data, ad, state, n):
     """[(path, required)]: the files this result says the worker wrote that no
     other check reads (required-changes files are checked by coder_bound)."""
     nxt = data.get("next")
-    issued = next((b for b in state.get("briefs", [])
-                   if b["worker"] == worker and b["n"] == n), {})
-    mode, sets = issued.get("mode"), issued.get("sets", {})
-    review = ad / "review" / f"pass-{state.get('phase6', {}).get('review_pass') or 1}"
     files = []
     if worker == "verifier" and nxt != "MUTATION_LEFT_CHANGES":
         files.append((ad / "SPEC_EVAL.md", True))
-    elif worker == "code-reviewer" and sets.get("reviewer"):
-        name = "VOTES-" if mode == "re-vote" else ""
-        files.append((review / f"{name}{sets['reviewer']}.md", True))
-    elif worker == "review-judge":
-        files.append((ad / ("SECURITY_REVIEW.md" if nxt == "VERIFIED" else "CODE_REVIEW.md"),
-                      True))
-    elif worker == "security-reviewer":
-        files.append((ad / "SECURITY_REVIEW.md", True))
     elif worker == "reviewer":
         files += [(ad / "CODE_REVIEW.md", True), (ad / "SECURITY_REVIEW.md", True)]
     return files
@@ -1422,10 +1392,6 @@ def result_issues(worker, data, ad, state, n):
             issues += held_back_report_issues(state, ad, n)
     elif worker == "reviewer":
         issues += derive_reviewer(data, ad, state)
-    elif worker == "security-reviewer":
-        issues += derive_security(data, ad)
-    elif worker == "review-judge":
-        issues += derive_judge(data, ad, state)
     elif worker == "triager":
         issues += derive_triager(data, ad, n)
     elif worker == "lookup":
@@ -1668,48 +1634,25 @@ def derive_verifier(nxt, ad):
     return issues
 
 
-def derive_judge(data, ad, state):
-    nxt = data.get("next")
-    issues = []
-    if nxt == "VERIFIED":
-        return coder_bound(ad / "review" / "security-corrections.md", ad,
-                           "review/security-corrections.md")
-    n = state.get("phase6", {}).get("review_pass") or 1
-    folder = ad / "review" / f"pass-{n}"
-    if (folder / "findings.md").exists() and not (folder / "JUDGMENT.md").exists():
-        issues.append(f"no {folder / 'JUDGMENT.md'}: write your calls there and run "
-                      "`autodev.py review-build`, which writes CODE_REVIEW.md")
-    text = art.read(ad / "CODE_REVIEW.md")
-    open_rows, pending = count_open(text), len(pending_rows(text))
-    if as_int(data, "must_fix_open") != open_rows:
-        issues.append(f"must_fix_open is {data.get('must_fix_open')} but CODE_REVIEW.md "
-                      f"has {open_rows} open must-fix rows")
-    if as_int(data, "revote") != pending:
-        issues.append(f"revote is {data.get('revote')} but CODE_REVIEW.md has {pending} "
-                      "rows pending a re-vote")
-    # The judge's rule: REVOTE while any re-vote is pending, else MUST_FIX while
-    # any must-fix row is open, else CLEAN.
-    want = "REVOTE" if pending else "MUST_FIX" if open_rows else "CLEAN"
-    if nxt != want:
-        issues.append(f"next is {nxt} but CODE_REVIEW.md has {open_rows} open must-fix "
-                      f"and {pending} pending re-vote rows, which is {want}")
-    if nxt == "MUST_FIX":
-        issues += coder_bound(ad / "review" / f"pass-{n}" / "corrections.md", ad,
-                              f"review/pass-{n}/corrections.md")
-    return issues
-
-
 def derive_reviewer(data, ad, state):
-    """A standard-risk pass's one reviewer: its counts and `next` against the
-    CODE_REVIEW.md that `review-build --solo` wrote and its SECURITY_REVIEW.md."""
+    """The reviewer: its counts and `next` against the CODE_REVIEW.md that
+    `review-build` wrote for this pass (its `Latest pass:` line; a stale one
+    means the reviewer ended before running it) and its SECURITY_REVIEW.md."""
     nxt = data.get("next")
     n = state.get("phase6", {}).get("review_pass") or 1
     folder = ad / "review" / f"pass-{n}"
     issues = []
     if not (folder / "JUDGMENT.md").exists():
         issues.append(f"no {folder / 'JUDGMENT.md'}: write your calls there and run "
-                      "`autodev.py review-build --solo`, which writes CODE_REVIEW.md")
-    open_rows = count_open(art.read(ad / "CODE_REVIEW.md"))
+                      "`autodev.py review-build`, which writes CODE_REVIEW.md")
+    text = art.read(ad / "CODE_REVIEW.md")
+    stamp = re.search(r"Latest pass:\s*(\d+)", text)
+    if not stamp or int(stamp.group(1)) != n:
+        issues.append("CODE_REVIEW.md is "
+                      + (f"pass {stamp.group(1)}'s" if stamp else "not stamped with a pass")
+                      + f", not this pass's ({n}): run `autodev.py review-build` on your "
+                      "JUDGMENT.md, which writes it, before you return")
+    open_rows = count_open(text)
     if as_int(data, "must_fix_open") != open_rows:
         issues.append(f"must_fix_open is {data.get('must_fix_open')} but CODE_REVIEW.md "
                       f"has {open_rows} open must-fix rows")
@@ -1728,36 +1671,6 @@ def derive_reviewer(data, ad, state):
         issues += coder_bound(ad / "review" / "security-corrections.md", ad,
                               "review/security-corrections.md")
     return issues
-
-
-def derive_security(data, ad):
-    """A high-risk pass's security reviewer: `must_fix` and `pre_existing`
-    against SECURITY_REVIEW.md, since `next` sends the judge to verify only
-    when they say there is something to verify."""
-    text = art.read(ad / "SECURITY_REVIEW.md")
-    issues = []
-    must, pending = security_open(text), for_the_user_pending(text)
-    if as_int(data, "must_fix") != must:
-        issues.append(f"must_fix is {data.get('must_fix')} but SECURITY_REVIEW.md has "
-                      f"{must} open must-fix findings")
-    if as_int(data, "pre_existing") != pending:
-        issues.append(f"pre_existing is {data.get('pre_existing')} but SECURITY_REVIEW.md "
-                      f"has {pending} pre-existing finding(s) for the user, Verified "
-                      "pending")
-    want = "MUST_FIX" if must else "CLEAN"
-    if data.get("next") != want:
-        issues.append(f"next is {data.get('next')} but SECURITY_REVIEW.md has {must} open "
-                      f"must-fix findings, which is {want}")
-    return issues
-
-
-def for_the_user_pending(text):
-    """SECURITY_REVIEW.md's pre-existing findings for the user that the judge
-    has yet to verify."""
-    _, rows = art.first_table(art.find_section(text, "Findings") or "",
-                              ("ID", "Verdict", "Status"), "SECURITY_REVIEW.md")
-    return sum(1 for r in rows if r["Verdict"].strip().lower() == "for the user"
-               and r.get("Verified", "").strip().lower() == "pending")
 
 
 def security_open(text):
@@ -2044,18 +1957,11 @@ def check_file(path):
         if name == "CODE_REVIEW.md":
             return need_lines(text, ("**Overall confidence", "Latest pass:", "Tree:",
                                      "Must-fix:")) + need_sections(
-                text, ("Must-fix", "Pending re-vote", "Advisory", "Noise", "Passes")
+                text, ("Must-fix", "Advisory", "Noise", "Passes")
             ) + held_back_leaks(path, text)
         if name == "SECURITY_REVIEW.md":
             return need_lines(text, ("**Overall confidence", "Tree:", "Must-fix:")) + \
                 need_sections(text, ("Findings", "Coverage")) + held_back_leaks(path, text)
-        if re.match(r"R\d\.md$", name):
-            from .judgment import parse_report
-            return need_sections(text, ("Findings", "Security leads", "Pre-existing")) + \
-                parse_report(text)["problems"]
-        if re.match(r"VOTES-R\d\.md$", name):
-            art.first_table(text, ("Finding", "Vote", "Reason"), str(path))
-            return []
         if name.endswith("corrections.md") or parent == "triage":
             return check_corrections(text) + held_back_leaks(path, text)
         if parent == "returns" and name.endswith(".json"):

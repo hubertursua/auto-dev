@@ -38,20 +38,19 @@ AUTO = {"worktree", "artifact_dir", "skill_dir", "base", "branch", "task", "tick
         "symbol_lookup", "property_testing", "run_recipe", "old_code_runs", "run_notes",
         "extra_rules",
         "pass",
-        "tree", "cut", "run", "pr",
+        "tree", "cut", "pr",
         "triage_file", "checks_file",
         "answer_file", "blocked_file", "deviations_file", "spec_problem_file",
-        "fix_report", "sensitive_weight"}
-CALLER = {"repo", "draft_path", "scope", "mode", "reviewer", "findings", "reviewers",
-          "report", "blocked", "failing", "question", "corrections_file", "leads",
-          "instruction", "stopped"}
+        "fix_report"}
+CALLER = {"repo", "draft_path", "scope", "mode", "report", "blocked", "failing",
+          "question", "corrections_file", "instruction", "stopped"}
 OPTIONAL = {"ambiguous", "direction", "files", "since", "what_changed",
-            "previous_issues", "earlier", "focus", "spec_kept", "checks_kept",
+            "previous_issues", "earlier", "spec_kept", "checks_kept",
             "review_effort", "claude_dir"}
-# tree is AUTO (the tree at spawn time) for the security reviewer; the judge
-# needs the tree the panel reviewed, and the reviewer the tree its pass
-# started on (review-build reads it from the brief), which only the caller noted.
-CALLER_FOR = {"tree": {"review-judge", "reviewer"}}
+# tree is AUTO (the tree at spawn time) for most workers; the reviewer needs the
+# tree its pass started on (review-build reads it from the brief), which only
+# the caller noted.
+CALLER_FOR = {"tree": {"reviewer"}}
 
 RESULTS = {
     "profiler": {"CONFIRM"},
@@ -61,9 +60,6 @@ RESULTS = {
     "coder": {"BUILT", "BLOCKED"},
     "verifier": {"ALL_MET", "CORRECT", "REPAIR", "MUTATION_LEFT_CHANGES"},
     "reviewer": {"CLEAN", "MUST_FIX"},
-    "code-reviewer": {"REVIEWED", "VOTED"},
-    "review-judge": {"CLEAN", "MUST_FIX", "REVOTE", "VERIFIED"},
-    "security-reviewer": {"CLEAN", "MUST_FIX"},
     "triager": {"CODE", "INFRA", "FLAKY", "SECRET", "UNKNOWN", "TRIAGED"},
     "lookup": {"ANSWERED", "OUT_OF_SCOPE"},
     "fixer": {"FIXED", "NEEDS_CONSENT", "CANNOT_FIX"},
@@ -79,10 +75,6 @@ MODE_RESULTS = {
     ("acceptance-tester", "fault"): {"WRITTEN", "UNREACHABLE"},
     ("triager", "ci"): {"CODE", "INFRA", "FLAKY", "SECRET", "UNKNOWN"},
     ("triager", "human"): {"TRIAGED"},
-    ("review-judge", "consolidate"): {"CLEAN", "MUST_FIX", "REVOTE"},
-    ("review-judge", "security-verify"): {"VERIFIED"},
-    ("code-reviewer", "review"): {"REVIEWED"},
-    ("code-reviewer", "re-vote"): {"VOTED"},
 }
 STATUSES = {"ok", "blocked", "failed"}
 

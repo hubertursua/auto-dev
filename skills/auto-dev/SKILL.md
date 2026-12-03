@@ -51,10 +51,14 @@ One planner writes `PLAN.md`, then reviews its own draft against the ticket
 and the code and fixes what it finds, in the same job. The planner proposes
 the risk tier (its review can raise it), and `next` re-checks it from the
 diff once the quality gate is green, before anything is pushed; it never goes
-down. A standard-risk run gets one verifier
-and one reviewer (code and security); a high-risk run adds the review panel
-with its judge and the separate security reviewer, and gets the full mutation
-cap where a standard-risk run plants a few mutants. The verifier runs its own
+down. Every run gets one verifier and one reviewer (code and security). Depth
+follows risk through the reviewer's effort, not more reviewers: a high-risk
+run's reviewer runs at xhigh effort and weights sensitive paths hardest when
+the change touches them, and the run gets the full mutation cap where a
+standard-risk run plants a few mutants. A finding on code the change didn't
+touch never blocks: the ready-for-review gate lists it. After three review
+passes in a row each found must-fix issues, the planner reconsiders the
+approach before the coder's next correction. The verifier runs its own
 probes on every run and, when the profile has a run recipe, one pass against
 the running app (`autodev.py app`); with no recipe that pass is reported as
 not run, which never stops the run.
@@ -192,14 +196,11 @@ worker's model and tools are fixed by its agent file:
 | Worker | Agent type | Model · effort | Turn cap |
 | ------ | ---------- | -------------- | -------- |
 | Profiler (Phase 1, only with no saved profile) | `auto-dev:profiler` | `sonnet` · high | — |
-| Planner (Phase 2; settles a step the coder stopped) | `auto-dev:planner` | `opus` · high | — |
+| Planner (Phase 2; settles a step the coder stopped; reconsiders the approach after three review passes with must-fix findings) | `auto-dev:planner` | `opus` · high | — |
 | Acceptance tester (Phase 3; repairs a check in Phases 4–6; in Phase 6, writes a check for a fault seen in the running app) | `auto-dev:acceptance-tester` | `sonnet` · high | 120 |
 | Coder: the build and every correction | `auto-dev:coder` | `opus` · medium | 150 |
-| Verifier (Phase 6, with the review on every pass; first, on a high-risk run) | `auto-dev:verifier` | `opus` · high | — |
-| Reviewer (Phase 6, standard risk: code and security) | `auto-dev:reviewer` | `opus` · high | — |
-| Code reviewer, ×3 panel + re-votes (Phase 6, high risk) | `auto-dev:code-reviewer` | `opus` · high | — |
-| Review judge (Phase 6, high risk) | `auto-dev:review-judge` | `opus` · high | — |
-| Security reviewer (Phase 6, high risk) | `auto-dev:security-reviewer` | `opus` · high | — |
+| Verifier (Phase 6, with the review on every pass) | `auto-dev:verifier` | `opus` · high | — |
+| Reviewer (Phase 6, every risk level: code and security) | `auto-dev:reviewer` | `opus` · high | — |
 | Triager: red CI, human PR comments (Phase 6) | `auto-dev:triager` | `sonnet` · high | — |
 | Your read-and-answer lookups | `auto-dev:lookup` | `haiku` · medium | — |
 | Fixer: the user's instruction at a stop or the ready-for-review gate | `auto-dev:fixer` | `opus` · high | — |
@@ -209,8 +210,8 @@ result file is sent out once more, told to keep its edits and finish; a
 second miss stops the run. To change a worker's model, effort or turn cap, edit
 its `agents/<name>.md` frontmatter, this table and README.md's _Models and
 effort_ table together. The one per-run
-override is the code reviewers' effort, which the plan sets (the `EFFORT`
-line of rule 3).
+override is the reviewer's effort: the plan's `Review effort:`, and at least
+xhigh on a high-risk run (the `EFFORT` line of rule 3).
 
 ## Reading discipline
 
