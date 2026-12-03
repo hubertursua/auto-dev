@@ -11,7 +11,6 @@ reader; tools/check-repo.py checks the two agree.
 CODES = (
     ("P", "a plan condition", "PLAN.md"),
     ("PS", "a plan security/compliance criterion", "PLAN.md"),
-    ("B", "a blocker the plan critic raised", "plan-review/<n>.md"),
     ("J", "the reviewer's call on one of its findings", "review/pass-<n>/JUDGMENT.md"),
     ("C", "a code-review finding", "CODE_REVIEW.md"),
     ("S", "a security-review finding", "SECURITY_REVIEW.md"),

@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_autodev import SCRIPTS, RunCase
+from test_autodev import ROOT, SCRIPTS, RunCase
 from test_autodev import RunCase as InitCase
 from test_parsers import (
     CODE_REVIEW,
@@ -36,12 +36,6 @@ PLAN_NO_SECURITY = PLAN.replace("Risk: high", "Risk: standard").split(
 PLANNED = {"risk": "high", "reading": "none", "entry_points_changed": "no"}
 
 
-def plan_review(verdict="APPROVE", risk="high", blockers=()):
-    """A plan critic's review file; `blockers` are (evidence, change) pairs."""
-    rows = "".join(f"### B{i}. the plan misses case {i}\n- Evidence: {ev}\n- Change: {ch}\n\n"
-                   for i, (ev, ch) in enumerate(blockers, 1)) or "none\n\n"
-    return (f"# Plan review — review\n\nVerdict: {verdict}\nRisk: {risk} — right\n\n"
-            f"## Blockers\n{rows}## Notes\nnone\n")
 # The result keys most tests leave at their default: nothing found.
 DEFAULT_KEYS = {"coder": {"deviations": "0"}, "verifier": {"spec_problems": "0"},
                 "triager": {"spec_problems": "0"}}
@@ -166,8 +160,7 @@ class BriefTest(WorkCase):
         finally:
             sys.path.remove(str(SCRIPTS))
         self.job("planner", "write")
-        review = self.dir / "plan-review" / "1.md"
-        self.job("planner", "revise", review_file=review)
+        self.job("planner", "revise", direction="store dates in UTC")
         whole = self.dir / "briefs" / "planner-2.md"
         before = whole.read_text()
         state = self.state()
@@ -179,7 +172,7 @@ class BriefTest(WorkCase):
         # render's inverse: the whole brief reads back as written.
         self.assertEqual(briefs.parse(before), self.brief_values(whole))
         short = briefs.parse(since.read_text())
-        self.assertEqual(short, {"mode": "revise", "review_file": str(review),
+        self.assertEqual(short, {"mode": "revise", "direction": "store dates in UTC",
                                  "result_file": str(self.dir / "returns" / "planner-2.json")})
         self.assertIn(f"The whole brief is {whole}.", since.read_text())
         prompt = cmd_work.prompt_for(whole, since, first)
@@ -206,18 +199,51 @@ class BriefTest(WorkCase):
         self.cmd("brief", "planner", "--mode", "write")
         self.assertTrue((self.dir / "briefs" / "planner-2.md").exists())
 
-    def test_the_critic_s_review_file_is_filled_and_the_planner_s_is_optional(self):
-        r = self.cmd("brief", "plan-critic", "--mode", "review")
+    def test_the_planner_reads_its_self_review_once_its_draft_is_written(self):
+        # The checklist is a file the write-mode section names, read once the
+        # draft is written: neither the brief nor any other section carries it.
+        r = self.cmd("brief", "planner", "--mode", "write")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        values = self.brief_values(self.dir / "briefs" / "plan-critic-1.md")
-        self.assertEqual(values["review_file"], str(self.dir / "plan-review" / "1.md"))
-        self.assertEqual(values["task"], "Add due dates to todos")
-        r = self.cmd("brief", "plan-critic", "--mode", "recheck", "--set",
-                     f"earlier={self.dir}/plan-review/1.md")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        values = self.brief_values(self.dir / "briefs" / "plan-critic-2.md")
-        self.assertEqual(values["earlier"], f"{self.dir}/plan-review/1.md")
-        self.assertEqual(values["review_file"], str(self.dir / "plan-review" / "2.md"))
+        path = self.dir / "briefs" / "planner-1.md"
+        values = self.brief_values(path)
+        checklist = Path(values["skill_dir"]) / "templates" / "plan-self-review.md"
+        text = checklist.read_text()
+        self.assertTrue(text.startswith("<!-- auto-dev: "), text[:80])
+        body = text.split("-->", 1)[1]
+        self.assertTrue(body.lstrip().startswith("# Review your plan\n\nRe-read the task as "
+                                                 "if you hadn't written this plan"), body[:200])
+        for check in ("The ask, whole and no more", "Conditions a test can decide",
+                      "Grounded in the code", "Covered both ways",
+                      "Checked where it is seen", "Only what the condition states",
+                      "Risk", "Size and order"):
+            self.assertIn(f"**{check}.**", body)
+        agent = (ROOT / "agents" / "planner.md").read_text()
+        named = "{{skill_dir}}/templates/plan-self-review.md"
+        sections = re.split(r"^## ", agent, flags=re.MULTILINE)
+        holding = [sec.split("\n", 1)[0] for sec in sections if named in sec]
+        self.assertEqual(holding, ["Mode: write", "Mode: revise"])
+        write = next(sec for sec in sections if sec.startswith("Mode: write"))
+        self.assertIn("Once PLAN.md is written, and not before", write)
+        self.assertNotIn("critic", agent.lower())
+        self.assertIn("Edit", agent.split("---")[1].split("tools:")[1].splitlines()[0])
+        # In revise mode the revision that writes a kept OVERSIZED plan's steps
+        # (the one `next` sends with FITS_DIRECTION) reviews the whole plan; the
+        # one that reconsiders the approach after three review passes runs only
+        # the checks on the steps, since the conditions and size stay.
+        revise = next(sec for sec in sections if sec.startswith("Mode: revise"))
+        self.assertIn("When it has you write the plan's steps (an OVERSIZED plan kept as "
+                      "one PR),\nreview the whole plan once they are written", revise)
+        self.assertIn("run only its checks 3 and 4 (grounded in the code, covered both "
+                      "ways) on the steps you changed", " ".join(revise.split()))
+        sys.path.insert(0, str(SCRIPTS))
+        try:
+            from lib import cmd_next
+        finally:
+            sys.path.remove(str(SCRIPTS))
+        self.assertIn("the user kept this as one PR", cmd_next.FITS_DIRECTION)
+        self.assertIn("write the steps", cmd_next.FITS_DIRECTION)
+        self.assertIn("An OVERSIZED plan\nthat stops at its size check has no steps: skip "
+                      "checks 3 and 4", body)
 
     def tester_brief(self):
         r = self.cmd("brief", "acceptance-tester", "--mode", "write", "--set",
@@ -278,7 +304,7 @@ class BriefTest(WorkCase):
         r = self.cmd("brief", "planner", "--mode", "revise", "--set", "direction=use UTC")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         values = self.brief_values(self.dir / "briefs" / "planner-1.md")
-        self.assertEqual(values["review_file"], "none")
+        self.assertEqual(values["ambiguous"], "none")
         self.assertEqual(values["direction"], "use UTC")
 
     def test_a_standard_risk_verifier_probes_and_gets_the_small_mutation_cap(self):
@@ -2392,52 +2418,15 @@ class RecordTest(WorkCase):
         self.assertEqual(self.cmd("record", "planner", "3").returncode, 0)
         self.assertTrue(self.state()["high_risk"])
 
-    def test_the_critic_can_t_lower_a_high_plan(self):
-        self.state_size("FITS")  # PLAN.md is the fixture: Risk: high
-        self.write("plan-review/1.md", plan_review("REVISE", "standard",
-                                                   [("`src/due.ts:3`", "add a step")]))
-        self.returned("plan-critic", 1, next="REVISE", blockers="1", risk="standard")
-        r = self.cmd("record", "plan-critic", "1")
-        self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("the critic can't lower the tier", r.stdout)
-
-    def test_the_critic_s_result_must_match_its_review(self):
-        self.state_size("FITS")
-        self.write("PLAN.md", PLAN_NO_SECURITY)
-        self.write("plan-review/1.md", plan_review("REVISE", "standard",
-                                                   [("`src/due.ts:3`", "add a step")]))
-        for data, why in (
-                ({"next": "APPROVE", "blockers": "1", "risk": "standard"},
-                 "next is APPROVE but the review's verdict is REVISE"),
-                ({"next": "REVISE", "blockers": "2", "risk": "standard"},
-                 "blockers is 2 but the review lists 1"),
-                ({"next": "REVISE", "blockers": "1", "risk": "high"},
-                 "risk is high but the review's `Risk:` says standard")):
-            self.returned("plan-critic", 1, **data)
-            r = self.cmd("record", "plan-critic", "1")
-            self.assertEqual(r.returncode, 1, r.stdout)
-            self.assertIn(why, r.stdout)
-        self.returned("plan-critic", 1, next="REVISE", blockers="1", risk="standard")
-        r = self.cmd("record", "plan-critic", "1")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-
-    def test_the_critic_must_write_its_review(self):
-        self.returned("plan-critic", 1, next="APPROVE", blockers="0", risk="high")
-        r = self.cmd("record", "plan-critic", "1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("plan-review/1.md does not exist", r.stdout)
-
-    def test_a_high_risk_critic_raises_the_tier(self):
-        self.write("PLAN.md", PLAN_NO_SECURITY)
-        self.returned("planner", 1, next="FITS", **{**PLANNED, "risk": "standard"})
+    def test_a_tier_the_planner_s_review_raised_turns_the_gate_on(self):
+        # No Security/Compliance criteria: the planner's own review raised it.
+        self.write("PLAN.md", PLAN_NO_SECURITY.replace("Risk: standard", "Risk: high"))
+        self.returned("planner", 1, next="FITS", **PLANNED)
         self.assertEqual(self.cmd("record", "planner", "1").returncode, 0)
-        self.write("plan-review/2.md", plan_review("APPROVE", "high"))
-        self.returned("plan-critic", 2, next="APPROVE", blockers="0", risk="high")
-        self.assertEqual(self.cmd("record", "plan-critic", "2").returncode, 0)
         state = self.state()
         self.assertTrue(state["high_risk"])
         self.assertTrue(state["settings"]["post_plan_gate"])
-        self.assertIn("high risk, post-plan gate on: the plan critic says the risk is high",
+        self.assertIn("high risk, post-plan gate on: the plan says the risk is high",
                       [n["text"] for n in state["notes"]])
 
     def test_verifier_next_must_match_eval_status(self):
@@ -3247,22 +3236,22 @@ class RecordTest(WorkCase):
 
 
 class TreeGuardTest(WorkCase):
-    """A worker that never changes the repo (the planner, the plan critic, the
-    review judge, the triager) is held to the tree it was
-    briefed on: `record` refuses a change outside .auto-dev/ and puts it back,
-    but only a change the worker could have made."""
+    """A worker that never changes the repo (the planner, the review judge,
+    the triager) is held to the tree it was briefed on: `record` refuses a
+    change outside .auto-dev/ and puts it back, but only a change the worker
+    could have made."""
 
     def git(self, *args):
         return self.sh("git", "-C", str(self.worktree), *args)
 
     def reviewer(self):
-        return self.job("plan-critic", "review")
+        return self.job("planner", "write")
 
     def answered(self, n):
-        self.returned("plan-critic", n, status="blocked")
+        self.returned("planner", n, status="blocked")
 
     def record(self, n):
-        return self.cmd("record", "plan-critic", str(n))
+        return self.cmd("record", "planner", str(n))
 
     def test_record_refuses_a_change_and_puts_the_files_back(self):
         wt = self.worktree
@@ -3285,11 +3274,11 @@ class TreeGuardTest(WorkCase):
         os.chmod(wt / "tool.sh", 0o644)
         (wt / "new.ts").write_text("export {};\n")
         (wt / ".gitignore").write_text("setup-ran.txt\n")
-        self.write(f"plan-review/{n}.md", "none\n")
+        self.write("tmp/notes.md", "none\n")
         self.answered(n)
         r = self.record(n)
         self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn(f"plan-critic-{n} changed 6 repo file(s)", r.stdout)  # with .env
+        self.assertIn(f"planner-{n} changed 6 repo file(s)", r.stdout)  # with .env
         for path in (".gitignore", "app.ts", "new.ts", "notes.txt", "tool.sh"):
             self.assertIn(path, r.stdout)
         self.assertEqual((wt / "app.ts").read_text(), "export const one = 2;\n")
@@ -3298,7 +3287,7 @@ class TreeGuardTest(WorkCase):
         self.assertTrue(os.access(wt / "tool.sh", os.X_OK))
         self.assertFalse((wt / "new.ts").exists())
         self.assertEqual((wt / ".env").read_text(), env)  # ignored again, so kept
-        backup = self.dir / "tree" / f"plan-critic-{n}"
+        backup = self.dir / "tree" / f"planner-{n}"
         self.assertEqual((backup / "app.ts").read_text(), "export const one = 3;\n")
         self.assertEqual((backup / "new.ts").read_text(), "export {};\n")
         self.assertEqual(self.git("status", "--porcelain", "--", "app.ts", "tool.sh"),
@@ -3307,7 +3296,7 @@ class TreeGuardTest(WorkCase):
         self.assertEqual(self.record(n).returncode, 0)
 
     def test_each_worker_that_never_changes_the_repo_is_checked(self):
-        guarded = [("planner", "write", {}), ("plan-critic", "review", {}),
+        guarded = [("planner", "write", {}),
                    ("triager", "ci", {"failing": "test"})]
         for worker, as_mode, sets in guarded:
             n = self.job(worker, as_mode, **sets)
@@ -3363,7 +3352,7 @@ class TreeGuardTest(WorkCase):
         n = self.reviewer()
         (wt / "mine.ts").write_text("// the reviewer's\n")
         self.answered(n)
-        result = self.dir / "returns" / f"plan-critic-{n}.json"
+        result = self.dir / "returns" / f"planner-{n}.json"
         os.utime(wt / "mine.ts", (result.stat().st_mtime - 5,) * 2)
         (wt / "app.ts").write_text("// the user's, after the reviewer returned\n")
         os.utime(wt / "app.ts", (result.stat().st_mtime + 5,) * 2)
@@ -3404,7 +3393,7 @@ class TreeGuardTest(WorkCase):
         (self.worktree / "app.ts").write_text("// the reviewer's\n")
         self.answered(n)
         self.assertEqual(self.record(n).returncode, 1)
-        r = self.cmd("brief", "plan-critic", "--mode", "review", "--retry", str(n))
+        r = self.cmd("brief", "planner", "--mode", "write", "--retry", str(n))
         self.assertEqual(r.returncode, 0, r.stdout)
         self.assertEqual(self.state()["briefs"][-1]["tree"]["files"], {})
         # The user edits while no worker is out; `next` sends the brief again.
@@ -3426,7 +3415,7 @@ class TreeGuardTest(WorkCase):
         self.assertEqual(self.record(n).returncode, 0)
 
     def briefed_around_setup(self, setup_ns, brief_ns):
-        """Brief a plan critic in a run whose setup commands ran in the
+        """Brief a planner in a run whose setup commands ran in the
         background and wrote setup.json, then date setup.json and the brief
         file `setup_ns` and `brief_ns` nanoseconds after the whole second the
         brief's state entry records."""
@@ -3437,9 +3426,9 @@ class TreeGuardTest(WorkCase):
             {"status": "done", "failed_command": None, "exit_code": 0}))
         n = self.reviewer()
         issued = next(b for b in self.state()["briefs"]
-                      if b["worker"] == "plan-critic" and b["n"] == n)
+                      if b["worker"] == "planner" and b["n"] == n)
         second = int(datetime.fromisoformat(issued["at"]).timestamp()) * 10**9
-        brief = self.dir / "briefs" / f"plan-critic-{n}.md"
+        brief = self.dir / "briefs" / f"planner-{n}.md"
         self.assertTrue(brief.is_file(), brief)
         os.utime(setup, ns=(second + setup_ns,) * 2)
         os.utime(brief, ns=(second + brief_ns,) * 2)
@@ -3448,34 +3437,34 @@ class TreeGuardTest(WorkCase):
     def test_a_change_is_refused_when_setup_ended_earlier_in_the_briefs_second(self):
         before = (self.worktree / "app.ts").read_text()
         n = self.briefed_around_setup(300_000_000, 600_000_000)
-        (self.worktree / "app.ts").write_text("// the critic's\n")
+        (self.worktree / "app.ts").write_text("// the planner's\n")
         self.answered(n)
         r = self.record(n)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn(f"plan-critic-{n} changed 1 repo file(s)", r.stdout)
+        self.assertIn(f"planner-{n} changed 1 repo file(s)", r.stdout)
         self.assertIn("app.ts", r.stdout)
         self.assertEqual((self.worktree / "app.ts").read_text(), before)
 
     def test_with_the_brief_file_gone_setup_from_an_earlier_second_is_still_checked(self):
         before = (self.worktree / "app.ts").read_text()
         n = self.briefed_around_setup(-5 * 10**9, 600_000_000)
-        (self.dir / "briefs" / f"plan-critic-{n}.md").unlink()
-        (self.worktree / "app.ts").write_text("// the critic's\n")
+        (self.dir / "briefs" / f"planner-{n}.md").unlink()
+        (self.worktree / "app.ts").write_text("// the planner's\n")
         self.answered(n)
         r = self.record(n)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn(f"plan-critic-{n} changed 1 repo file(s)", r.stdout)
+        self.assertIn(f"planner-{n} changed 1 repo file(s)", r.stdout)
         self.assertIn("app.ts", r.stdout)
         self.assertEqual((self.worktree / "app.ts").read_text(), before)
 
     def test_with_the_brief_file_gone_setup_in_the_recorded_second_skips_the_check(self):
         n = self.briefed_around_setup(300_000_000, 600_000_000)
-        (self.dir / "briefs" / f"plan-critic-{n}.md").unlink()
-        (self.worktree / "app.ts").write_text("// the critic's\n")
+        (self.dir / "briefs" / f"planner-{n}.md").unlink()
+        (self.worktree / "app.ts").write_text("// the planner's\n")
         self.answered(n)
         r = self.record(n)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual((self.worktree / "app.ts").read_text(), "// the critic's\n")
+        self.assertEqual((self.worktree / "app.ts").read_text(), "// the planner's\n")
 
     def test_setup_that_ended_after_the_brief_in_its_second_is_not_blamed(self):
         n = self.briefed_around_setup(900_000_000, 600_000_000)
@@ -3484,7 +3473,7 @@ class TreeGuardTest(WorkCase):
         r = self.record(n)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual((self.worktree / "app.ts").read_text(), "// written by setup\n")
-        self.assertFalse((self.dir / "tree" / f"plan-critic-{n}").exists())
+        self.assertFalse((self.dir / "tree" / f"planner-{n}").exists())
 
     def test_setup_and_brief_with_the_same_file_time_skip_the_check(self):
         n = self.briefed_around_setup(0, 0)  # a filesystem with whole-second times
@@ -3496,13 +3485,13 @@ class TreeGuardTest(WorkCase):
 
     def test_a_re_sent_brief_is_dated_now_before_its_tree_is_snapshotted_again(self):
         n = self.reviewer()
-        brief = self.dir / "briefs" / f"plan-critic-{n}.md"
+        brief = self.dir / "briefs" / f"planner-{n}.md"
         old = brief.stat().st_mtime - 3600  # sent out an hour ago
         os.utime(brief, (old, old))
         (self.worktree / "app.ts").write_text("// the user's, before the re-send\n")
         state = self.state()
         issued = next(b for b in state["briefs"]
-                      if b["worker"] == "plan-critic" and b["n"] == n)
+                      if b["worker"] == "planner" and b["n"] == n)
         sys.path.insert(0, str(SCRIPTS))
         from lib import cmd_work
         snapshot = cmd_work.tree_guard.snapshot
@@ -3523,11 +3512,11 @@ class TreeGuardTest(WorkCase):
 
     def test_a_re_sent_brief_whose_file_is_gone_still_takes_a_fresh_snapshot(self):
         n = self.reviewer()
-        (self.dir / "briefs" / f"plan-critic-{n}.md").unlink()
+        (self.dir / "briefs" / f"planner-{n}.md").unlink()
         (self.worktree / "app.ts").write_text("// the user's, before the re-send\n")
         state = self.state()
         issued = next(b for b in state["briefs"]
-                      if b["worker"] == "plan-critic" and b["n"] == n)
+                      if b["worker"] == "planner" and b["n"] == n)
         sys.path.insert(0, str(SCRIPTS))
         from lib import cmd_work
         cmd_work.fresh_tree(state, issued)
@@ -4056,30 +4045,6 @@ class CheckArtifactTest(WorkCase):
             self.assertIn(f"`Review effort:` must be high or xhigh (found: {found})",
                           r.stdout)
 
-    def test_a_plan_review(self):
-        good = plan_review("REVISE", "high", [("`src/due.ts:3`", "add a step")])
-        self.assertEqual(self.check("plan-review/1.md", good).returncode, 0)
-        self.assertEqual(self.check("plan-review/2.md", plan_review()).returncode, 0)
-        for text, why in (
-                (good.replace("- Evidence: `src/due.ts:3`\n", ""),
-                 "blocker B1 has no `Evidence:` line"),
-                (good.replace("- Change: add a step\n", ""),
-                 "blocker B1 has no `Change:` line"),
-                (good.replace("Verdict: REVISE", "Verdict: APPROVE"),
-                 "verdict APPROVE but 1 blocker(s) listed"),
-                (plan_review().replace("Verdict: APPROVE", "Verdict: REVISE"),
-                 "verdict REVISE but no `### B<n>.` blocker listed"),
-                (plan_review("REVISE", "high", [("`a:1`", "x")] * 8),
-                 "8 blockers: at most 7"),
-                (good.replace("Verdict: REVISE", "Verdict: maybe"),
-                 "`Verdict:` must be APPROVE or REVISE (found: MAYBE)"),
-                (good.replace("Risk: high", "Risk: low"),
-                 "`Risk:` must be standard or high (found: low)"),
-                (good.replace("## Notes\nnone\n", ""), "no `## Notes` section")):
-            r = self.check("plan-review/3.md", text)
-            self.assertEqual(r.returncode, 1, why)
-            self.assertIn(why, r.stdout)
-
     def test_a_return_that_is_not_an_object_is_a_problem_not_a_crash(self):
         r = self.check("returns/coder-1.json", "[1, 2]")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
@@ -4197,7 +4162,7 @@ class WorkerWaitRuleTest(unittest.TestCase):
 
     def test_no_worker_file_says_5_minutes(self):
         names = sorted(p.stem for p in self.AGENTS.glob("*.md"))
-        self.assertGreaterEqual(len(names), 10, names)
+        self.assertGreaterEqual(len(names), 9, names)
         for name in names:
             text = self.text(name)
             self.assertIn("under 3 minutes", text, name)

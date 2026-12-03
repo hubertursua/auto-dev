@@ -25,27 +25,10 @@
         "at": "2026-10-20T02:04:34+00:00",
         "outcome": "accepted"
       },
-      "mode": "review",
-      "n": 1,
-      "retry": null,
-      "seq": 6,
-      "sets": {},
-      "tree": {
-        "files": {},
-        "head": "<head-at-brief>"
-      },
-      "worker": "plan-critic"
-    },
-    {
-      "at": "2026-10-20T02:04:34+00:00",
-      "ended": {
-        "at": "2026-10-20T02:04:34+00:00",
-        "outcome": "accepted"
-      },
       "mode": "write",
       "n": 1,
       "retry": null,
-      "seq": 9,
+      "seq": 7,
       "sets": {
         "scope": "ALL CONDITIONS"
       },
@@ -62,7 +45,7 @@
     "total": 4
   },
   "created": "2026-10-20T02:04:32+00:00",
-  "events": 12,
+  "events": 10,
   "gate_codes": {
     "codes": {},
     "gate": "post-plan",
@@ -79,7 +62,7 @@
       "choice": "proceed",
       "gate": "post-plan",
       "reason": "",
-      "seq": 8
+      "seq": 6
     }
   ],
   "high_risk": true,
@@ -107,22 +90,6 @@
     },
     {
       "data": {
-        "blockers": "0",
-        "next": "APPROVE",
-        "risk": "high",
-        "status": "ok",
-        "worker": "plan-critic"
-      },
-      "mode": "review",
-      "n": 1,
-      "next": "APPROVE",
-      "seq": 7,
-      "sets": {},
-      "status": "ok",
-      "worker": "plan-critic"
-    },
-    {
-      "data": {
         "ambiguous": "none",
         "checks": "4",
         "next": "WRITTEN",
@@ -132,7 +99,7 @@
       "mode": "write",
       "n": 1,
       "next": "WRITTEN",
-      "seq": 10,
+      "seq": 8,
       "sets": {
         "scope": "ALL CONDITIONS"
       },
@@ -148,10 +115,6 @@
     {
       "at": "2026-10-20T02:04:34+00:00",
       "text": "planner #1 returned ok FITS"
-    },
-    {
-      "at": "2026-10-20T02:04:34+00:00",
-      "text": "plan-critic #1 returned ok APPROVE"
     },
     {
       "at": "2026-10-20T02:04:34+00:00",
@@ -179,7 +142,7 @@
     },
     "3": {
       "notes": "",
-      "started_seq": 9,
+      "started_seq": 7,
       "status": "done"
     },
     "4": {

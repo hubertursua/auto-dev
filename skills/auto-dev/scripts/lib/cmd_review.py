@@ -205,19 +205,6 @@ def post_plan_summary(state, ad, args):
     view.header += [f"  {c['id']}  {c['text']}" + ("  [security]" if art.is_security(c["id"])
                                                    else "")
                     for c in conditions]
-    blockers = state.get("plan_blockers")
-    if blockers is not None:
-        review = ad / "plan-review" / f"{blockers}.md"
-        try:
-            for b in art.plan_review(review)["blockers"]:
-                view.decide(f"Open blocker {b['id']} from the plan critic, left after the "
-                            f"planner's one revision: {b['text']} (evidence: "
-                            f"{b['evidence']}; suggested change: {b['change']}) — build "
-                            "anyway, or revise?")
-        except art.ArtifactError as exc:
-            view.decide(f"The plan critic left blockers open ({review}), but the review "
-                        f"can't be read: {exc}")
-        view.details.append(f"the plan critic's review: {review}")
     for assumption in facts["assumptions"]:
         view.decide(f"Assumption the plan made for you: {assumption}")
     risk = "high" if state.get("high_risk") else "standard"

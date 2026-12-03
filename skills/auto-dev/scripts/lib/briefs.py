@@ -11,8 +11,8 @@ Every slot is one of:
   AUTO      filled from state.json and the run's artifacts;
   CALLER    passed with `--set name=value`; the brief refuses without it;
   OPTIONAL  passed with `--set` when it applies; `none` otherwise.
-A slot can be one kind for most workers and another for a few (AUTO_FOR,
-CALLER_FOR). `previous_issues` is OPTIONAL for every worker: a brief written
+A slot can be one kind for most workers and another for a few
+(CALLER_FOR). `previous_issues` is OPTIONAL for every worker: a brief written
 with `--retry <n>` fills it from the issues `record` saved when it refused job
 <worker>-<n>.
 
@@ -44,12 +44,9 @@ AUTO = {"worktree", "artifact_dir", "skill_dir", "base", "branch", "task", "tick
         "fix_report"}
 CALLER = {"repo", "draft_path", "scope", "mode", "report", "blocked", "failing",
           "question", "corrections_file", "instruction", "stopped"}
-OPTIONAL = {"review_file", "ambiguous", "direction", "files", "since", "what_changed",
+OPTIONAL = {"ambiguous", "direction", "files", "since", "what_changed",
             "previous_issues", "earlier", "spec_kept", "checks_kept",
             "review_effort", "claude_dir"}
-# review_file is AUTO for the plan critic, who writes it; OPTIONAL for the
-# planner, who revises from it.
-AUTO_FOR = {"review_file": {"plan-critic"}}
 # tree is AUTO (the tree at spawn time) for most workers; the reviewer needs the
 # tree its pass started on (review-build reads it from the brief), which only
 # the caller noted.
@@ -59,7 +56,6 @@ RESULTS = {
     "profiler": {"CONFIRM"},
     "planner": {"FITS", "OVERSIZED", "REVISED", "PLAN_REVISED", "UPDATE_OLD_TEST",
                 "SPEC_IMPOSSIBLE"},
-    "plan-critic": {"APPROVE", "REVISE"},
     "acceptance-tester": {"WRITTEN", "REPAIRED", "STANDS", "UNREACHABLE"},
     "coder": {"BUILT", "BLOCKED"},
     "verifier": {"ALL_MET", "CORRECT", "REPAIR", "MUTATION_LEFT_CHANGES"},
@@ -149,8 +145,6 @@ def result_keys(worker):
 def kind(worker, slot):
     if slot in instructions.slots(worker):
         return "auto"  # a part of its instructions (lib/instructions.py)
-    if slot in AUTO_FOR and worker in AUTO_FOR[slot]:
-        return "auto"
     if slot in CALLER_FOR and worker in CALLER_FOR[slot]:
         return "caller"
     if slot in AUTO:

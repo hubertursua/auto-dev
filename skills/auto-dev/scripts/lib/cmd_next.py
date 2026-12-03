@@ -109,26 +109,27 @@ or never ran on, is asked for again.
 
 A follow-up job that builds on a worker's own last one may go to that worker
 rather than a fresh one (`continue_workers`, on unless .auto-dev.yml sets it
-false): the planner's revision, the plan critic's re-check of it, the coder's
-correction, a job `record` refused and a capped worker's re-spawn. It is
-offered only when the earlier job was sent out in this session (a checkpoint
-or `resume` since then means its worker is gone), and never for a judge's
-later look: a later pass of the verifier, the reviewer, and the acceptance
-tester's repair and fault modes are always fresh, and so is the planner's
-revision that reconsiders the approach after three review passes. A judge's refused or capped
-retry of the same job is continued, as any worker's is. `next` writes the whole brief as usual and,
+false): the planner's revision, the coder's correction, a job `record` refused
+and a capped worker's re-spawn. It is offered only when the earlier job was
+sent out in this session (a checkpoint or `resume` since then means its worker
+is gone), and never for a judge's later look: a later pass of the verifier,
+the reviewer, and the acceptance tester's repair and fault modes are always
+fresh, and so is the planner's revision that reconsiders the approach after
+three review passes. A judge's refused or capped retry of the same job is
+continued, as any worker's is. `next` writes the whole brief as usual and,
 beside it, briefs/<worker>-<n>.continue.md: the job's mode and own lines, and
 the other lines that changed since that job's brief; the PROMPT names both,
 so the same step works whether the job goes to that worker or to a fresh
 spawn. Either way it is one spawn: a brief in state.json, counted like any
 other.
 
-One iteration budget of rounds covers the run: the planner's one revision for
-the plan critic's blockers, and each fix loop (the correction after a review
-pass, red CI folded into it, a PR comment's, or red CI's alone) spend one.
+One iteration budget of rounds covers the run: each fix loop (the correction
+after a review pass, red CI folded into it, a PR comment's, or red CI's alone)
+spends one.
 Everything else is free but bounded: the tester goes once more for gaps, a
-red quality gate gets one coder correction, a BLOCKED step one planner
-decision; the same again is a stop. With
+red quality gate up to two coder corrections (the second only when the
+first changed what fails), a BLOCKED step one planner decision; more is a
+stop. With
 none left, `next` stops, except a correction in Phase 6 before the PR is marked
 ready: what is open goes to the ready-for-review gate instead, which then
 offers "Add a round and fix it" (`budget raise --by 1`): the next `next` spends
@@ -579,7 +580,7 @@ def spawn_many(c, jobs, rule, budget=None):
 # offers the rest, for any worker, a judge too: a job `record` refused, and a
 # capped worker's re-spawn. Each is the same job again, so it goes back to the
 # worker that did it, never to an earlier pass's.
-FOLLOW_UPS = {("planner", "revise"), ("plan-critic", "recheck"), ("coder", "correction")}
+FOLLOW_UPS = {("planner", "revise"), ("coder", "correction")}
 
 
 def reconsidering(c, worker, mode, sets):
@@ -1051,8 +1052,8 @@ def setup_before_run(args):
 
 def add_key(c, result):
     """End what the user is shown (REPORT, and a SUMMARY a gate did not key
-    already) with the key to the codes it uses: what each condition, finding
-    or blocker is (lib/gate_view.py), so the user never looks a code up."""
+    already) with the key to the codes it uses: what each condition or finding
+    is (lib/gate_view.py), so the user never looks a code up."""
     gv = cmd_review.gate_view
     known = None
     for field in ("REPORT", "SUMMARY"):
@@ -1591,9 +1592,6 @@ def phase2(c):
     steps = steps_step(c, plan)
     if steps:
         return steps
-    critic = critic_step(c, plan["seq"])
-    if critic:
-        return critic
     if c.state["settings"].get("post_plan_gate"):
         # Before any check is written: the tester writes them from the plan
         # the user approved, and a revision never leaves a check stale.
@@ -1648,58 +1646,19 @@ FITS_DIRECTION = ("the user kept this as one PR: set the Size check to FITS and 
 def steps_step(c, plan):
     """An OVERSIZED plan the user kept as one PR (a sign-off, or a fix at the
     stop) may have no steps: the planner writes them once, with no round,
-    before the critic reads the plan."""
+    before anything is built."""
     try:
         text = art.read(c.ad / "PLAN.md")
     except art.ArtifactError:
-        return None  # the critic's brief reports a missing plan
+        return None  # `record` refuses a planner return without one
     if cmd_work.plan_has_steps(text) and cmd_work.plan_size(text) != "OVERSIZED":
         return None
     if any(r.get("sets", {}).get("direction") == FITS_DIRECTION
            for r in c.recs("planner", after=plan["seq"], mode="revise")):
-        return None  # written once: the critic judges what is there
+        return None  # written once: the run goes on with what is there
     return spawn(c, "planner", "revise", {"direction": FITS_DIRECTION},
                  rule="the plan was OVERSIZED and the user kept it as one PR: the planner "
                       "writes its steps (no round)")
-
-
-def critic_step(c, after):
-    """A fresh plan critic reviews PLAN.md. Blockers send it back to the planner
-    once (a round), and the critic re-checks only the revision; a blocker still
-    open after that goes to the user at the post-plan gate."""
-    review = c.last("plan-critic", after=after, mode="review")
-    if review is None:
-        return spawn(c, "plan-critic", "review",
-                     rule="a fresh critic reviews the plan before anything is built")
-    if review["next"] == "APPROVE":
-        return None
-    findings = str(c.ad / "plan-review" / f"{review['n']}.md")
-    # The first revision after the review answers it; a later one is the
-    # user's, at the post-plan gate, which the critic doesn't see again.
-    revised = (c.recs("planner", after=review["seq"], mode="revise") or [None])[0]
-    if revised is None:
-        budget = c.spend(f"plan-critic-{review['n']}", "plan revision")
-        if budget is None:
-            return exhausted(c, "no round left to revise the plan",
-                             f"Tell the user each blocker in {findings}, one by one.")
-        return spawn(c, "planner", "revise", {"review_file": findings},
-                     rule="the critic found blockers: the planner revises once (a round)",
-                     budget=budget)
-    recheck = c.last("plan-critic", after=revised["seq"], mode="recheck")
-    if recheck is None:
-        return spawn(c, "plan-critic", "recheck", {"earlier": findings},
-                     rule="the critic checks the revision and each blocker (no round)")
-    answered = c.gate("post-plan", after=recheck["seq"])  # the user saw them already
-    if recheck["next"] == "REVISE" and answered is None and \
-            c.state.get("plan_blockers") != recheck["n"]:
-        c.would("send the open blockers to the post-plan gate",
-                "blockers are still open after the one revision")
-        c.state["plan_blockers"] = recheck["n"]
-        c.state["settings"]["post_plan_gate"] = True
-        st.add_note(c.state, f"{recheck['data'].get('blockers')} plan blocker(s) still open "
-                    "after the revision: the post-plan gate asks the user")
-        c.dirty = True
-    return None
 
 
 # ---------------------------------------------------------------- Phase 3
@@ -1854,12 +1813,6 @@ def post_plan_gate(c, after):
             return spawn(c, "planner", "revise", {"direction": words or
                                                   "the user asked for changes"},
                          rule="the user chose to revise the plan (no round is spent)")
-        if c.state.get("plan_blockers") is not None and not c.readonly:
-            # The user has seen the open blockers and revised: the gate's next
-            # summary no longer lists them as left open. Bookkeeping, so
-            # --explain previews the gate question rather than this.
-            c.state.pop("plan_blockers")
-            c.dirty = True
     latest = max([e["seq"] for e in c.recs("planner", after=after)] + [after])
     if gate is None or (gate["choice"] == "revise" and gate["seq"] < latest):
         return gate_question(c, "post-plan", {
@@ -1867,7 +1820,7 @@ def post_plan_gate(c, after):
             "Revise plan (tell me what to change)":
                 c.cmd("gate", "post-plan", "revise", "--reason", "<what the user said>"),
             "Stop": c.cmd("gate", "post-plan", "stop")},
-            "the post-plan gate is on (high risk, plan blockers left open, or the config)")
+            "the post-plan gate is on (high risk or the config)")
     return None
 
 
@@ -2135,8 +2088,9 @@ def build_diff(c):
 # pipeline) runs its workers (the acceptance tester first when a check is
 # questioned, then the coder; the planner when the coder stops a step), then
 # the quality gate, which `next` has the orchestrator run as a script
-# (`autodev.py quality-gate`), never a worker. A red gate gets one coder
-# correction (no round); red again after it, the run stops and the user decides.
+# (`autodev.py quality-gate`), never a worker. A red gate gets up to two coder
+# corrections (no round), the second only when the first changed what fails;
+# red after them, the run stops and the user decides.
 
 DONE_MARK = object()
 
@@ -2210,11 +2164,19 @@ def gate_step(c, start):
     if latest["result"] == "GREEN" or (failing and set(failing) <= signed):
         return DONE_MARK
     reports = ", ".join(f"{c.ad}/lint/{r}" for r in failing)
-    earlier = [g for g in runs[:-1] if g["result"] == "RED"]
-    if earlier and c.last("coder", after=earlier[-1]["seq"]) is not None:
-        return stop([("The quality gate is still red after the coder's correction for "
-                     f"it; never ship a red build. Tell the user which checks fail: "
-                     f"{reports}.")], "the quality gate is red after its correction",
+    reds = [g for g in runs if g["result"] == "RED"]
+    corr = gate_correction(c, start)
+    # A BLOCKED coder and its re-dispatch after the planner are one fix.
+    fixes = len([r for r in c.recs("coder", after=reds[0]["seq"]) if r["next"] != "BLOCKED"]
+                ) + (1 if corr else 0)
+    before = reds[-2] if len(reds) > 1 else (corr or {}).get("red")
+    if fixes >= GATE_FIXES or (fixes and same_failure(before, latest)):
+        why = ("it changed nothing in what fails" if fixes < GATE_FIXES else
+               f"its {GATE_FIXES} corrections")
+        return stop([(f"The quality gate is still red after the coder's correction for "
+                     f"it ({why}); never ship a red build. Tell the user which checks "
+                     f"fail: {reports}, and what the coder said about them in its "
+                     "result.")], "the quality gate is red after its correction",
                     retry={"gate": True},
                     signoff={"reports": failing}, kind="red-gate", number=9)
     # A report the user signed off counts as green for the rest of the run.
@@ -2223,8 +2185,28 @@ def gate_step(c, start):
         "corrections_file": f"the failing quality-gate checks: {to_fix} (each report's "
                             f"output tail says what fails; the whole output is under "
                             f"{c.ad}/tmp/run/)"},
-        rule="the quality gate is red: the coder makes it green (no round; red again "
-             "after it is a stop)")
+        rule=f"the quality gate is red: the coder makes it green (no round; up to "
+             f"{GATE_FIXES} corrections, the second only when the first changed what "
+             "fails; then a stop)")
+
+
+GATE_FIXES = 2  # coder corrections for a red quality gate before the run stops
+
+
+def gate_correction(c, start):
+    """The Phase 6 correction that began at `start` for a red whole gate
+    (whole_gate_step), or None: its coder counts as the first gate fix."""
+    return next((k for k in c.p6.get("corrections") or []
+                 if k.get("entry") == "gate" and k.get("seq") == start), None)
+
+
+def same_failure(before, after):
+    """Whether two red gate runs fail the same checks with the same output
+    (a run from before 6.0 records no outputs: never the same)."""
+    if not before or not after:
+        return False
+    return (set(before.get("failing") or []) == set(after.get("failing") or [])
+            and bool(before.get("outputs")) and before.get("outputs") == after.get("outputs"))
 
 
 GATE_ASKS = 3  # the gate asked for this many times on one tree, with no run recorded
@@ -2746,7 +2728,7 @@ def marked_ready(c):
 
 
 def start_correction(c, entry, file, spend_id, rule, checks=None, why="", since=None,
-                     also=None, fault=None, found=False, reconsider=None):
+                     also=None, fault=None, red=None, found=False, reconsider=None):
     """A Phase 6 correction: the coder gets `file` (when given); `checks` (scope,
     report) sends acceptance checks to the tester's repair mode first, and
     `fault` (scope, report) a fault the running system showed to its fault
@@ -2786,6 +2768,8 @@ def start_correction(c, entry, file, spend_id, rule, checks=None, why="", since=
         corr["also"] = also
     if fault:
         corr["fault"] = fault
+    if red:  # a red whole gate's: the run it corrects, to tell progress by
+        corr["red"] = {k: red.get(k) for k in ("seq", "failing", "outputs")}
     if found:
         corr["found"] = True
     if reconsider:
@@ -3821,10 +3805,21 @@ def whole_gate_step(c, status):
             c.state)):
         return None
     reports = ", ".join(f"{c.ad}/lint/{r}" for r in failing)
-    return stop([("CI can't be watched and the quality gate, run whole, is red: never ship "
-                 f"a red build. Tell the user which checks fail: {reports}.")],
-                "the quality gate run whole is red", retry={"gate": True},
-                signoff={"reports": failing}, kind="red-gate", number=9)
+    if any(k.get("entry") == "gate" and k.get("seq", 0) > owed.get("seq", 0)
+           and not k.get("aside") for k in c.p6.get("corrections") or []):
+        return stop([("CI can't be watched and the quality gate, run whole, is still red "
+                     "after the coder's corrections for it: never ship a red build. Tell "
+                     f"the user which checks fail: {reports}.")],
+                    "the quality gate run whole is red", retry={"gate": True},
+                    signoff={"reports": failing}, kind="red-gate", number=9)
+    signed = overrides.signed_reports(c.state)
+    to_fix = ", ".join(f"{c.ad}/lint/{r}" for r in failing if r not in signed)
+    return start_correction(c, "gate", f"the failing quality-gate checks, run whole: "
+                            f"{to_fix} (each report's output tail says what fails; the "
+                            f"whole output is under {c.ad}/tmp/run/)", None,
+                            f"CI can't be watched ({status}) and the quality gate, run "
+                            "whole, is red: the coder makes it green (no round; up to "
+                            f"{GATE_FIXES} corrections in all, then a stop)", red=latest)
 
 
 def triage_file(c, triage, key="triage_file"):

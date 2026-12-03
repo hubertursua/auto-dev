@@ -1511,12 +1511,12 @@ class SpawnTokensTest(unittest.TestCase):
         self.assertEqual(line["job"], "coder-3")  # never a tool's result
 
     def test_a_second_stop_appends_a_line(self):
-        prompt = f"Your brief is at {self.ad}/briefs/plan-critic-1.md. Read it first."
+        prompt = f"Your brief is at {self.ad}/briefs/planner-1.md. Read it first."
         path = self.transcript(prompt, ("m1", self.usage(1, 1, 1, 1)))
         self.stop(path)
         self.stop(path)
         lines = [json.loads(x) for x in self.out.read_text().splitlines()]
-        self.assertEqual([x["job"] for x in lines], ["plan-critic-1", "plan-critic-1"])
+        self.assertEqual([x["job"] for x in lines], ["planner-1", "planner-1"])
 
     def test_it_exits_0_and_writes_nothing_when_it_can_t_read_a_run(self):
         no_brief = self.transcript("Look up where dates are parsed.",

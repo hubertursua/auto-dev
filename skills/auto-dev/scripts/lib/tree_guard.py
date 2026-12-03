@@ -26,7 +26,7 @@ from .output import CANNOT_RUN, Fail
 # the quality gate and the verifier run the repo's tests and tools. Lookups
 # are left out: the orchestrator sends one to answer the user at a gate, while
 # the user may be editing the code.
-GUARDED = ("planner", "plan-critic", "triager")
+GUARDED = ("planner", "triager")
 CLEAN = "clean"  # the path matches HEAD: `git status` doesn't list it
 SUBMODULE = "dir"
 

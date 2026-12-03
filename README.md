@@ -43,6 +43,13 @@ planning artifacts can never be committed:
 echo ".auto-dev/" >> .gitignore
 ```
 
+A tool in your quality gate that walks the whole tree and doesn't read
+`.gitignore` (some formatters and linters) sees the run's files too. Keeping
+your tools off `.auto-dev/` is the repo's job: list it in that tool's own
+ignore file. If a run finds a check failing only on those files, the coder
+adds that one line itself, and the PR shows it as a change made beyond the
+plan.
+
 To keep a run from stopping on permission prompts, add the rules in
 [*Permissions for unattended runs*](#permissions-for-unattended-runs): the
 profile folder, the plugin's files and scripts, the run's worktree and your
@@ -86,10 +93,10 @@ orchestrator runs:
 | Phase | Worker | Output |
 |-------|--------|--------|
 | 1 Setup | orchestrator (`next --repo`), lookup (a saved profile), profiler (first run on a repo) | resolve ticket; `autodev.py next --repo` loads the saved profile or has one researched and confirmed with you, then makes the isolated worktree + branch (or uses the worktree you started in) and `.auto-dev/` |
-| 2 Plan | planner + plan critic | `PLAN.md` — the ask, testable conditions, assumptions, security criteria, the **size check** (too big for one PR → back to you), the **risk tier** and the build steps; a fresh critic checks it against the ticket and the code, and the planner revises once; then the post-plan gate when it is on (high risk, blockers left open, or the config) |
+| 2 Plan | planner | `PLAN.md` — the ask, testable conditions, assumptions, security criteria, the **size check** (too big for one PR → back to you), the **risk tier** and the build steps; the planner then reviews its own draft against the ticket and the code and fixes what it finds; then the post-plan gate when it is on (high risk, or the config) |
 | 3 Tests | acceptance tester | `acceptance/` — a check per condition of the approved plan, proven to fail on the old code and **committed before the build** |
 | 4 Build | coder | code + tests from the plan, making the committed checks pass, and the profile's quality gate run to green |
-| 5 Gate | orchestrator (a script, no worker) | `autodev.py quality-gate` confirms the quality gate → `lint/` (red: one coder correction, then you decide); the risk tier re-checked from the diff |
+| 5 Gate | orchestrator (a script, no worker) | `autodev.py quality-gate` confirms the quality gate → `lint/` (red: up to two coder corrections, then you decide); the risk tier re-checked from the diff |
 | 6 Ship | orchestrator, verifier + reviewer (one at every risk level; deeper effort on high risk), triager; the acceptance tester for a fault the running app showed; the planner when three review passes in a row found must-fix issues | commit + **draft PR** first (CI starts there), then the verifier and the review on it alongside CI → `SPEC_EVAL.md`, `CODE_REVIEW.md`, `SECURITY_REVIEW.md`. The verifier runs the checks, its own probes (a few on the old code too, for changes nobody asked for) and a few planted bugs, then, when the profile has a run recipe, starts the app and uses it once per user-visible condition. A fault the running app showed that no check caught first gets a committed check from the acceptance tester; one correction takes what they left open and red CI (each committed on top), then the ready-for-review gate, the PR marked ready, the merge into the base branch + Jira Done (In Review stays when the base isn't the default branch), pausing at each gate |
 
 Workers never negotiate the contract between themselves. A coder that finds
@@ -109,34 +116,33 @@ again (see [*Human gates & integrations*](#human-gates--integrations)).
 The main agent is the orchestrator and never writes code. It spawns a fresh
 worker for each job, and they hand off through files in `.auto-dev/`, never
 shared memory. The one exception is a follow-up job that builds on a worker's
-own last one, in the same session: the planner's revision, the plan critic's
-re-check of it, the coder's correction, and a job whose result was refused or
-that ran out of turns. `next` marks it with a `CONTINUE` line, and the
-orchestrator sends it to the worker that did the earlier job, which still has
-that job's context, with a short brief of what changed; when it can't reach
-that worker, a fresh spawn gets the whole brief. A judge's later look (the
-verifier, the reviewer, the acceptance tester ruling on its own check), and
-the planner's revision that reconsiders the approach after three review
-passes, is always a fresh worker; only a
-retry of its own job, refused or cut off at its turn cap, goes back to it.
-`continue_workers: false` in `.auto-dev.yml` turns this off. It doesn't choose
-the order of steps either: it runs `autodev.py next`, does the one action
-printed, and runs it again. It doesn't judge the build or write correction
-briefs; the workers that found a problem write those, and the orchestrator
-passes them on unedited. It never reads the code (a `lookup` worker answers
-its questions of fact in a line, and declines to say whether code is right,
-since the orchestrator would act on that verdict unchecked), and it sees the
-plan only as the parts `pr-write.md` quotes for the PR description.
-The run's history lives in `.auto-dev/state.json`, which only `autodev.py`
-writes, and each judge is a fresh worker on each new pass that sees only what
-its brief names (only a refused or capped retry of its own job goes back to it).
+own last one, in the same session: the planner's revision, the coder's
+correction, and a job whose result was refused or that ran out of turns.
+`next` marks it with a `CONTINUE` line, and the orchestrator sends it to the
+worker that did the earlier job, which still has that job's context, with a
+short brief of what changed; when it can't reach that worker, a fresh spawn
+gets the whole brief. A judge's later look (the verifier, the reviewer, the
+acceptance tester ruling on its own check), and the planner's revision that
+reconsiders the approach after three review passes, is always a fresh worker; only a retry of its own job, refused or
+cut off at its turn cap, goes back to it. `continue_workers: false` in
+`.auto-dev.yml` turns this off. It doesn't choose the order of steps either:
+it runs `autodev.py next`, does the one action printed, and runs it again. It
+doesn't judge the build or write correction briefs; the workers that found a
+problem write those, and the orchestrator passes them on unedited. It never
+reads the code (a `lookup` worker answers its questions of fact in a line, and
+declines to say whether code is right, since the orchestrator would act on
+that verdict unchecked), and it sees the plan only as the parts `pr-write.md`
+quotes for the PR description. The run's history lives in
+`.auto-dev/state.json`, which only `autodev.py` writes, and each judge is a
+fresh worker on each new pass that sees only what its brief names (only a
+refused or capped retry of its own job goes back to it).
 
 ```
 Orchestrator (main agent) ── runs the `next` loop and the human gates; never reads code
 │
 ├─ Phase 1  Setup ......... ticket, then `next --repo`: profile (saved, or profiler + your OK), worktree
-├─ Phase 2  Planner ....... PLAN.md — conditions, SIZE CHECK, risk tier, steps
-│           Plan critic ..... checks it against the ticket and the code (one revision, one re-check)
+├─ Phase 2  Planner ....... PLAN.md — conditions, SIZE CHECK, risk tier, steps; then reviews
+│                             its own draft against the ticket and the code and fixes it
 │                             [optional post-plan gate]
 ├─ Phase 3  Acceptance tester  checks from the approved conditions, proven to fail, committed first
 ├─ Phase 4  Coder ......... code + tests, from PLAN.md, against the committed checks; quality gate green
@@ -175,19 +181,18 @@ weakening them. Verification is built around that:
   When / Then), its tricky edge case, and how it should be verified. Each kind
   of thing a run numbers has a prefix of its own (C for a code-review finding,
   S for a security-review finding, and so on), so a code means one thing
-  wherever you read it (`skills/auto-dev/references/tables.md`, *Codes*). A fresh plan critic, which
-  sees the ticket, the plan and the repo but never the planner's reasoning,
-  checks it in order: the whole ask and no more, conditions a test can decide,
-  every file and function it names opened and confirmed, every condition
-  covered by a step and a test, risk, and size. It also holds each
-  condition's planned tests against what the condition says: a condition
-  about behavior a user or caller of the running system sees whose `Verify
-  by` or only planned test is at the unit level is a blocker, and so is a
-  planned test that asserts an implementation detail the condition doesn't
-  state. Each blocker cites its evidence (a quoted ticket line or a
-  `path:line`), at most 7. The planner revises once; the critic re-checks
-  only the revision, and a blocker still open goes to you at the post-plan
-  gate (`agents/plan-critic.md`).
+  wherever you read it (`skills/auto-dev/references/tables.md`, *Codes*).
+  Once the draft is written, the planner reads a review checklist it hasn't
+  seen before (`skills/auto-dev/templates/plan-self-review.md`), re-reads the
+  task as if it hadn't written the plan, and checks it in order: the whole ask
+  and no more, conditions a test can decide, every file and function it names
+  opened and confirmed, every condition covered by a step and a test, risk,
+  and size. It also holds each condition's planned tests against what the
+  condition says: a condition about behavior a user or caller of the running
+  system sees is tested above the unit level when the repo's tests reach
+  higher, and no planned test asserts an implementation detail the condition
+  doesn't state. It fixes what it finds in `PLAN.md` in the same job, and can
+  raise the risk tier but never lower it.
 - **Acceptance checks, proven to fail first and committed.** Before any code
   is written, an acceptance tester writes black-box tests from the conditions
   alone: one for each condition's example and one for its edge case. Every
@@ -237,7 +242,8 @@ weakening them. Verification is built around that:
   leaves it to CI when it has no scoped form or the change has no test file:
   CI is the one full run of the test suite. When the gate has two or more test
   checks, or CI isn't watched, it runs every check whole. A red gate goes back
-  to the coder once (no round); red again, the run stops and asks you.
+  to the coder (no round), a second time only when the first correction
+  changed what fails; still red, the run stops and asks you.
 - **An independent verifier that runs things.** Once the build is pushed as a
   draft PR, a fresh verifier, spawned with the review while CI runs,
   **runs** the checks, judging against PLAN.md's conditions, not its
@@ -491,14 +497,15 @@ resume every follow-up job goes to a fresh spawn with its whole brief.
 
 The planner says whether the task fits one PR:
 
-- **FITS** — the pipeline runs every step: **6 worker roles** at every risk
-  level (planner, plan critic, acceptance tester, coder, verifier, reviewer);
-  a high-risk task gets a deeper review from the same reviewer, not more
-  workers. A test holds the happy path to its **spawn budget**: at most 5 worker
-  spawns to the first push and 7 to ready-for-review. Today it takes 4 and 6;
-  one plan revision makes it 6 and 8, since the critic's re-check is a spawn
-  too. A follow-up sent to the worker that did the job before it (the
-  revision, the re-check, a correction) counts as a spawn like a fresh one.
+- **FITS** — the pipeline runs every step: **5 worker roles** at every risk
+  level (planner, acceptance tester, coder, verifier, reviewer); a high-risk
+  task gets a deeper review from the same reviewer, not more workers. A test
+  holds the happy path to its **spawn budget**: at most 5 worker spawns to the
+  first push and 7 to ready-for-review. Today it takes 3 and 5, at either risk
+  level: the planner reviews its own draft in the job that wrote it, so the
+  plan costs one spawn. A revision you ask for at the post-plan gate adds one
+  (4 and 6). A follow-up sent to the worker that did the job before it (a
+  revision, a correction) counts as a spawn like a fresh one.
   The running-system pass, the runs on the old code, mutation and the
   held-back experiment add no spawn: they are part of the verifier's pass. A
   fault the running app showed that no check caught adds one, the acceptance
@@ -520,19 +527,20 @@ The planner says whether the task fits one PR:
   answer too).
 
 The planner also proposes a **risk tier**: high for security criteria, auth,
-payments, access control, secrets, a data migration or backward
-compatibility, else standard. The plan critic can raise it, and once the
-quality gate is green (the end of Phase 5), before anything is pushed, `next`
-re-checks it from the diff: a path with a whole word that names a sensitive area (auth,
-session, token, permission, payment, migration and the like, camelCase split),
-a path matching one of the profile's `sensitive_paths` globs, a line the build
-adds holding one of those words, or a large change (over 25 files or 800
-lines, lock files left out) makes it high. It never goes down. A high tier before the build turns on the post-plan
-gate; one raised after the build is shown at the ready-for-review gate. The
-tier decides how deep the review of the draft goes: a high tier runs the one
-reviewer at xhigh effort, with sensitive paths weighted hardest when the change
-touches them, and raises the cap on mutation testing from a few planted bugs
-to the full `mutation.max`.
+payments, access control, secrets, a data migration or backward compatibility,
+else standard. Its review of its own draft can raise it, and once the quality
+gate is green (the end of Phase 5), before anything is pushed, `next`
+re-checks it from the diff: a path with a whole word that names a sensitive
+area (auth, session, token, permission, payment, migration and the like,
+camelCase split), a path matching one of the profile's `sensitive_paths`
+globs, a line the build adds holding one of those words, or a large change
+(over 25 files or 800 lines, lock files left out) makes it high. It never goes
+down. A high tier before the build turns on the post-plan gate; one raised
+after the build is shown at the ready-for-review gate. The tier decides how
+deep the review of the draft goes: a high tier runs the one reviewer at xhigh
+effort, with sensitive paths weighted hardest when the change touches them,
+and raises the cap on mutation testing from a few planted bugs to the full
+`mutation.max`.
 
 ## Review on the draft PR
 
@@ -655,9 +663,8 @@ runs while the change is reviewed. The pipeline pauses for approval:
 - before the **main merge** (the PR merges into the run's base branch: the
   repo's default, `branches.base`, or the branch you name for the run; a merge
   into a branch other than the default leaves a Jira ticket In Review),
-- plus an optional **post-plan gate** (on for high-risk tasks, when the plan
-  critic left blockers open after the planner's one revision, which it lists,
-  or with `gates.post_plan`) and an optional **open-the-PR gate** before the first
+- plus an optional **post-plan gate** (on for high-risk tasks, or with
+  `gates.post_plan`) and an optional **open-the-PR gate** before the first
   push (with `gates.open_pr`, for repos that must not push unreviewed code).
 
 Every gate's summary is laid out the same way, for a person rather than for
@@ -741,7 +748,7 @@ run on the change, and the gate is asked again. What each option does is in
 - **Jira** only moves the ticket (In Progress → In Review → Done; Done only
   when the PR merges into the repo's default branch), and is skipped without
   a ticket. The ticket's text is stored at setup and given to
-  the planner and the plan critic, which have no Jira access
+  the planner, which has no Jira access
   (`skills/auto-dev/references/gates-and-jira.md`).
 - **CI** is watched with a time limit on the draft PR, again once it is marked
   ready (some workflows skip drafts), and after the merge. A draft with no
@@ -753,7 +760,8 @@ run on the change, and the gate is asked again. What each option does is in
   CI that can't be watched (none, GitLab, or a watch that timed out or found
   no checks), the quality gate runs the whole test suite before the push; when
   that is only learned after the push, `next` runs the gate again, every check
-  whole, before the ready-for-review gate, and a red run stops. When
+  whole, before the ready-for-review gate; a red run goes to the coder as on
+the Build stage's gate, and stops when it is still red after that. When
   a review pass leaves findings open, CI settles first, and red CI that the
   code caused is fixed in the same correction, on the same round. CI is
   watched on the pushed commit, even when an unpushed tests commit sits on top
@@ -1131,7 +1139,6 @@ so a new release is picked up without editing the plugin.
 | ---------------------------------------- | -------------------------------- | ----------------- | -------- |
 | Profiler (first run on a repo)           | `auto-dev:profiler`              | `sonnet` · high   | —        |
 | Planner (also reconsiders the approach after three review passes with must-fix findings) | `auto-dev:planner` | `opus` · high | — |
-| Plan critic                              | `auto-dev:plan-critic`           | `opus` · high     | —        |
 | Acceptance tester                        | `auto-dev:acceptance-tester`     | `sonnet` · high   | 120      |
 | Coder (the build, all corrections)       | `auto-dev:coder`                 | `opus` · medium   | 150      |
 | Verifier                                 | `auto-dev:verifier`              | `opus` · high     | —        |
@@ -1155,8 +1162,9 @@ hidden checks for the coder), each against the stronger setting it replaced:
   ([optimizing for cost and intelligence](https://platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence)).
 - **`opus` workers other than the coder run at `high`, above Opus's default
   (`medium`).** A worker's miss costs a correction round. 5.0 lowered the planner and the
-  reviews from `xhigh` to `high`: the plan critic now checks
-  the plan, and the run's time to its first push matters more.
+  reviews from `xhigh` to `high`: the plan is checked before the build (since
+  6.0 by the planner's own review of its draft), and the run's time to its
+  first push matters more.
 - **The coder runs at `medium`, Opus's default.** Its misses cost a
   correction round too, but in the scenarios `medium` missed nothing the
   ticket stated: it built every condition correctly, as `high` did, at a
@@ -1223,7 +1231,6 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `app-appeared.json` | `autodev.py app down` (Phase 6, for the verifier) | each new file the running app left in the worktree, with its session: kept out of the change set and the tree hash, and refused by `commit` (the run stops and asks you) until it is deleted, listed in the repository's local exclude file (unstaged first if it is in the index), or named for the change: by the fixer's Changed list, which is how your answer at the stop keeps it. A worker's own run rewriting it takes nothing in (`lib/appeared.py`) |
 | `metrics.json` | `autodev.py next`, each time it completes or stops the run | the run's numbers for tuning auto-dev: spawns per worker, and each spawn's seconds and tokens (input, output, cache read and cache write), and whether a follow-up offered to the worker that did the job before it went there or to a fresh spawn; how long each gate waited for you, kept apart from the workers' time; rounds spent, left and added; stops by their number; refused results; review findings kept and dropped; events and the build's diff size; and on a run that holds checks back the experiment's numbers (`held_back`). It also keeps the numbers that will decide whether a later release folds a worker away: each CI triage's class, with its cost and that of the correction a `CODE` led to (`ci_triage`); and each lookup by who asked it (`lookups`). A spawn's seconds run from one `next` call to the next, so they include the orchestrator's own turn. Tokens come from the plugin's hook (`skills/auto-dev/scripts/spawn-tokens.py`), which writes them to `<branch>.tokens.jsonl` beside the copy below; without the plugin install they are `null`, never estimated. Counts and times only, no code or task text. `next` writes the same file to `~/.config/auto-dev/metrics/<repo>/<branch>.json` (or `$AUTO_DEV_METRICS_DIR`, or `$XDG_CONFIG_HOME/auto-dev/metrics`), so it outlives the worktree. `tools/compare-metrics.py` sets two or more of these files side by side, per worker, with the difference (format and keys: `skills/auto-dev/scripts/lib/metrics.py`) |
 | `PLAN.md` | Phase 2 | the plan: the conditions (the testable contract), size check, risk tier and build steps |
-| `plan-review/` | Phase 2 | the plan critic's review (`<n>.md`): verdict, risk tier, blockers with evidence |
 | `acceptance/` | Phase 3 (the tester; its repairs in Phases 4–6) | the checks' `MANIFEST.md` (the checks themselves are ordinary test files in the worktree, committed before the build), their runs on the old code (`base-run/`; a check written after the build for a fault seen in the running app adds its run on the built code there), and `AMBIGUOUS.md`, a condition the tester found reads two ways |
 | `held-back/` | Phase 3, the tester, only with `held_back_checks: true` (an experiment) | the held-back checks: their manifest (`HELD_BACK.md`), the test files (`checks/`), their runs on the old code (`base-run/`) and later runs' output (`runs/`, moved in from `tmp/held-back/`). The folder is here only while the tester or the verifier works; otherwise `autodev.py` keeps it at `~/.config/auto-dev/held-back/<repo>/<branch>-<digest>/` (or under `$AUTO_DEV_HELD_BACK_DIR`, `$AUTO_DEV_PROFILES_DIR/_held-back` or `$XDG_CONFIG_HOME/auto-dev/held-back`), and deletes it there when the run completes or `cleanup-worktree` runs; after an abandoned run, delete it by hand |
 | `blocked/` | Phases 4–6, coder | build steps the coder stopped on, for the planner |
@@ -1243,18 +1250,18 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 
 Autonomous but bounded:
 
-- **One iteration budget per task** (default 4 revise rounds) covers the
-  planner's one revision for the critic and every fix loop (a review pass's
-  open findings and red CI share one; people's comments, or red CI alone,
-  get their own), one round each. The tester's one more go for gaps, a red
-  gate's correction and a `BLOCKED` step's re-dispatch are free, once each:
-  the same again stops and asks you. When the budget
-  runs out the run stops and names what is still open, except for review
-  findings before the PR is marked ready: those go to the ready-for-review gate, which names each one,
-  and you decide: ship them listed in the PR, add a round there to fix
-  them, or name what to fix first (that fix spends no round). To go on after a budget stop, say how many more rounds you
-  want (1 to 10): the run adds them and carries on from the step that
-  stopped. It never adds rounds unasked. Review rounds are capped in kind
+- **One iteration budget per task** (default 4 revise rounds) covers every fix
+  loop (a review pass's open findings and red CI share one; people's comments,
+  or red CI alone, get their own), one round each. The tester's one more go
+  for gaps and a `BLOCKED` step's re-dispatch are free, once each, and a red
+  gate's corrections (up to two) are free: past that the run stops and asks
+  you. When the budget runs out the run stops and names what is still open,
+  except for review findings before the PR is marked ready: those go to the
+  ready-for-review gate, which names each one, and you decide: ship them
+  listed in the PR, add a round there to fix them, or name what to fix first
+  (that fix spends no round). To go on after a budget stop, say how many more
+  rounds you want (1 to 10): the run adds them and carries on from the step
+  that stopped. It never adds rounds unasked. Review rounds are capped in kind
   too: after three review passes in a row each found must-fix issues, the
   next correction first goes to the planner to reconsider the approach,
   instead of asking the coder for one more patch.
@@ -1266,8 +1273,8 @@ Autonomous but bounded:
   new job); a second miss stops the run and asks you. Any other worker that
   returns no result is sent the same brief again, up to three spawns.
 - **No worker changes the contract.** The conditions, the checks and the
-  plan's intent change only through you, once the plan critic's one round is
-  over. A later worker that finds a criterion wrong
+  plan's intent change only through you, once the planner has returned the
+  plan. A later worker that finds a criterion wrong
   or missing reports it and the run stops (PR comment wording reaches the
   report only as the triager's summary, and CI logs never do); the acceptance
   tester alone repairs a check or adds one (for a fault the running app
@@ -1337,7 +1344,8 @@ skills/auto-dev/
   SKILL.md              the orchestrator's spine: the rules and the `next` loop
   references/           one runbook per stage (plan, build, ship), the
                         shared tables, the profile schema and the Jira steps
-  templates/            the artifact templates and the review rubric workers read by path
+  templates/            the artifact templates, the review rubric and the planner's
+                        self-review checklist, which workers read by path
     held-back/          the workers' instructions for the held-back experiment, which
                         reach a brief only when it is on
     instructions/       the parts of a worker's instructions only some spawns need

@@ -40,9 +40,11 @@ after that many seconds; a check stopped fails.
 
 It records the run in state.json (`gate_runs`: the tree, GREEN or RED, the
 failing reports, a digest of the gate it ran, the reports run on the change's
-tests (`scoped`) and left to CI (`skipped`), and whether CI was watched
-(`ci_watched`)), which `next` reads: a run counts only for that tree and that
-gate. It never commits, stages or edits a file itself.
+tests (`scoped`) and left to CI (`skipped`), whether CI was watched
+(`ci_watched`), and a digest of each failing check's output tail, numbers left
+out (`outputs`)), which `next` reads: a run counts only for that tree and that
+gate, and the same digests after a correction mean it changed nothing. It
+never commits, stages or edits a file itself.
 
 Prints one token, then one line per check (`pass`, `fail` or `skipped`, the
 report, the command, and for a scoped or skipped check why):
@@ -63,6 +65,7 @@ Exit codes:
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 from . import cmd_run
@@ -84,6 +87,14 @@ def gate_key(state):
     """A digest of the profile's gate as state.json holds it: a run of another
     gate (a check added, a command the fixer changed) says nothing of this one."""
     text = json.dumps(state["settings"].get("gate") or [], sort_keys=True)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def output_digest(tail):
+    """A digest of a failing check's output tail with every number taken out,
+    so a duration, a seed or a count of seconds doesn't make the same failure
+    look new."""
+    text = re.sub(r"\d+", "#", "\n".join(tail))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
@@ -220,7 +231,7 @@ def main(args):
     if args.timeout is not None and args.timeout <= 0:
         raise Fail("--timeout must be more than 0", CANNOT_RUN, "ERROR")
     watched = ci_watched(state)
-    before = print_tree(str(worktree))
+    before = first_tree = print_tree(str(worktree))
     plan = plan_checks(ad, state, worktree, gate)
     results = run_all(ad, worktree, gate, args.timeout, plan)
     tree = print_tree(str(worktree))
@@ -245,11 +256,15 @@ def main(args):
     failing = [r for r, _, status, _, _, _ in results if status == "fail"]
     scoped = [r for r, _, _, _, mode, _ in results if mode == "files"]
     skipped = [r for r, _, _, _, mode, _ in results if mode == "skip"]
+    outputs = {r: output_digest(t) for r, _, status, t, _, _ in results if status == "fail"}
     result = "RED" if failing else "GREEN"
+    asked = state.get("gate_asked") or {}
+    for t in (first_tree, tree):  # `next` counts asks with no run since the last one
+        asked.pop(t, None)
     state.setdefault("gate_runs", []).append(
         {"seq": st.seq(state), "tree": tree, "result": result, "failing": failing,
          "gate": gate_key(state), "scoped": scoped, "skipped": skipped,
-         "ci_watched": watched, "at": st.now()})
+         "ci_watched": watched, "outputs": outputs, "at": st.now()})
     why = " (the code changed on every run)" if changing else (
         " (a check rewrote the code; the gate ran again on it)" if rewrites else "")
     split = [f"{', '.join(scoped)} scoped to the change"] if scoped else []

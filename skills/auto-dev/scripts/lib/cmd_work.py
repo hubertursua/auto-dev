@@ -34,8 +34,8 @@ brief lookup --out <dir> --set worktree=<repo> --set question='<question>'
     (the verifier, the reviewer, the triager)
     keeps PLAN.md's digest on its state entry (a --retry keeps the first
     brief's): `record` refuses a return that changed PLAN.md.
-    A brief for a worker that never changes the repo (the planner, the plan
-    critic, the triager)
+    A brief for a worker that never changes the repo (the planner, the
+    triager)
     keeps the worktree's HEAD and the content of every file `git status` lists
     outside the artifact dir on its state entry, for `record`. A retry takes
     its own, and so does a brief `next` sends out again.
@@ -108,11 +108,10 @@ record <worker> <n>
     (`held_back.decided`, never overwritten; `held_back.first` sums them)
     and the pass's counts (`held_back.latest`).
     The planner's result must agree with PLAN.md (its size check and its
-    `Risk:` tier, which is high when it has Security/Compliance criteria), and
-    the plan critic's with its review file (plan-review/<n>.md: the verdict,
-    the blocker count, the tier). Every other file the return says the
-    worker wrote must pass check-artifact: SPEC_EVAL.md, CODE_REVIEW.md and
-    SECURITY_REVIEW.md. Each must exist.
+    `Risk:` tier, which is high when it has Security/Compliance criteria).
+    Every other file the return says the worker wrote must pass
+    check-artifact: SPEC_EVAL.md, CODE_REVIEW.md and SECURITY_REVIEW.md. Each
+    must exist.
     Spec problems (spec-problems/<worker>-<n>.md, counted by the result's
     `spec_problems` key): only the verifier, the reviewer and the triager in
     human mode may report one;
@@ -126,8 +125,8 @@ record <worker> <n>
     FIXED; for FIXED, its report names every path it changed, the run's
     settings in state.json as `.auto-dev/state.json`.
     On a match it updates state.json (for the planner's write-mode return, the
-    size check; a `risk: high` from the planner or the plan critic turns a run
-    that FITS high-risk with the post-plan gate on, and nothing turns it off; a
+    size check; a `risk: high` from the planner turns a run that FITS
+    high-risk with the post-plan gate on, and nothing turns it off; a
     note of what came back, and the result in the log `autodev.py next` reads) and
     prints `RECORDED` with the `next` token.
     Exit: 0 recorded; 1 the return is missing or malformed (`MISSING`,
@@ -144,9 +143,8 @@ check-artifact <file>
     Checks one artifact against its template before a worker returns it:
     PLAN.md (its headings in order, each condition's Example, Edge and Verify
     by lines, a `Risk:` line of standard or high, and a `Review effort:` line
-    of high or xhigh; an OVERSIZED plan may stop at its size check), a plan
-    review (plan-review/<n>.md: its verdict, tier and blockers, each with
-    Evidence and Change lines, at most 7), acceptance/MANIFEST.md, SPEC_EVAL.md
+    of high or xhigh; an OVERSIZED plan may stop at its size check),
+    acceptance/MANIFEST.md, SPEC_EVAL.md
     (its verdicts, its `Tree:` line, and each row's Level: one of none, unit,
     integration, end-to-end, running system, with `not verified against the
     running system: <reason>` when it is none or below the condition's Verify
@@ -666,7 +664,6 @@ def auto_values(worker, n, state, ad, mode):
         "checks_file": str(ad / "triage" / f"{mode or 'triage'}-{n}-checks.md"),
         "answer_file": str(ad / "lookups" / f"{n}.md"),
         "blocked_file": str(ad / "blocked" / f"coder-{n}.md"),
-        "review_file": str(ad / "plan-review" / f"{n}.md"),
         "deviations_file": str(ad / "deviations" / f"coder-{n}.md"),
         "spec_problem_file": str(ad / "spec-problems" / f"{worker}-{n}.md"),
         "fix_report": str(ad / overrides.FIX_DIR / f"fixer-{n}.md"),
@@ -1021,7 +1018,7 @@ def write_brief(state, where, worker, mode, given, retry=None, note=None):
                    f"{', '.join(unknown)}", FAILED, "REFUSED")
     directory.mkdir(parents=True, exist_ok=True)
     if ad is not None:
-        for sub in ("returns", "plan-review", "triage", "lookups", "blocked", "deviations",
+        for sub in ("returns", "triage", "lookups", "blocked", "deviations",
                     "spec-problems", overrides.FIX_DIR):
             (ad / sub).mkdir(exist_ok=True)
     path = directory / f"{worker}-{n}.md"
@@ -1335,9 +1332,7 @@ def written_files(worker, data, ad, state, n):
     other check reads (required-changes files are checked by coder_bound)."""
     nxt = data.get("next")
     files = []
-    if worker == "plan-critic":  # it has no shell to run check-artifact itself
-        files.append((ad / "plan-review" / f"{n}.md", True))
-    elif worker == "verifier" and nxt != "MUTATION_LEFT_CHANGES":
+    if worker == "verifier" and nxt != "MUTATION_LEFT_CHANGES":
         files.append((ad / "SPEC_EVAL.md", True))
     elif worker == "reviewer":
         files += [(ad / "CODE_REVIEW.md", True), (ad / "SECURITY_REVIEW.md", True)]
@@ -1370,9 +1365,6 @@ def result_issues(worker, data, ad, state, n):
             if value not in values:
                 issues.append(f"{key} is {data.get(key)!r}: write one of "
                               + ", ".join(sorted(values)))
-    elif worker == "plan-critic":
-        issues += critic_result_issues(data, ad / "plan-review" / f"{n}.md", ad / "PLAN.md",
-                                       state)
     elif worker == "acceptance-tester" and nxt in ("WRITTEN", "REPAIRED"):
         # Gaps are not a disagreement: `next` re-spawns the tester for them.
         art.manifest(ad / "acceptance" / "MANIFEST.md")
@@ -1425,32 +1417,6 @@ def plan_result_issues(data, plan, nxt):
                       "it back to FITS and put the size concern in Assumptions")
     if tier != "high" and any(art.is_security(c["id"]) for c in art.spec_conditions(plan)):
         issues.append("PLAN.md has Security/Compliance criteria but its `Risk:` is not high")
-    return issues
-
-
-def critic_result_issues(data, path, plan, state):
-    """The critic's result agrees with its review file, and doesn't lower the
-    tier: the plan's or the run's high risk stays high."""
-    if not path.exists():
-        return []  # written_files reports it
-    review = art.plan_review(path)
-    issues = []
-    if data.get("next") != review["verdict"]:
-        issues.append(f"next is {data.get('next')} but the review's verdict is "
-                      f"{review['verdict'] or 'missing'}")
-    if as_int(data, "blockers") != len(review["blockers"]):
-        issues.append(f"blockers is {data.get('blockers')} but the review lists "
-                      f"{len(review['blockers'])}")
-    if str(data.get("risk", "")).strip().lower() != review["risk"]:
-        issues.append(f"risk is {data.get('risk')} but the review's `Risk:` says "
-                      f"{review['risk']}")
-    try:
-        planned = art.risk(art.read(plan))
-    except art.ArtifactError:
-        planned = None
-    if review["risk"] == "standard" and (planned == "high" or state.get("high_risk")):
-        issues.append("the review's `Risk:` is standard but the run is high-risk: the "
-                      "critic can't lower the tier; write `Risk: high`")
     return issues
 
 
@@ -1915,12 +1881,11 @@ def record_ok(state, ad, worker, n, data):
             st.set_phase(state, 2, "stopped", "OVERSIZED")
             for number in (3, 4, 5, 6):
                 st.set_phase(state, number, "n/a", "")
-    # The tier only goes up: the planner proposes it, the critic confirms or
-    # raises it, and `next` re-checks it from the diff after the build.
-    if ok and worker in ("planner", "plan-critic") and state.get("size") == "FITS" and \
+    # The tier only goes up: the planner proposes it (its own review of the
+    # draft may raise it), and `next` re-checks it from the diff after the build.
+    if ok and worker == "planner" and state.get("size") == "FITS" and \
             str(data.get("risk", "")).strip().lower() == "high":
-        raise_risk(state, f"the {'plan critic' if worker == 'plan-critic' else 'plan'} "
-                   "says the risk is high")
+        raise_risk(state, "the plan says the risk is high")
     issued = next((b for b in state.get("briefs", [])
                    if b["worker"] == worker and b["n"] == n), {})
     log = state.setdefault("log", [])
@@ -1971,8 +1936,6 @@ def check_file(path):
                 "no `- step <n>: <what you built instead, and why>` line"]
         if name == "PLAN.md":
             return check_plan(path, text)
-        if parent == "plan-review":
-            return art.plan_review(path)["problems"]
         if name == held_back.MANIFEST:
             return held_back.manifest_problems(text, str(path))
         if name == "MANIFEST.md":
