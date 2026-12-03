@@ -3440,7 +3440,7 @@ def open_pr_gate(c):
 def ready_gate(c):
     return gate_question(c, "ready", {
         "Mark ready for review": c.cmd("gate", "ready", "proceed"),
-        # The user's words, codes and all (D2, C1): `gate` writes each code out.
+        # The user's words as typed (D2, C1 and all): `gate` records a key to the codes.
         "Fix these first (say what)":
             c.cmd("gate", "ready", "fix", "--reason", "<what the user wants fixed>"),
         "Hold (keep it a draft)": c.cmd("gate", "ready", "hold", "--reason", "<why>"),

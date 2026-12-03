@@ -32,7 +32,9 @@ are yours, besides steps 3–9 below:
 - **The ready-for-review gate (exit 5).** With pre-existing security findings
   it asks one more question per finding (_What each gate option does_ in
   `references/tables.md`): run the `mark triage-<ID>` line for each answer.
-  Then `gh pr ready`, as printed. When a pass left findings open for want of
+  Then `gh pr ready`, as printed. On `Fix these first (say what)`, run its
+  `AFTER` line with the user's words as they typed them, codes and all, then
+  `next`, which spawns the fixer. When a pass left findings open for want of
   a round, it also offers `Add a round and fix it`: for that answer run its
   `AFTER` line (it adds the round), then `next`, which starts the correction.
 
@@ -217,14 +219,14 @@ When `next` asks for it, write this for the user, filling every line from
 - **Quality gate:** <each check and its final status>
 - **Checked at:** <the verified commit>
 - **Review:** <must-fix fixed and open, from the code and security reviews; pre-existing findings the user ignored>
-- **Jira:** <transitions made | none — no ticket>
+- **Jira:** <transitions made, and the ticket left In Review when `next` says the PR merged off the default branch | none — no ticket>
 - **Iteration budget:** <remaining>/<total>
 
 **Assumptions:** <the ones a reviewer should know about>
 
-**Deviations from the plan:** <each step the coder built differently from the plan, and why (the `deviated from the plan` lines of the gate summaries) — or "none">
+**Deviations from the plan:** <each step the coder built differently from the plan, and why, as the gate summaries list them — or "none">
 
-**Overrides at a stop:** <each sign-off, fix and retry the user chose when the run stopped, as the ready-for-review gate summary's `Signed off by the user` / `Fixed at the user's instruction` / `Run again after the user fixed the cause` lines name them — or "none">
+**Overrides by the user:** <each sign-off, fix and retry the user chose at a stop or the ready-for-review gate, as the ready-for-review gate summary's `Signed off by the user` / `Fixed at the user's instruction` / `Run again after the user fixed the cause` lines name them — or "none">
 
 **Unresolved / skipped:** <unmet conditions, open findings, skipped steps — or "none">
 

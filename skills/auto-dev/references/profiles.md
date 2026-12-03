@@ -403,8 +403,8 @@ Fields:
     `profile.md`'s PR guidance line names it as not found.
 
   Whatever they say, the PR opens as a draft, the evidence block (the
-  acceptance results, quality gate, reviews, assumptions to check and the
-  commit they were checked at) is in it, and it ends with the
+  acceptance results, quality gate, reviews, overrides, assumptions to check
+  and the commit they were checked at) is in it, and it ends with the
   `Generated with [Claude Code](https://claude.com/claude-code)` line.
 
 ## Saved profiles

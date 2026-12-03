@@ -133,7 +133,8 @@ Orchestrator (main agent) ── runs the `next` loop and the human gates; never
                               writes a check for a fault the verifier saw in the running app,
                               committed before the coder fixes it (Phase 6)
             Lookup .......... reads code, diffs or long files and answers the orchestrator in a line
-            Fixer ........... at a stop, does what you said to fix it, and nothing more (any phase)
+            Fixer ........... at a stop or the ready-for-review gate, does what you said to fix,
+                              and nothing more (any phase)
 ```
 
 One document describes the work. `PLAN.md` holds the conditions, which answer
@@ -477,7 +478,8 @@ The planner says whether the task fits one PR:
   tester's fault mode, before the coder's correction. The profiler runs only when the repo has
   no saved profile (once more for each change you ask for to its draft), the triager only when CI fails or a person comments,
   `lookup` when the orchestrator needs a fact from the code, and the fixer
-  only when you tell a stopped run how to fix it. When `PLAN.md`
+  only when you tell a stopped run how to fix it, or name what to fix at the
+  ready-for-review gate. When `PLAN.md`
   has security criteria, the security reviewer for sensitive paths takes the
   regular one's place.
 - **OVERSIZED** — several independent deliverables or subsystems, or a large
@@ -678,9 +680,10 @@ run on the change, and the gate is asked again. What each option does is in
   else a Summary. A checklist box in the template is ticked only when the
   run's files show it is true. What auto-dev adds is the same in every repo:
   one **evidence block** (the acceptance results with their details folded,
-  the quality gate, the reviews, the assumptions to check and the commit they
-  were checked at) under the template's testing heading, else under
-  `## Verification`, and the closing `Generated with Claude Code` line. Only
+  the quality gate, the reviews, your overrides, the assumptions to check and
+  the commit they were checked at) under the template's testing heading, or
+  the heading the profile names, else under `## Verification`, and the
+  closing `Generated with Claude Code` line. Only
   the evidence block is held to auto-dev's wording checks (no internal IDs or
   pipeline terms); the whole description is checked for secrets and local
   paths, and a refresh replaces only the evidence block, so what you edit on
@@ -705,8 +708,9 @@ run on the change, and the gate is asked again. What each option does is in
   the run stops before its push and asks you to force-push it yourself: auto-dev
   never force-pushes. auto-dev has no staging step; the PR targets the base
   branch.
-- **Jira** only moves the ticket (In Progress → In Review → Done), and is
-  skipped without a ticket. The ticket's text is stored at setup and given to
+- **Jira** only moves the ticket (In Progress → In Review → Done; Done only
+  when the PR merges into the repo's default branch), and is skipped without
+  a ticket. The ticket's text is stored at setup and given to
   the planner and the plan critic, which have no Jira access
   (`skills/auto-dev/references/gates-and-jira.md`).
 - **CI** is watched with a time limit on the draft PR, again once it is marked
@@ -1106,7 +1110,7 @@ so a new release is picked up without editing the plugin.
 | Security reviewer (`PLAN.md` has security criteria) | `auto-dev:security-reviewer-sensitive` | `opus` · high | —        |
 | Triager (red CI, human PR comments)      | `auto-dev:triager`               | `sonnet` · high   | —        |
 | Orchestrator lookups                     | `auto-dev:lookup`                | `haiku` · medium  | —        |
-| Fixer (your instruction at a stop)       | `auto-dev:fixer`                 | `opus` · high     | —        |
+| Fixer (your instruction at a stop or the ready-for-review gate) | `auto-dev:fixer` | `opus` · high     | —        |
 
 `next` names each type as `auto-dev:<worker>`; a plugin install lists them as
 `auto-dev:auto-dev-<worker>`, and the orchestrator maps one to the other.
@@ -1179,8 +1183,8 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 
 | Path | Written by | Holds |
 | ---- | ---------- | ----- |
-| `profile.md` | Phase 1 | the resolved stack, where the profile came from, commands, branches, CI and Jira settings |
-| `state.json` | `autodev.py` only | the run's state: phases, size check, gates, budget and every round spent, and each quality-gate run (`gate_runs`) |
+| `profile.md` | Phase 1 | the resolved stack, where the profile came from, commands, branches, CI and Jira settings, and how the repo writes a commit and a PR |
+| `state.json` | `autodev.py` only | the run's state: phases, size check, gates, budget and every round spent, each quality-gate run (`gate_runs`), and what the codes the last gate showed stood for (`gate_codes`) |
 | `WORK_LOG.md` | generated from `state.json` | the same, for people to read |
 | `setup.log`, `setup.json` | `autodev.py init` | the setup commands' output and result |
 | `profile-origin.json`, `profile.yml`, `profile-retry.yml` | Phase 1 (`next`) | where the run's profile came from (the saved file and the checks left out of this run or kept at the gate-check question, a draft kept for this run only in `profile.yml`, or `.auto-dev.yml`), so a failed setup is retried from it; `profile-retry.yml` is the profile a retry re-read |
@@ -1204,7 +1208,7 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `spec-problems/` | Phase 6 | a condition a later worker found wrong or missing in `PLAN.md` (`<worker>-<n>.md`), for you to decide |
 | `lookups/` | any phase | lookup answers |
 | `tree/` | `autodev.py record` | a repo file a worker that never changes the repo changed anyway, as the worker left it, before `record` put it back (`tree/<worker>-<n>/<path>`) |
-| `override/` | at a stop, the fixer and `autodev.py next` | the fixer's report (`fixer-<n>.md`); the run's `PLAN.md` and checks as they were before it ran (`fixer-<n>.before/`), and, when it ended without fixing, the repo files it changed, as it left them, before they were put back (`fixer-<n>.after/`) |
+| `override/` | at a stop or the ready-for-review gate's fix, the fixer and `autodev.py next` | the fixer's report (`fixer-<n>.md`); the run's `PLAN.md` and checks as they were before it ran (`fixer-<n>.before/`), and, when it ended without fixing, the repo files it changed, as it left them, before they were put back (`fixer-<n>.after/`) |
 
 ## Safety
 
@@ -1218,8 +1222,8 @@ Autonomous but bounded:
   the same again stops and asks you. When the budget
   runs out the run stops and names what is still open, except for review
   findings before the PR is marked ready: those go to the ready-for-review gate, which names each one,
-  and you decide: ship them listed in the PR, or add a round there to fix
-  them. To go on after a budget stop, say how many more rounds you
+  and you decide: ship them listed in the PR, add a round there to fix
+  them, or name what to fix first (that fix spends no round). To go on after a budget stop, say how many more rounds you
   want (1 to 10): the run adds them and carries on from the step that
   stopped. It never adds rounds unasked.
 - **A capped worker gets one more go.** The coder (150 turns) and the

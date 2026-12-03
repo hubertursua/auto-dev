@@ -48,8 +48,9 @@ stops), and a `BLOCKED` step's one re-dispatch (blocked again in the same
 change stops). Free: every review pass (the verifier with the review), every
 quality-gate run, a user's "Revise plan" at the post-plan gate, a re-spawn after a
 worker failed once, the entry-point repair a plan revision calls for, a stop
-and whatever the user's answer to it runs (a fix, a retry, a sign-off), and
-the re-check after a sign-off. Open items a re-check finds are a new
+and whatever the user's answer to it runs (a fix, a retry, a sign-off), the
+re-check after a sign-off, and a fix the user names at the ready-for-review
+gate with the review pass on it. Open items a re-check finds are a new
 correction, paid as usual.
 
 ## Stop conditions
@@ -64,7 +65,7 @@ it (_Overriding a stop_, below).
 |---|---|---|
 | 1 | `gh` missing or signed out, `origin` not on GitHub, python3 < 3.9 or no PyYAML | `next` (setup) exit 4 |
 | 2 | invalid `.auto-dev.yml`, the profiler leaving no usable draft twice running (not ok, an invalid draft, or one of each), no test command in the quality gate, the user's Stop at the profile question or the gate-check question, a setup worker that never returned | `next` (setup) exit 4 |
-| 3 | a seeded file not gitignored, a setup command missing or failing (the run is kept: once the file the `REPORT` names is fixed, `auto-dev continue` runs setup again); in a worktree the user made, uncommitted changes, another task's run or a stray `.auto-dev/` there, or no `origin/<base>` it shares history with | `next` (setup) exit 4 |
+| 3 | a seeded file not gitignored, a setup command missing or failing (the run is kept: once the file the `REPORT` names is fixed, `auto-dev continue` runs setup again); in a worktree the user made, uncommitted changes, another task's run or a stray `.auto-dev/` there, or no `origin/<base>` it shares history with; a base origin doesn't have (the `REPORT` says whether it came from `--base`, `branches.base` or the default branch), before anything is made; a `--base` other than the base of the task's run that exists, which is fixed for that run | `next` (setup) exit 4 |
 | 4 | the run was started on auto-dev 3.x or 4.x | `resume` prints `OLD-VERSION` |
 | 5 | the task is too big for one PR | the planner returns `OVERSIZED` |
 | 6 | a worker did not return ok twice running: it stopped on purpose, failed, or one of each (lifted by `auto-dev continue`) | `next` records a second result that is not ok |
@@ -177,7 +178,7 @@ what they said, then run `next`.
 | | Hold (don't push yet) | `gate pr hold --reason "<why>"` | the run is held before anything is pushed |
 | | Stop | `gate pr stop --reason "<why>"` | the run stops; nothing is pushed |
 | Ready for review (Phase 6, once the reviews on the draft PR settle and CI on it was watched) | Mark ready for review | `gate ready proceed` | `gh pr ready`, then Jira In Review, CI once more, people's comments, the main gate |
-| | Fix these first (say what) | `gate ready fix --reason "<what the user wants fixed>"` (their words, codes and all: `gate` writes each code out) | the fixer does what they said and nothing more (no round); once it fixed something, the quality gate, a commit and a review pass run on it, and this gate is asked again. A fixer that proposes something else or can't do it changes nothing, and the gate asks again, saying so |
+| | Fix these first (say what) | `gate ready fix --reason "<what the user wants fixed>"` (their words as typed, codes and all: `gate` records a key to the codes they name) | the fixer does what they said and nothing more (no round); once it fixed something, the quality gate, a commit and a review pass run on it, and this gate is asked again. A fixer that proposes something else or can't do it changes nothing, and the gate asks again, saying so |
 | | Hold (keep it a draft) | `gate ready hold --reason "<why>"` | the run is held; the PR stays a draft |
 | | Stop | `gate ready stop --reason "<why>"` | the run stops; the draft PR stays open |
 | | Add a round and fix it (only when a review pass left must-fix findings open for want of a round, before the PR is marked ready) | `budget raise --by 1` | one round is added; `next` spends it on the correction for what is open, then the review pass and the commit, and asks this gate again |
