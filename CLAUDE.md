@@ -52,9 +52,11 @@ that a script can check, add it there.
   `autodev.py init`, which reads YAML, may use PyYAML). Users run these with
   whatever `python3` they have.
 - **Shared code goes in `scripts/lib/`**, imported by `autodev.py` (and by
-  `check-tests.py`, which shares `lib/protected.py` and `lib/testfiles.py`, and
+  `check-tests.py`, which shares `lib/protected.py` and `lib/testfiles.py`,
   `validate-config.py`, which checks a form's placeholder with
-  `lib/cmd_run.py`'s `quoted_placeholder`, the rule `run` applies). Modules
+  `lib/cmd_run.py`'s `quoted_placeholder`, the rule `run` applies,
+  `check-fresh.py`, which shares `lib/appeared.py`, and `spawn-tokens.py`,
+  which shares `lib/metrics.py` and `lib/state.py`). Modules
   there aren't run directly, so they need no shebang, no executable bit and no
   README mention. A new subcommand's docstring is its `--help`, as for a script.
 - **Keep the CLI contract.** Each script's docstring is its `--help` and lists
@@ -127,10 +129,12 @@ that a script can check, add it there.
   to any branch and on pushes to `eval/**`. Never create or delete a repo per
   eval: deleting one needs a token that can delete any repo the user can reach.
 - **The measured set** shows whether a change makes a run cheaper or faster
-  without making it worse: evals 5 (small, standard risk), 2 (standard risk,
-  the correction path), 1 (high risk) and 60 (crosses a checkpoint: add
-  `checkpoint_events: 25` to the `.auto-dev.yml` on its base branch after
-  `eval-run.py setup`, and continue each checkpoint in a fresh session). No
+  without making it worse: evals 5 (small, standard risk), 2 (standard risk;
+  may take a correction), 1 (high risk) and 60 (eval 1's task again, with
+  held-back checks off, set to cross a checkpoint), so the set holds two runs
+  of the same high-risk task. Give eval 60 the checkpoint at setup: `python3
+  tools/eval-run.py setup … --eval 60 --yml <file>`, where the file holds
+  `checkpoint_events: 25`, and continue each checkpoint in a fresh session. No
   fresh-run eval forces a correction, so read `rounds.spent` in each run's
   `metrics.json` and compare like with like. Run the set twice before the
   change and twice after, save each run's `metrics.json` copy outside the repo,

@@ -72,8 +72,10 @@ ln -s /path/to/auto-dev/skills/auto-dev ~/.claude/skills/auto-dev
 ```
 
 Without the plugin, its hook (`hooks/hooks.json`) doesn't run, so a run's
-`metrics.json` has no token counts: they are `null`. Everything else works the
-same.
+`metrics.json` has no token counts: they are `null`. A `CONTINUE` line names
+the earlier job without its agent ID, and `metrics.json` can't tell a
+continued worker from a fresh one (`continued` is `null`). Everything else
+works the same.
 
 ## What it does
 
@@ -125,7 +127,8 @@ its questions of fact in a line, and declines to say whether code is right,
 since the orchestrator would act on that verdict unchecked), and it sees the
 plan only as the parts `pr-write.md` quotes for the PR description.
 The run's history lives in `.auto-dev/state.json`, which only `autodev.py`
-writes, and each judge is a fresh worker that sees only what its brief names.
+writes, and each judge is a fresh worker on each new pass that sees only what
+its brief names (only a refused or capped retry of its own job goes back to it).
 
 ```
 Orchestrator (main agent) ── runs the `next` loop and the human gates; never reads code
@@ -1335,8 +1338,8 @@ skills/auto-dev/
                         (a mode, a step a setting turns off), which its brief
                         carries when they apply
   scripts/              the Python helpers listed under Dependencies
-    lib/                shared code for autodev.py, check-tests.py and
-                        validate-config.py (not run directly)
+    lib/                shared code for autodev.py and the other scripts
+                        (not run directly)
   evals/                evals.json (pipeline evals, with fixtures in files/)
                         and trigger-eval.json (should / shouldn't trigger)
 tests/                  unit tests for the helper scripts, tools/ and the eval fixtures
