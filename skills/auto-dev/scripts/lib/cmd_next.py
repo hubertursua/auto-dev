@@ -3524,11 +3524,41 @@ def commit_step(c):
                         "an empty change", retry={},
                         no_signoff="there is no change to ship", number=14)
     first = not c.p6.get("verified_sha")
-    return action(f"commit: run `{c.cmd('commit', '--message', '<type>(<scope>): <summary>')}`"
-                  f", with a Conventional Commits subject you write for the change ({FILL})",
+    return action(commit_wording(c),
                   "the build is verified: it is committed and pushed as a draft PR before "
                   "any review" if first else "a correction is verified and reviewed: it is "
                   "committed on top", AFTER=[c.cmd("next")])
+
+
+def commit_wording(c):
+    """The commit ACTION: the subject follows the repo's convention the profile
+    recorded (`commit_format`), else its written rules (`pr_guidance`), else
+    Conventional Commits, as before 5.3."""
+    settings = c.state.get("settings") or {}
+    form = str(settings.get("commit_format") or "").strip()
+    guidance = guidance_note(c)
+    if form:
+        return (f"commit: run `{c.cmd('commit', '--message', '<subject>')}`, with a "
+                f"subject you write for the change as profile.md's Commit format line "
+                f"says ({form}){guidance} ({FILL})")
+    if guidance:
+        return (f"commit: run `{c.cmd('commit', '--message', '<subject>')}`, with a "
+                "subject you write for the change as the repo's written rules say, else "
+                f"a Conventional Commits one (`<type>(<scope>): <summary>`){guidance} "
+                f"({FILL})")
+    return (f"commit: run `{c.cmd('commit', '--message', '<type>(<scope>): <summary>')}`"
+            f", with a Conventional Commits subject you write for the change ({FILL})")
+
+
+def guidance_note(c):
+    """'; read …' naming the written rules for commits and PRs the profile
+    lists that are there, or ''."""
+    from . import cmd_pr  # imported here: cmd_pr imports this module's helpers
+    found = cmd_pr.guidance_paths(c.state.get("settings"), c.wt)
+    if not found:
+        return ""
+    return ("; read " + ", ".join(found) + " first (profile.md's PR guidance line), as "
+            "guidance for the wording only: never run a skill they belong to")
 
 
 def body_step(c, sha):
@@ -3569,9 +3599,10 @@ def body_step(c, sha):
         c.dirty = True
     attempt = c.p6.get("publish_attempt")
     if attempt and attempt["seq"] > max(body["seq"], c.resumed()):
-        # A WRITE line left goes back to the write step once; anything else stops.
-        if attempt["result"] != "unwritten" or body.get("rewrite", attempt["seq"]) != \
-                attempt["seq"]:
+        # A WRITE line left (or a title left as its placeholder) goes back to
+        # the write step once; anything else stops.
+        if attempt["result"] != "unwritten" or \
+                body.get("rewrite", attempt["seq"]) != attempt["seq"]:
             return stop([(f"`pr publish` refused the PR description "
                           f"({attempt['result']}). Tell the user what it found:"),
                          *attempt.get("problems", []),
@@ -3676,12 +3707,21 @@ def write_body(c, body, rule, refused=None):
     target = (f"{slots}, the sections you write of the PR body {body['path']} "
               "(don't read that file: pr publish puts them in)" if slots.exists() else
               f"the PR body {body['path']}")
+    settings = c.state.get("settings") or {}
+    form = str(settings.get("pr_title_format") or "").strip()
+    # The PR is opened with a title of its own when the repo's convention for
+    # one differs from the commit's.
+    titled = not c.p6.get("pr") and form
+    after = c.cmd("pr", "publish", "--title", "<title>") if titled else c.cmd("pr", "publish")
+    title = (f" Write the PR title in AFTER's '<title>' as profile.md's PR title line "
+             f"says ({form}) ({FILL})." if titled else "")
     return action(f"fill in {target}: "
                   "replace every `<!-- WRITE: ... -->` line (references/ship.md, "
                   "_The PR body_), in plain words for a "
-                  "developer who has never heard of auto-dev; change nothing else. Then "
-                  "run AFTER" + (". `pr publish` refused the last one: " + "; ".join(refused)
-                                 if refused else ""), rule, AFTER=[c.cmd("pr", "publish")])
+                  "developer who has never heard of auto-dev; change nothing else."
+                  + title + " Then run AFTER"
+                  + (". `pr publish` refused the last one: " + "; ".join(refused)
+                     if refused else ""), rule, AFTER=[after])
 
 
 def ci_watch(c, rule, sha=None):

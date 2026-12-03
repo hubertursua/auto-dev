@@ -13,7 +13,8 @@ Usage:
 --profile checks a saved profile (the file scripts/profile-path.py names)
 instead: only the profile keys are allowed (stack, setup, gate, test_notes,
 worktree_files, symbol_lookup, property_testing, run_recipe,
-old_code_runs, publish_app_output, held_back_checks, sensitive_paths, ci), and
+old_code_runs, publish_app_output, held_back_checks, sensitive_paths, ci,
+commit_format, pr_title_format, pr_body, pr_guidance), and
 `setup` and `gate` are required. A missing or empty saved profile is invalid
 (exit 1), not a pass.
 
@@ -35,11 +36,13 @@ Exit codes:
 """
 
 import difflib
+import posixpath
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lib import recipe  # the run recipe's schema, which `app` checks too
+from lib.cmd_pr import SUMMARY_LIKE, norm  # the headings that hold the summary
 from lib.cmd_run import quoted_placeholder  # the rule `run` applies too
 
 # The schema doc, located from this script so the path is right from any cwd.
@@ -90,6 +93,10 @@ TOP_LEVEL = {
     "held_back_checks": (bool, ("an experiment, off by default: one extra check per "
                                 "condition that the coder is not shown")),
     "worktree_files": (list, "gitignored files to seed each worktree with"),
+    "commit_format": (str, "how the repo writes a commit subject, with an example"),
+    "pr_title_format": (str, "how the repo writes a PR title, with an example"),
+    "pr_body": (dict, "template, evidence_heading, sections"),
+    "pr_guidance": (list, "files with the written rules for commits and PRs"),
     "sensitive_paths": (list, "globs of files the risk re-check treats as sensitive"),
     "branches": (dict, "base / prefix"),
     "ci": (str, "CI provider"),
@@ -106,7 +113,8 @@ TOP_LEVEL = {
 # checks itself. Repo policy (branches, budget, gates, Jira) stays in .auto-dev.yml.
 PROFILE_KEYS = ("stack", "setup", "gate", "test_notes", "worktree_files",
                 "symbol_lookup", "property_testing", "run_recipe", "old_code_runs",
-                "publish_app_output", "held_back_checks", "sensitive_paths", "ci")
+                "publish_app_output", "held_back_checks", "sensitive_paths", "ci",
+                "commit_format", "pr_title_format", "pr_body", "pr_guidance")
 PROFILE_REQUIRED = ("setup", "gate")
 assert set(PROFILE_KEYS) <= set(TOP_LEVEL), "PROFILE_KEYS must be TOP_LEVEL keys"
 BRANCHES = {"base": str, "prefix": str}
@@ -120,9 +128,26 @@ SYMBOL_PLACEHOLDER = "<symbol>"
 FILES_PLACEHOLDER = "<files>"
 TESTS_PLACEHOLDERS = ("<tests>", "<test>")
 ARGS_PLACEHOLDER = "<args>"  # where `autodev.py run` puts the words after `--`
+# How the repo writes a PR (`pr publish` reads it): its template, the heading
+# the evidence block goes under, and the headings its recent PRs use.
+PR_BODY = {"template": str, "evidence_heading": str, "sections": list}
+# Keys a release took out again: a file that still holds one is not refused
+# (a saved profile stays usable), only told the key does nothing.
+NO_LONGER_USED = {"pr_title_check": "auto-dev runs no PR title check; delete the key"}
+# Read into one line of an ACTION or profile.md.
+ONE_LINE = ("commit_format", "pr_title_format")
 
 errors: list[str] = []
 warnings: list[str] = []
+
+
+def repo_path(path):
+    """Whether `path` is relative and stays inside the repo."""
+    path = path.strip().replace("\\", "/")
+    if not path or path.startswith(("/", "~")) or (len(path) > 1 and path[1] == ":"):
+        return False
+    normal = posixpath.normpath(path)
+    return normal != ".." and not normal.startswith("../")
 
 
 def unknown_key(key, known, where):
@@ -318,14 +343,26 @@ def main() -> int:
             errors.append(f"top level: `{key}` is repo policy, not a profile key — "
                           f"set it in the repo's .auto-dev.yml instead")
             continue
+        if key in NO_LONGER_USED:
+            warnings.append(f"{key}: no longer used — {NO_LONGER_USED[key]}")
+            continue
         if key not in TOP_LEVEL:
             unknown_key(key, PROFILE_KEYS if profile else TOP_LEVEL, "top level")
             continue
         expected, _ = TOP_LEVEL[key]
         if key == "gate":
             check_gate(value, profile)
-        elif key in ("setup", "security_docs", "worktree_files", "sensitive_paths"):
+        elif key in ("setup", "security_docs", "worktree_files", "sensitive_paths",
+                     "pr_guidance"):
             check_str_list(value, key)
+            if key == "pr_guidance" and not profile and isinstance(value, list):
+                # A committed file may point the run only at the repo's own
+                # files; your own go in the profile you confirmed.
+                for i, item in enumerate(value):
+                    if isinstance(item, str) and not repo_path(item):
+                        errors.append(f"pr_guidance[{i}]: `{item}` is not a path inside "
+                                      "the repo; .auto-dev.yml may name only the repo's "
+                                      "own files (name your own in your saved profile)")
         elif key == "branches":
             if isinstance(value, dict) and "staging" in value:
                 errors.append("branches.staging: removed in 4.0. auto-dev no longer "
@@ -353,6 +390,20 @@ def main() -> int:
                     errors.append(f"symbol_lookup.{field}: the command must contain "
                                   f"{SYMBOL_PLACEHOLDER}, which is replaced by the "
                                   f"name looked up")
+        elif key == "pr_body":
+            check_mapping(value, PR_BODY, "pr_body")
+            if isinstance(value, dict):
+                if isinstance(value.get("sections"), list):
+                    check_str_list(value["sections"], "pr_body.sections")
+                for field in ("template", "evidence_heading"):
+                    text = value.get(field)
+                    if isinstance(text, str) and (not text.strip() or "\n" in text.strip()):
+                        errors.append(f"pr_body.{field}: must be one non-empty line")
+                heading = value.get("evidence_heading")
+                if isinstance(heading, str) and norm(heading) in SUMMARY_LIKE:
+                    errors.append(f"pr_body.evidence_heading: `{heading}` is where the "
+                                  "summary goes; name the section for the tests and their "
+                                  "results (or omit the key)")
         elif key == "run_recipe":
             # A profile holds the recipe. A repo's .auto-dev.yml may only turn
             # it off: its text is nobody's confirmation of a start command.
@@ -378,6 +429,9 @@ def main() -> int:
                 errors.append("property_testing: must name the library on one line, "
                               "with no backtick; write `none` for no library, or "
                               "omit the key")
+            if key in ONE_LINE and (not value.strip() or "\n" in value.strip()):
+                errors.append(f"{key}: must be one non-empty line; omit the key for "
+                              "auto-dev's default")
             if key == "ci" and value not in CI_PROVIDERS:
                 errors.append(
                     f"ci: `{value}` is not one of {', '.join(sorted(CI_PROVIDERS))}")

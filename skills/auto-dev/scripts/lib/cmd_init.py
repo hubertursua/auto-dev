@@ -431,6 +431,13 @@ def create_run(repo, worktree, branch, config, args, base, prefix, seed_from=Non
         "sensitive_paths": list(config.get("sensitive_paths") or []),
         # How to run the app (5.2): the recipe, `none` (turned off), or None.
         recipe.KEY: config.get(recipe.KEY),
+        # How the repo writes a commit and a PR (5.3), each "" / {} / [] when the
+        # profile recorded none: then a Conventional Commits subject, the
+        # commit's subject as the PR's title, and the repo's default template.
+        "commit_format": str(config.get("commit_format") or "").strip(),
+        "pr_title_format": str(config.get("pr_title_format") or "").strip(),
+        "pr_body": dict(config.get("pr_body") or {}),
+        "pr_guidance": [str(p) for p in config.get("pr_guidance") or []],
     }
     task = {"text": args.task, "ticket": args.ticket or "none",
             "ticket_url": args.ticket_url or "", "ask": args.ask or args.task}
@@ -616,6 +623,44 @@ def property_testing(config):
     return f"`{library}`" if library else "none — none in profile"
 
 
+def worktree_of(state):
+    return state.get("worktree") or state["repo"]["main_checkout"]
+
+
+def pr_lines(settings, worktree):
+    """profile.md's lines on how the repo writes a commit and a PR: what the
+    commit step and the PR description follow (references/ship.md)."""
+    from .cmd_pr import VERIFICATION, find_template, guidance_paths
+    body = settings.get("pr_body") or {}
+    named = str(body.get("template") or "").strip()
+    found = find_template(worktree, settings)
+    if named and found is not None and found == Path(worktree) / named:
+        template = f"`{named}`"
+    else:
+        template = (f"`{found.relative_to(worktree).as_posix()}` (the repo's default)"
+                    if found is not None else "none") + (
+            f" (`{named}` not found)" if named else "")
+    sections = [str(h) for h in body.get("sections") or []]
+    if found is None and sections:
+        template += "; sections of the repo's recent PRs: " + ", ".join(sections)
+    heading = str(body.get("evidence_heading") or "").strip()
+    evidence = (f"`{heading}`" if heading else
+                f"the template's testing section, else `{VERIFICATION}`")
+    listed = [str(p) for p in settings.get("pr_guidance") or []]
+    there = guidance_paths(settings, worktree)
+    gone = [p for p in listed if p not in there]
+    guidance = (", ".join(f"`{p}`" for p in there) or "none") + (
+        f" (not found: {', '.join(gone)})" if gone else "")
+    return [
+        "- **Commit format:** " + (settings.get("commit_format") or
+                                   "Conventional Commits — none in profile"),
+        "- **PR title:** " + (settings.get("pr_title_format") or
+                              "the commit's subject — none in profile"),
+        f"- **PR body:** template {template}; the evidence under {evidence}",
+        f"- **PR guidance:** {guidance}",
+    ]
+
+
 def sensitive_paths_text(settings):
     globs = settings.get("sensitive_paths") or []
     return ", ".join(f"`{g}`" for g in globs) or "none declared"
@@ -663,6 +708,7 @@ def render_profile(state, config, args, seeded, missing, missing_docs=()):
                                       "off — `old_code_runs: false`"),
         "- **App output in the PR:** " + ("shown" if s["publish_app_output"] else
                                               "not shown — `publish_app_output: false`"),
+        *pr_lines(s, worktree_of(state)),
         # Only on a run that holds checks back: every worker reads this file.
         *([f"- **Held-back checks:** {held_back.profile_line(config)}"]
           if config.get(held_back.SETTING) is True else []),
