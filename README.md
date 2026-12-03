@@ -481,7 +481,7 @@ The planner says whether the task fits one PR:
   only when you tell a stopped run how to fix it, or name what to fix at the
   ready-for-review gate. When `PLAN.md`
   has security criteria, the security reviewer's brief tells it to weight
-  the sensitive paths they name hardest; it is the same spawn.
+  the sensitive paths `PLAN.md` names hardest, with no extra spawn.
 - **OVERSIZED** — several independent deliverables or subsystems, or a large
   file count. auto-dev builds nothing and hands the task back with its reasons
   and suggested lines to split along. Jira is left alone, and the worktree and

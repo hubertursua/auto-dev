@@ -2532,8 +2532,8 @@ class ShipTest(NextCase):
         self.assertEqual(self.sets(*sec)["leads"], "none")
 
     def security_brief(self, criteria=True):
-        """The panel's spawn on a high-risk pass: (the action, the security
-        reviewer's brief values). Without `criteria`, PLAN.md loses its
+        """The panel's spawn on a high-risk pass: (the security reviewer's
+        agent type, its brief values). Without `criteria`, PLAN.md loses its
         Security/Compliance criteria before the pass starts."""
         self.draft_pr()
         if not criteria:
@@ -2543,24 +2543,25 @@ class ShipTest(NextCase):
                             + "## Size check" + text.split("## Size check")[1])
         self.verifier_first()
         out = self.next(0)
-        sec = next(j for j in self.spawned(out) if j[0].startswith("security"))
+        jobs = self.spawned(out)
+        sec = next(j for j in jobs if j[0].startswith("security"))
         values = {}
         for line in (self.dir / "briefs" / f"{sec[0]}-{sec[1]}.md"
                      ).read_text().splitlines()[1:]:
             if not line.startswith("  "):
                 name, _, value = line.partition(": ")
                 values[name] = value
-        return out, values
+        return out["AGENT"][jobs.index(sec)], values
 
     def test_security_criteria_weight_the_sensitive_paths_in_the_one_reviewer(self):
-        out, values = self.security_brief()
-        self.assertIn("auto-dev:security-reviewer", out["AGENT"])
+        agent, values = self.security_brief()
+        self.assertEqual(agent, "auto-dev:security-reviewer")
         self.assertEqual(values["sensitive_weight"],
                          "Weight the sensitive paths `PLAN.md` names hardest.")
 
     def test_a_plan_without_security_criteria_gets_none_for_the_weight(self):
-        out, values = self.security_brief(criteria=False)
-        self.assertIn("auto-dev:security-reviewer", out["AGENT"])
+        agent, values = self.security_brief(criteria=False)
+        self.assertEqual(agent, "auto-dev:security-reviewer")
         self.assertEqual(values["sensitive_weight"], "none")
 
     def test_a_security_must_fix_is_verified_then_corrected(self):
