@@ -31,11 +31,12 @@ Phase 1  Setup   → find or research the repo's profile, create (or adopt) the 
 Phase 2  Plan    → PLAN.md (conditions, size, risk, steps), which the planner
                    reviews itself; then the post-plan gate if it's on            (Plan)
 Phase 3  Tests   → acceptance checks for the approved plan, committed first      (Plan)
-Phase 4  Build   → the coder builds from the plan and runs the quality gate     (Build)
+Phase 4  Build   → the coder builds from the plan, runs the quality gate, then
+                   verifies its own work and writes SPEC_EVAL.md             (Build)
 Phase 5  Gate    → you run `autodev.py quality-gate` (no worker); risk re-check  (Build)
-Phase 6  Ship    → draft PR; the verifier and the review, alongside CI;
-                   one correction for what is open and red CI; ready gate,
-                   main gate, merge                                             (Ship)
+Phase 6  Ship    → draft PR; the review (code, security and the coder's
+                   evidence), alongside CI; one correction for what is open
+                   and red CI; ready gate, main gate, merge                     (Ship)
 ```
 
 It runs straight through in one session, in three stages: **Plan**, **Build**,
@@ -51,17 +52,19 @@ One planner writes `PLAN.md`, then reviews its own draft against the ticket
 and the code and fixes what it finds, in the same job. The planner proposes
 the risk tier (its review can raise it), and `next` re-checks it from the
 diff once the quality gate is green, before anything is pushed; it never goes
-down. Every run gets one verifier and one reviewer (code and security). Depth
+down. The coder verifies its own work before it returns: the acceptance
+checks, its tests, its own probes, the mutation check and, when the profile
+has a run recipe, one pass against the running app (`autodev.py app`; with no
+recipe that pass is reported as not run, which never stops the run). It writes
+the evidence per condition to SPEC_EVAL.md. Every run then gets one reviewer
+(code, security, and the coder's evidence, which it spot-checks). Depth
 follows risk through the reviewer's effort, not more reviewers: a high-risk
 run's reviewer runs at xhigh effort and weights sensitive paths hardest when
-the change touches them, and the run gets the full mutation cap where a
-standard-risk run plants a few mutants. A finding on code the change didn't
-touch never blocks: the ready-for-review gate lists it. After three review
-passes in a row each found must-fix issues, the planner reconsiders the
-approach before the coder's next correction. The verifier runs its own
-probes on every run and, when the profile has a run recipe, one pass against
-the running app (`autodev.py app`); with no recipe that pass is reported as
-not run, which never stops the run.
+the change touches them, and the coder's mutation check gets the full cap
+where a standard-risk run plants a few mutants. A finding on code the change
+didn't touch never blocks: the ready-for-review gate lists it. After three
+review passes in a row each found must-fix issues, the planner reconsiders
+the approach before the coder's next correction.
 
 ## Paths
 
@@ -197,10 +200,9 @@ worker's model and tools are fixed by its agent file:
 | ------ | ---------- | -------------- | -------- |
 | Profiler (Phase 1, only with no saved profile) | `auto-dev:profiler` | `sonnet` · high | — |
 | Planner (Phase 2; settles a step the coder stopped; reconsiders the approach after three review passes with must-fix findings) | `auto-dev:planner` | `opus` · high | — |
-| Acceptance tester (Phase 3; repairs a check in Phases 4–6; in Phase 6, writes a check for a fault seen in the running app) | `auto-dev:acceptance-tester` | `sonnet` · high | 120 |
-| Coder: the build and every correction | `auto-dev:coder` | `opus` · medium | 150 |
-| Verifier (Phase 6, with the review on every pass) | `auto-dev:verifier` | `opus` · high | — |
-| Reviewer (Phase 6, every risk level: code and security) | `auto-dev:reviewer` | `opus` · high | — |
+| Acceptance tester (Phase 3; repairs a check in Phases 4–6) | `auto-dev:acceptance-tester` | `sonnet` · high | 120 |
+| Coder: the build and every correction, each verified by the coder itself | `auto-dev:coder` | `opus` · medium | 150 |
+| Reviewer (Phase 6, every risk level: code, security and the coder's evidence) | `auto-dev:reviewer` | `opus` · high | — |
 | Triager: red CI, human PR comments (Phase 6) | `auto-dev:triager` | `sonnet` · high | — |
 | Your read-and-answer lookups | `auto-dev:lookup` | `haiku` · medium | — |
 | Fixer: the user's instruction at a stop or the ready-for-review gate | `auto-dev:fixer` | `opus` · high | — |

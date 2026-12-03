@@ -7,11 +7,14 @@ can resume on the new one. Newest first. The current version is in
 ## Upgrading from 5.3
 
 6.0 measures what each worker spawn costs and stops paying for what a worker
-repeats: one reviewer at every risk level instead of a high-risk panel, a
-worker's brief carries only the instructions its mode needs, and a worker's
-follow-up job can go back to that same worker. The spawn budget is unchanged,
-and a high-risk run now takes the same spawns as a standard-risk one. A saved profile or `.auto-dev.yml` that validated on 5.3
-still does.
+repeats: one reviewer at every risk level instead of a high-risk panel, the
+coder verifies its own work instead of a separate verifier, a worker's brief
+carries only the instructions its mode needs, and a worker's follow-up job can
+go back to that same worker. A happy path takes 3 spawns to the first push
+and 4 to ready-for-review, and a high-risk run now takes the same spawns as a
+standard-risk one. A saved profile or `.auto-dev.yml` that validated on 5.3
+still does (one that sets `held_back_checks` gets a warning: the key is no
+longer used).
 
 - **A run in flight on 5.x does not resume.** The run state is schema 6.
   `autodev.py resume` reports a 5.x run (schema 5) as `OLD-VERSION` and names
@@ -22,8 +25,8 @@ still does.
 - **One reviewer at every risk level.** The agent types `code-reviewer`,
   `review-judge`, `security-reviewer` and `security-reviewer-sensitive` are
   gone, with the panel's re-votes and `autodev.py votes` and `autodev.py
-  security-reviewer`. Every review pass spawns `auto-dev:reviewer` beside the
-  verifier, for code and security both; depth follows risk through its effort
+  security-reviewer`. Every review pass spawns `auto-dev:reviewer` alone, for
+  code, security and the coder's evidence; depth follows risk through its effort
   (the `EFFORT` line): the plan's `Review effort:` on a standard-risk run, at
   least `xhigh` on a high-risk one, whose brief also carries the weighting for
   sensitive paths when the change touches them. A finding on code the change
@@ -37,27 +40,72 @@ still does.
   remove the stale `code-reviewer.md`, `review-judge.md`,
   `security-reviewer.md` and `security-reviewer-sensitive.md` links.
 - **A follow-up job goes to the worker that did the job before it.** In the
-  same session, the planner's revision, the plan critic's re-check of it, the
-  coder's correction (after the verifier, the review, red CI or the quality
-  gate), a refused result's retry and a capped worker's re-spawn go to the
+  same session, the planner's revision, the coder's correction (after the
+  review, red CI or the quality gate) and its verification, a refused result's
+  retry and a capped worker's re-spawn go to the
   worker that did the earlier job: `next` prints a `CONTINUE` line under the
   `AGENT`, and the orchestrator sends the `PROMPT` to that worker with the
   SendMessage tool. The worker reads a short brief of what changed
   (`briefs/<worker>-<n>.continue.md`); when the worker can't be reached, a
   fresh spawn reads the whole brief, and the run never stops for it. A judge's
-  later look (the verifier, the reviewer, and the acceptance tester's repair
-  and fault modes), the planner's revision that reconsiders the approach after
+  later look (the reviewer, and the acceptance tester's repair mode), the
+  planner's revision that reconsiders the approach after
   three review passes, and any job after a checkpoint or `resume` always gets
   a fresh spawn. A continued
   worker's turn count starts again. **New `.auto-dev.yml` key:**
   `continue_workers`, default `true`; `false` sends every job to a fresh
   spawn. A saved profile can't set it.
-- **Instructions on demand.** The verifier's and the acceptance tester's
+- **The coder verifies its own work; the verifier is gone.** Before it returns
+  a build or a correction, the coder does what the verifier did: `autodev.py
+  verify prep`, every acceptance check, its own probes, the mutation check
+  (`autodev.py mutants run`), the runs on the old code and, with a run recipe,
+  the pass against the running app; it writes `SPEC_EVAL.md`, the evidence per
+  condition. `record` refuses a coder's `BUILT` with no `SPEC_EVAL.md`, with a
+  condition missing from it, a verdict that isn't one of `met`, `partial`,
+  `unmet`, `manual`, or a `Tree:` line that isn't the code as returned; the
+  level and running-system checks `check-artifact` made on the verifier's
+  report now apply to the coder's. A condition the code fails is the coder's to
+  fix, and so is a fault the running app shows (with a test of its own). The
+  agent type `auto-dev:verifier` and its result tokens (`ALL_MET`, `CORRECT`,
+  `REPAIR`) are gone; the coder may return `MUTATION_LEFT_CHANGES`, which is
+  stop #10 now, in the Build stage too. A review pass spawns only the reviewer.
+  The coder has a new `verify` mode, which `next` spawns at no round when
+  another worker (the acceptance tester's repair, the fixer) or an outside
+  commit changed the code since its last verification, or a fix changed
+  PLAN.md's conditions, when the risk re-check
+  raises the tier after the build (for the high-risk mutation cap), and when
+  you retry the stop for missing running-app evidence. If you linked the agents
+  by hand (*Install without the plugin* in `README.md`), remove the stale
+  `verifier.md` link.
+- **The reviewer judges the coder's evidence.** It reads `SPEC_EVAL.md`
+  against the diff and the checks, re-runs a check or two, and raises a
+  finding in the new must-fix category `evidence` when a condition's evidence
+  doesn't show it holds; a condition the coder left unmet is a correctness
+  finding. These go to the coder through the usual correction. The reviewer
+  also gets the checks you kept at a stop (`checks_kept`).
+- **Mutation runs before the push.** The mutation check now runs inside the
+  coder's job, while no other worker reads the tree, so the runner no longer
+  waits for a reviewer: `autodev.py mutants run --reviewer-wait` is gone, and
+  so is its `NOT_RUN` for a reviewer still out.
+- **The coder runs any test.** Its brief no longer limits which tests it may
+  run or when: the gate list gives each check its whole `run` line and a test
+  check its scoped ones, and the test lines end with the whole test check.
+  `autodev.py run` no longer prints a `warning:` for a whole run (nor a
+  `warning` key in `--json`). `autodev.py quality-gate` is unchanged.
+- **No fault mode, no held-back checks.** The acceptance tester's `fault` mode
+  (`UNREACHABLE`, base runs reading `failed on the built code`, `MANIFEST.md`'s
+  `<id> (Running)` rows and `SPEC_EVAL.md`'s `## Faults the running system
+  showed`) is gone: the coder fixes a fault it sees in the running app itself.
+  The held-back checks experiment is removed: `held_back_checks` is no longer
+  used (`validate-config.py` warns and the run ignores it), and no
+  `held-back/` folder is written, in the worktree or under
+  `~/.config/auto-dev/held-back/`; a folder an older run left there can be
+  deleted. `metrics.json` has no `held_back` key.
+- **Instructions on demand.** The coder's and the acceptance tester's
   instructions for one mode, or for a step a setting turns off (the running-app
-  pass, the runs on the old code, mutation), moved word for word from their
-  agent files to `skills/auto-dev/templates/instructions/`. `autodev.py brief`
-  puts the parts a spawn needs into its brief. Nothing changes in what a worker
-  is told to do.
+  pass, the runs on the old code, mutation), are in
+  `skills/auto-dev/templates/instructions/`. `autodev.py brief` puts the parts
+  a spawn needs into its brief.
 - **`metrics.json` is format 2.** It adds each spawn's wall time and tokens
   (`spawns.list`, `spawns.seconds`, `tokens`), how long each gate waited for
   you (`gates`), the run's time with and without those waits (`time`), which

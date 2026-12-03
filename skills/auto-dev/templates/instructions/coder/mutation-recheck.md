@@ -1,5 +1,7 @@
-<!-- auto-dev: part of the verifier's instructions: step 8's re-check of a kept mutant set. `autodev.py brief` puts everything below this comment into the brief's `part_mutation_recheck` line on a re-check; otherwise that line is `none`. Moved word for word from the agent file; the double-braced `part_mutation_recheck` line in mutation.md, beside this file, marks where it goes. -->
-   - RE-CHECK: first, add new mutants ONLY on changed source lines that are not
+<!-- auto-dev: part of the coder's instructions (_Verify your work_): step 8's re-check of a kept mutant set. `autodev.py brief` puts everything below this comment into the brief's `part_mutation_recheck` line when the run's mutation cap is above 0, as `part_mutation` is; otherwise that line is `none`. Moved from the verifier's instructions when the coder took over its work (6.0); the double-braced `part_mutation_recheck` line in mutation.md, beside this file, marks where it goes. -->
+   - RE-CHECK (evidence/mutation-set.json is there: an earlier job chose the
+     set, or your own run before a fix in this job did): first, add new
+     mutants ONLY on changed source lines that are not
      in evidence/mutation-base.diff (code written since the set was chosen),
      within the cap, and append them to mutation-set.json. Then run
      `python3 {{skill_dir}}/scripts/autodev.py mutants select --dir {{artifact_dir}}`.

@@ -35,8 +35,7 @@ MODE_RE = re.compile(r"^## Mode: ([a-z-]+)\s*$", re.MULTILINE)
 AUTO = {"worktree", "artifact_dir", "skill_dir", "base", "branch", "task", "ticket",
         "binding_rules", "test_command", "test_runs", "test_notes", "mutation_cap",
         "gate_commands", "acceptance_paths", "survivors", "result_file",
-        "symbol_lookup", "property_testing", "run_recipe", "old_code_runs", "run_notes",
-        "extra_rules",
+        "symbol_lookup", "property_testing", "run_recipe", "old_code_runs",
         "pass",
         "tree", "cut", "pr",
         "triage_file", "checks_file",
@@ -56,9 +55,8 @@ RESULTS = {
     "profiler": {"CONFIRM"},
     "planner": {"FITS", "OVERSIZED", "REVISED", "PLAN_REVISED", "UPDATE_OLD_TEST",
                 "SPEC_IMPOSSIBLE"},
-    "acceptance-tester": {"WRITTEN", "REPAIRED", "STANDS", "UNREACHABLE"},
-    "coder": {"BUILT", "BLOCKED"},
-    "verifier": {"ALL_MET", "CORRECT", "REPAIR", "MUTATION_LEFT_CHANGES"},
+    "acceptance-tester": {"WRITTEN", "REPAIRED", "STANDS"},
+    "coder": {"BUILT", "BLOCKED", "MUTATION_LEFT_CHANGES"},
     "reviewer": {"CLEAN", "MUST_FIX"},
     "triager": {"CODE", "INFRA", "FLAKY", "SECRET", "UNKNOWN", "TRIAGED"},
     "lookup": {"ANSWERED", "OUT_OF_SCOPE"},
@@ -72,7 +70,6 @@ MODE_RESULTS = {
     ("planner", "blocked"): {"PLAN_REVISED", "UPDATE_OLD_TEST", "SPEC_IMPOSSIBLE"},
     ("acceptance-tester", "write"): {"WRITTEN"},
     ("acceptance-tester", "repair"): {"REPAIRED", "STANDS"},
-    ("acceptance-tester", "fault"): {"WRITTEN", "UNREACHABLE"},
     ("triager", "ci"): {"CODE", "INFRA", "FLAKY", "SECRET", "UNKNOWN"},
     ("triager", "human"): {"TRIAGED"},
 }
@@ -159,8 +156,8 @@ def kind(worker, slot):
 def render(worker, n, mode, values):
     lines = [f"# Brief — {worker} #{n}"]
     if "mode" not in values:
-        # A worker whose own slot is named `mode` (the verifier's pass kind)
-        # gets that one line, never a second.
+        # A worker whose own slot is named `mode` gets that one line, never a
+        # second.
         lines.append(f"mode: {mode or 'none'}")
     for name in sorted(values):
         value = str(values[name]).rstrip()

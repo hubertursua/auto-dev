@@ -1,7 +1,8 @@
-"""The verifier's mutation run, as a script: `autodev.py mutants run` and
-`mutants wait` (lib/cmd_mutants.py). The rules are the verifier's mutation
-step as of 4.19 (now templates/instructions/verifier/mutation.md, step 8 of
-agents/verifier.md), in code.
+"""The coder's mutation run, as a script: `autodev.py mutants run` and
+`mutants wait` (lib/cmd_mutants.py). The rules are the mutation step of the
+coder's verification (templates/instructions/coder/mutation.md, step 8 of
+agents/coder.md's _Verify your work_), in code. It runs inside the coder's
+job, before anything is pushed, while no other worker reads the tree.
 
 `run` resolves the scoped command, takes the runner lock and starts a
 detached runner (`autodev.py _mutants-runner <dir>`), then waits for it up to
@@ -11,11 +12,7 @@ detached runner (`autodev.py _mutants-runner <dir>`), then waits for it up to
      evidence/mutation-base.diff, and saves the scoped command to
      evidence/mutation-cmd.txt;
   3. with mutants to run, refuses more than the run's cap (lib/state.py
-     `mutation_cap`) as MALFORMED, then waits for the reviewer briefed last
-     (spawned with the verifier) to write its result file: it reads the
-     same tree, and a mutant must never be planted under its eyes. It waits
-     up to `mutants run`'s --reviewer-wait seconds; still out then, the run
-     is NOT_RUN;
+     `mutation_cap`) as MALFORMED;
   4. with mutants to run, sizes the run by one cold run (a pass that chose the
      set always measures; a kept set reuses evidence/mutation-cold-run.txt
      when it holds a number above 0), the timeout 3 x that, and runs mutate.py
@@ -63,7 +60,6 @@ WAIT = 170
 POLL = 2
 YOUNG = 30          # seconds a lock without a pid yet counts as a runner starting
 LIVE_CAP = 4 * 3600  # the longest the runner waits on another live mutate.py run
-REVIEWER_WAIT = 1200  # the longest it waits for the pass's reviewer to return
 TIMED_OUT = re.compile(r"timed out after \d+(\.\d+)?s")
 
 # Tokens `run` and `wait` print, and their exit codes.
@@ -362,35 +358,6 @@ def mutate_until_done(ad, wt, command, cap, timeout):
         return code
 
 
-def reviewer_out(ad, state):
-    """The result file the pass's reviewer has yet to write, or None. The
-    reviewer is spawned with the verifier at every risk level and reads the
-    same tree, so no mutant goes in before it returns. The reviewer briefed
-    last is the one that may be out."""
-    briefs = [b for b in state.get("briefs", [])
-              if b.get("worker") == "reviewer" and not b.get("retried_as")]
-    if not briefs:
-        return None
-    path = Path(ad) / "returns" / f"reviewer-{max(b['n'] for b in briefs)}.json"
-    return None if path.exists() else path
-
-
-def wait_for_reviewer(ad, state, seconds):
-    """A note when the runner waited for the reviewer, else None; NOT_RUN when
-    it is still out after `seconds`."""
-    path = reviewer_out(ad, state)
-    if path is None:
-        return None
-    start = time.monotonic()
-    while not path.exists():
-        Stop.check()
-        if time.monotonic() - start >= seconds:
-            raise Outcome("NOT_RUN", f"the reviewer had not returned after {int(seconds)}s: "
-                          "it reads the same tree, so no mutant was planted")
-        time.sleep(POLL)
-    return f"waited {math.ceil(time.monotonic() - start)}s for the reviewer to return"
-
-
 def run_pass(ad, wt, state, opts):
     """Steps 1-5; returns (notes, mutate.py's exit) or raises Outcome."""
     cut = cmd_work.cut_commit(str(wt), state["repo"]["base"])
@@ -411,8 +378,7 @@ def run_pass(ad, wt, state, opts):
     if len(mutants) > cap:  # before any wait or timed run
         raise Outcome("MALFORMED", f"{FILES['mutants']} holds {len(mutants)} mutants, over "
                       f"this run's cap of {cap}")
-    waited = wait_for_reviewer(ad, state, opts.get("reviewer_wait", REVIEWER_WAIT))
-    notes = [waited] if waited else []
+    notes = []
     value = None if opts["new_set"] else saved_cold(ad)
     measured = value is None
     if measured:

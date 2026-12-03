@@ -77,8 +77,8 @@ symbol_lookup:
 # Optional: the property-based testing library the repo already depends on.
 # Omit it when the repo has none: auto-dev never installs one.
 property_testing: "<library>"
-# Optional: how to run the repo's app, for the verifier's running-system pass.
-# Each command is the repo's own; <args> is where the verifier's arguments go.
+# Optional: how to run the repo's app, for the coder's running-system pass.
+# Each command is the repo's own; <args> is where the coder's arguments go.
 run_recipe:
   seed: ["npm run build"]                 # before the start
   start: "npm run dev"
@@ -126,27 +126,17 @@ Fields:
   summary, when it has no `files` form or the change has no test file: with
   one test check, CI is the one full run of the test suite. When the gate has
   two or more test checks, or CI isn't watched, the quality gate runs every
-  check whole, test checks too. The coder runs only the test check
-  `run test` uses (below), and only scoped. The one exception is a
-  coder correction after a quality gate that found a test check failing: the
-  coder's brief then gives each test check the gate's latest run lists as
-  failing its line, scoped when it has a `files` form, else whole. A test
-  check the user signed off failing at a red-gate stop counts as green for the
-  rest of the run: it gets no such line, and the quality gate's correction
-  doesn't list its report. A test
-  check red only in CI or in the verifier's or a reviewer's corrections gets
-  no line beyond the scoped ones the coder already has; with no scoped form it
-  runs nothing, and the push lets CI confirm the fix.
+  check whole, test checks too. The coder runs any test check at any scope,
+  as often as it needs: its brief gives each gate check's whole line and a
+  test check's scoped lines.
   `run test` runs the test check scoped, with `--files` or `--tests` (below);
-  run with neither it runs whole and warns. When the gate has several test checks,
-  `run test`, the verifier's acceptance run and its mutation run use the first
+  run with neither it runs whole. When the gate has several test checks,
+  `run test`, the coder's acceptance run and its mutation run use the first
   one with a `files` form (else the first test check), so give that form to the
   check that runs the test files. The test check's `files` form must name
-  every test it runs and its result, since a base run and the verifier's
+  every test it runs and its result, since a base run and the coder's
   acceptance run read the names. Without a `files` form a check only runs
-  whole: the coder leaves a test check with no scoped form to CI (or, beside
-  another test check, to the quality gate's whole run) and doesn't run it;
-  any other worker that wanted it scoped runs it whole and reads the lines
+  whole: a worker that wanted it scoped runs it whole and reads the lines
   about its files.
 
   A check may also add `tests`, its test-ID form: the same check run on only
@@ -170,10 +160,8 @@ Fields:
   second ID is refused rather than run on one. When the check has no `tests`
   form, `--tests` falls back to the `files` form on the `--files` paths given
   with it, else to the whole check. Every run prints a `scope:` line
-  (`tests`, `files` or `whole`, and why it fell back). A `run test` that ran
-  the check whole when it has a scoped form prints a `warning:` with the
-  filled-in scoped `run` lines and the example ID; the quality gate's own
-  `run gate <n>` never warns. Workers' briefs carry the same scoped lines.
+  (`tests`, `files` or `whole`, and why it fell back). Workers' briefs carry
+  the filled-in scoped `run` lines and the whole one, with the example ID.
 
   Words after `--` (`run test --files <path> -- <arg> …`) are extra
   arguments, such as a test-name filter or a `<path>:<line>` target: each is
@@ -189,7 +177,7 @@ Fields:
 - **`worktree_files`** (optional) — gitignored paths seeded into the run's worktree
   before `setup` (in a worktree the user made, a copy already there is kept). A fresh worktree has no `.env`, and the resulting failure looks
   like broken code rather than missing config.
-- **`test_notes`** (optional) — hints passed into the coder's and the verifier's briefs so
+- **`test_notes`** (optional) — hints passed into the coder's and the other workers' briefs so
   tests run at the right scope.
 - **`symbol_lookup`** (optional) — commands the `lookup` worker uses instead
   of grep to find where a module, function or class is defined (`definition`) and
@@ -211,10 +199,10 @@ Fields:
   `Property` row as a gap. `property_testing: none` (any case) means no
   library too: it is how a repo's `.auto-dev.yml` turns off the one its saved
   profile names. The value is one line and holds no backtick.
-- **`run_recipe`** (optional) — how to run the repo's app, so the verifier
-  can use the built thing the way a user or caller does
-  (`agents/verifier.md`, step 9, whose pass is in
-  `templates/instructions/verifier/running-system.md`). Absent by default, and auto-dev ships no
+- **`run_recipe`** (optional) — how to run the repo's app, so the coder
+  can use the built thing the way a user or caller does when it verifies
+  its work (`agents/coder.md`, _Verify your work_, step 9, whose pass is in
+  `templates/instructions/coder/running-system.md`). Absent by default, and auto-dev ships no
   value for any key: the profiler takes each command from the repo's own
   files, and you confirm it with the rest of the profile. Its keys:
   - `seed` — commands run in order before the app starts (build what `start`
@@ -240,7 +228,7 @@ Fields:
     that sends it a request), `cli` (its built command line) and `browser`
     (a browser-automation tool's command; the profile names whichever tool
     the profiler found on the machine or among the repo's dependencies), plus
-    `address`, where the app answers. Each command takes the verifier's
+    `address`, where the app answers. Each command takes the coder's
     arguments where it has `<args>` (else at its end), each quoted as one
     word; write `<args>` unquoted, as for a gate command. What an exercise
     command runs is published: each command line as run, and the last lines
@@ -259,7 +247,7 @@ Fields:
     `publish_app_output: false` (below).
 
   Only `autodev.py app` runs these commands (`up`, `do`, `down`), exactly as
-  written, on a POSIX system; the verifier adds arguments, never a command
+  written, on a POSIX system; the coder adds arguments, never a command
   (an `exercise` command must start with the command it runs, never with
   `<args>`). It writes what ran to
   `.auto-dev/evidence/running/transcript.jsonl` and always stops what it
@@ -285,13 +273,13 @@ Fields:
   `state.json` are plain files in the run's scratch directory, so the rule
   is a record of what you confirmed, not a guard against a worker that
   rewrites them: the same exposure `run gate` has for the gate's commands.
-  Without a recipe, or with it turned off, the verifier's running-system
+  Without a recipe, or with it turned off, the coder's running-system
   pass is reported as not run, with the reason; that is never a pass and
   never a failure. A
   saved profile from before this key has none: add the block by hand, or
   delete the file to have the next run research it.
 - **`publish_app_output`** (optional, default `true`) — whether the PR
-  description shows what the verifier ran against the running app: each
+  description shows what the coder ran against the running app: each
   `exercise` command line as run and the last lines of its output, with what
   looks like a credential replaced by `<redacted>`. Set it to `false`, in the
   profile or in `.auto-dev.yml`, when that output may hold what a PR should
@@ -299,54 +287,20 @@ Fields:
   the description then says which way the app was used, what was expected and
   the exit code, and names any file the command left, and shows neither the
   command line nor the output. The evidence is kept and checked either way.
-- **`old_code_runs`** (optional, default `true`) — whether the verifier may
+- **`old_code_runs`** (optional, default `true`) — whether the coder may
   run a probe on the old code (`autodev.py run … --old-code`,
-  `agents/verifier.md` step 7, whose rules for it are in
-  `templates/instructions/verifier/old-code.md`). That run copies the commit the worktree was
+  `agents/coder.md`, _Verify your work_, step 7, whose rules for it are in
+  `templates/instructions/coder/old-code.md`). That run copies the commit the worktree was
   cut from to a throwaway folder, runs the profile's `setup` there and then
   the probe's command. Only the files are isolated: both run as the user,
   with the worktree's seeded env files, so a setup or a suite that creates,
   migrates, resets or seeds a shared service (a database, a queue, a
   container it starts) would do it again from the old code, to the service
   the worktree's own tests use. Set `false` for such a repo: `--old-code`
-  then runs nothing and answers `OLD_CODE_NOT_RUN`, the verifier's brief says
+  then runs nothing and answers `OLD_CODE_NOT_RUN`, the coder's brief says
   so, and `SPEC_EVAL.md` reads `Not checked`. The profiler sets it when it
   sees such a setup; `.auto-dev.yml` can set it either way. `profile.md`
   records it on its Old-code runs line.
-- **`held_back_checks`** (optional, default `false`) — an experiment, and
-  never on unless you set it to `true` here or in `.auto-dev.yml`; the
-  profiler never proposes it. With `true`, the acceptance tester writes one
-  more scenario for each condition that has a fail-to-pass check, with
-  inputs its committed checks don't use, and proves it fails on the
-  untouched tree. It goes under `.auto-dev/held-back/`, never into the
-  repo's test files or a commit. The coder and the fixer are not shown it:
-  their briefs tell them not to look, and `autodev.py` moves the folder out
-  of the worktree before either is briefed, which also keeps a whole test
-  or lint run from collecting it. It goes to the first of
-  `$AUTO_DEV_HELD_BACK_DIR`, `$AUTO_DEV_PROFILES_DIR/_held-back`,
-  `$XDG_CONFIG_HOME/auto-dev/held-back` and `~/.config/auto-dev/held-back`
-  (then `<repo>/<branch>-<digest>/`), and is deleted when the run completes
-  or its worktree is removed; delete it by hand after a run you abandoned.
-  When the folder can't be moved there, `brief` could not run (exit 2) and
-  says what to allow: no coder or fixer is briefed with the checks in the
-  worktree. That is hiding by instruction and placement: nothing stops a
-  worker that runs as you from opening that folder, so `state.json`
-  (`held_back.briefed`) records each coder and fixer briefed after the
-  checks existed. The verifier runs them first on every pass, reports each
-  in `SPEC_EVAL.md` by its condition's code (P1), and writes a failing one up
-  for the coder in words only; `record` holds its rows to the run it made.
-  With the switch off no worker hears of any of this: each worker's
-  instructions are in `templates/held-back/` and reach it through a brief
-  slot (`run_notes` or `extra_rules`) that reads `none` otherwise. A
-  condition whose only checks are pass-to-pass, or that is not
-  automatable, gets none, and so does a repo whose test check has no
-  `files` form or whose runner cannot run a test file from that folder (it
-  ties tests to a package folder or a configured test root):
-  the tester lists the condition under *Not written* with the reason. The
-  ready-for-review gate, the PR description and `metrics.json` carry the
-  run's three numbers (`skills/auto-dev/scripts/lib/held_back.py`).
-  `profile.md` has a Held-back checks line only when the switch is on; a run
-  started before the key existed has none, which reads as off.
 - **`sensitive_paths`** (optional) — globs of files the repo declares
   sensitive: sign-in, session, access-control, payment or secret-handling code
   under a path whose words don't name the area (`src/middleware.ts`). Once the
@@ -480,7 +434,7 @@ Guidance to show (adapt the paths):
 >   worker can add arguments after `--`, each quoted as one argument: no
 >   shell syntax, though the command's own options (a config file, a setup
 >   script) still reach its tool. It covers setup too (`next --repo`), which
->   finds, checks and saves the profile. With `--old-code`, which the verifier
+>   finds, checks and saves the profile. With `--old-code`, which the coder
 >   uses to run a probe on the code as it was before the change, `run` runs
 >   the same commands, after the profile's `setup`, in a throwaway copy of
 >   that commit in the system's temporary folder, and removes the copy. Only
@@ -490,11 +444,11 @@ Guidance to show (adapt the paths):
 >   the profile or `.auto-dev.yml` to turn these runs off.
 > - The same rule covers `autodev.py app`, which starts this repo's app
 >   with the profile's run recipe (`run_recipe`), when it has one, so the
->   verifier can use it: the recipe's `seed`, `start`, `ready`, `stop` and
->   `sign_in` commands, and its `exercise` commands with the verifier's
+>   coder can use it: the recipe's `seed`, `start`, `ready`, `stop` and
+>   `sign_in` commands, and its `exercise` commands with the coder's
 >   arguments, each quoted as one argument. Read those commands before you
 >   confirm the profile: a start command opens a port on this machine, and
->   the verifier's arguments reach the `exercise` command's tool as they are,
+>   the coder's arguments reach the `exercise` command's tool as they are,
 >   so they can name any address and pass any option that tool takes, though
 >   never a second command. A recipe comes only from this profile, never from
 >   the repo's `.auto-dev.yml`.
@@ -563,7 +517,7 @@ the worktree you made when the run started in it.
 - **Workspaces** (example in TypeScript: `workspaces` in the root
   `package.json`, or `pnpm-workspace.yaml`): run the `gate` in the package the
   task touches (`npm test -w <package>`). Record the layout in `profile.md` and
-  pass it as a test note so the coder and the verifier run the right package's suite. The
+  pass it as a test note so the coder runs the right package's suite. The
   profiler describes the repo's layout in the profile's `test_notes`; which
   package a task touches is the run's call, so it goes in `profile.md`, never in
   the saved profile.
@@ -603,9 +557,8 @@ symbol_lookup:                # code-index commands instead of grep; <symbol> is
   references: "<index-tool> references <symbol>"
 property_testing: "<library>" # the repo's property-based testing library; `none` turns the profile's off
 run_recipe: none              # turn off the profile's run recipe: the only value accepted here
-old_code_runs: true         # false: the verifier never runs a probe on the old code (setup or the suite writes to a shared service)
+old_code_runs: true         # false: the coder never runs a probe on the old code (setup or the suite writes to a shared service)
 publish_app_output: true    # false: the PR description shows no command line and no output of the running app
-held_back_checks: false     # true: an experiment; one extra check per condition that the coder is not shown and no commit holds
 sensitive_paths: ["src/middleware.ts"]  # files the risk re-check treats as sensitive; replaces the profile's list
 security_docs:                # the security directives every worker must obey, used
   - "SECURITY.md"             # instead of the repo defaults; [] turns them off, and
@@ -620,7 +573,7 @@ gates:
   post_plan: true             # force the post-plan gate (end of Phase 2) on for this repo
   open_pr: false              # ask before the first push (default off: the draft PR opens before review)
 mutation:
-  max: 20                     # mutants kept across the verifier's passes on a high-risk run (0 = off on every run; at most 50)
+  max: 20                     # mutants kept across the coder's verifications on a high-risk run (0 = off on every run; at most 50)
   standard_max: 3             # the same cap on a standard-risk run (0 = off there; never more than max)
 jira:
   states:                     # map pipeline milestones to this board's state names
@@ -635,7 +588,7 @@ The fully-resolved values are written to `.auto-dev/profile.md`.
 `iteration_budget`, `ci_timeout_minutes`, `checkpoint_events`, `continue_workers`, `security_docs`,
 `pr_review`, `gates.post_plan`, `gates.open_pr`, `mutation.max` and `mutation.standard_max` are not stack settings, but they resolve the
 same way and land in the same `profile.md`: the budget is in
-`references/tables.md`; the verifier reads the mutation cap. A high-risk run
+`references/tables.md`; the coder reads the mutation cap. A high-risk run
 gets `mutation.max`; a standard-risk run gets `mutation.standard_max`, kept
 small because each mutant is one scoped test run (3 mutants and the timed run
 that sizes them are four scoped runs), and its mutants go only on lines a

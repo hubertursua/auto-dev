@@ -21,9 +21,9 @@ from pathlib import Path
 
 from .output import CANNOT_RUN, Fail
 
-# Workers that run alone and never change a repo file. The reviewer runs side
-# by side with the verifier, so a change could not be pinned on it; the coder,
-# the quality gate and the verifier run the repo's tests and tools. Lookups
+# Workers that run alone and never change a repo file. The reviewer runs
+# while CI and the orchestrator may touch the tree, so a change could not be
+# pinned on it; the coder and the quality gate run the repo's tests and tools. Lookups
 # are left out: the orchestrator sends one to answer the user at a gate, while
 # the user may be editing the code.
 GUARDED = ("planner", "triager")

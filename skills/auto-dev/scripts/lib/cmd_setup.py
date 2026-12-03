@@ -891,7 +891,7 @@ class Setup:
             has_recipe = False
         if has_recipe:
             summary.append("The draft has a run recipe (`run_recipe`): with your answer, the "
-                           "verifier may start this repo's app on this machine with those "
+                           "coder may start this repo's app on this machine with those "
                            "commands, through `autodev.py app`, use it, and stop it. Read "
                            "them before you confirm; choose `Change something` to drop or "
                            "correct the recipe.")

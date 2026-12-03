@@ -7,7 +7,6 @@ scripts in $FAKE_GH_RESPONSES. Each test builds a bare `origin` and a clone of
 it in a temp dir.
 """
 
-import hashlib
 import json
 import math
 import os
@@ -63,9 +62,7 @@ class RunCase(unittest.TestCase):
                     "FAKE_GH_RESPONSES": str(self.tmp / "gh.json"),
                     "FAKE_GH_LOG": str(self.tmp / "gh.log"),
                     # `next` copies metrics.json here, never to the user's home.
-                    "AUTO_DEV_METRICS_DIR": str(self.tmp / "metrics"),
-                    # Held-back checks leave the worktree for here, as well.
-                    "AUTO_DEV_HELD_BACK_DIR": str(self.tmp / "held-back-store")}
+                    "AUTO_DEV_METRICS_DIR": str(self.tmp / "metrics")}
         self.script_gh(GH_OK)
         origin = self.tmp / "origin.git"
         self.sh("git", "init", "-q", "--bare", "-b", "main", str(origin))
@@ -131,8 +128,8 @@ class InitTest(RunCase):
         profile = (self.dir / "profile.md").read_text()
         self.assertIn("**Base:** main", profile)
         # The cap covers every pass together, not each pass.
-        self.assertIn("**Mutation cap:** 20 mutants in all, kept across the verifier's "
-                      "passes (3 on a standard-risk run)", profile)
+        self.assertIn("**Mutation cap:** 20 mutants in all, kept across the coder's "
+                      "verifications (3 on a standard-risk run)", profile)
         self.assertEqual(state["settings"]["mutation_standard_max"], 3)
         self.assertNotIn("per verifier pass", profile)
         # Nothing init wrote is visible to git.
@@ -495,40 +492,13 @@ class InitTest(RunCase):
                       (self.dir / "profile.md").read_text())
         self.assertEqual(self.state()["settings"]["sensitive_paths"], [])
 
-    def test_held_back_checks_are_off_unless_the_profile_turns_them_on(self):
+    def test_a_profile_that_still_sets_held_back_checks_turns_nothing_on(self):
+        # The experiment was removed in 6.0: the key is ignored.
+        self.profile.write_text(PROFILE + "held_back_checks: true\n")
         r = self.init()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIs(self.state()["settings"]["held_back_checks"], False)
-        # With it off, profile.md, which every worker reads, says nothing of it.
+        self.assertNotIn("held_back_checks", self.state()["settings"])
         self.assertNotRegex((self.dir / "profile.md").read_text().lower(), "held|experiment")
-        self.assertNotIn("held_back", self.state())
-        self.assertFalse((self.dir / "held-back").exists())
-
-    def test_a_new_run_drops_held_back_checks_an_earlier_run_left_for_its_worktree(self):
-        key = hashlib.sha256(str(self.worktree).encode("utf-8")).hexdigest()[:8]
-        left = (Path(self.env["AUTO_DEV_HELD_BACK_DIR"]) / "app"
-                / f"feat-due-dates-{key}")
-        (left / "checks").mkdir(parents=True)
-        (left / "HELD_BACK.md").write_text("an earlier run's\n")
-        r = self.init()
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertFalse(left.exists())
-
-    def test_the_profile_turns_held_back_checks_on(self):
-        self.profile.write_text(PROFILE + "held_back_checks: true\n")
-        r = self.init()
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIs(self.state()["settings"]["held_back_checks"], True)
-        self.assertIn("- **Held-back checks:** on — an experiment (`held_back_checks: "
-                      "true`)\n", (self.dir / "profile.md").read_text())
-
-    def test_the_override_turns_a_profile_s_held_back_checks_off(self):
-        self.profile.write_text(PROFILE + "held_back_checks: true\n")
-        (self.repo / ".auto-dev.yml").write_text("held_back_checks: false\n")
-        r = self.init()
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIs(self.state()["settings"]["held_back_checks"], False)
-        self.assertNotIn("Held-back", (self.dir / "profile.md").read_text())
 
     def test_the_profile_s_property_testing_library_reaches_profile_md(self):
         self.profile.write_text(PROFILE + 'property_testing: "prop-lib"\n')
@@ -2061,7 +2031,7 @@ class ShipTest(RunCase):
 
 
 # ------------------------------------------------------------------ mutants
-# `autodev.py mutants select` names which mutants a verifier re-check runs
+# `autodev.py mutants select` names which mutants the coder's next check runs
 # again; `autodev.py mutants record` saves a finished pass as the next one's
 # baseline. The throwaway repo's code is an example in TypeScript, with one
 # Python and one Ruby test file for the cross-stack cases.
@@ -2977,7 +2947,7 @@ class MutantRecordTest(MutantsCase):
 
 
 class MutantColdRunFileTest(MutantsCase):
-    """The verifier keeps its cold test-run time in evidence/mutation-cold-run.txt,
+    """The coder keeps its cold test-run time in evidence/mutation-cold-run.txt,
     beside the set. `mutants select` and `mutants record` never read it."""
 
     def outcome(self, stored):
@@ -3430,57 +3400,20 @@ class RunCommandTest(unittest.TestCase):
         self.assertIn("does not exist", r.stderr)
         self.assertEqual(self.run_outputs(), [])
 
-    def test_a_whole_run_test_warns_and_gives_ready_to_copy_scoped_lines(self):
+    def test_a_whole_run_test_is_a_run_like_any_other(self):
+        # E13: a worker runs any test at any scope; nothing steers a whole run.
         self.set_test_check(files="<runner> some <files> --verbose",
                             tests="<runner> pick <tests> --verbose",
                             tests_example="src/todos/delete.test.ts:14")
         r = self.run_("test")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("    ['all']", r.stdout.splitlines())
-        lines = r.stdout.splitlines()
-        warned = [i for i, x in enumerate(lines) if x.startswith("  warning:")]
-        self.assertEqual(len(warned), 1, r.stdout)
-        self.assertIn("quality gate", lines[warned[0]])
-        ad = shlex.quote(str(self.ad))
-        after = "\n".join(lines[warned[0] + 1:])
-        self.assertIn(f"run test --dir {ad} --files <test file> …", after)
-        self.assertIn(f"run test --dir {ad} --tests <test id> …", after)
-        self.assertIn("src/todos/delete.test.ts:14", after)
-        # Each line runs as written, from any folder, once its file or ID is filled in.
-        for ending, given, argv in (("--files <test file> …", "src/c.test.ts",
-                                     "['some', 'src/c.test.ts', '--verbose']"),
-                                    ("--tests <test id> …", "x", "['pick', 'x', '--verbose']")):
-            line = self.copied_line(after, ending).replace(ending.split(" ", 1)[1], given)
-            done = subprocess.run(line, shell=True, cwd=self.cwd, capture_output=True,
-                                  text=True, check=False)
-            self.assertEqual(done.returncode, 0, (line, done.stdout, done.stderr))
-            self.assertIn(argv, done.stdout)
+        self.assertIn("  scope: whole", r.stdout.splitlines())
+        self.assertNotIn("warning:", r.stdout)
+        self.assertNotIn("quality gate only", r.stdout)
         r = self.run_("test", "--json")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        warning = json.loads(r.stdout).get("warning") or ""
-        self.assertIn("quality gate", warning)
-        self.assertIn(f"run test --dir {ad} --files <test file> …", warning)
-        self.assertIn(f"run test --dir {ad} --tests <test id> …", warning)
-        self.assertIn("src/todos/delete.test.ts:14", warning)
-        # One part per line: the sentence first, then the --files line and the
-        # --tests line on lines of their own; the example ID is never on the
-        # sentence's line or the --files line.
-        parts = warning.split("\n")
-        self.assertIn("quality gate", parts[0], warning)
-        self.assertNotIn(" --files ", parts[0], warning)
-        self.assertNotIn(" --tests ", parts[0], warning)
-        on = {name: [i for i, x in enumerate(parts) if text in x]
-              for name, text in (("files", f"run test --dir {ad} --files <test file> …"),
-                                 ("tests", f"run test --dir {ad} --tests <test id> …"),
-                                 ("example", "src/todos/delete.test.ts:14"))}
-        self.assertEqual(len(on["files"]), 1, warning)
-        self.assertEqual(len(on["tests"]), 1, warning)
-        self.assertNotEqual(on["files"], on["tests"], warning)
-        self.assertNotIn(" --tests ", parts[on["files"][0]], warning)
-        self.assertNotIn(" --files ", parts[on["tests"][0]], warning)
-        self.assertTrue(on["example"], warning)
-        self.assertNotIn(0, on["example"], warning)
-        self.assertNotIn(on["files"][0], on["example"], warning)
+        self.assertNotIn("warning", json.loads(r.stdout))
 
     def test_the_gates_own_run_and_an_unscopable_test_check_print_no_warning(self):
         self.set_test_check(files="<runner> some <files> --verbose",
@@ -3489,11 +3422,6 @@ class RunCommandTest(unittest.TestCase):
         r = self.run_("gate", "3")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("warning:", r.stdout)
-        r = self.run_("gate", "3", "--json")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        data = json.loads(r.stdout)
-        self.assertIn("warning", data)
-        self.assertIsNone(data["warning"])
         self.set_test_check()
         r = self.run_("test")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -3507,13 +3435,9 @@ class RunCommandTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("['pick', '-t', 'todos deletes one', '--verbose']", r.stdout)
         self.assertIn("  scope: tests", r.stdout.splitlines())
-        r = self.run_("test")
+        r = self.run_("test")  # whole, as any worker may run it: no warning
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertTrue(any(x.startswith("  warning:") for x in r.stdout.splitlines()),
-                        r.stdout)
-        self.assertIn(f"run test --dir {shlex.quote(str(self.ad))} --tests <test id>",
-                      r.stdout)
-        self.assertNotIn("--tests <test id> …", r.stdout)
+        self.assertNotIn("warning:", r.stdout)
 
     def test_a_one_id_test_form_refuses_a_second_id_without_falling_back(self):
         self.set_test_check(files="<runner> some <files> --verbose",
@@ -3557,17 +3481,14 @@ class RunCommandTest(unittest.TestCase):
         self.assertNotIn("unrecognized arguments", r.stdout + r.stderr)
         self.assertEqual(self.run_outputs(), ran)
 
-    def test_a_run_gate_tests_that_fell_back_to_whole_warns_with_run_gate_lines(self):
+    def test_a_run_gate_tests_that_fell_back_to_whole_says_why(self):
         # setUp's test check (3) has a files form and no test-ID form.
         r = self.run_("gate", "3", "--tests", "deletes one")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("    ['all']", r.stdout.splitlines())
-        self.assertTrue(any(x.startswith("  warning:") for x in r.stdout.splitlines()),
+        self.assertTrue(any(x.startswith("  scope: whole") for x in r.stdout.splitlines()),
                         r.stdout)
-        ad = shlex.quote(str(self.ad))
-        self.assertIn(f"run gate 3 --dir {ad} --files <test file> …", r.stdout)
-        self.assertNotIn("--tests <test id>", r.stdout)
-        self.assertNotIn("run test --dir", r.stdout)
+        self.assertNotIn("warning:", r.stdout)
 
     def test_show_prints_the_test_id_command_and_runs_nothing(self):
         self.set_test_check(tests="<runner> pick <tests> --verbose")
@@ -3581,7 +3502,7 @@ class RunCommandTest(unittest.TestCase):
         r = self.run_("test", "--files", "src/c.test.ts", "--json")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         data = json.loads(r.stdout)
-        self.assertEqual((data["scope"], data["warning"]), ("files", None))
+        self.assertEqual(data["scope"], "files")
         r = self.run_("test", "--files", "src/c.test.ts")
         self.assertEqual(r.stdout.splitlines()[1], "  scope: files")
         self.assertNotIn("warning:", r.stdout)
@@ -3605,19 +3526,7 @@ class RunCommandTest(unittest.TestCase):
             r = self.run_("test", *args, "--json")
             self.assertEqual(r.returncode, 0, (args, r.stdout, r.stderr))
             data = json.loads(r.stdout)
-            self.assertEqual((data["scope"], data["warning"]), (scope, None), args)
-
-    def test_tests_that_fell_back_to_whole_warns_with_the_files_line_only(self):
-        # setUp's test check has a files form and no test-ID form.
-        r = self.run_("test", "--tests", "x")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        lines = r.stdout.splitlines()
-        warned = [i for i, x in enumerate(lines) if x.startswith("  warning:")]
-        self.assertEqual(len(warned), 1, r.stdout)
-        after = "\n".join(lines[warned[0] + 1:])
-        self.assertIn(f"python3 {shlex.quote(str(AUTODEV.resolve()))} run test --dir "
-                      f"{shlex.quote(str(self.ad))} --files <test file> …", after)
-        self.assertNotIn("--tests", r.stdout)
+            self.assertEqual(data["scope"], scope, args)
 
     def test_a_quoted_placeholder_in_the_test_id_form_is_refused_and_nothing_runs(self):
         for form in ('<runner> pick -t "<test>"', "<runner> pick -t '<test>'",
@@ -4134,40 +4043,6 @@ class RunOldCodeTest(unittest.TestCase):
         self.assertEqual(self.run_("test").returncode, 0)
         (evidence / "mutants.json.backup").unlink()
         self.assertEqual(self.run_("test", "--old-code").returncode, 0)
-
-    def test_a_repo_s_own_held_back_folder_runs_on_the_old_code(self):
-        # Only the run's own held-back folder is refused, never a repo folder
-        # that happens to share its name.
-        self.write("src/held-back/probe.test.ts", "test: the repo's own\n")
-        self.save(setup=[], held_back_checks=True)
-        r = self.run_("test", "--old-code", "--files", "src/held-back/probe.test.ts")
-        self.assertNotEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertNotIn("held-back file", r.stdout + r.stderr)
-
-    def test_a_held_back_file_never_runs_on_the_old_code(self):
-        self.write(".auto-dev/held-back/checks/due.test.ts", "test: a later date\n")
-        self.write(".auto-dev/tmp/probes/p.test.ts", "test: a probe\n")
-        held = ".auto-dev/held-back/checks/due.test.ts"
-        # Off (every run unless the experiment is on): nothing changes and
-        # nothing names it; the copy has no such file, as for any path.
-        self.save(setup=[])
-        r = self.run_("test", "--old-code", "--files", held)
-        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
-        self.assertNotIn("held-back file", r.stdout + r.stderr)
-        # On: refused before anything is copied, by its path or a link to it.
-        self.save(setup=[], held_back_checks=True)
-        (self.wt / ".auto-dev" / "tmp" / "probes" / "link.test.ts").symlink_to(
-            self.wt / held)
-        for given in (held, str(self.wt / held), ".auto-dev/tmp/probes/link.test.ts"):
-            r = self.run_("test", "--old-code", "--files", given)
-            self.assertEqual(r.returncode, 2, given + r.stdout + r.stderr)
-            self.assertIn("is a held-back file: it is never run on the old code", r.stderr)
-            self.assertEqual(list(self.temp.iterdir()), [])
-        # The verifier's own probe still runs there, and the held-back file on
-        # the new code.
-        r = self.run_("test", "--old-code", "--files", ".auto-dev/tmp/probes/p.test.ts")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.run_("test", "--files", held).returncode, 0)
 
     def test_old_code_runs_false_runs_nothing_and_says_why(self):
         marker = self.tmp / "ran.txt"
@@ -4691,18 +4566,15 @@ class RunWaitTest(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("was started", r.stderr)
 
-    def test_wait_replays_a_whole_run_tests_warning(self):
+    def test_wait_replays_a_whole_run_test(self):
         self.checks(self.slow(2, 0))
         proc = self.start("test")
         self.started("test-1.txt")
         waited = self.cli("wait")
         self.assertEqual(waited.returncode, 0, waited.stdout + waited.stderr)
         out = self.same_result(proc, waited)
-        lines = out.splitlines()
-        warned = [i for i, x in enumerate(lines) if x.startswith("  warning: ")]
-        self.assertEqual(len(warned), 1, out)
-        self.assertTrue(lines[warned[0] + 1].startswith("    "), out)  # its scoped lines
-        self.assertIn("run test", lines[warned[0] + 1])
+        self.assertIn("  scope: whole", out.splitlines())
+        self.assertNotIn("warning:", out)
 
     def test_wait_json_while_running(self):
         self.checks(self.slow(6, 0))
@@ -5013,7 +4885,7 @@ sys.exit(bad)
 
 
 class VerifyPrepTest(unittest.TestCase):
-    """`autodev.py verify prep|tree`: the verifier's routine steps."""
+    """`autodev.py verify prep|tree`: the coder's routine verification steps."""
 
     def setUp(self):
         self.tmp = Path(os.path.realpath(tempfile.mkdtemp()))
@@ -5082,44 +4954,6 @@ class VerifyPrepTest(unittest.TestCase):
         self.assertFalse(left.exists())
         # What the passes keep stays.
         self.assertTrue((self.ad / "evidence" / "mutation-set.json").exists())
-
-    def test_prep_puts_the_held_back_checks_back_for_the_verifier(self):
-        r = self.verify("prep")  # off, as every run is unless it is turned on
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertNotIn("held_back", r.stdout)
-        store = self.tmp / "store"
-        env = {**BASE_ENV, "AUTO_DEV_HELD_BACK_DIR": str(store)}
-        state = json.loads((self.ad / "state.json").read_text())
-        state.update(branch="feat/due", artifact_dir=str(self.ad),
-                     held_back={"written": 1, "conditions": ["1"]})
-        state["repo"]["name"] = "app"
-        state["settings"]["held_back_checks"] = True
-        (self.ad / "state.json").write_text(json.dumps(state))
-        self.write(".auto-dev/held-back/HELD_BACK.md", "# Held-back checks\n")
-        self.write(".auto-dev/held-back/checks/due.test.ts", "test: a later date\n")
-        code = ("import json, sys; sys.path.insert(0, sys.argv[1]); "
-                "from lib import held_back; "
-                "state = json.load(open(sys.argv[2])); "
-                "sys.exit(1 if held_back.hide(sys.argv[3], state) else 0)")
-        subprocess.run([sys.executable, "-c", code, str(SCRIPTS),
-                        str(self.ad / "state.json"), str(self.ad)], env=env, check=True)
-        self.assertFalse((self.ad / "held-back").exists())
-        self.assertEqual(len(list(store.glob("*/*/checks/due.test.ts"))), 1)
-        r = subprocess.run([sys.executable, str(AUTODEV), "verify", "prep", "--dir",
-                            str(self.ad)], capture_output=True, text=True, cwd=self.tmp,
-                           env=env, check=False)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn(f"  held_back: {self.ad / 'held-back'}", r.stdout)
-        self.assertTrue((self.ad / "held-back" / "checks" / "due.test.ts").is_file())
-        self.assertEqual(list(store.glob("*/*")), [])
-        # The folder is no part of the change set, and git sees none of it.
-        self.assertNotIn("held-back", self.evidence("changes.diff"))
-        # Gone from both places, it is reported lost: never a pass.
-        shutil.rmtree(self.ad / "held-back")
-        r = subprocess.run([sys.executable, str(AUTODEV), "verify", "prep", "--dir",
-                            str(self.ad)], capture_output=True, text=True, cwd=self.tmp,
-                           env=env, check=False)
-        self.assertIn("  held_back: lost: report each as not run", r.stdout)
 
     def test_prep_does_the_first_pass_steps(self):
         r = self.verify("prep")
@@ -5228,7 +5062,7 @@ class VerifyPrepTest(unittest.TestCase):
         integrity = self.evidence("integrity.txt")
         self.assertTrue(integrity.startswith("check-tests.py exit 3"), integrity)
         self.assertIn("ACCEPTANCE_MODIFIED\ttests/due.test.ts:2", integrity)
-        # Nothing is put back: the audit's finding goes to the verifier.
+        # Nothing is put back: the audit's finding goes to the coder.
         self.assertIn("keeps the date\n", (self.wt / "tests/due.test.ts").read_text())
         # A repair committed as a later tests commit is what the line is held to.
         self.git("commit", "-q", "-am", "test: repaired")
@@ -5522,7 +5356,7 @@ MUT_SLOW = [{"id": "M3", "file": "src/calc.txt", "line": 3, "find": "fast",
 
 
 class MutationRunTest(unittest.TestCase):
-    """`autodev.py mutants run|wait`: the verifier's mutation run, scripted."""
+    """`autodev.py mutants run|wait`: the coder's mutation run, scripted."""
 
     def setUp(self):
         self.tmp = Path(os.path.realpath(tempfile.mkdtemp()))
@@ -5589,11 +5423,10 @@ class MutationRunTest(unittest.TestCase):
         for name in ("mutation-cold-run.txt", "mutate.log"):
             self.assertFalse((self.ad / "evidence" / name).exists(), name)
 
-    def test_a_set_over_the_cap_is_refused_before_the_wait_for_the_reviewer(self):
-        self.risk_state(False, briefs=[self.reviewer_brief()])
+    def test_a_set_over_the_cap_is_refused_before_anything_runs(self):
+        self.risk_state(False)
         self.four_mutants()
-        r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--reviewer-wait", "60",
-                             "--wait", "20")
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--wait", "20")
         self.assertEqual(r.returncode, 7, r.stdout + r.stderr)
         self.assertFalse((self.ad / "evidence" / "mutation-cold-run.txt").exists())
 
@@ -5628,61 +5461,16 @@ class MutationRunTest(unittest.TestCase):
         r = self.mutants_cmd("run", "--files", "check.py", "--new-set")
         self.assertTrue(r.stdout.startswith("DONE: "), r.stdout + r.stderr)
 
-    def reviewer_brief(self, n=2, **extra):
-        return {"worker": "reviewer", "n": n, "seq": 9, **extra}
-
-    def test_a_standard_risk_run_plants_nothing_until_the_reviewer_has_returned(self):
-        self.risk_state(False, briefs=[self.reviewer_brief(1), self.reviewer_brief(2)])
-        self.write(".auto-dev/returns/reviewer-1.json", "{}")  # an earlier pass's
-        r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--wait", "4")
-        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
-        self.assertTrue(r.stdout.startswith("RUNNING: "), r.stdout)
-        # Nothing ran: no cold run, no mutate.py, and the source is untouched.
-        for name in ("mutation-cold-run.txt", "mutate.log", "mutants.json.backup"):
-            self.assertFalse((self.ad / "evidence" / name).exists(), name)
-        self.assertIn("limit < 5", (self.wt / "src" / "calc.txt").read_text())
-        # The set's base is saved before the wait, as on any pass that chose it.
-        self.assertIn("// changed", self.evidence("mutation-base.diff"))
-        self.write(".auto-dev/returns/reviewer-2.json", "{}")
-        r = self.mutants_cmd("wait", "--wait", "60")
+    def test_a_reviewer_still_out_is_never_waited_for(self):
+        # 6.0: mutation runs inside the coder's job, before the push, while no
+        # other worker reads the tree: the runner waits for no reviewer.
+        self.risk_state(False, briefs=[{"worker": "reviewer", "n": 2, "seq": 9}])
+        r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--wait", "60")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue(r.stdout.startswith("DONE: "), r.stdout)
-        self.assertRegex(r.stdout, r"waited \d+s for the reviewer to return")
-        self.assertIn("survived: M2 src/calc.txt:2", r.stdout)
-
-    def test_a_reviewer_still_out_after_the_wait_leaves_the_mutation_check_not_run(self):
-        self.risk_state(False, briefs=[self.reviewer_brief()])
-        r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--reviewer-wait", "1")
-        self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
-        self.assertIn("NOT_RUN: the reviewer had not returned after 1s: it reads the same "
-                      "tree, so no mutant was planted", r.stdout)
-        self.assertFalse((self.ad / "evidence" / "mutate.log").exists())
-        self.assertFalse((self.ad / "evidence" / "mutation-record.json").exists())
-        self.assertIn("limit < 5", (self.wt / "src" / "calc.txt").read_text())
-
-    def test_a_reviewer_that_returned_or_was_replaced_is_not_waited_for(self):
-        self.risk_state(False, briefs=[self.reviewer_brief(2),
-                                       self.reviewer_brief(3, retried_as=4)])
-        self.write(".auto-dev/returns/reviewer-2.json", "{}")
-        r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--reviewer-wait", "1")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertNotIn("for the reviewer", r.stdout)
-
-    def test_a_high_risk_run_waits_for_its_reviewer_too(self):
-        # 6.0: one reviewer reads the tree beside the verifier at every risk
-        # level, so no mutant goes in before it returns.
-        self.risk_state(True, briefs=[self.reviewer_brief()])
-        r = self.mutants_cmd("run", "--files", "check.py", "--new-set", "--reviewer-wait", "1")
-        self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
-        self.assertIn("NOT_RUN: the reviewer had not returned", r.stdout)
-        self.assertFalse((self.ad / "evidence" / "mutate.log").exists())
-
-    def test_nothing_to_run_does_not_wait_for_the_reviewer(self):
-        self.risk_state(False, briefs=[self.reviewer_brief()])
-        self.mutants(MUT_RUN_SET, to_run=[])
+        self.assertNotIn("reviewer", r.stdout)
         r = self.mutants_cmd("run", "--files", "check.py", "--reviewer-wait", "1")
-        self.assertNotIn("the reviewer", r.stdout)
-        self.assertNotEqual(r.returncode, 6, r.stdout + r.stderr)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)  # no such flag now
 
     def git(self, *args):
         return subprocess.run(["git", "-C", str(self.wt), *args], env=BASE_ENV,
@@ -5874,26 +5662,6 @@ class MutationRunTest(unittest.TestCase):
         r = self.mutants_cmd("run", "--files", "check.py", "--new-set")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_a_held_back_file_is_never_given_to_the_mutation_run(self):
-        self.write(".auto-dev/held-back/checks/check.py", MUT_CHECK)
-        held = ".auto-dev/held-back/checks/check.py"
-        py = shlex.quote(sys.executable)
-        on = {"settings": {"mutation_max": 20, "held_back_checks": True, "gate": [
-            {"kind": "test", "command": f"{py} check.py", "report": "TEST.md",
-             "files": f"{py} check.py <files>"}]}}
-        state = json.loads((self.ad / "state.json").read_text())
-        (self.ad / "state.json").write_text(json.dumps({**state, **on}))
-        r = self.mutants_cmd("run", "--files", "check.py", held, "--new-set", "--wait", "0")
-        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertIn(f"{held} is a held-back file: it is never given to the mutation run",
-                      r.stderr)
-        self.assertFalse((self.ad / "evidence" / "mutation-run.lock").exists())
-        # Off, the same call is not refused, and nothing names the folder.
-        (self.ad / "state.json").write_text(json.dumps(state))
-        r = self.mutants_cmd("run", "--files", "check.py", held, "--new-set")
-        self.assertNotEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertNotIn("held-back", r.stdout + r.stderr)
-
     def test_wait_with_no_run_started(self):
         r = self.mutants_cmd("wait", "--wait", "0")
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
@@ -6042,7 +5810,7 @@ class CliTest(unittest.TestCase):
 
 
 # ------------------------------------------------------------------ mutants
-# A verifier re-check runs again only the mutants whose earlier result may be
+# The coder's next check runs again only the mutants whose earlier result may be
 # stale (`autodev.py mutants select`), and each finished pass is recorded as the
 # next pass's baseline (`autodev.py mutants record`). The throwaway repo's
 # source and tests are an example in TypeScript, with one Python and one Ruby
@@ -6186,7 +5954,7 @@ class StaleMutantRepoCase(unittest.TestCase):
                               text=True, cwd=self.cwd, check=False)
 
     def pick(self):
-        """Run the selection as the verifier does; returns its JSON."""
+        """Run the selection as the coder does; returns its JSON."""
         r = self.mutants_cmd("select", "--json")
         self.assertEqual(r.returncode, 0, f"mutants select:\n{r.stdout}{r.stderr}")
         return json.loads(r.stdout)
@@ -6211,7 +5979,7 @@ class StaleMutantRepoCase(unittest.TestCase):
             (self.evidence / "mutate.exit").write_text(f"{code}\n")
 
     def clear_run(self):
-        """The verifier deletes the last run's files before the next one."""
+        """The coder deletes the last run's files before the next one."""
         for name in ("mutants.json", "mutants.json.results.json", "mutate.exit"):
             (self.evidence / name).unlink(missing_ok=True)
 

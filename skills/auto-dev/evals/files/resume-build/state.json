@@ -179,7 +179,6 @@
         "report": "TEST.md"
       }
     ],
-    "held_back_checks": false,
     "inline_comments": false,
     "jira_states": {},
     "mutation_max": 20,

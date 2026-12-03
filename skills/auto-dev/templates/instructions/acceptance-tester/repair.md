@@ -37,4 +37,4 @@ Output, which shows the check before the repair; when the tree already holds
 partial code and the file doesn't exist, write `Commit: none`, `Command: none —
 not re-run (repair)` and one such Result line per check. Leave every other
 check alone. A repaired check no longer proves the change was needed: the
-verifier counts it as Adequate evidence at most.
+coder's evidence counts it as Adequate at most.

@@ -119,7 +119,7 @@ Find, from the repo itself:
    the `path:line` that lists it. Omit property_testing otherwise: never
    name one the repo doesn't depend on, however common it is in the
    ecosystem, and never add an install of one to `setup`.
-   Also under this step, old_code_runs: the verifier may run a setup and a
+   Also under this step, old_code_runs: the coder may run a setup and a
    test command a second time, in a throwaway copy of an older commit, while
    the run's own copy is in use. Write `old_code_runs: false`, with an
    EVIDENCE line, when a `setup` command or the test command creates,
@@ -127,7 +127,7 @@ Find, from the repo itself:
    a queue, a container it starts), so a second setup would disturb the
    first. Omit the key otherwise.
 8. A run recipe: how to start this repo's app and use it from outside, so the
-   verifier can check what a user or caller gets and not only what the tests
+   coder can check what a user or caller gets and not only what the tests
    show. Take it from the repo's own files only: its documented run
    instructions, the files that define its processes or containers, its
    task-runner entries, and what its CI starts before an end-to-end job. Never
@@ -158,7 +158,7 @@ Find, from the repo itself:
      prints the status and the body), `cli` (the app's own built command
      line), `browser` (a browser-automation tool's command, only when the
      repo depends on one or one is on PATH: `command -v`), and `address`,
-     where the app answers. Each command has `<args>` where the verifier's
+     where the app answers. Each command has `<args>` where the coder's
      arguments go (a path and method, a subcommand, a script file), unquoted,
      as a word of its own. Name the tool you found; omit a way no file or
      PATH entry backs.

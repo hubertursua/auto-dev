@@ -41,7 +41,7 @@ The gate summaries (post-plan, pr, ready, main)
     marks not verified against the running system, with its reason, counts
     those checked against it, says so when the app the run recipe started
     could not be stopped, and names each behavior change no condition asked
-    for that the verifier's probes on the old code showed, for the user to
+    for that the coder's probes on the old code showed, for the user to
     confirm) and the
     two reviews (each pre-existing code finding listed: it never blocks),
     and one triage question per
@@ -71,7 +71,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import appeared, gate_view, held_back, overrides
+from . import appeared, gate_view, overrides
 from . import artifacts as art
 from . import state as st
 from .cmd_ship import check_fresh
@@ -229,7 +229,7 @@ def acceptance_block(ad, state=None, view=None, names=None):
     """SPEC_EVAL.md's verdicts for a gate: a summary line and each condition not
     met in full under Checks, each condition not checked against the running
     system as an N item, and what the user must confirm (a behavior change no
-    condition asked for, an app left running, what the verifier left
+    condition asked for, an app left running, what the coder left
     unresolved) as a D item. The view's key names each condition. Returns
     the view's lines when no view is given."""
     from .cmd_pr import unverified
@@ -293,15 +293,11 @@ def acceptance_block(ad, state=None, view=None, names=None):
         view.checks.append(f"  Test changes: {len(justified)} justified — "
                            + "; ".join(justified))
     if ev["unresolved"] and not ev["unresolved"].lower().startswith("none"):
-        view.decide("What the verifier left unresolved: "
+        view.decide("What the coder's evidence left unresolved: "
                     + gate_view.short(ev["unresolved"], 600))
     for change in ev["behavior_changes"]:
         view.decide("Behavior change no condition asked for (the old code behaved "
                     f"otherwise): {gate_view.short(change, 300)} — is it intended?")
-    try:  # an experiment (lib/held_back.py): nothing on a run that holds none back
-        view.checks += held_back.gate_lines(st.load(ad))
-    except st.StateError:
-        pass
     return view.lines() if own else None
 
 
@@ -455,7 +451,7 @@ def submodule_edits(wt):
 def open_pr_summary(state, ad, args):
     """The opt-in gate before the first push: the checked build, no review yet."""
     view = pr_summary(state, ad, args, reviewed=False)
-    view.notes.append("Not verified or reviewed yet: the verifier and the review run on "
+    view.notes.append("Not reviewed yet: the review runs on "
                       "the draft PR, alongside CI, once it is open")
     return view.lines(after_build=False), [], view.codes()
 

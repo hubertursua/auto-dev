@@ -51,8 +51,9 @@ def _recipe_on(s):
 
 
 def _recheck(s):
-    # Anything but a first pass keeps a mutant set from an earlier pass.
-    return _mutation_on(s) and str(s.sets.get("mode", "")).strip() != "first pass"
+    # With mutation on, a set may already be there (an earlier job's, or this
+    # job's own run before a fix): the part says how to keep it.
+    return _mutation_on(s)
 
 
 def _sensitive(s):
@@ -76,11 +77,10 @@ def _sensitive(s):
 
 PARTS = (
     Part("acceptance-tester", "repair", "part_mode", lambda s: s.mode == "repair"),
-    Part("acceptance-tester", "fault", "part_mode", lambda s: s.mode == "fault"),
-    Part("verifier", "old-code", "part_old_code", _old_code_on),
-    Part("verifier", "mutation", "part_mutation", _mutation_on),
-    Part("verifier", "mutation-recheck", "part_mutation_recheck", _recheck),
-    Part("verifier", "running-system", "part_running_system", _recipe_on),
+    Part("coder", "old-code", "part_old_code", _old_code_on),
+    Part("coder", "mutation", "part_mutation", _mutation_on),
+    Part("coder", "mutation-recheck", "part_mutation_recheck", _recheck),
+    Part("coder", "running-system", "part_running_system", _recipe_on),
     Part("reviewer", "sensitive", "part_sensitive", _sensitive),
 )
 
