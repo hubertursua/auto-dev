@@ -97,6 +97,18 @@ class CompareMetricsTest(unittest.TestCase):
         self.assertEqual(rows[("planner", "seconds")]["values"], [100, 90, 90])
         self.assertEqual(rows[("planner", "seconds")]["diff"], -10)
 
+    def test_the_fold_numbers_are_compared_and_a_file_without_them_shows_none(self):
+        data = json.loads(self.after.read_text())
+        data.update(panel={"alone_kept": 2},
+                    ci_triage={"total": 3, "by_class": {"CODE": 2}},
+                    lookups={"total": 4, "by_asker": {"saved_profile": 1}})
+        later = self.write("later.json", data)
+        rows = self.rows(self.after, later)
+        for metric, values in (("panel lone kept", [None, 2]), ("ci triages", [None, 3]),
+                               ("ci triages CODE", [None, 2]), ("lookups", [None, 4]),
+                               ("saved-profile lookups", [None, 1])):
+            self.assertEqual(rows[("(run)", metric)]["values"], values, metric)
+
     def test_it_could_not_run(self):
         bad = self.tmp / "bad.json"
         bad.write_text("{not json")
