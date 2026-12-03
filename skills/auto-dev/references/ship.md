@@ -224,9 +224,9 @@ When `next` asks for it, write this for the user, filling every line from
 
 **Assumptions:** <the ones a reviewer should know about>
 
-**Deviations from the plan:** <each step the coder built differently from the plan, and why (the `deviated from the plan` lines of the gate summaries) — or "none">
+**Deviations from the plan:** <each step the coder built differently from the plan, and why, as the gate summaries list them — or "none">
 
-**Overrides at a stop:** <each sign-off, fix and retry the user chose when the run stopped, as the ready-for-review gate summary's `Signed off by the user` / `Fixed at the user's instruction` / `Run again after the user fixed the cause` lines name them — or "none">
+**Overrides by the user:** <each sign-off, fix and retry the user chose at a stop or the ready-for-review gate, as the ready-for-review gate summary's `Signed off by the user` / `Fixed at the user's instruction` / `Run again after the user fixed the cause` lines name them — or "none">
 
 **Unresolved / skipped:** <unmet conditions, open findings, skipped steps — or "none">
 
