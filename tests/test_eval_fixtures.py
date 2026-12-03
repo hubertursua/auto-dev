@@ -65,6 +65,9 @@ def placeholders(state, worktree, main):
             for key, value in node.items():
                 if key in ("at", "updated"):
                     node[key] = AT
+                elif key == "asked":  # a gate's ask: a time, or {gate: time}
+                    node[key] = ({gate: AT for gate in value} if isinstance(value, dict)
+                                 else AT)
                 elif key == "created":
                     node[key] = CREATED
                 else:

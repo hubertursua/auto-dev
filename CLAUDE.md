@@ -42,7 +42,8 @@ worker to run `cd … && git`, a `$(…)` substitution or a shell variable, or
 asks for a prose summary nothing reads, a part file `PARTS` doesn't name (or
 one it names that doesn't exist, or a slot in it `brief` doesn't fill), a
 path from one person's machine (`/Users/<name>`, a folder of your own under
-`~`), and `plugin.json` / `marketplace.json` disagreeing. When you add a sync rule below
+`~`), a script `hooks/hooks.json` runs that is missing or doesn't always exit
+0, and `plugin.json` / `marketplace.json` disagreeing. When you add a sync rule below
 that a script can check, add it there.
 
 ## Changing a helper script
@@ -71,6 +72,7 @@ that a script can check, add it there.
   `tests/test_check_identity.py` (`tools/check-identity.py`),
   `tests/test_check_pr.py` (`tools/check-pr.py`),
   `tests/test_run_tests.py` (`tools/run-tests.py`),
+  `tests/test_compare_metrics.py` (`tools/compare-metrics.py`),
   `tests/test_eval_run.py` (`tools/eval-run.py`) or
   `tests/test_eval_fixtures.py` (the eval fixtures;
   regenerate them with `AUTODEV_WRITE_FIXTURES=1 python3 -m unittest

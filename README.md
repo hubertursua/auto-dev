@@ -71,6 +71,10 @@ Link the skill too:
 ln -s /path/to/auto-dev/skills/auto-dev ~/.claude/skills/auto-dev
 ```
 
+Without the plugin, its hook (`hooks/hooks.json`) doesn't run, so a run's
+`metrics.json` has no token counts: they are `null`. Everything else works the
+same.
+
 ## What it does
 
 Ask Claude to take a whole task off your plate, e.g. *"auto-dev this…"*,
@@ -1092,6 +1096,7 @@ library, except where they read YAML:
 | `check-fresh.py` | checks each report was produced on the code as it is now |
 | `check-tests.py` | the verifier's test-integrity audit, run by `autodev.py verify prep`: it also refuses any change to a line an acceptance tests commit added |
 | `mutate.py` | the verifier's mutation testing, run by `autodev.py mutants run`; restores every file afterwards |
+| `spawn-tokens.py` | the plugin's `SubagentStop` hook (`hooks/hooks.json`): when an auto-dev worker stops, it sums the tokens in the worker's transcript and appends one line of counts to the run's tokens file, for `metrics.json`. It always exits 0, so it never keeps a worker from stopping |
 
 ## Models and effort
 
@@ -1195,7 +1200,7 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `tmp/` | workers; `autodev.py run` (`tmp/run/`); the run recipe's commands (`tmp/app/`) | long command output, what the run recipe's commands keep between them (`tmp/app/`, which they get as `$AUTO_DEV_RUN_DIR`), and the change's diff the reviewers hand `/security-review` (`security-review-cut.diff`); `tmp/run/records/` holds each `run`'s record and result, which `run wait` reads; `tmp/run/timings.json` holds how long each check's whole run took, measured by the quality gate and `verify prep`, for `run`'s default timeout |
 | `HANDOFF.md` | a checkpoint, or the user asking to stop | the brief for the next session |
 | `app-appeared.json` | `autodev.py app down` (Phase 6, for the verifier) | each new file the running app left in the worktree, with its session: kept out of the change set and the tree hash, and refused by `commit` (the run stops and asks you) until it is deleted, listed in the repository's local exclude file (unstaged first if it is in the index), or named for the change: by the fixer's Changed list, which is how your answer at the stop keeps it. A worker's own run rewriting it takes nothing in (`lib/appeared.py`) |
-| `metrics.json` | `autodev.py next`, each time it completes or stops the run | the run's numbers for tuning auto-dev: spawns per worker, rounds spent, left and added, stops by their number, refused results, review findings kept and dropped, events and the build's diff size, and on a run that holds checks back the experiment's numbers (`held_back`). Counts only, no code or task text. `next` writes the same file to `~/.config/auto-dev/metrics/<repo>/<branch>.json` (or `$AUTO_DEV_METRICS_DIR`, or `$XDG_CONFIG_HOME/auto-dev/metrics`), so it outlives the worktree |
+| `metrics.json` | `autodev.py next`, each time it completes or stops the run | the run's numbers for tuning auto-dev: spawns per worker, and each spawn's seconds and tokens (input, output, cache read and cache write); how long each gate waited for you, kept apart from the workers' time; rounds spent, left and added; stops by their number; refused results; review findings kept and dropped; events and the build's diff size; and on a run that holds checks back the experiment's numbers (`held_back`). A spawn's seconds run from one `next` call to the next, so they include the orchestrator's own turn. Tokens come from the plugin's hook (`skills/auto-dev/scripts/spawn-tokens.py`), which writes them to `<branch>.tokens.jsonl` beside the copy below; without the plugin install they are `null`, never estimated. Counts and times only, no code or task text. `next` writes the same file to `~/.config/auto-dev/metrics/<repo>/<branch>.json` (or `$AUTO_DEV_METRICS_DIR`, or `$XDG_CONFIG_HOME/auto-dev/metrics`), so it outlives the worktree. `tools/compare-metrics.py` sets two or more of these files side by side, per worker, with the difference (format and keys: `skills/auto-dev/scripts/lib/metrics.py`) |
 | `PLAN.md` | Phase 2 | the plan: the conditions (the testable contract), size check, risk tier and build steps |
 | `plan-review/` | Phase 2 | the plan critic's review (`<n>.md`): verdict, risk tier, blockers with evidence |
 | `acceptance/` | Phase 3 (the tester; its repairs in Phases 4–6) | the checks' `MANIFEST.md` (the checks themselves are ordinary test files in the worktree, committed before the build), their runs on the old code (`base-run/`; a check written after the build for a fault seen in the running app adds its run on the built code there), and `AMBIGUOUS.md`, a condition the tester found reads two ways |
@@ -1302,6 +1307,7 @@ add rounds.
 .claude-plugin/         plugin.json (name, version) and marketplace.json
 agents/                 one agent type per worker: tools, model, effort, and the
                         instructions every spawn of it needs
+hooks/hooks.json        the plugin's hook: each worker's tokens, for metrics.json
 skills/auto-dev/
   SKILL.md              the orchestrator's spine: the rules and the `next` loop
   references/           one runbook per stage (plan, build, ship), the
@@ -1324,6 +1330,7 @@ tools/check-pr.py       checks a branch name and PR title against the convention
 tools/check-identity.py checks that no file names the person committing (run by the pre-commit hook)
 tools/run-tests.py      runs the test suite with its test classes in parallel
 tools/eval-run.py       gives each pipeline eval its own branches of the fixture repo, and cleans them up
+tools/compare-metrics.py sets runs' metrics.json side by side, per worker, with the difference
 ruff.toml               lint config
 .github/                CI workflows (checks, PR conventions) and the PR template
 .githooks/              the pre-commit hook (turn on with `git config core.hooksPath .githooks`)
