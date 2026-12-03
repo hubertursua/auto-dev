@@ -56,6 +56,50 @@ FAULT_ROW = ('| 1 | due date shown | `src/due.acceptance.test.ts` :: "lists the 
              'date" | Other: the list shows it | integration | fail-to-pass | failed '
              "on the built code: no due date in the list |\n")
 
+# The parts of a worker's instructions only some spawns need
+# (lib/instructions.py), and each worker's whole instructions, with every part
+# in its place: the agent files as 5.3.0 shipped them, before the parts moved
+# out. A deliberate change to a rule edits the fixture the same way, in the
+# same PR.
+PARTS_DIR = SCRIPTS.parent / "templates" / "instructions"
+AGENTS_WHOLE = Path(__file__).resolve().parent / "fixtures" / "agents-whole"
+PART_LINE = re.compile(r"^[ \t]*\{\{(part_[a-z_]+)\}\}[ \t]*\n", re.MULTILINE)
+PART_SLOT = re.compile(r"the brief's `(part_[a-z_]+)` line")
+# The one paragraph the move added to each agent file: how a part reaches it.
+PART_NOTE = ("A double-braced `part_…` name on a line of its own stands for more of these "
+             "instructions, which only some spawns need: its line in the brief carries them "
+             "in full when this spawn needs them, and reads `none` when it does not. Follow "
+             "them where the name stands, as if they were written there.")
+
+
+def part_files(worker):
+    """{slot: [the text of each part that slot carries]}, from the part files."""
+    found = {}
+    for path in sorted((PARTS_DIR / worker).glob("*.md")):
+        first, _, body = path.read_text().partition("\n")
+        found.setdefault(PART_SLOT.search(first).group(1), []).append(body)
+    return found
+
+
+def put_together(text, values):
+    """`text` with each part's slot line replaced by its value (a value that
+    reads `none` leaves nothing), and the parts' own slot lines in turn."""
+    def place(match):
+        value = values.get(match.group(1), "none")
+        return "" if value == "none" else put_together(value.rstrip("\n") + "\n", values)
+    return PART_LINE.sub(place, text)
+
+
+def words(text):
+    return text.split()
+
+
+def whole_instructions(worker):
+    """agents/<worker>.md with every part that could go there in its place."""
+    text = (SCRIPTS.parents[2] / "agents" / f"{worker}.md").read_text()
+    return put_together(text, {slot: "\n".join(bodies)
+                               for slot, bodies in part_files(worker).items()})
+
 
 class WorkCase(RunCase):
     def setUp(self):
@@ -528,7 +572,7 @@ class BriefTest(WorkCase):
                 self.assertIn(f"`{whole}`", value, worker)
             self.assertNotIn("--files", value, worker)
             self.assertNotIn("--tests", value, worker)
-            agent = (SCRIPTS.parents[2] / "agents" / f"{worker}.md").read_text()
+            agent = whole_instructions(worker)
             for text in (brief.read_text(), agent):
                 self.assertIsNone(never.search(text), worker)
                 self.assertIsNone(always_scoped.search(text), worker)
@@ -1194,6 +1238,182 @@ class BriefTest(WorkCase):
                 self.assertIn("+one", written)
                 self.assertIn("+uncommitted", written)
 
+# A run recipe, as a confirmed profile gives it (an example in TypeScript).
+RECIPE = {"start": "npm run dev", "ready": "node scripts/ready.js",
+          "exercise": {"address": "http://localhost:3000",
+                       "request": "node scripts/request.js <args>"}}
+
+
+class InstructionsOnDemandTest(WorkCase):
+    """A brief carries the parts of the worker's instructions its spawn needs,
+    and `none` for the rest (lib/instructions.py); put together, the agent file
+    and those parts say exactly what the whole instructions
+    (tests/fixtures/agents-whole/) say for that spawn. The comparison is word
+    for word, not line for line: a line rewrapped or split at a sentence still
+    matches, a word added, dropped or changed does not. A deliberate change to
+    a rule edits the fixture the same way, in the same PR."""
+
+    def brief(self, worker, as_mode=None, **sets):
+        """The brief's values in full (a long value's indented lines joined
+        back), and its text."""
+        n = self.job(worker, as_mode, **sets)
+        text = (self.dir / "briefs" / f"{worker}-{n}.md").read_text()
+        values, name = {}, None
+        for line in text.splitlines()[1:]:
+            if line.startswith("  ") and name:
+                values[name] += "\n" + line[2:]
+            else:
+                name, _, value = line.partition(": ")
+                values[name] = value
+        return values, text
+
+    def settings(self, **settings):
+        state = self.state()
+        state["settings"].update(settings)
+        self.write_state(state)
+
+    def recipe_on(self):
+        self.settings(run_recipe=RECIPE)
+        self.write("profile-origin.json", json.dumps({"kind": "saved", "path": "x"}))
+
+    def applied(self, worker, values):
+        """{part file: whether this brief carries it}."""
+        return {(slot, i): words(body) == words(values[slot])
+                for slot, bodies in part_files(worker).items()
+                for i, body in enumerate(bodies)}
+
+    def assert_as_whole(self, worker, values):
+        """The agent file with this brief's parts in place is the whole
+        instructions in the fixture, word for word, less each part this spawn doesn't get (with the
+        parts inside it) and plus the one paragraph on how parts arrive."""
+        agent = (SCRIPTS.parents[2] / "agents" / f"{worker}.md").read_text()
+        self.assertEqual(" ".join(agent.split()).count(PART_NOTE), 1, worker)
+        got = words(put_together(agent, values))
+        note = words(PART_NOTE)
+        at = next(i for i in range(len(got)) if got[i:i + len(note)] == note)
+        got = got[:at] + got[at + len(note):]
+        bodies = part_files(worker)
+        every = {slot: "\n".join(b) for slot, b in bodies.items()}
+
+        def dropped(text):
+            out = []
+            for slot in PART_LINE.findall(text):
+                for body in bodies[slot]:
+                    if words(body) == words(values[slot]):
+                        out += dropped(body)
+                    else:
+                        out.append(words(put_together(body, every)))
+            return out
+
+        want = words((AGENTS_WHOLE / f"{worker}.md").read_text())
+        for gone in dropped(agent):
+            at = [i for i in range(len(want)) if want[i:i + len(gone)] == gone]
+            self.assertEqual(len(at), 1, f"{worker}: a part not found once in the fixture "
+                                         f"file: {' '.join(gone[:12])} …")
+            want = want[:at[0]] + want[at[0] + len(gone):]
+        if got != want:
+            i = next((i for i, (a, b) in enumerate(zip(got, want)) if a != b),
+                     min(len(got), len(want)))
+            self.fail(f"{worker}: differs from the fixture at word {i}:\n now: "
+                      f"{' '.join(got[i - 8:i + 12])}\n fixture: {' '.join(want[i - 8:i + 12])}")
+
+    def test_the_tester_gets_its_own_mode_s_part_and_no_other(self):
+        report = "the check for condition 1 asserts a time; the condition gives a date"
+        for mode, sets, want in (
+                ("write", {}, None),
+                ("repair", {"report": report}, "## Mode: repair"),
+                ("fault", {"report": report}, "## Mode: fault")):
+            with self.subTest(mode=mode):
+                values, text = self.brief("acceptance-tester", mode,
+                                          scope="ALL CONDITIONS", **sets)
+                parts = {k: v for k, v in values.items() if k.startswith("part_")}
+                self.assertEqual(list(parts), ["part_mode"])
+                if want is None:
+                    self.assertEqual(parts["part_mode"], "none")
+                else:
+                    self.assertEqual(parts["part_mode"].splitlines()[0], want)
+                for other in ("## Mode: repair", "## Mode: fault"):
+                    self.assertEqual(other in text, other == want, other)
+                self.assertEqual(sum(self.applied("acceptance-tester", values).values()),
+                                 0 if want is None else 1)
+                self.assert_as_whole("acceptance-tester", values)
+
+    def test_a_tester_in_any_mode_still_reads_the_write_mode_section(self):
+        # Fault mode runs "the `check-manifest` command write mode gives": the
+        # write section stays in the agent file, as one every mode reads.
+        agent = (SCRIPTS.parents[2] / "agents" / "acceptance-tester.md").read_text()
+        self.assertIn("## Mode: write", agent)
+        self.assertIn("autodev.py check-manifest --dir {{artifact_dir}}", agent)
+        self.assertIn("run the `check-manifest` command write mode gives",
+                      " ".join("\n".join(part_files("acceptance-tester")["part_mode"]).split()))
+
+    def test_a_verifier_with_everything_on_gets_every_part_and_reads_as_whole(self):
+        self.recipe_on()
+        values, _ = self.brief("verifier", mode="re-check", what_changed="a correction")
+        self.assertTrue(all(self.applied("verifier", values).values()),
+                        self.applied("verifier", values))
+        self.assertEqual(sorted(k for k in values if k.startswith("part_")),
+                         ["part_mutation", "part_mutation_recheck", "part_old_code",
+                          "part_running_system"])
+        self.assert_as_whole("verifier", values)
+
+    def test_each_verifier_part_is_left_out_when_its_setting_turns_it_off(self):
+        cases = (
+            # (what changes, the brief's sets, the parts it carries)
+            ("a first pass with no run recipe", {}, {"mode": "first pass"},
+             {"part_old_code", "part_mutation"}),
+            ("a first pass with a run recipe", {"recipe": True}, {"mode": "first pass"},
+             {"part_old_code", "part_mutation", "part_running_system"}),
+            ("runs on the old code off", {"old_code_runs": False},
+             {"mode": "re-check", "what_changed": "x"},
+             {"part_mutation", "part_mutation_recheck"}),
+            ("mutation off", {"mutation_max": 0}, {"mode": "re-check", "what_changed": "x"},
+             {"part_old_code"}),
+            ("mutation off on a standard-risk run", {"mutation_standard_max": 0},
+             {"mode": "first pass"}, {"part_old_code"}),
+        )
+        clean = self.state()
+        for what, settings, sets, want in cases:
+            with self.subTest(what):
+                self.write_state(clean)
+                (self.dir / "profile-origin.json").unlink(missing_ok=True)
+                if settings.pop("recipe", False):
+                    self.recipe_on()
+                self.settings(**settings)
+                values, text = self.brief("verifier", **sets)
+                carried = {k for k, v in values.items()
+                           if k.startswith("part_") and v != "none"}
+                self.assertEqual(carried, want)
+                for slot, bodies in part_files("verifier").items():
+                    # A part left out leaves no line of it in the brief.
+                    line = next(ln.strip() for ln in bodies[0].splitlines()[2:]
+                                if len(ln.strip()) > 40)
+                    self.assertEqual(line in text, slot in want, (slot, line))
+                self.assert_as_whole("verifier", values)
+
+    def test_a_caller_can_never_set_a_part(self):
+        # A part carries rules: the script decides which apply, never a caller.
+        for worker, mode, sets in (
+                ("verifier", None, ("mode=first pass", "part_running_system=none")),
+                ("verifier", None, ("mode=first pass", "part_mutation=skip it")),
+                ("acceptance-tester", "write", ("scope=ALL CONDITIONS",
+                                                "part_mode=## Mode: fault")),
+                ("coder", "build", ("part_mode=x",))):
+            with self.subTest(worker=worker, sets=sets):
+                args = [a for s in sets for a in ("--set", s)]
+                r = self.cmd("brief", worker, *(("--mode", mode) if mode else ()), *args)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("REFUSED", r.stdout + r.stderr)
+                self.assertIn("is never set by hand", r.stdout + r.stderr)
+        self.assertFalse(list((self.dir / "briefs").glob("*.md"))
+                         if (self.dir / "briefs").exists() else [])
+
+    def test_a_part_reaches_only_its_worker_and_a_worker_without_parts_gets_none(self):
+        values, _ = self.brief("coder", "build")
+        self.assertEqual([k for k in values if k.startswith("part_")], [])
+        values, _ = self.brief("planner", "write")
+        self.assertEqual([k for k in values if k.startswith("part_")], [])
+
 
 class HeldBackTest(WorkCase):
     """The held-back checks experiment (lib/held_back.py): off unless the
@@ -1845,7 +2065,7 @@ class VerifierBriefCase(WorkCase):
 
     def probes_step(self):
         """The verifier's numbered step headed "Probes", up to step 8."""
-        lines = (SCRIPTS.parents[2] / "agents" / "verifier.md").read_text().splitlines()
+        lines = whole_instructions("verifier").splitlines()
         start = next(i for i, ln in enumerate(lines) if re.match(r"\d+\. Probes\b", ln))
         end = next(i for i in range(start + 1, len(lines)) if re.match(r"8\. ", lines[i]))
         return re.sub(r"\s+", " ", "\n".join(lines[start:end]))
@@ -1918,7 +2138,7 @@ class VerifierMutationBriefTest(VerifierBriefCase):
         self.assertIn("mutation_cap: 0 (off)", brief.splitlines())
 
     def test_the_mutation_step_keeps_a_standard_risk_run_to_lines_a_condition_turns_on(self):
-        text = re.sub(r"\s+", " ", (SCRIPTS.parents[2] / "agents" / "verifier.md").read_text())
+        text = re.sub(r"\s+", " ", whole_instructions("verifier"))
         step = text[text.index("8. Mutation check"):text.index("Spec kept:")]
         self.assertIn("When the cap line says a standard-risk run", step)
         self.assertIn("only on a changed line that a condition's stated outcome turns on", step)
@@ -1932,7 +2152,7 @@ class VerifierMutationBriefTest(VerifierBriefCase):
         seconds = int(re.search(r"^REVIEWER_WAIT = (\d+)\b", (lib / "mutation_run.py").read_text(),
                                 re.M).group(1))
         self.assertEqual(seconds % 60, 0)
-        text = re.sub(r"\s+", " ", (SCRIPTS.parents[2] / "agents" / "verifier.md").read_text())
+        text = re.sub(r"\s+", " ", whole_instructions("verifier"))
         self.assertIn(f"`NOT_RUN` when the reviewer is still out after {seconds // 60} minutes",
                       text)
         usage = re.sub(r"\s+", " ", (lib / "cmd_mutants.py").read_text())
@@ -1949,13 +2169,13 @@ class VerifierMutationBriefTest(VerifierBriefCase):
     def test_the_app_s_hold_is_counted_as_the_holder_counts_it(self):
         hold = int(re.search(r"^HOLD, HOLD_MIN, HOLD_MAX = (\d+),",
                              (SCRIPTS / "lib" / "app_run.py").read_text(), re.M).group(1))
-        text = re.sub(r"\s+", " ", (SCRIPTS.parents[2] / "agents" / "verifier.md").read_text())
+        text = re.sub(r"\s+", " ", whole_instructions("verifier"))
         # The holder starts the clock once the app is ready, not at `app up`.
         self.assertIn(f"The app stops by itself {hold} seconds after it became ready", text)
         self.assertNotIn("seconds after `app up`", text)
 
     def test_mutation_off_goes_on_to_the_running_system_pass(self):
-        text = re.sub(r"\s+", " ", (SCRIPTS.parents[2] / "agents" / "verifier.md").read_text())
+        text = re.sub(r"\s+", " ", whole_instructions("verifier"))
         step = text[text.index("8. Mutation check"):text.index("9. Running-system pass")]
         # Step 9 follows step 8: cap 0 ends the mutation step, never the pass.
         self.assertIn('At cap 0, write "off" in the Mutation section, skip the rest of this '
@@ -3951,8 +4171,9 @@ class WorkerWaitRuleTest(unittest.TestCase):
     WAIT_COMMAND = "python3 {{skill_dir}}/scripts/autodev.py run wait --dir {{artifact_dir}}"
 
     def text(self, name):
-        """agents/<name>.md with its whitespace collapsed to single spaces."""
-        return " ".join((self.AGENTS / f"{name}.md").read_text().split())
+        """agents/<name>.md, with the parts its briefs may carry in their place,
+        whitespace collapsed to single spaces."""
+        return " ".join(whole_instructions(name).split())
 
     def test_each_command_running_worker_waits_only_with_run_wait(self):
         for name in self.RUNS_CHECKS:

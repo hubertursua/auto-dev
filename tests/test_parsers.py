@@ -559,7 +559,7 @@ class CheckManifestTest(ArtifactCase):
         # write mode: `next` runs the check after no other mode.
         agent = (Path(__file__).resolve().parents[1] / "agents" / "acceptance-tester.md")
         text = " ".join(agent.read_text().split())
-        write = text.split("## Mode: write", 1)[1].split("## Mode: repair", 1)[0]
+        write = text.split("## Mode: write", 1)[1].split("{{part_mode}}", 1)[0]
         found = re.search(r"`(python3 \{\{skill_dir\}\}/scripts/autodev\.py "
                           r"check-manifest[^`]*)`", write)
         self.assertIsNotNone(found, "write mode gives no check-manifest command")

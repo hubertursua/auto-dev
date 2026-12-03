@@ -113,6 +113,103 @@ class CheckRepoTest(unittest.TestCase):
         self.assertTrue([e for e in errors if "agents/reviewer.md" in e
                          and "templates/held-back/reviewer.md does not exist" in e], errors)
 
+    def part_errors(self, edits=None, drop=None, add=None):
+        """check_parts on copies of agents/ and templates/instructions/, with
+        `edits` ({path under either: fn(text)}) applied, `drop` deleted and
+        `add` ({path: text}) written."""
+        tool = load_tool()
+        with tempfile.TemporaryDirectory() as tmp:
+            agents, parts = Path(tmp) / "agents", Path(tmp) / "instructions"
+            shutil.copytree(ROOT_DIR / "agents", agents)
+            shutil.copytree(ROOT_DIR / "skills/auto-dev/templates/instructions", parts)
+            for rel, edit in (edits or {}).items():
+                path = Path(tmp) / rel
+                path.write_text(edit(path.read_text(encoding="utf-8")), encoding="utf-8")
+            if drop:
+                (Path(tmp) / drop).unlink()
+            for rel, text in (add or {}).items():
+                (Path(tmp) / rel).write_text(text, encoding="utf-8")
+            tool.check_parts(parts, agents)
+        return tool.errors
+
+    def assert_one_part_error(self, errors, *said):
+        self.assertEqual(len(errors), 1, errors)
+        for words in said:
+            self.assertIn(words, errors[0])
+
+    def test_the_repo_s_instruction_parts_pass(self):
+        self.assertEqual(self.part_errors(), [])
+
+    def test_a_part_file_no_parts_entry_names_fails(self):
+        errors = self.part_errors(add={"instructions/verifier/extra.md":
+                                       "<!-- auto-dev: a part -->\nDo more.\n"})
+        self.assert_one_part_error(errors, "templates/instructions/verifier/extra.md",
+                                   "no entry in scripts/lib/instructions.py PARTS")
+
+    def test_a_part_parts_names_that_does_not_exist_fails(self):
+        errors = self.part_errors(drop="instructions/verifier/running-system.md")
+        self.assert_one_part_error(
+            errors, "PARTS names templates/instructions/verifier/running-system.md, "
+                    "which does not exist")
+
+    def test_a_part_without_its_first_line_comment_fails(self):
+        errors = self.part_errors({"instructions/acceptance-tester/fault.md":
+                                   lambda t: t.split("\n", 1)[1]})
+        self.assert_one_part_error(errors, "acceptance-tester/fault.md: its first line "
+                                           "is not a comment")
+
+    def test_a_slot_brief_does_not_fill_for_the_part_s_worker_fails(self):
+        for slot in ("colour", "part_mode"):
+            with self.subTest(slot=slot):
+                errors = self.part_errors({"instructions/verifier/mutation.md":
+                                           lambda t, s=slot: t + f"Read {{{{{s}}}}}.\n"})
+                self.assert_one_part_error(errors, "verifier/mutation.md: slot "
+                                                   f"{{{{{slot}}}}} is not one `brief` fills "
+                                                   "for verifier")
+
+    def test_a_part_s_slot_must_stand_exactly_once_on_a_line_of_its_own(self):
+        def errors_for(edits):
+            return self.part_errors(edits)
+        gone = errors_for({"agents/verifier.md": lambda t: t.replace(
+            "   {{part_running_system}}\n", "")})
+        self.assert_one_part_error(gone, "verifier/ (running-system.md): "
+                                         "{{part_running_system}} must stand exactly once",
+                                   "it stands 0 time(s), 0 on a line of its own")
+        # Inside a sentence it marks nothing.
+        inline = errors_for({"instructions/verifier/mutation.md": lambda t: t.replace(
+            "   {{part_mutation_recheck}}\n", "   Then {{part_mutation_recheck}}.\n")})
+        self.assert_one_part_error(inline, "(mutation-recheck.md): "
+                                           "{{part_mutation_recheck}} must stand",
+                                   "it stands 1 time(s), 0 on a line of its own")
+        # Twice, on lines of their own or once more in a sentence: where it
+        # goes is no longer one place.
+        for extra in ("\n{{part_mode}}\n", "\nRead {{part_mode}} first.\n"):
+            with self.subTest(extra=extra):
+                twice = errors_for({"agents/acceptance-tester.md":
+                                    lambda t, e=extra: t + e})
+                self.assert_one_part_error(twice, "acceptance-tester/ (fault.md, "
+                                                  "repair.md): {{part_mode}} must stand",
+                                           "it stands 2 time(s)")
+        # A part never names its own slot: it would be placed inside itself.
+        own = errors_for({"instructions/verifier/old-code.md":
+                          lambda t: t + "   {{part_old_code}}\n"})
+        self.assert_one_part_error(own, "verifier/ (old-code.md): names its own slot "
+                                        "{{part_old_code}}")
+
+    def test_the_agent_file_rules_apply_to_a_part(self):
+        for line, said in (
+                ("Run `git diff $(git merge-base origin/main HEAD)`.", "a `$(…)` substitution"),
+                ("Or `cd {{worktree}} && git diff HEAD`.", "a `cd … && git` prefix"),
+                ("Spill output to `$TMPDIR`.", "a shell variable"),
+                ("Return: what you changed.", "asks for a prose summary"),
+                ("Some checks are held back from the coder.", "mentions held-back checks"),
+                ("Fill `{{skill_dir}}/templates/NO_SUCH.md`.",
+                 "names templates/NO_SUCH.md, which does not exist")):
+            with self.subTest(said=said):
+                errors = self.part_errors({"instructions/acceptance-tester/repair.md":
+                                           lambda t, w=line: t + w + "\n"})
+                self.assert_one_part_error(errors, "acceptance-tester/repair.md", said)
+
     def test_runbook_setup_check_flags_setup_commands(self):
         tool = load_tool()
         tool.check_runbook_setup()  # the repo's own plan.md and SKILL.md

@@ -426,7 +426,8 @@ def base_run_results(path):
 
 
 # SPEC_EVAL.md's section for what a probe showed the change alters without
-# a condition asking for it (agents/verifier.md, step 7): one bullet each.
+# a condition asking for it (templates/instructions/verifier/old-code.md, in
+# step 7 of agents/verifier.md): one bullet each.
 BEHAVIOR_CHANGES = "Behavior changes no condition asked for"
 
 
