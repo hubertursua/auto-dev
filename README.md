@@ -480,8 +480,8 @@ The planner says whether the task fits one PR:
   `lookup` when the orchestrator needs a fact from the code, and the fixer
   only when you tell a stopped run how to fix it, or name what to fix at the
   ready-for-review gate. When `PLAN.md`
-  has security criteria, the security reviewer for sensitive paths takes the
-  regular one's place.
+  has security criteria, the security reviewer's brief tells it to weight
+  the sensitive paths they name hardest; it is the same spawn.
 - **OVERSIZED** — several independent deliverables or subsystems, or a large
   file count. auto-dev builds nothing and hands the task back with its reasons
   and suggested lines to split along. Jira is left alone, and the worktree and
@@ -536,7 +536,7 @@ mutants are planted in the worktree, and the review follows on the same tree.
   2. **Security review.** A security reviewer runs `/security-review` over
      the whole change, and the judge double-checks every High or Medium
      finding. When `PLAN.md` has security criteria (a change on a sensitive
-     path), a reviewer that weights those paths hardest does it.
+     path), the reviewer's brief tells it to weight those paths hardest.
 
 `/security-review` computes its own diff from `origin/HEAD` in the session's
 working directory, which can be another checkout's change or take in commits
@@ -605,8 +605,7 @@ infrastructure, a flaky test, an unknown cause) stops the run before Jira
 moves; once the cause is fixed and CI re-run, `auto-dev continue` watches it
 again. The reviewers'
 instructions are in `agents/reviewer.md`, `agents/code-reviewer.md`, `agents/review-judge.md`,
-`agents/security-reviewer.md`, `agents/security-reviewer-sensitive.md` and
-`agents/triager.md`.
+`agents/security-reviewer.md` and `agents/triager.md`.
 
 ## Human gates & integrations
 
@@ -1107,7 +1106,6 @@ so a new release is picked up without editing the plugin.
 | Code reviewer (high risk: ×3 panel, and re-votes) | `auto-dev:code-reviewer` | `opus` · high     | —        |
 | Review judge (high risk)                 | `auto-dev:review-judge`          | `opus` · high     | —        |
 | Security reviewer (high risk)            | `auto-dev:security-reviewer`     | `opus` · high     | —        |
-| Security reviewer (`PLAN.md` has security criteria) | `auto-dev:security-reviewer-sensitive` | `opus` · high | —        |
 | Triager (red CI, human PR comments)      | `auto-dev:triager`               | `sonnet` · high   | —        |
 | Orchestrator lookups                     | `auto-dev:lookup`                | `haiku` · medium  | —        |
 | Fixer (your instruction at a stop or the ready-for-review gate) | `auto-dev:fixer` | `opus` · high     | —        |
@@ -1148,7 +1146,7 @@ hidden checks for the coder), each against the stronger setting it replaced:
 - **The code reviewers run at `high`.** In the scenarios, `high` found every
   planted bug that `xhigh` did, in a little over half the time; the plan
   still asks for `xhigh` on a large change.
-- **The sensitive-path security review runs on `opus`, not `fable`.**
+- **The security review runs on `opus`, not `fable`, on sensitive paths too.**
   Both found every planted hole, and `fable` costs about 2.5 times as much per
   token.
 - **Lookups run on `haiku`.** Haiku answered as accurately as Sonnet, for a

@@ -873,13 +873,16 @@ class SecurityReviewerTest(ArtifactCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("MALFORMED", r.stderr)
 
-    def test_security_criteria_pick_the_sensitive_reviewer(self):
+    def test_one_reviewer_with_or_without_security_criteria(self):
         r = self.cmd("security-reviewer")
-        self.assertIn("AGENT: auto-dev:security-reviewer-sensitive", r.stdout)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("AGENT: auto-dev:security-reviewer\n", r.stdout)
+        self.assertIn("criteria: 1", r.stdout)
         spec = self.dir / "PLAN.md"
         spec.write_text(spec.read_text().split("## Security/Compliance criteria")[0])
         r = self.cmd("security-reviewer")
         self.assertIn("AGENT: auto-dev:security-reviewer\n", r.stdout)
+        self.assertIn("criteria: 0", r.stdout)
 
 
 class VotesTest(ArtifactCase):

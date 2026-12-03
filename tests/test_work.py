@@ -46,7 +46,6 @@ def plan_review(verdict="APPROVE", risk="high", blockers=()):
 DEFAULT_KEYS = {"coder": {"deviations": "0"}, "verifier": {"spec_problems": "0"},
                 "review-judge": {"spec_problems": "0"},
                 "security-reviewer": {"spec_problems": "0"},
-                "security-reviewer-sensitive": {"spec_problems": "0"},
                 "triager": {"spec_problems": "0"}}
 CORRECTION = ("# Required changes\n1. Show the due date next to the title in src/list.ts\n"
               "   Where: `src/list.ts:12` — the row renderer\n")
@@ -1021,7 +1020,7 @@ class BriefTest(WorkCase):
         _, coder = self.brief_of("coder", "--mode", "build")
         self.assertEqual(self.assert_run_lines_set_the_bash_timeout(coder, "coder"), 0)
 
-    SECURITY_REVIEWING = ("reviewer", "security-reviewer", "security-reviewer-sensitive")
+    SECURITY_REVIEWING = ("reviewer", "security-reviewer")
 
     def agent_flat(self, worker):
         """The worker's agent file, whitespace collapsed to single spaces."""
@@ -1079,7 +1078,6 @@ class BriefTest(WorkCase):
 
     def test_each_reviewer_brief_fills_the_cut_diff_file_s_path_under_tmp(self):
         for worker, sets in (("security-reviewer", {"leads": "none"}),
-                             ("security-reviewer-sensitive", {"leads": "none"}),
                              ("reviewer", {"scope": "first", "tree": "0" * 40})):
             with self.subTest(worker=worker):
                 named = re.search(self.CUT_DIFF_FILE, self.whole_security_review_step(worker))
@@ -1181,7 +1179,6 @@ class BriefTest(WorkCase):
         self.sh("git", "-C", wt, "commit", "-q", "-m", "committed")
         (self.worktree / "committed.txt").write_text("one\nuncommitted\n")
         for worker, sets in (("security-reviewer", {"leads": "none"}),
-                             ("security-reviewer-sensitive", {"leads": "none"}),
                              ("reviewer", {"scope": "first", "tree": "0" * 40})):
             with self.subTest(worker=worker):
                 n = self.job(worker, **sets)
@@ -4117,7 +4114,6 @@ class StaleLocalBaseWorkTest(WorkCase):
             self):
         local, upstream = self.base_shas()
         for worker, sets in (("security-reviewer", {"leads": "none"}),
-                             ("security-reviewer-sensitive", {"leads": "none"}),
                              ("reviewer", {"scope": "first", "tree": "0" * 40})):
             with self.subTest(worker=worker):
                 n = self.job(worker, **sets)
