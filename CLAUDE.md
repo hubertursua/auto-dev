@@ -126,6 +126,21 @@ that a script can check, add it there.
   scope (plus `workflow` to push a CI change). The fixture's CI must run on PRs
   to any branch and on pushes to `eval/**`. Never create or delete a repo per
   eval: deleting one needs a token that can delete any repo the user can reach.
+- **The measured set** shows whether a change makes a run cheaper or faster
+  without making it worse: evals 5 (small, standard risk), 2 (standard risk,
+  the correction path), 1 (high risk) and 60 (crosses a checkpoint: add
+  `checkpoint_events: 25` to the `.auto-dev.yml` on its base branch after
+  `eval-run.py setup`, and continue each checkpoint in a fresh session). No
+  fresh-run eval forces a correction, so read `rounds.spent` in each run's
+  `metrics.json` and compare like with like. Run the set twice before the
+  change and twice after, save each run's `metrics.json` copy outside the repo,
+  and compare them with `python3 tools/compare-metrics.py <before.json>
+  <after.json>` (spawns, seconds and tokens per worker), alongside which
+  expectations passed. Keep a change as the default only when no expectation
+  that passed in both runs before it fails in either run after it, and total
+  tokens or total wall time went down. A change that would fold a worker away
+  is decided by the numbers `skills/auto-dev/scripts/lib/metrics.py`'s
+  docstring names, and is kept only if the measured set holds.
 
 ## Keep auto-dev language-agnostic
 
@@ -215,11 +230,13 @@ wrong about something? If yes, fix the README.
   description.
 - **Evals.** When behavior changes, update the expectations in
   `skills/auto-dev/evals/evals.json` that describe it. A `state.json` fixture in
-  `evals/files/` sits beside the `WORK_LOG.md` generated from it.
-  `tests/test_eval_fixtures.py` checks that each pair agrees, replays the Plan stage to
+  `evals/files/` sits beside the `WORK_LOG.md` generated from it (an
+  `old-version*` fixture is the older release's, kept as it wrote it).
+  `tests/test_eval_fixtures.py` checks that each current pair agrees, replays the Plan stage to
   check that the resume-build fixtures (with its `HANDOFF.md`) are what the Plan stage
   writes now, and runs `resume` on the resume-build and old-version fixtures (and `next`
-  on resume-build). When the state or the handoff changes, regenerate the resume-build
+  on resume-build). A release that raises `SCHEMA` adds an `old-version-<x>x`
+  fixture from the last release's resume-build state. When the state or the handoff changes, regenerate the resume-build
   fixtures with `AUTODEV_WRITE_FIXTURES=1 python3 -m unittest
   tests.test_eval_fixtures`, never by hand.
 - **Briefs and results.** Each `{{slot}}` in an agent file or an instructions
