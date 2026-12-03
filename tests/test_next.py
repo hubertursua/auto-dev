@@ -10847,6 +10847,19 @@ class SetupFlowTest(RunCase):
                          ["auto-dev:lookup"])
         self.assertFalse([o for o in self.outs if o.get("exit") == 5 or o.get("QUESTION")])
 
+    def test_the_saved_profile_s_lookup_reaches_the_run_s_metrics(self):
+        self.save_profile()
+        self.lookup_answers(self.setup_next(expect=0), BOTH_ADOPTED)
+        self.ready(self.setup_next(expect=0))
+        r = self.lib("metrics", "--dir", self.dir, "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        lookups = json.loads((self.dir / "metrics.json").read_text())["lookups"]
+        self.assertEqual(lookups["by_asker"], {"saved_profile": 1, "orchestrator": 0})
+        [item] = lookups["list"]
+        self.assertEqual((item["asked_by"], item["result"], item["tokens"]),
+                         ("saved_profile", "ANSWERED", None))
+        self.assertIsInstance(item["seconds"], int)
+
     def test_the_base_the_user_names_reaches_the_run(self):
         self.sh("git", "push", "-q", "origin", "main:release-2", cwd=self.repo)
         self.save_profile()
@@ -12778,6 +12791,42 @@ class MetricsFileTest(OverrideCase):
         self.assertIsNone(data["code_review"])
         self.assertIsNone(data["security_review"])
 
+    def test_a_run_with_no_panel_triage_or_lookup_has_the_keys_empty(self):
+        data, _ = self.metrics()
+        self.assertIsNone(data["panel"])
+        self.assertEqual(data["ci_triage"], {
+            "total": 0, "list": [],
+            "by_class": {"CODE": 0, "INFRA": 0, "FLAKY": 0, "SECRET": 0, "UNKNOWN": 0,
+                         "none": 0}})
+        self.assertEqual(data["lookups"], {
+            "total": 0, "list": [], "by_asker": {"saved_profile": 0, "orchestrator": 0},
+            "by_result": {"ANSWERED": 0, "OUT_OF_SCOPE": 0, "none": 0}})
+
+    def test_the_orchestrator_s_lookups_are_counted_by_result(self):
+        for n, (question, nxt, answer) in enumerate((
+                ("where is the guard?", "ANSWERED", "`src/guard.ts:4`\n"),
+                ("is the guard right?", "OUT_OF_SCOPE",
+                 "OUT_OF_SCOPE: a verdict, not a fact\n")), 1):
+            r = self.autodev("brief", "lookup", "--set", f"question={question}",
+                             "--dir", self.dir)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            (self.dir / "lookups" / f"{n}.md").write_text(answer)
+            self.answer("lookup", n, nxt, answer_file=str(self.dir / "lookups" / f"{n}.md"))
+            r = self.autodev("record", "lookup", str(n), "--dir", self.dir)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = self.autodev("brief", "lookup", "--set", "question=a third", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)  # still out
+        lookups = self.metrics()[0]["lookups"]
+        self.assertEqual(lookups["by_asker"], {"saved_profile": 0, "orchestrator": 3})
+        self.assertEqual(lookups["by_result"], {"ANSWERED": 1, "OUT_OF_SCOPE": 1, "none": 1})
+        self.assertEqual([(x["asked_by"], x["result"], x["tokens"]) for x in lookups["list"]],
+                         [("orchestrator", "ANSWERED", None),
+                          ("orchestrator", "OUT_OF_SCOPE", None),
+                          ("orchestrator", None, None)])
+        self.assertIsInstance(lookups["list"][0]["seconds"], int)
+        self.assertIsNone(lookups["list"][2]["seconds"])  # open: no end yet
+        self.assertNotIn("guard", json.dumps(lookups))
+
     def test_a_re_check_from_before_the_upgrade_has_no_counts(self):
         state = self.state()
         state["risk_recheck"] = {"seq": 3, "high": False, "why": []}
@@ -12982,6 +13031,34 @@ class MetricsStopsTest(OverrideCase):
         out = self.next(4)
         self.assertIn("There is nothing to commit", " ".join(out["REPORT"]))
         self.assert_counted(14, "an empty change", 6)
+
+    def test_a_ci_triage_is_counted_by_class_with_the_correction_it_led_to(self):
+        state = self.state()
+        state["settings"]["ci"] = "github"
+        self.write_state(state)
+        checks = [{"name": "test", "state": "FAILURE", "bucket": "fail",
+                   "link": "https://ci/1"}]
+        self.reviewed_pr(extra=[{"args": ["pr", "checks"], "stdout": json.dumps(checks)}])
+        self.next(0)
+        self.autodev("ci-watch", "--dir", self.dir, "--max-wait", "0")
+        _, jobs = self.expect("triager")
+        (self.dir / "triage" / "ci-1.md").write_text("# Required changes\n1. x\n")
+        self.answer(*jobs[0], "CODE", blockers="0", acceptance_checks="0",
+                    triage_file=str(self.dir / "triage" / "ci-1.md"), checks_file="none")
+        self.expect("coder", "BUILT", blocked="0", test_changes="none")
+        self.next(4)  # the correction changed nothing: a stop writes metrics.json
+        triage = json.loads((self.dir / "metrics.json").read_text())["ci_triage"]
+        self.assertEqual(triage["total"], 1)
+        self.assertEqual(triage["by_class"], {"CODE": 1, "INFRA": 0, "FLAKY": 0, "SECRET": 0,
+                                              "UNKNOWN": 0, "none": 0})
+        [item] = triage["list"]
+        self.assertEqual(item["class"], "CODE")
+        self.assertIsInstance(item["seconds"], int)
+        self.assertIsNone(item["tokens"])  # no hook in a test: never an estimate
+        correction = item["correction"]
+        self.assertEqual((correction["spawns"], correction["with_review"]), (1, False))
+        self.assertIsInstance(correction["seconds"], int)
+        self.assertIsNone(correction["tokens"])
 
     def test_a_ci_correction_that_changed_nothing_is_a_stop_the_table_does_not_number(self):
         state = self.state()

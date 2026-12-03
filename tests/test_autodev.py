@@ -6880,6 +6880,63 @@ class ReviewBuildTest(RunCase):
                       "`src/sort.ts:9`; no caller filters nulls (grep: 2 callers)\n", text)
         self.assertEqual(text.count("- Checked:"), 1)  # R2 wrote none: no line for it
 
+    def panel_metrics(self):
+        r = self.lib("metrics", "--dir", self.dir, "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return json.loads((self.dir / "metrics.json").read_text())["panel"]
+
+    def test_metrics_count_each_slot_s_findings_and_the_ones_it_raised_alone(self):
+        self.three_reports()
+        self.assertEqual(self.build(self.judgment_one()).returncode, 0)
+        # J1 (F1, F3, F5) must-fix on three votes; J2 (F4, R2's alone) pending a
+        # re-vote; J3 (F2, R1's alone) advisory by category; J4 (F6, R3's alone)
+        # noise.
+        data = self.panel_metrics()
+        self.assertEqual((data["passes"], data["unread"]), (1, 0))
+        self.assertEqual(data["slots"]["R2"], {"raised": 2, "kept": 2, "must_fix": 1,
+                                               "advisory": 0, "alone": 1, "alone_kept": 1})
+        self.assertEqual(data["revotes"], {"findings": 1, "decided": 0, "changed": 0})
+        (self.folder / "VOTES-R1.md").write_text(
+            "# Re-votes R1 — pass 1\n\n| Finding | Vote | Reason |\n|---|---|---|\n"
+            "| C2 | agree | `src/list.ts:12` — the empty list throws |\n")
+        (self.folder / "VOTES-R3.md").write_text(
+            "# Re-votes R3 — pass 1\n\n| Finding | Vote | Reason |\n|---|---|---|\n"
+            "| C2 | disagree | `src/list.ts:12` — guarded upstream |\n")
+        applied = self.autodev("votes", "--apply", "--dir", self.dir)
+        self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+        data = self.panel_metrics()
+        self.assertEqual(data["slots"], {
+            "R1": {"raised": 2, "kept": 2, "must_fix": 1, "advisory": 1, "alone": 1,
+                   "alone_kept": 1},
+            "R2": {"raised": 2, "kept": 2, "must_fix": 2, "advisory": 0, "alone": 1,
+                   "alone_kept": 1},
+            "R3": {"raised": 2, "kept": 1, "must_fix": 1, "advisory": 0, "alone": 1,
+                   "alone_kept": 0}})
+        self.assertEqual(data["alone_kept"], 2)
+        # The re-vote moved C2 from advisory (one vote of three) to must-fix.
+        self.assertEqual(data["revotes"], {"findings": 1, "decided": 1, "changed": 1})
+        # A second pass counts too, its ids carried on from the first.
+        self.set_pass(2)
+        self.panel({"R1": report(r_finding(1, "a date parses wrong", "src/date.ts:2")),
+                    "R2": report(""), "R3": report("")})
+        r = self.build("# Judgment — pass 2\n\n"
+                       + judged("J1", "F1", "a date parses wrong")
+                       + "## Earlier must-fix\n- C1: fixed\n- C2: open\n\n"
+                         "## Security leads\nnone\n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        data = self.panel_metrics()
+        self.assertEqual((data["passes"], data["revotes"]["findings"]), (2, 2))
+        self.assertEqual(data["slots"]["R1"]["alone_kept"], 2)
+        text = json.dumps(data)
+        for leak in ("src/", "due date", "sort"):
+            self.assertNotIn(leak, text)  # counts only
+
+    def test_metrics_count_a_pass_the_judge_has_not_judged_as_unread(self):
+        self.three_reports()  # findings.md, and no JUDGMENT.md yet
+        data = self.panel_metrics()
+        self.assertEqual((data["passes"], data["unread"]), (0, 1))
+        self.assertEqual(data["slots"]["R1"]["raised"], 0)
+
     def test_a_lone_finding_is_revoted_by_the_reviewers_who_finished(self):
         self.panel({"R1": report(r_finding(1, "null due date crashes sort", "src/sort.ts:4")),
                     "R3": report("")})

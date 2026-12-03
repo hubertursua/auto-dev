@@ -658,6 +658,9 @@ class Setup:
         latest = spawns[-1]
         data = read_result(self.folder, latest)
         if data is not None:
+            if "read_at" not in latest:  # when setup first read it, for metrics.json
+                latest["read_at"] = st.now()
+                self.save()
             return data, None
         if latest.get("stopped"):
             if not self.reissue:
@@ -933,7 +936,8 @@ class Setup:
         if kind == "saved":
             return {"kind": "saved", "path": profile["save_path"],
                     "dropped": profile.get("dropped") or [],
-                    "kept": profile.get("kept") or []}
+                    "kept": profile.get("kept") or [],
+                    "lookups": self.lookups()}
         if kind == "override":
             return {"kind": "override"}
         answer = profile.get("answer") or {}
@@ -944,6 +948,22 @@ class Setup:
         if answer.get("answer") == "save":
             record.update(save_error=answer["save_error"], save_path=answer.get("save_path"))
         return record
+
+    def lookups(self):
+        """Each saved-profile lookup setup made, for metrics.json: its result
+        (`next` of an ok return, else None) and its seconds from the first send
+        to when setup read the result (None when it has none yet)."""
+        from .metrics import seconds_between
+        out = []
+        for job in dict.fromkeys(s["job"] for s in self.info["spawns"]
+                                 if s["worker"] == "lookup"):
+            spawns = self.spawns(job)
+            latest = spawns[-1]
+            data = read_result(self.folder, latest) or {}
+            out.append({"result": data.get("next") if data.get("status") == "ok" else None,
+                        "seconds": seconds_between(spawns[0].get("issued_at"),
+                                                   latest.get("read_at"))})
+        return out
 
     def profile_args(self, profile):
         """--profile and --profile-source for init, and the --note lines."""
