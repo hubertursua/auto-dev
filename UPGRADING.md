@@ -4,6 +4,67 @@ What changed in each release, and whether a run started on the previous version
 can resume on the new one. Newest first. The current version is in
 `.claude-plugin/plugin.json`.
 
+## Upgrading from 5.3
+
+6.0 measures what each worker spawn costs and stops paying for what a worker
+repeats: one security reviewer instead of two, a worker's brief carries only
+the instructions its mode needs, and a worker's follow-up job can go back to
+that same worker. No step of the pipeline is added or removed, and the spawn
+budget is unchanged. A saved profile or `.auto-dev.yml` that validated on 5.3
+still does.
+
+- **A run in flight on 5.x does not resume.** The run state is schema 6.
+  `autodev.py resume` reports a 5.x run (schema 5) as `OLD-VERSION` and names
+  5.3: finish it on auto-dev 5.3, or remove its worktree (`git worktree remove
+  <tree>`) and start again. A 5.x run that already ended is `FINISHED`, as a
+  4.x one is.
+- **One security reviewer.** The agent type `security-reviewer-sensitive` is
+  gone. A high-risk run always spawns `auto-dev:security-reviewer`; when the
+  plan has security criteria, its brief tells it to weight the sensitive paths
+  `PLAN.md` names hardest (the `sensitive_weight` slot). If you linked the
+  agents by hand (*Install without the plugin* in `README.md`), remove the
+  stale `security-reviewer-sensitive.md` link.
+- **A follow-up job goes to the worker that did the job before it.** In the
+  same session, the planner's revision, the plan critic's re-check of it, the
+  coder's correction (after the verifier, the review, red CI or the quality
+  gate), a refused result's retry and a capped worker's re-spawn go to the
+  worker that did the earlier job: `next` prints a `CONTINUE` line under the
+  `AGENT`, and the orchestrator sends the `PROMPT` to that worker with the
+  SendMessage tool. The worker reads a short brief of what changed
+  (`briefs/<worker>-<n>.continue.md`); when the worker can't be reached, a
+  fresh spawn reads the whole brief, and the run never stops for it. A judge's
+  later look (the verifier, the reviewers, the panel, the judge, the security
+  reviewer, and the acceptance tester's repair and fault modes) and any job
+  after a checkpoint or `resume` always gets a fresh spawn. A continued
+  worker's turn count starts again. **New `.auto-dev.yml` key:**
+  `continue_workers`, default `true`; `false` sends every job to a fresh
+  spawn. A saved profile can't set it.
+- **Instructions on demand.** The verifier's and the acceptance tester's
+  instructions for one mode, or for a step a setting turns off (the running-app
+  pass, the runs on the old code, mutation), moved word for word from their
+  agent files to `skills/auto-dev/templates/instructions/`. `autodev.py brief`
+  puts the parts a spawn needs into its brief. Nothing changes in what a worker
+  is told to do.
+- **`metrics.json` is format 2.** It adds each spawn's wall time and tokens
+  (`spawns.list`, `spawns.seconds`, `tokens`), how long each gate waited for
+  you (`gates`), the run's time with and without those waits (`time`), which
+  follow-ups went to the same worker (`continues`, `continued`,
+  `spawns.continued`), and the numbers that will decide later folds: what each
+  panel slot raised and the judge kept (`panel`), each CI triage's class and
+  cost (`ci_triage`), and each lookup by who asked it (`lookups`). A value
+  that could not be measured is `null`, never estimated. The keys are
+  described in `skills/auto-dev/scripts/lib/metrics.py`.
+  `tools/compare-metrics.py` sets two or more runs' files side by side.
+- **The plugin ships a hook.** `hooks/hooks.json` runs
+  `skills/auto-dev/scripts/spawn-tokens.py` when an `auto-dev:` worker stops
+  (`SubagentStop`). It sums the tokens in that worker's transcript and appends
+  one line of counts (no prompt text, path or code) to
+  `<branch>.tokens.jsonl` beside the run's `metrics.json` copy
+  (`~/.config/auto-dev/metrics/<repo>/`, or `$AUTO_DEV_METRICS_DIR`, or
+  `$XDG_CONFIG_HOME/auto-dev/metrics`). It always exits 0, so it never stops a
+  worker. Without the plugin install the hook doesn't run and tokens are
+  `null`.
+
 ## Upgrading from 5.2
 
 5.3 makes the run easier to steer and its PR easier to accept: every code a
