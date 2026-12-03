@@ -138,6 +138,28 @@ to drop, instructions about other agents, router rules that conflict.
 
 Filled in during step 1.
 
+Decided with the maintainer so far (2026-12-03), from open questions 1 and 2:
+
+- **Where the numbers come from.** The fixture's seeded-defect tasks for the
+  panel (item 2): a direct A/B on known defects instead of waiting for 20
+  real high-risk runs. Real 6.0.0 use for the triager's class rate (item 1)
+  and the saved-profile lookup (item 4), which one repo can't answer. The
+  measured set stays the keep/revert check for any change.
+- **Order.** Benchmark 6.0.0 against 5.3.0 (`5ced9ba`, untagged) first, as
+  the worklist's baseline, before building any item.
+- **Tasks and reps.** The speed-up benchmark's t1 (trivial), d1 (seeded
+  second caller) and t3 (medium), graded by their hidden tests; one rep per
+  task and version, with the kit's rerun procedure when a result is unclear.
+- **Model.** The orchestrator runs on `sonnet` (medium effort) on every arm;
+  workers on their frontmatter models. Record the model ids each run used.
+- **One run at a time.** No two runs in parallel, across versions too: they
+  compete for the machine and for the session's rate limit.
+- **Keep the transcripts.** Copy each run's subagent transcripts out as soon
+  as it ends: the 4.21.0 ones were deleted after 30 days, mid-audit.
+- Before the paid runs: bring the benchmark harness up to 5.3.0 and 6.0.0,
+  start both arms from the same saved profile, and check in the probe that a
+  headless 6.0.0 run can send a follow-up to the same worker (`SendMessage`).
+
 | Eval | What it measures | What to do with it |
 | --- | --- | --- |
 |  |  |  |
