@@ -5,12 +5,12 @@ An experiment (`held_back_checks: true`). One extra scenario for each condition
 that has a fail-to-pass check, run on the untouched tree at <short sha>. They
 are in no test file of the repo and in no commit: the coder is never shown
 them, and the verifier runs them first. Each one's run on that tree is in
-`base-run/C<n>.txt`, beside this file.
+`base-run/<id>.txt`, beside this file.
 
 | # | Check (path :: test name) | Level | Base run |
 |---|---------------------------|-------|----------|
-| 1 | `.auto-dev/held-back/checks/todos-delete.test.ts` :: "deleting the second of two todos leaves the first in the list" | integration | failed: `TypeError: todos.delete is not a function` |
-| S1 | <path under held-back/checks/ :: name> | <unit, integration or end-to-end> | failed: expected 404, got 200 |
+| P1 | `.auto-dev/held-back/checks/todos-delete.test.ts` :: "deleting the second of two todos leaves the first in the list" | integration | failed: `TypeError: todos.delete is not a function` |
+| PS1 | <path under held-back/checks/ :: name> | <unit, integration or end-to-end> | failed: expected 404, got 200 |
 
 One row per condition, never two. Every check here is fail-to-pass: its Base
 run is a right-reason failure, or `not re-run (repair)` after a repair. Its
@@ -20,6 +20,6 @@ test name is no committed check's.
 ## Not written
 | # | Why no held-back check was written |
 |---|------------------------------------|
-| <n> | <its only checks are pass-to-pass \| it is not automatable \| the runner cannot run a file from this folder: <what it printed> \| no second scenario fails for the right reason: <why>> |
+| <id> | <its only checks are pass-to-pass \| it is not automatable \| the runner cannot run a file from this folder: <what it printed> \| no second scenario fails for the right reason: <why>> |
 
 <"None." when every condition with a fail-to-pass check has a held-back check>

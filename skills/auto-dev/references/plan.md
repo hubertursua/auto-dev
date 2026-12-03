@@ -42,10 +42,15 @@ Run, from `<repo>`:
 autodev.py next --repo <repo> --task "<the ticket key, or the task in one line>" \
   --ask "<restated ask>" \
   [--ticket <KEY> --ticket-url <link> --ticket-text-file <ticket-text>] \
+  [--base <branch>] \
   --jira "<available, cloudId <id> | unavailable: <why> | no ticket>"
 ```
 
-The ticket flags, `--ask` and `--jira` are needed on the first call only.
+The ticket flags, `--ask`, `--base` and `--jira` are needed on the first call
+only. Pass `--base` when the user names the branch the PR should go into ("…
+into release-2.1"): the run is cut from it, checked against it and its PR
+opens and merges into it, so it is fixed for the run. Without it, the base is
+`.auto-dev.yml`'s `branches.base`, else the repo's default branch.
 Pass `--ticket-text-file` whenever step 1 wrote one: without it, the planner
 and the plan critic work from your restated ask. The run keeps the ask, so a
 later `resume` or `next --repo` given the user's own wording finds the run by

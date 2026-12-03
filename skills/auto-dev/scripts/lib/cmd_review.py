@@ -101,7 +101,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import appeared, held_back, overrides
+from . import appeared, gate_view, held_back, overrides
 from . import artifacts as art
 from . import state as st
 from .cmd_ship import check_fresh
@@ -115,8 +115,9 @@ COVERAGE_RE = re.compile(r"coverage:\s*(full|partial)")
 GATE_OPTIONS = {
     "post-plan": ["Approve & build", "Revise plan (tell me what to change)", "Stop"],
     "pr": ["Open PR", "Hold (don't push yet)", "Stop"],
-    "ready": ["Mark ready for review", "Hold (keep it a draft)", "Stop"],
-    "main": ["Merge PR to main", "Hold", "Stop"],
+    "ready": ["Mark ready for review", "Fix these first (say what)",
+              "Hold (keep it a draft)", "Stop"],
+    "main": ["Merge PR into <base>", "Hold", "Stop"],
 }
 # The ready gate's fourth answer, offered only when a review pass left findings
 # open for want of a round (gate_options).
@@ -127,11 +128,17 @@ def gate_options(state, gate):
     """The answers `gate` offers in `state`: GATE_OPTIONS[gate], plus ADD_ROUND
     at the ready gate when no round was left to correct what is open and the PR
     is not marked ready yet."""
-    options = list(GATE_OPTIONS[gate])
+    options = [merge_label(state) if o == GATE_OPTIONS["main"][0] else o
+               for o in GATE_OPTIONS[gate]]
     if gate == "ready" and (state.get("phase6") or {}).get("exhausted") and \
             not (state.get("marks") or {}).get("pr-ready"):
         options.append(ADD_ROUND)
     return options
+
+def merge_label(state):
+    """The main gate's merge answer, naming the branch the PR merges into."""
+    return f"Merge PR into {((state or {}).get('repo') or {}).get('base') or 'its base'}"
+
 
 # A pre-existing security finding's triage answers, and the value `mark
 # triage-<id>` records for each.
@@ -459,56 +466,95 @@ def question(header, text, options):
 
 def post_plan_summary(state, ad, args):
     """The plan, before any check is written: the tester writes them from the
-    plan the user approves here."""
+    plan the user approves here. Laid out for a person (lib/gate_view.py): what
+    will be true when it is done, the decisions the plan made for them, its
+    scope and risk; the rest of PLAN.md is for the workers."""
+    view = gate_view.View()
+    view.known = gate_view.names(ad, state)
+    view.hint = gate_view.first_gate(state)
     conditions = art.spec_conditions(ad / "PLAN.md")
-    lines = [f"Task: {state['task'].get('text', '')}",
-             f"Plan: {ad / 'PLAN.md'}",
-             f"Conditions ({len(conditions)}):",
-             *(f"- {c['id']}. {c['text']}" for c in conditions),
-             f"Risk: {'high' if state.get('high_risk') else 'standard'}"]
+    view.defined = {c["id"] for c in conditions}  # listed with their words above
+    facts = gate_view.plan_facts(ad)
+    view.header += [f"Task: {state['task'].get('text', '')}",
+                    f"What will be true when it's done ({len(conditions)}):"]
+    view.header += [f"  {c['id']}  {c['text']}" + ("  [security]" if art.is_security(c["id"])
+                                                   else "")
+                    for c in conditions]
     blockers = state.get("plan_blockers")
     if blockers is not None:
         review = ad / "plan-review" / f"{blockers}.md"
-        lines.append(f"The plan critic left these blockers open after the planner's one "
-                     f"revision ({review}); decide whether to build anyway:")
         try:
-            lines += [f"- {b['id']}. {b['text']} (evidence: {b['evidence']}; change: "
-                      f"{b['change']})" for b in art.plan_review(review)["blockers"]]
+            for b in art.plan_review(review)["blockers"]:
+                view.decide(f"Open blocker {b['id']} from the plan critic, left after the "
+                            f"planner's one revision: {b['text']} (evidence: "
+                            f"{b['evidence']}; suggested change: {b['change']}) — build "
+                            "anyway, or revise?")
         except art.ArtifactError as exc:
-            lines.append(f"- the review can't be read: {exc}")
-    return lines, []
+            view.decide(f"The plan critic left blockers open ({review}), but the review "
+                        f"can't be read: {exc}")
+        view.details.append(f"the plan critic's review: {review}")
+    for assumption in facts["assumptions"]:
+        view.decide(f"Assumption the plan made for you: {assumption}")
+    risk = "high" if state.get("high_risk") else "standard"
+    view.checks.append(f"Risk: {risk}" + (f" — {facts['risk_why']}" if facts["risk_why"]
+                                          else ""))
+    if facts["size"]:
+        view.checks.append(f"Size: {facts['size']}")
+    if facts["files"]:
+        view.checks.append(f"Files ({len(facts['files'])}):")
+        view.checks += [f"  {gate_view.short(f)}" for f in facts["files"][:12]]
+        if len(facts["files"]) > 12:
+            view.checks.append(f"  … and {len(facts['files']) - 12} more")
+    view.checks.append(f"Migrations / config: {facts['migrations'] or 'none'}")
+    view.details.append(f"the full plan, written for the workers (you don't need to "
+                        f"read it): {ad / 'PLAN.md'}")
+    view.notes.append("To change anything, answer \"Revise plan\" and say what in your "
+                      "own words.")
+    return view.lines(after_build=False), [], view.codes()
 
 
-def acceptance_block(ad, state=None):
+def acceptance_block(ad, state=None, view=None, names=None):
+    """SPEC_EVAL.md's verdicts for a gate: a summary line and each condition not
+    met in full under Checks, each condition not checked against the running
+    system as an N item, and what the user must confirm (a behavior change no
+    condition asked for, an app left running, what the verifier left
+    unresolved) as a D item. The view's key names each condition. Returns
+    the view's lines when no view is given."""
     from .cmd_pr import unverified
+    own = view is None
+    view = view or gate_view.View()
+    if names is None:
+        view.known.update(gate_view.plan_names(ad))
     ev = art.spec_eval(ad / "SPEC_EVAL.md")
     verdicts, tiers = {}, {}
-    named, below, running = [], [], 0
+    named, running = [], 0
     # Published without its evidence at the user's decision: never counted as
     # checked against the running system.
     waived = unverified(state, ad) if state else set()
     for row in ev["rows"]:
         verdict, tier = row["Verdict"].strip().lower(), row["Tier"].strip()
+        cid = row["#"].strip()
+        who = cid
         verdicts[verdict] = verdicts.get(verdict, 0) + 1
         level = art.verified_level(row.get("Level", ""))
         if verdict != "manual" and level["level"] == art.RUNNING_LEVEL \
                 and not level["not_verified"]:
-            if row["#"].strip() in waived:
-                below.append(f"{row['#']} {art.NOT_RUNNING}: the report says the running "
-                             "app was used for it, and the evidence of that run was "
-                             "missing or changed; published without it at the user's "
-                             "decision")
+            if cid in waived:
+                view.not_checked(f"{who}: {art.NOT_RUNNING}: the report says the running "
+                                 "app was used for it, and the evidence of that run was "
+                                 "missing or changed; published without it at your "
+                                 "decision")
                 continue
             running += 1
         if verdict != "manual" and level["not_verified"]:
-            below.append(f"{row['#']} {art.NOT_RUNNING} (checked at: "
-                         f"{level['level'] or 'not stated'}): {level['reason']}")
+            view.not_checked(f"{who}: {art.NOT_RUNNING} (checked at: "
+                             f"{level['level'] or 'not stated'}): {level['reason']}")
         if verdict == "met":
             tiers[tier] = tiers.get(tier, 0) + 1
             if tier == "Adequate":
-                named.append(f"{row['#']} Adequate: {row.get('Evidence', '')}")
+                named.append(f"{who} Adequate: {row.get('Evidence', '')}")
         else:
-            named.append(f"{row['#']} {verdict}: {row.get('Evidence', '')}")
+            named.append(f"{who} {verdict}: {row.get('Evidence', '')}")
     unjustified = [f for f in ev["integrity"]
                    if f.get("Judgment", "").strip().lower() == "unjustified"]
     if unjustified:
@@ -519,60 +565,120 @@ def acceptance_block(ad, state=None):
                  for f in ev["integrity"]
                  if f.get("Judgment", "").strip().lower() == "justified"]
     tier_text = ", ".join(f"{v} {k}" for k, v in tiers.items())
-    lines = [(f"Acceptance — {verdicts.get('met', 0)} met ({tier_text}) · "
-              f"{verdicts.get('partial', 0)} partial · {verdicts.get('unmet', 0)} unmet · "
-              f"{verdicts.get('manual', 0)} manual"),
-             f"  {ev['mutation_line'] or 'Mutation: not recorded'}"]
-    lines += [f"  {n}" for n in named + below]
-    if running:
-        lines.append(f"  {running} condition(s) checked against the running system (the "
-                     "built app was used through its own interface)")
+    view.checks.append(
+        f"Acceptance — {verdicts.get('met', 0)} met ({tier_text}) · "
+        f"{verdicts.get('partial', 0)} partial · {verdicts.get('unmet', 0)} unmet · "
+        f"{verdicts.get('manual', 0)} manual"
+        + (f" · {running} checked against the running system (the built app was used "
+           "through its own interface)" if running else ""))
+    view.checks += [f"  {n}" for n in named]
+    view.checks.append(f"  {ev['mutation_line'] or 'Mutation: not recorded'}")
     from . import app_run
     left = app_run.left_running(ad)
     if left:
-        lines.append(f"  {left}")
+        view.decide(left)
     if justified:
-        lines.append(f"  Test changes: {len(justified)} justified — " + "; ".join(justified))
+        view.checks.append(f"  Test changes: {len(justified)} justified — "
+                           + "; ".join(justified))
     if ev["unresolved"] and not ev["unresolved"].lower().startswith("none"):
-        lines.append("  Unresolved: " + " ".join(ev["unresolved"].split())[:600])
-    changes = ev["behavior_changes"]
-    if changes:
-        lines.append(f"  Behavior changes no condition asked for ({len(changes)}; confirm "
-                     "each is intended):")
-        lines += [f"    - {' '.join(c.split())[:300]}" for c in changes]
+        view.decide("What the verifier left unresolved: "
+                    + gate_view.short(ev["unresolved"], 600))
+    for change in ev["behavior_changes"]:
+        view.decide("Behavior change no condition asked for (the old code behaved "
+                    f"otherwise): {gate_view.short(change, 300)} — is it intended?")
     try:  # an experiment (lib/held_back.py): nothing on a run that holds none back
-        lines += held_back.gate_lines(st.load(ad))
+        view.checks += held_back.gate_lines(st.load(ad))
     except st.StateError:
         pass
-    return lines
+    return view.lines() if own else None
 
 
-def review_block(ad):
-    lines, questions = [], []
+def review_block(ad, view=None, names=None, triage=True, state=None):
+    """The code and security reviews for a gate: their confidence and counts
+    under Checks; each must-fix finding still open, a Low confidence and each
+    pre-existing security finding for the user as a D item, named with its
+    title; and one triage question per pre-existing finding (not with
+    `triage` off: the main gate, where they were answered, and where each is
+    listed under Checks with that answer). A must-fix finding the user signed
+    off at a stop is listed under Checks, not asked again. Returns (the
+    view's lines, questions) when no view is given, else ([], questions)."""
+    own = view is None
+    view = view or gate_view.View()
+    if names is None:
+        view.known.update(gate_view.finding_names(ad))
+    questions = []
     for name in ("CODE_REVIEW.md", "SECURITY_REVIEW.md"):
         text = art.read(ad / name)
         head = art.header_line(text, "**Overall confidence")
         counts = art.header_line(text, "Must-fix:")
-        lines.append(f"{name.split('_')[0].title()} review — "
-                     f"{head.replace('**', '').replace('Overall ', '')}")
-        lines.append(f"  {counts}")
+        label = name.split("_")[0].title()
+        view.checks.append(f"{label} review — "
+                           f"{head.replace('**', '').replace('Overall ', '')}")
+        view.checks.append(f"  {counts}")
         if head and "Low" in head.split("—")[0]:
-            lines.append("  WARNING: Low confidence is not a clean pass; say what failed")
+            view.decide(f"{label} review has Low confidence, which is not a clean pass: "
+                        "say what failed before you accept it")
+        signed = signed_off(state)
+        for row in open_must_fix(text):
+            item = (f"Open must-fix finding {row['ID']} at "
+                    f"{row.get('Location', '').strip('`')} ({label.lower()} review)")
+            if row["ID"] in signed:
+                view.checks.append(f"  {item}: you signed it off at a stop; it ships "
+                                   "listed in the PR description")
+            else:
+                view.decide(f"{item}: it ships listed in the PR description unless it "
+                            "is fixed")
     pre = for_the_user(art.read(ad / "SECURITY_REVIEW.md"))
-    if pre:
-        lines.append(f"  Pre-existing, for you: {len(pre)}")
+    if not triage:
+        marks = (state or {}).get("marks") or {}
         for row in pre:
-            lines.append(f"    {row['ID']} ({row.get('Confidence', '')}) "
-                         f"{row.get('Location', '')}, {row.get('Finding', '')}")
-        shown = pre if len(pre) <= 3 else pre[:2]
-        for row in shown:
-            questions.append(question(row["ID"], f"Pre-existing security finding "
-                                      f"{row['ID']}: {row.get('Finding', '')}", TRIAGE))
-        if len(pre) > 3:
-            rest = ", ".join(r["ID"] for r in pre[2:])
-            questions.append(question("Others", f"The other pre-existing findings "
-                                      f"({rest})", TRIAGE))
-    return lines, questions
+            answer = (marks.get(f"triage-{row['ID']}") or marks.get("triage-Others")
+                      or {}).get("value") or "not answered"
+            said = {"separate": "a separate PR", "ignore": "ignored"}.get(answer, answer)
+            view.checks.append(f"  Pre-existing security finding {row['ID']} at "
+                               f"{row.get('Location', '')}: {said} (your answer at the "
+                               "ready-for-review gate)")
+        pre = []
+    for row in pre:
+        view.decide(f"Pre-existing security finding {row['ID']} "
+                    f"({row.get('Confidence', '')}) at {row.get('Location', '')}: "
+                    "a separate PR, or ignore it? (asked below)")
+    shown = pre if len(pre) <= 3 else pre[:2]
+    for row in shown:
+        questions.append(question(row["ID"], f"Pre-existing security finding "
+                                  f"#{row['ID']}: {row.get('Finding', '')}", TRIAGE))
+    if len(pre) > 3:
+        rest = ", ".join(f"#{r['ID']} \"{gate_view.short(r.get('Finding', ''), 60)}\""
+                         for r in pre[2:])
+        questions.append(question("Others", f"The other pre-existing findings "
+                                  f"({rest})", TRIAGE))
+    return (view.lines(), questions) if own else ([], questions)
+
+
+def signed_off(state):
+    """The finding codes the user signed off at a stop: those its report named
+    or their words did."""
+    out = set()
+    for o in (state or {}).get("overrides") or []:
+        if o.get("choice") == "signoff":
+            stop = o.get("stop") or {}
+            out |= gate_view.shown(list(stop.get("report") or []) + [o.get("text") or ""])
+    return {c for c in out if re.fullmatch(r"[CS]\d+", c)}
+
+
+def open_must_fix(text):
+    """A review report's must-fix rows whose Status is open (the code review's
+    `## Must-fix` table, the security review's must-fix verdicts)."""
+    rows = []
+    for header, table in art.tables(text):
+        if not {"ID", "Finding", "Status"} <= set(header):
+            continue
+        for row in table:
+            status = row.get("Status", "").strip().lower()
+            verdict = row.get("Verdict", "must-fix").strip().lower()
+            if status.startswith("open") and verdict == "must-fix":
+                rows.append(row)
+    return rows
 
 
 SEVERITY = {"high": 0, "medium": 1, "low": 2}
@@ -620,48 +726,66 @@ def submodule_edits(wt):
 
 def open_pr_summary(state, ad, args):
     """The opt-in gate before the first push: the checked build, no review yet."""
-    lines, _ = pr_summary(state, ad, args, reviewed=False)
-    return lines + [("Not verified or reviewed yet: the verifier and the review run on "
-                     "the draft PR, alongside CI, once it is open")], []
+    view = pr_summary(state, ad, args, reviewed=False)
+    view.notes.append("Not verified or reviewed yet: the verifier and the review run on "
+                      "the draft PR, alongside CI, once it is open")
+    return view.lines(after_build=False), [], view.codes()
 
 
 def ready_summary(state, ad, args):
     """The ready-for-review gate: the reviews on the draft, its CI, and the PR."""
-    lines, questions = pr_summary(state, ad, args)
+    view = pr_summary(state, ad, args)
     p6 = state.get("phase6", {})
     pr = p6.get("pr")
-    lines.insert(0, f"Draft PR {p6.get('pr_url') or ('#' + str(pr))}, CI on the draft: "
-                 f"{ci_text(state)}")
+    view.header.insert(0, f"Draft PR {p6.get('pr_url') or ('#' + str(pr))}, CI on the "
+                          f"draft: {ci_text(state)}")
+    asked = (state.get("gates") or [])
+    last = next((g for g in reversed(asked) if g.get("gate") == "ready"), None)
+    fix = overrides.gate_fix_result(state) if last and last["choice"] == "fix" else None
+    if fix is not None:
+        outcome = {"proposed": "needs more than your words allow, and proposes what it "
+                               "would do",
+                   "cannot": "could not do it as you said it",
+                   "failed": "did not finish"}[fix["status"]]
+        view.decide(f"The fix you asked for here (\"{gate_view.short(fix['text'])}\") was "
+                    f"not made: the fixer {outcome}; nothing it changed stays"
+                    + (f" (its report: {fix['report']})" if fix.get("report") else "")
+                    + ". Answer again: fix it another way, go on without it, or, to "
+                    "accept what it proposes, answer Fix these first with \"do what the "
+                    "fixer's report proposes\"")
     if p6.get("exhausted"):
         open_ = "; ".join(str(x) for x in p6["exhausted"].get("open") or [] if x)
-        lines.append("No round was left to correct what is still open"
-                     + (f" ({open_})" if open_ else "") + ": marking the PR ready ships "
-                     "it, listed in its description")
+        view.decide("No round was left to correct what is still open"
+                    + (f" ({open_})" if open_ else "")
+                    + ": marking the PR ready ships it, listed in its description")
     recheck = state.get("risk_recheck") or {}
     if recheck.get("high"):
-        lines.append("Risk: high after the build (" + "; ".join(recheck.get("why") or [])
-                     + ")")
+        view.decide("Risk: high after the build (" + "; ".join(recheck.get("why") or [])
+                    + "): the panel and the security reviewer checked it")
     left = appeared.current(ad, state["worktree"], write=False)
     if left:
-        lines.append(f"Left in the worktree by the running app ({len(left)}, not part of "
-                     f"the change, not committed): {', '.join(left)}. A commit is refused "
-                     "while they are there: delete them, or list them in the repository's "
-                     "local exclude file, and fix "
-                     "the run recipe")
-    return lines, questions
+        view.decide(f"Left in the worktree by the running app ({len(left)}, not part of "
+                    f"the change, not committed): {', '.join(left)}. A commit is refused "
+                    "while they are there: delete them, or list them in the "
+                    "repository's local exclude file, and fix the run recipe")
+    if p6.get("pr_url"):
+        view.details.insert(0, f"the PR description, written for people: {p6['pr_url']}")
+    return view.lines(), view.questions, view.codes()
 
 
 def pr_summary(state, ad, args, reviewed=True):
+    """The view the open-the-PR and ready-for-review gates share."""
     wt = state["worktree"]
     fresh_or_fail(wt, ad, "results are stale; re-run them first, never ask this gate "
                   "on them:", *(() if reviewed else ("--phase", "5")))
-    missing, gate_entries = [], []
+    missing, gate_entries, green = [], [], True
     for check in state["settings"].get("gate", []):
         name = check.get("report", "")
         found = art.lint_report(ad / "lint" / name)
         if found["status"] not in ("pass", "skipped"):
             missing.append(name)
             gate_entries.append(f"{name} failing, signed off by the user")
+            green = False
         elif found["status"] == "skipped":
             gate_entries.append(f"{name} skipped (CI runs it)")
         elif found["scope"].startswith(art.SCOPED_PREFIX):
@@ -688,39 +812,45 @@ def pr_summary(state, ad, args, reviewed=True):
     left = set(appeared.current(ad, wt, write=False))  # not part of the change
     files = sorted({f for f in names if f and not f.startswith(".auto-dev/")
                     and f not in left})
-    lines = [f"Branch {state['branch']} → {state['repo']['base']}",
-             f"Files changed: {len(files)}" + (f" ({', '.join(files[:8])}"
-                                               f"{', …' if len(files) > 8 else ''})"
-                                               if files else ""),
-             "Quality gate: " + ", ".join(gate_entries)]
+    view = gate_view.View()
+    known = view.known = gate_view.names(ad, state)
+    view.hint = gate_view.first_gate(state)
+    if not reviewed:  # the open-the-PR gate: the first the user sees after the plan
+        view.header.append(f"Task: {state['task'].get('text', '')}")
+    view.header.append(f"Branch {state['branch']} → {state['repo']['base']}")
+    view.checks.append(f"Files changed: {len(files)}" + (
+        f" ({', '.join(files[:8])}{', …' if len(files) > 8 else ''})" if files else ""))
+    view.checks.append("Quality gate: " + ("green — " if green else "")
+                       + ", ".join(gate_entries))
+    for item in deviation_lines(state, ad, items=True):
+        view.decide(f"The coder built it differently from the plan you approved: {item}")
     if reviewed:
-        lines += acceptance_block(ad, state)
-    questions = []
-    if reviewed:
-        review_lines, questions = review_block(ad)
-        lines += review_lines
+        acceptance_block(ad, state, view, known)
+        _, view.questions = review_block(ad, view, known, state=state)
     if state["budget"]["remaining"] <= 0:
-        lines.append("Budget exhausted: no round is left for a fix; an open must-fix "
-                     "finding ships listed in the PR body")
-    lines += deviation_lines(state, ad)
-    lines += overrides.summary_lines(state)
-    return lines, questions
+        view.notes.append("Budget exhausted: no round is left for a fix; an open must-fix "
+                          "finding ships listed in the PR body")
+    view.checks += overrides.summary_lines(state)
+    return view
 
 
-def deviation_lines(state, ad):
+def deviation_lines(state, ad, items=False):
     """Each deviation from the plan a coder recorded, by result, for the gate
-    summaries: the coder built a step the way that works and said why."""
-    out = []
+    summaries: the coder built a step the way that works and said why. With
+    `items`, one string per deviation, saying which file records it."""
+    out, flat = [], []
     for e in state.get("log") or []:
         if e["worker"] != "coder" or e.get("status") != "ok" or e.get("aside"):
             continue
         path = Path(ad) / "deviations" / f"coder-{e['n']}.md"
-        items = [ln.strip() for ln in _text(path).splitlines()
+        found = [ln.strip() for ln in _text(path).splitlines()
                  if re.match(r"\s*[-*]\s+\S", ln)]
-        if items:
+        if found:
             out.append(f"Coder #{e['n']} deviated from the plan ({path}):")
-            out += [f"  {item}" for item in items]
-    return out
+            out += [f"  {item}" for item in found]
+            flat += [f"{item.lstrip('-* ').strip()} (coder #{e['n']}, {path})"
+                     for item in found]
+    return flat if items else out
 
 
 def _text(path):
@@ -753,6 +883,9 @@ def ci_text(state):
 
 
 def main_summary(state, ad, args):
+    """The main-merge gate: what changed since the PR was marked ready (people's
+    reviews and comments, the merge state); the reviews and deviations the user
+    saw at the ready-for-review gate are named again only when still open."""
     pr = pr_number(state, args)
     wt = state["worktree"]
     code, out, err = run(["gh", "pr", "view", pr, "--json",
@@ -771,17 +904,32 @@ def main_summary(state, ad, args):
     fresh_or_fail(wt, ad, f"the PR's head {head[:12]} holds code no result checked: "
                   "bring it in and re-run the stale results first.", "--ref", head)
     from .cmd_pr import MARKER  # the pipeline's own posts are not people's
-    review_lines, _ = review_block(ad)
-    comments = len([x for x in (info.get("comments") or []) + (info.get("reviews") or [])
-                    if MARKER not in (x.get("body") or "")])
-    lines = [f"PR {info.get('url', '#' + pr)}, CI: {ci_text(state)}",
-             (f"Review decision: {info.get('reviewDecision') or 'none'}; "
-              f"{comments} human review(s)/comment(s): triage them before asking"),
-             f"Mergeable: {info.get('mergeable')} / {info.get('mergeStateStatus')}",
-             f"Head {head}: every result was checked on it; the merge is locked to it",
-             *review_lines, *deviation_lines(state, ad),
-             *overrides.summary_lines(state)]
-    return lines, []
+    view = gate_view.View()
+    known = view.known = gate_view.names(ad, state)
+    people = [x for x in (info.get("comments") or []) + (info.get("reviews") or [])
+              if MARKER not in (x.get("body") or "")]
+    decision = info.get("reviewDecision") or "none"
+    view.hint = gate_view.first_gate(state)
+    view.header.append(f"PR {info.get('url', '#' + pr)}, CI: {ci_text(state)}")
+    if people:
+        view.decide(f"People on the PR: review decision {decision}; {len(people)} human "
+                    "review(s)/comment(s) — read them before you merge")
+    elif decision not in ("none", "APPROVED"):
+        view.decide(f"GitHub's review decision is {decision}, and nobody has reviewed or "
+                    "commented yet: the merge may be refused until someone does")
+    review_block(ad, view, known, triage=False, state=state)
+    view.checks.append(f"Review decision: {decision}; {len(people)} human "
+                       "review(s)/comment(s)")
+    view.checks.append(f"Mergeable: {info.get('mergeable')} / "
+                       f"{info.get('mergeStateStatus')}")
+    view.checks.append(f"Head {head}: every result was checked on it; the merge is "
+                       "locked to it")
+    for item in deviation_lines(state, ad, items=True):
+        view.checks.append(f"Built differently from the plan (you saw it at the "
+                           f"ready-for-review gate): {item}")
+    view.checks += overrides.summary_lines(state)
+    view.details.append(f"the PR description: {info.get('url', '#' + pr)}")
+    return view.lines(after_build=False), [], view.codes()
 
 
 # ---------------------------------------------------------------- review-build

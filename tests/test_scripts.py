@@ -868,6 +868,55 @@ class ValidateConfigTest(unittest.TestCase):
             self.assertEqual(r.returncode, 1, bad)
             self.assertIn("property_testing", r.stderr)
 
+    PR_KEYS = ('commit_format: "<type>(<scope>): <summary>, e.g. feat(todos): add due '
+               'dates"\n'
+               'pr_title_format: "Same as the commit subject"\n'
+               'pr_body:\n  template: ".github/PULL_REQUEST_TEMPLATE/feature.md"\n'
+               '  evidence_heading: "How was this tested?"\n'
+               '  sections: ["What", "Why"]\n'
+               'pr_guidance: ["CONTRIBUTING.md", "~/.claude/skills/pr/SKILL.md"]\n')
+
+    def test_the_pr_conventions_are_profile_keys_the_repo_may_set_too(self):
+        r = self.validate(self.PR_KEYS.replace(', "~/.claude/skills/pr/SKILL.md"', ""))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.validate_profile(self.PROFILE + self.PR_KEYS)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for key in ("commit_format", "pr_title_format", "pr_body", "pr_guidance"):
+            self.assertIn(key, r.stdout)
+
+    def test_a_title_check_left_in_a_file_is_no_longer_used_but_no_error(self):
+        line = 'pr_title_check: "node scripts/check-title.js <title>"\n'
+        for r in (self.validate(line), self.validate_profile(self.PROFILE + line)):
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("pr_title_check: no longer used", r.stdout)
+
+    def test_the_repo_s_file_may_name_only_its_own_guidance(self):
+        # A committed .auto-dev.yml must not point the run at your own files.
+        for bad in ("~/.ssh/id_rsa", "/etc/hosts", "../../etc/hosts", "docs/../../x.md",
+                    "C:/x.md"):
+            r = self.validate(f'pr_guidance: ["{bad}"]\n')
+            self.assertEqual(r.returncode, 1, bad)
+            self.assertIn("not a path inside the repo", r.stderr)
+            r = self.validate_profile(self.PROFILE + f'pr_guidance: ["{bad}"]\n')
+            self.assertEqual(r.returncode, 0, r.stderr)  # a profile you confirmed may
+        r = self.validate('pr_guidance: ["CONTRIBUTING.md", "docs/./pr.md"]\n')
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_the_pr_conventions_are_checked(self):
+        for bad, said in (('commit_format: ""\n', "commit_format: must be one non-empty"),
+                          ('pr_title_format: "a\\nb"\n', "pr_title_format: must be one"),
+                          ("commit_format: [a]\n", "commit_format: expected a string"),
+                          ('pr_body:\n  heading: "Tests"\n', "did you mean `evidence_heading`"),
+                          ('pr_body:\n  sections: "What"\n', "pr_body.sections: expected a list"),
+                          ('pr_body:\n  sections: [1]\n', "pr_body.sections[0]"),
+                          ('pr_body:\n  evidence_heading: ""\n', "pr_body.evidence_heading"),
+                          ('pr_body:\n  evidence_heading: "## Summary"\n',
+                           "is where the summary goes"),
+                          ('pr_guidance: "CLAUDE.md"\n', "pr_guidance: expected a list")):
+            r = self.validate(bad)
+            self.assertEqual(r.returncode, 1, bad)
+            self.assertIn(said, r.stderr, bad)
+
     def test_held_back_checks_is_true_or_false(self):
         for value in ("true", "false"):
             r = self.validate(f"held_back_checks: {value}\n")

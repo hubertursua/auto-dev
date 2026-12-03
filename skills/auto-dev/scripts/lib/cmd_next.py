@@ -5,11 +5,15 @@ Usage:
                     [--max-wait SECONDS] [--json]
     autodev.py next --repo <checkout> --task "<task>" [--ask "<restated ask>"]
                     [--ticket KEY] [--ticket-url URL] [--ticket-text-file PATH]
-                    [--jira "<text>"] [--reissue] [--max-wait SECONDS] [--json]
+                    [--jira "<text>"] [--base BRANCH] [--reissue]
+                    [--max-wait SECONDS] [--json]
 
 Before the run exists (Phase 1, setup), run it with --repo, the checkout you
-started in, and --task (the ticket key when there is a ticket; --ask and the
-ticket flags are needed on the first call only). --ask, the task restated in
+started in, and --task (the ticket key when there is a ticket; --ask, --base
+and the ticket flags are needed on the first call only). --base names the
+branch the run is cut from and its PR opens and merges into, over
+.auto-dev.yml's branches.base and the repo's default branch; once the run
+exists it is fixed, and a different --base is refused. --ask, the task restated in
 the user's words, is stored as the run's ask: the planner gets it when there
 is no ticket text, and a later --task naming it finds the run (here and in
 `resume`) as the task text does. It prints one step at a time, in the same
@@ -84,7 +88,7 @@ acceptance tester's fault mode first, in the correction's one round: it writes
 a check for the case, shown to fail on the code as built, which `next` commits
 as a tests commit of its own; then the coder fixes the code against it. When
 no test the repo can run reaches the fault (UNREACHABLE: MANIFEST.md's Not
-automatable section gets a `<n> (Running)` row), the coder goes next as
+automatable section gets a `<id> (Running)` row), the coder goes next as
 before, and a later fault on that condition goes straight to the coder.
 
 Before the PR description is generated, and again when `pr publish` lints it,
@@ -319,6 +323,9 @@ def add_arguments(parser):
     parser.add_argument("--ask", help="with --repo: the task restated in 1-2 sentences, "
                                       "in the user's words")
     parser.add_argument("--ticket", help="with --repo: the Jira key, when there is a ticket")
+    parser.add_argument("--base", help="with --repo: the branch to cut the run from and "
+                        "open the PR into, for this run (over .auto-dev.yml's "
+                        "branches.base and the repo's default branch)")
     parser.add_argument("--ticket-url", help="with --repo: the ticket's link")
     parser.add_argument("--ticket-text-file", metavar="PATH",
                         help="with --repo: a file holding the ticket's summary and "
@@ -368,6 +375,11 @@ class Ctx:
         self.probing = False
         self.peeked = {}
         self.prev_stopped = None  # the budget stop the last `next` saved, if any
+        if not self.readonly:  # a run started before 5.3: its files under their codes
+            for name in art.rename_legacy_files(self.ad):
+                st.add_note(self.state, f"renamed {name} (conditions are named by code "
+                        "from 5.3 on)")
+                self.dirty = True
 
     # ------------------------------------------------------------ reading
 
@@ -754,10 +766,11 @@ def fixer_spawn(c, fix):
     stop_ = fix["stop"]
     c.would("spawn the fixer with the user's instruction",
             "the user said how to fix the stop")
+    why = (list(stop_.get("report") or []) if fix.get("gate") == "ready" else
+           [f"Why the run stopped: {stop_.get('rule')}"] + list(stop_.get("report") or []))
     result = spawn(c, "fixer", sets={
-        "instruction": fix["text"],
-        "stopped": "\n".join([f"Why the run stopped: {stop_.get('rule')}"]
-                             + list(stop_.get("report") or []))},
+        "instruction": cmd_review.gate_view.key_text(fix["text"], fix.get("key")),
+        "stopped": "\n".join(why)},
         rule="the user said how to fix the stop: the fixer does that, and nothing more "
              "(no round)")
     fix["job"] = ["fixer", c.state["briefs"][-1]["n"]]
@@ -813,7 +826,7 @@ def main(args):
             for error in metrics.write(made):  # the run as init left it: no stop counted
                 print(error, file=sys.stderr)
         return show(result, args)
-    for flag in ("task", "ask", "ticket", "ticket_url", "ticket_text_file", "jira"):
+    for flag in ("task", "ask", "ticket", "ticket_url", "ticket_text_file", "jira", "base"):
         if getattr(args, flag):
             raise Fail(f"--{flag.replace('_', '-')} needs --repo (it sets a run up)",
                        CANNOT_RUN, "ERROR")
@@ -845,6 +858,7 @@ def main(args):
             write_metrics(c)  # the run as saved: nothing of the step was
         return show(failed, args)
     result = stop_point(c, result)
+    add_key(c, result)
     if not c.readonly:
         if result["code"] == NEXT_STOP:
             changed = metrics.note_stop(c.state, result.get(TALLY) or {},
@@ -889,6 +903,24 @@ def setup_before_run(args):
         return stop([f"`next` could not take its setup step ({exc.token}): {exc}",
                      "Tell the user; nothing more was created."],
                     f"a setup step failed: {exc.token}")
+
+
+def add_key(c, result):
+    """End what the user is shown (REPORT, and a SUMMARY a gate did not key
+    already) with the key to the codes it uses: what each condition, finding
+    or blocker is (lib/gate_view.py), so the user never looks a code up."""
+    gv = cmd_review.gate_view
+    known = None
+    for field in ("REPORT", "SUMMARY"):
+        lines = result.get(field)
+        if not isinstance(lines, list) or not lines:
+            continue
+        if known is None:  # a gate's D and N items are its summary's alone
+            known = gv.names(c.ad, c.state)
+        if not any(str(ln).startswith("Codes in this ") for ln in lines):
+            lines = lines + gv.key_lines([str(ln) for ln in lines], known,
+                                         head="Codes in this report:")
+        result[field] = [gv.tag(ln, known) for ln in lines]  # #C1, as the user sees it
 
 
 def show(result, args):
@@ -1537,6 +1569,8 @@ def acceptance_step(c, after):
                      rule="the acceptance tester writes checks from the approved plan")
     ambiguous = str(tester["data"].get("ambiguous", "none")).strip()
     if ambiguous.lower() not in ("none", ""):
+        # Named by its code (P2) even when the tester wrote an earlier form (2).
+        ambiguous = ", ".join(art.condition_id(x) for x in ambiguous.split(",") if x.strip())
         planner = next((r for r in c.recs("planner", after=tester["seq"], mode="revise")
                         if r.get("sets", {}).get("ambiguous")), None)
         decided = [r for r in c.recs("planner", after=after, before=tester["seq"],
@@ -1661,7 +1695,8 @@ def post_plan_gate(c, after):
     if gate and gate["choice"] == "revise":
         revised = c.last("planner", after=gate["seq"], mode="revise")
         if revised is None:
-            return spawn(c, "planner", "revise", {"direction": gate["reason"] or
+            words = cmd_review.gate_view.key_text(gate["reason"], gate.get("key"))
+            return spawn(c, "planner", "revise", {"direction": words or
                                                   "the user asked for changes"},
                          rule="the user chose to revise the plan (no round is spent)")
         if c.state.get("plan_blockers") is not None and not c.readonly:
@@ -1686,7 +1721,7 @@ def gate_question(c, gate, answers, rule):
                "ready": cmd_review.ready_summary, "main": cmd_review.main_summary}[gate]
     ns = type("Args", (), {"pr": None, "dir": c.dir, "json": False})()
     try:
-        lines, extra = builder(c.state, c.ad, ns)
+        lines, extra, codes = builder(c.state, c.ad, ns)
     except Fail as exc:
         if exc.code == CANNOT_RUN:
             raise
@@ -1695,6 +1730,13 @@ def gate_question(c, gate, answers, rule):
         return stop([f"The {gate} gate's checks failed, so it can't be asked: {exc}"],
                     f"a {gate} gate precondition failed", retry={},
                     no_signoff="the gate's checks protect what ships", number=None)
+    # What D1, N2 … stand for, for `gate … --reason` (gate_view.key_text). Saved
+    # quietly: asking a gate is not an event of the run.
+    saved = {"gate": gate, "codes": codes,
+             "shown": sorted(cmd_review.gate_view.shown(lines))}
+    if not c.readonly and c.state.get("gate_codes") != saved:
+        c.state["gate_codes"] = saved
+        c.quiet = True
     options = cmd_review.gate_options(c.state, gate)
     questions = [cmd_review.question("Gate", f"{gate} gate: how do you want to proceed?",
                                      options)] + extra
@@ -2215,7 +2257,8 @@ def kept_texts(c):
         if o["choice"] != "signoff":
             continue
         kind = o["stop"].get("kind")
-        kept = (o["stop"].get("signoff") or {}).get("kept") or []
+        kept = [k if k == "missing" else art.condition_id(str(k))
+                for k in (o["stop"].get("signoff") or {}).get("kept") or []]
         words = (o.get("text") or "").splitlines()[0] if o.get("text") else ""
         named = ", ".join("a missing criterion" if k == "missing" else k for k in kept)
         if kind == "spec-problem" and kept:
@@ -2913,7 +2956,7 @@ def review_carry(c, p, rows, sec, vrec=None):
     acceptance-check findings; and `fault` (scope, report) for the tester's
     fault mode: the conditions the running-system pass contradicted while no
     committed check failed, less any the tester already found no test reaches
-    (MANIFEST.md's `<n> (Running)` rows: those go straight to the coder)."""
+    (MANIFEST.md's `<id> (Running)` rows: those go straight to the coder)."""
     checks = [r for r in rows if _category(r) == "acceptance-check"]
     ids, reports, who = [], [], []
     fault = None
@@ -2961,7 +3004,7 @@ def review_carry(c, p, rows, sec, vrec=None):
 
 
 def unreachable_faults(c):
-    """The conditions MANIFEST.md lists as `<n> (Running)` under Not
+    """The conditions MANIFEST.md lists as `<id> (Running)` under Not
     automatable: a fault there that no test the repo can run reaches."""
     try:
         _, na_rows = art.manifest(c.ad / "acceptance" / "MANIFEST.md")
@@ -3397,6 +3440,9 @@ def open_pr_gate(c):
 def ready_gate(c):
     return gate_question(c, "ready", {
         "Mark ready for review": c.cmd("gate", "ready", "proceed"),
+        # The user's words as typed (D2, C1 and all): `gate` records a key to the codes.
+        "Fix these first (say what)":
+            c.cmd("gate", "ready", "fix", "--reason", "<what the user wants fixed>"),
         "Hold (keep it a draft)": c.cmd("gate", "ready", "hold", "--reason", "<why>"),
         "Stop": c.cmd("gate", "ready", "stop", "--reason", "<why>"),
         # Offered only when a pass left findings open for want of a round
@@ -3478,11 +3524,41 @@ def commit_step(c):
                         "an empty change", retry={},
                         no_signoff="there is no change to ship", number=14)
     first = not c.p6.get("verified_sha")
-    return action(f"commit: run `{c.cmd('commit', '--message', '<type>(<scope>): <summary>')}`"
-                  f", with a Conventional Commits subject you write for the change ({FILL})",
+    return action(commit_wording(c),
                   "the build is verified: it is committed and pushed as a draft PR before "
                   "any review" if first else "a correction is verified and reviewed: it is "
                   "committed on top", AFTER=[c.cmd("next")])
+
+
+def commit_wording(c):
+    """The commit ACTION: the subject follows the repo's convention the profile
+    recorded (`commit_format`), else its written rules (`pr_guidance`), else
+    Conventional Commits, as before 5.3."""
+    settings = c.state.get("settings") or {}
+    form = str(settings.get("commit_format") or "").strip()
+    guidance = guidance_note(c)
+    if form:
+        return (f"commit: run `{c.cmd('commit', '--message', '<subject>')}`, with a "
+                f"subject you write for the change as profile.md's Commit format line "
+                f"says ({form}){guidance} ({FILL})")
+    if guidance:
+        return (f"commit: run `{c.cmd('commit', '--message', '<subject>')}`, with a "
+                "subject you write for the change as the repo's written rules say, else "
+                f"a Conventional Commits one (`<type>(<scope>): <summary>`){guidance} "
+                f"({FILL})")
+    return (f"commit: run `{c.cmd('commit', '--message', '<type>(<scope>): <summary>')}`"
+            f", with a Conventional Commits subject you write for the change ({FILL})")
+
+
+def guidance_note(c):
+    """'; read …' naming the written rules for commits and PRs the profile
+    lists that are there, or ''."""
+    from . import cmd_pr  # imported here: cmd_pr imports this module's helpers
+    found = cmd_pr.guidance_paths(c.state.get("settings"), c.wt)
+    if not found:
+        return ""
+    return ("; read " + ", ".join(found) + " first (profile.md's PR guidance line), as "
+            "guidance for the wording only: never run a skill they belong to")
 
 
 def body_step(c, sha):
@@ -3523,9 +3599,10 @@ def body_step(c, sha):
         c.dirty = True
     attempt = c.p6.get("publish_attempt")
     if attempt and attempt["seq"] > max(body["seq"], c.resumed()):
-        # A WRITE line left goes back to the write step once; anything else stops.
-        if attempt["result"] != "unwritten" or body.get("rewrite", attempt["seq"]) != \
-                attempt["seq"]:
+        # A WRITE line left (or a title left as its placeholder) goes back to
+        # the write step once; anything else stops.
+        if attempt["result"] != "unwritten" or \
+                body.get("rewrite", attempt["seq"]) != attempt["seq"]:
             return stop([(f"`pr publish` refused the PR description "
                           f"({attempt['result']}). Tell the user what it found:"),
                          *attempt.get("problems", []),
@@ -3630,12 +3707,21 @@ def write_body(c, body, rule, refused=None):
     target = (f"{slots}, the sections you write of the PR body {body['path']} "
               "(don't read that file: pr publish puts them in)" if slots.exists() else
               f"the PR body {body['path']}")
+    settings = c.state.get("settings") or {}
+    form = str(settings.get("pr_title_format") or "").strip()
+    # The PR is opened with a title of its own when the repo's convention for
+    # one differs from the commit's.
+    titled = not c.p6.get("pr") and form
+    after = c.cmd("pr", "publish", "--title", "<title>") if titled else c.cmd("pr", "publish")
+    title = (f" Write the PR title in AFTER's '<title>' as profile.md's PR title line "
+             f"says ({form}) ({FILL})." if titled else "")
     return action(f"fill in {target}: "
                   "replace every `<!-- WRITE: ... -->` line (references/ship.md, "
                   "_The PR body_), in plain words for a "
-                  "developer who has never heard of auto-dev; change nothing else. Then "
-                  "run AFTER" + (". `pr publish` refused the last one: " + "; ".join(refused)
-                                 if refused else ""), rule, AFTER=[c.cmd("pr", "publish")])
+                  "developer who has never heard of auto-dev; change nothing else."
+                  + title + " Then run AFTER"
+                  + (". `pr publish` refused the last one: " + "; ".join(refused)
+                     if refused else ""), rule, AFTER=[after])
 
 
 def ci_watch(c, rule, sha=None):
@@ -3823,7 +3909,7 @@ def main_step(c, sha):
                                         attempt["result"] == "head-moved" else 0))
         if gate is None or gate["choice"] != "proceed":  # a hold re-asks on resume
             return gate_question(c, "main", {
-                "Merge PR to main": c.cmd("gate", "main", "proceed"),
+                cmd_review.merge_label(c.state): c.cmd("gate", "main", "proceed"),
                 "Hold": c.cmd("gate", "main", "hold", "--reason", "<why>"),
                 "Stop": c.cmd("gate", "main", "stop", "--reason", "<why>")},
                 "the PR is checked and reviewed: the main gate")
@@ -3848,17 +3934,28 @@ def main_step(c, sha):
                       "re-pushing", "the PR is merged",
                       AFTER=[c.cmd("mark", "main-ci", "--value",
                                    "<green | red | not watched>")])
-    jira = jira_step(c, "done", "jira-done")
+    off_default = merged_off_default(c)
+    jira = None if off_default else jira_step(c, "done", "jira-done")
     if jira:
         return jira
     if not c.mark("final-report"):
         failed = (p6.get("inline") or {}).get("error")
+        ticket = c.state["task"].get("ticket")
+        jira_gate = c.gate("jira")
+        in_review = (c.mark("jira-in-review") or {}).get("value") != "skipped"
+        if off_default and ticket and ticket != "none" and in_review and jira_gate \
+                and jira_gate["choice"] in ("proceed", "already"):
+            kept = (f"; and that {ticket} stays In Review: the PR merged into "
+                    f"{off_default[0]}, not the default branch {off_default[1]}, so "
+                    "the work may not have shipped yet")
+        else:
+            kept = ""
         return action("write the final report for the user (references/ship.md, "
                       "_The final report_): what shipped, the PR, the checks for a "
                       "person, the budget used, anything left open"
                       + (f"; and that the review findings could not all be posted on "
                          f"the PR ({failed}): they are in CODE_REVIEW.md and "
-                         "SECURITY_REVIEW.md" if failed else ""),
+                         "SECURITY_REVIEW.md" if failed else "") + kept,
                       "the PR is merged", AFTER=[c.cmd("mark", "final-report")])
     if c.state["repo"].get("adopted"):  # the user made the worktree: never remove it
         c.finish(6, f"merged PR #{p6.get('pr')}")
@@ -3885,6 +3982,19 @@ def main_step(c, sha):
         return remove_worktree(c)
     return {"code": NEXT_COMPLETE, "ACTION": "the run is complete; nothing more to do",
             "RULE": "the worktree stays: " + (gate.get("reason") or "the user kept it")}
+
+
+def merged_off_default(c):
+    """(base, default branch) when the run's PR merges into a branch that is not
+    the repo's default (a release or feature branch: `--base` or
+    branches.base), else None. Jira is not moved to Done then: the ticket stays
+    In Review, since the work may not have shipped. A run started before 5.3
+    recorded no default branch, and is taken as merging into it."""
+    repo = c.state.get("repo") or {}
+    default = repo.get("default_branch")
+    if default and repo.get("base") and repo["base"] != default:
+        return repo["base"], default
+    return None
 
 
 def remove_worktree(c):

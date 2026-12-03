@@ -4,6 +4,62 @@ What changed in each release, and whether a run started on the previous version
 can resume on the new one. Newest first. The current version is in
 `.claude-plugin/plugin.json`.
 
+## Upgrading from 5.2
+
+5.3 makes the run easier to steer and its PR easier to accept: every code a
+run gives the things it numbers has a prefix of its own, every human gate is
+laid out for the person answering it, the ready-for-review gate takes a fix in
+your own words, one run can name the branch its PR goes into, and the PR is
+written in the repo's own form. Every new key and option is optional, and
+nothing is removed: a profile or `.auto-dev.yml` that validated on 5.2 still
+does. **A run in flight resumes on 5.3.**
+
+**New optional keys** (in a saved profile or `.auto-dev.yml`; `validate-config.py`
+accepts them all):
+
+| Key | Default | What it does |
+| --- | ------- | ------------ |
+| `commit_format` | none: Conventional Commits, as in 5.2 | how the repo writes a commit subject, with an example; the profiler researches it |
+| `pr_title_format` | none: the PR title is the commit's subject, as in 5.2 | how the repo writes a PR title |
+| `pr_body` | none: the repo's default PR template, else Summary and Verification | `template` (which template is the skeleton), `evidence_heading` (the section auto-dev's evidence goes under), `sections` (the headings of recent merged PRs, used when there is no template) |
+| `pr_guidance` | none | files the writer reads before writing the commit and the PR: the repo's own rules first, then (in a saved profile only) your global CLAUDE.md or a commit or PR skill, read as guidance and never run. In `.auto-dev.yml` only paths inside the repo are accepted |
+
+- **Codes with a prefix of their own.** Plan conditions are `P1`, `P2`, … and
+  security criteria `PS1`, … (they were `1`, `2`, … and `S1`, …, which clashed
+  with security finding `S1` and, in evidence file names, code-review finding
+  `C1`). Every kind of numbered thing has its own prefix (`B` blocker, `C`
+  code-review finding, `S` security finding, `M` mutant, `D` and `N` gate items,
+  …), listed in `skills/auto-dev/references/tables.md`, *Codes*. Evidence files
+  are named by the code (`evidence/P1.txt`, was `C1.txt`). A 5.2 run's old
+  numbers read as the new codes, and its evidence files are renamed once.
+- **Gate summaries written for you.** Every gate lists what **needs your
+  decision** first (`#D1`, `#D2`, …), then, after the build, what was **not
+  checked in the running app** (`#N1`, …), then the checks with everything green
+  on one line, and ends with a key to the codes it uses (`#C1  null due date
+  crashes sort`); a stop's report ends with the same key. The post-plan gate
+  shows the conditions, the plan's assumptions, its scope and its risk with the
+  reason, not the whole `PLAN.md`. What you're shown writes a code with a `#`;
+  the run's files keep it bare. Answer in your own words, naming items by code
+  with or without the `#`: the worker gets your words as you typed them, with
+  the key to the codes they name.
+- **Fix these first, at the ready-for-review gate.** Name what to fix before the
+  draft PR is marked ready: the fixer does that at no round, then the change is
+  checked, committed and reviewed, and the gate asks again.
+- **One run's base branch.** `next --repo … --base <branch>` names the branch
+  that run is cut from and opens its PR into (over `branches.base` and the
+  default branch); it is fixed for the run. The main gate's merge answer reads
+  `Merge PR into <base>`, and a merge into a branch other than the default
+  leaves a Jira ticket In Review.
+- **The PR in the repo's own form.** The repo's PR template is the skeleton,
+  each of its sections answered under its own heading; auto-dev's evidence is
+  one block between `<!-- auto-dev:evidence -->` markers, under the template's
+  testing heading or `## Verification`, and a refresh rewrites only that block.
+  The commit subject and PR title follow the new keys above. A profile saved on
+  5.2 has none of them and works as before; delete it to have the profiler
+  research them. A PR 5.2 opened is refreshed in place: its Acceptance
+  conditions, Quality gate, Review and Overrides sections become the evidence
+  block, its Assumptions move into it, and ticked boxes stay ticked.
+
 ## Upgrading from 5.1
 
 5.2 checks the build against the running system, not only against the tests

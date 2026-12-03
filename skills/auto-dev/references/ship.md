@@ -32,7 +32,9 @@ are yours, besides steps 3–9 below:
 - **The ready-for-review gate (exit 5).** With pre-existing security findings
   it asks one more question per finding (_What each gate option does_ in
   `references/tables.md`): run the `mark triage-<ID>` line for each answer.
-  Then `gh pr ready`, as printed. When a pass left findings open for want of
+  Then `gh pr ready`, as printed. On `Fix these first (say what)`, run its
+  `AFTER` line with the user's words as they typed them, codes and all, then
+  `next`, which spawns the fixer. When a pass left findings open for want of
   a round, it also offers `Add a round and fix it`: for that answer run its
   `AFTER` line (it adds the round), then `next`, which starts the correction.
 
@@ -55,13 +57,27 @@ are yours, besides steps 3–9 below:
 
 ## 3. Commit
 
-`next` prints a `commit` command with `--message "<type>(<scope>): <summary>"`.
-Replace it, inside its single quotes, with a Conventional Commits subject for
-the change: `feat`, `fix`, `refactor`, `test`, `docs` or `chore`; a scope only
-if the repo's history uses them; an imperative summary under 72 characters,
-with no single quote in it (rephrase, or use ’). Take the summary from the
-task and its restated ask (the `STATE:` and `ask:` lines `autodev.py show` prints), not from the code. Run it, then `next` (it reads the
-result, whatever the exit code).
+`next` prints a `commit` command with `--message '<subject>'` (or
+`'<type>(<scope>): <summary>'`). Replace it, inside its single quotes, with a
+subject for the change written the way this repo writes one, with no single
+quote in it (rephrase, or use ’). Where conventions disagree, the first of
+these wins:
+
+1. profile.md's Commit format line: the repo's convention, researched once by
+   the profiler and confirmed with the profile, or set in `.auto-dev.yml`;
+2. the files on profile.md's PR guidance line: the repo's written rules
+   (CLAUDE.md, AGENTS.md, CONTRIBUTING) before your user's own (a commit or
+   PR skill, their own CLAUDE.md). Read them as guidance for the wording
+   only: never run a skill, and never commit any other way than with the
+   command `next` printed;
+3. the repo's recent history;
+4. with none of these, a Conventional Commits subject: `feat`, `fix`,
+   `refactor`, `test`, `docs` or `chore`; a scope only if the repo's history
+   uses them; an imperative summary under 72 characters.
+
+Take the summary from the task and its restated ask (the `STATE:` and `ask:`
+lines `autodev.py show` prints), not from the code. Run it, then `next` (it
+reads the result, whatever the exit code).
 
 ## 4. Push
 
@@ -73,23 +89,48 @@ printing the push: only the user force-pushes.
 
 ## 5. The PR body
 
+The description has two parts. Its form is the repo's: the repo's PR template
+is the skeleton, each section under the template's own heading at its own
+level, and the template's text before its first heading kept first (profile.md's
+PR body line names the template, when the profile picked one, and where the
+evidence goes). With no template it takes the sections the profile recorded
+from the repo's recent merged PRs, else a Summary. The evidence block is
+auto-dev's, the same in every repo: the acceptance results (their details
+folded), the quality gate, the reviews, the overrides, the Assumptions to
+check and the `Checked at commit <sha>` line, between the lines
+`<!-- auto-dev:evidence -->` and `<!-- /auto-dev:evidence -->`. It goes under
+the template's testing section, keeping its heading text (as a `## ` heading)
+and, above the block, any checklist the template has there; else under the
+heading the profile names, else under `## Verification`. The PR always opens as a draft,
+and the description always ends with the line
+`Generated with [Claude Code](https://claude.com/claude-code)`.
+
 `next` names `pr-write.md`: the sections of the generated `pr-body.md` that
 are yours to write, after the sources they draw on, quoted: `PLAN.md`'s
 Context and Assumptions, the task, and the description's checked requirements,
-Quality gate and Review. Edit `pr-write.md` below its line `<!-- auto-dev: the
+Quality gate and Review. When the profile names written rules for PRs, its
+first line names them: read them first, as for the commit (section 3, the same
+order when they disagree), and follow their wording and form in your sections.
+Edit `pr-write.md` below its line `<!-- auto-dev: the
 sections you write start here; keep this line -->`, never `pr-body.md`, and
 don't read `pr-body.md`: `pr publish` puts each of your sections into it by
 heading, and refuses when a heading is changed, missing or added (start no
-line of an answer with `## `).
+line of an answer with `#`).
 Each section holds a line like `<!-- WRITE: ... -->`: always one for the
-Summary and one for the Assumptions, and one for each section of the repo's
-own PR template the script couldn't fill, or whose checklist is yours to tick.
-Replace each with plain sentences for a developer who has never heard of
-auto-dev, and keep every `## ` heading as it is:
+summary and one for the Assumptions to check, and one for each section of the
+repo's PR template the script couldn't fill, or whose checklist is yours to
+tick. Replace each with plain sentences for a developer who has never heard of
+auto-dev, and keep every heading as it is. The template's text before its
+first heading is under the line `<!-- auto-dev: the text before the first
+heading; keep this line -->`, which stands for a heading: keep it too.
 
-- **Summary:** what changed and why, 2–4 sentences, from `PLAN.md`'s Context.
-- **Assumptions:** the open assumptions from `PLAN.md`'s Assumptions section a
-  reviewer should check, one bullet each, or `None.`
+- **The summary** (under `## Summary`, or the template's own section that asks
+  what changed and why, such as `## Description`): what changed and why,
+  2–4 sentences, from `PLAN.md`'s Context, in the form the template's
+  comment there asks for. The squash merge takes its commit body from this
+  section.
+- **Assumptions to check:** the open assumptions from `PLAN.md`'s Assumptions
+  section a reviewer should check, one bullet each, or `None.`
 - **A template section:** answer what its WRITE line asks, from `PLAN.md` or
   the task (`autodev.py show`). If neither says, write `N/A`. Never read the code to answer it.
 - **A template checklist:** tick a box (`- [x]`) when the sources, `PLAN.md`
@@ -100,13 +141,19 @@ auto-dev, and keep every `## ` heading as it is:
   reorder one (`pr publish` refuses that). Then delete the WRITE line. This
   counts only when the PR has no description yet: after that the live
   checklist stands, as a person may have ticked or edited it on GitHub.
+- **The title**, when `next`'s AFTER line holds `--title '<title>'` (the
+  repo writes PR titles in a form of their own, profile.md's PR title
+  line): replace `<title>` as you do a commit subject. Otherwise the PR is
+  titled with the commit's subject.
 
-No condition IDs (`C1`), no finding IDs, no `.auto-dev/` paths, no words like
-"verifier" or "pipeline". What the description quotes word for word (test
-names, commands and their output, and what the workers wrote: the verifier's
-plain words and reasons, each check for a person, and the reviews' reasons and
-open findings, between the `<!-- auto-dev:quoted -->` markers), and each
-condition title and gate command it copies, is exempt from the ID,
+Inside the evidence block (your Assumptions to check included): no condition
+IDs (`P1`), no finding IDs, no words like "held-out" or "fail-to-pass", and no
+evidence tiers. Everywhere: no `.auto-dev/` paths, no path from this machine,
+nothing that looks like a secret. What the description quotes word for word
+(test names, commands and their output, and what the workers wrote: the
+verifier's plain words and reasons, each check for a person, and the reviews'
+reasons and open findings, between the `<!-- auto-dev:quoted -->` markers),
+and each condition title and gate command it copies, is exempt from the ID,
 `.auto-dev/` path, term and tier checks; it is not in
 `pr-write.md`, and not yours to edit. That includes each requirement's
 "Against the running application" lines (the command run, what was expected,
@@ -117,6 +164,9 @@ list under _Not verified against the running system_: the script writes them
 from the verifier's report and `autodev.py app`'s transcript. Change nothing else in `pr-write.md`:
 the follow-ups the user sent to a separate PR at the ready-for-review gate are
 listed in the description once `next` publishes it again.
+On a refresh `pr publish` replaces only the evidence block: everything around
+it, written by you or edited on GitHub, stands, and so do the Assumptions to
+check once written and a box a person ticked under _Checks for a person_.
 `pr publish` ends everything it posts with `<!-- auto-dev -->`, which tells
 the triager to skip it; never post on the PR yourself. A description over
 GitHub's limit has its quoted command output cut to the last lines, and moved
@@ -127,7 +177,7 @@ Then run the `AFTER` line, `autodev.py pr publish`:
 | Exit | Do |
 |---|---|
 | 0 | published: run `next`. A failure to post the review findings (its `inline_comments` line) is saved; `next`'s final-report step names it |
-| 1 | IF it names a WRITE line or a problem in a section you wrote, fix them in `pr-write.md` and run it again. IF it names evidence from the running application (gone, changed or for other code), run `next`, which stops and asks the user how to go on. ELSE tell the user what it printed and stop |
+| 1 | IF it names a WRITE line or a problem in a section you wrote, fix them in `pr-write.md` and run it again. IF the title is still `<title>`, run `next`: it asks for it once more. IF it names evidence from the running application (gone, changed or for other code), run `next`, which stops and asks the user how to go on. ELSE tell the user what it printed and stop |
 | 2 | tell the user the error and stop |
 
 ## 6. Jira
@@ -169,14 +219,14 @@ When `next` asks for it, write this for the user, filling every line from
 - **Quality gate:** <each check and its final status>
 - **Checked at:** <the verified commit>
 - **Review:** <must-fix fixed and open, from the code and security reviews; pre-existing findings the user ignored>
-- **Jira:** <transitions made | none — no ticket>
+- **Jira:** <transitions made, and the ticket left In Review when `next` says the PR merged off the default branch | none — no ticket>
 - **Iteration budget:** <remaining>/<total>
 
 **Assumptions:** <the ones a reviewer should know about>
 
-**Deviations from the plan:** <each step the coder built differently from the plan, and why (the `deviated from the plan` lines of the gate summaries) — or "none">
+**Deviations from the plan:** <each step the coder built differently from the plan, and why, as the gate summaries list them — or "none">
 
-**Overrides at a stop:** <each sign-off, fix and retry the user chose when the run stopped, as the ready-for-review gate summary's `Signed off by the user` / `Fixed at the user's instruction` / `Run again after the user fixed the cause` lines name them — or "none">
+**Overrides by the user:** <each sign-off, fix and retry the user chose at a stop or the ready-for-review gate, as the ready-for-review gate summary's `Signed off by the user` / `Fixed at the user's instruction` / `Run again after the user fixed the cause` lines name them — or "none">
 
 **Unresolved / skipped:** <unmet conditions, open findings, skipped steps — or "none">
 

@@ -29,11 +29,11 @@ PLAN = (FIXTURES / "PLAN.md").read_text()
 MANIFEST = (FIXTURES / "MANIFEST.md").read_text()
 
 BASE_RUNS = {
-    "C1.txt": "Commit: abc\nCommand: npx vitest run\nResult: shows the due date: failed: no field\n"
+    "P1.txt": "Commit: abc\nCommand: npx vitest run\nResult: shows the due date: failed: no field\n"
               "rejects an invalid date: failed: got 200\nOutput:\n x\n",
-    "C2.txt": "Commit: abc\nCommand: npx vitest run\nResult: sorts earliest first: failed: "
+    "P2.txt": "Commit: abc\nCommand: npx vitest run\nResult: sorts earliest first: failed: "
               "unsorted\nOutput:\n x\n",
-    "CS1.txt": "Commit: abc\nCommand: npx vitest run\nResult: owner only: failed: 200\n"
+    "PS1.txt": "Commit: abc\nCommand: npx vitest run\nResult: owner only: failed: 200\n"
                "Output:\n x\n",
 }
 
@@ -58,7 +58,7 @@ def held_back_folder(ad, ids=("1", "2", "S1"), not_written=()):
     for cid in ids:
         name = HELD_BACK_NAMES[cid]
         (folder / "checks" / f"c{cid.lower()}.test.ts").write_text("test")
-        (folder / "base-run" / f"C{cid}.txt").write_text(
+        (folder / "base-run" / f"P{cid}.txt").write_text(
             f"Commit: abc\nCommand: npx vitest run\nResult: {name}: failed: no field\n"
             "Output:\n x\n")
         rows.append(f"| {cid} | `.auto-dev/held-back/checks/c{cid.lower()}.test.ts` :: "
@@ -118,6 +118,133 @@ class ArtifactCase(unittest.TestCase):
                                                     judgment=judgment, defective=defective))
 
 
+class ConditionIdTest(unittest.TestCase):
+    """Conditions are P<n>, criteria PS<n> (references/tables.md, Codes); a run
+    started before 5.3 wrote `3`, `S1`, and `C3.txt`/`CS1.txt`, and resumes."""
+
+    def setUp(self):
+        from lib import artifacts
+        self.art = artifacts
+
+    def test_every_form_a_run_has_written_reads_as_its_code(self):
+        for given, code in (("P3", "P3"), ("PS1", "PS1"), ("3", "P3"), ("C3", "P3"),
+                            ("S1", "PS1"), ("CS1", "PS1"), ("p2", "P2"), ("`P2`", "P2"),
+                            (" 12 ", "P12"), ("03", "P3")):
+            self.assertEqual(self.art.condition_id(given), code, given)
+        for other in ("missing", "P3 (Edge)", "", "M4", "B1"):
+            self.assertEqual(self.art.condition_id(other), other.strip())
+        self.assertTrue(self.art.is_security("PS2"))
+        self.assertTrue(self.art.is_security("S2"))
+        self.assertFalse(self.art.is_security("P2"))
+
+    def test_plan_items_in_either_numbering_parse_to_codes(self):
+        new = ("## Conditions\nP1. Shows the due date.\n   - Example: x\n"
+               "P2. Sorts by it.\n\n## Security/Compliance criteria\nPS1. Owner only.\n")
+        old = new.replace("P1.", "1.").replace("P2.", "2.").replace("PS1.", "S1.")
+        with tempfile.TemporaryDirectory() as tmp:
+            for text in (new, old):
+                path = Path(tmp) / "PLAN.md"
+                path.write_text(text, encoding="utf-8")
+                ids = [c["id"] for c in self.art.spec_conditions(path)]
+                self.assertEqual(ids, ["P1", "P2", "PS1"], text)
+
+    def test_a_table_s_condition_column_reads_as_codes_and_keeps_its_note(self):
+        body = ("| # | Condition | Verdict |\n|---|---|---|\n| 1 | shows the date | met |\n"
+                "| S1 | owner only | met |\n| 2 (Edge) | its edge | manual |\n"
+                "| P3 | 3 retries are allowed | met |\n")
+        rows = self.art.tables(body)[0][1]
+        self.assertEqual([r["#"] for r in rows], ["P1", "PS1", "P2 (Edge)", "P3"])
+        self.assertEqual(rows[3]["Condition"], "3 retries are allowed")
+        mutants = ("| Mutant | Location | Change | Condition | Judgment |\n|---|---|---|---|---|\n"
+                   "| M4 | `a.ts:1` | x | 2 | Test gap |\n| M5 | `a.ts:2` | y | — | Killed |\n")
+        self.assertEqual([r["Condition"] for r in self.art.tables(mutants)[0][1]], ["P2", "—"])
+
+    def test_a_condition_s_file_is_its_code_or_an_earlier_run_s_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            self.assertEqual(self.art.condition_path(folder, "P3", ".txt").name, "P3.txt")
+            (folder / "C3.txt").write_text("x", encoding="utf-8")
+            (folder / "CS1.txt").write_text("x", encoding="utf-8")
+            self.assertEqual(self.art.condition_path(folder, "P3", ".txt").name, "C3.txt")
+            self.assertEqual(self.art.condition_path(folder, "PS1", ".txt").name, "CS1.txt")
+            (folder / "P3.txt").write_text("x", encoding="utf-8")
+            self.assertEqual(self.art.condition_path(folder, "3", ".txt").name, "P3.txt")
+            self.assertEqual(self.art.condition_path(folder, "P4").name, "P4")
+
+    def test_a_folder_s_condition_files_are_found_under_either_name(self):
+        # evidence/ holds other files beside the conditions' own.
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for name in ("P1.txt", "PS1.txt", "C2.txt", "CS2.txt", "integrity.txt",
+                         "probe-plan.txt", "changes.diff", "P3.md", "Pnotes.txt"):
+                (folder / name).write_text("x", encoding="utf-8")
+            self.assertEqual([p.name for p in self.art.condition_files(folder)],
+                             ["C2.txt", "CS2.txt", "P1.txt", "PS1.txt"])
+
+    def test_a_run_s_pre_5_3_files_are_renamed_once_to_their_codes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ad = Path(tmp)
+            for rel in ("acceptance/base-run/C2.txt", "acceptance/base-run/CS1.txt",
+                        "held-back/base-run/C1.txt", "evidence/C2.txt",
+                        "evidence/old-code/C3.txt", "evidence/integrity.txt",
+                        "evidence/running/C2/shot.png"):
+                (ad / rel).parent.mkdir(parents=True, exist_ok=True)
+                (ad / rel).write_text(rel, encoding="utf-8")
+            (ad / "evidence" / "P3.txt").write_text("taken", encoding="utf-8")
+            (ad / "evidence" / "C3.txt").write_text("old", encoding="utf-8")
+            renamed = self.art.rename_legacy_files(ad)
+            self.assertEqual(len(renamed), 5, renamed)
+            for rel in ("acceptance/base-run/P2.txt", "acceptance/base-run/PS1.txt",
+                        "held-back/base-run/P1.txt", "evidence/P2.txt",
+                        "evidence/old-code/P3.txt"):
+                self.assertTrue((ad / rel).is_file(), rel)
+            self.assertEqual((ad / "acceptance/base-run/P2.txt").read_text(),
+                             "acceptance/base-run/C2.txt")  # the run itself, kept
+            # A taken name, other files and the running-app folders stay.
+            self.assertEqual((ad / "evidence" / "P3.txt").read_text(), "taken")
+            self.assertTrue((ad / "evidence" / "C3.txt").is_file())
+            self.assertTrue((ad / "evidence" / "integrity.txt").is_file())
+            self.assertTrue((ad / "evidence/running/C2/shot.png").is_file())
+            self.assertEqual(self.art.condition_path(ad / "evidence/running", "P2").name, "C2")
+            self.assertEqual(self.art.rename_legacy_files(ad), [])  # once
+
+    def test_what_state_json_holds_from_an_earlier_run_reads_as_codes(self):
+        from lib import app_run, cmd_pr, held_back
+        tree = "a" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            ad = Path(tmp)
+            (ad / "SPEC_EVAL.md").write_text(f"# Acceptance evaluation\nTree: {tree}\n",
+                                             encoding="utf-8")
+            # A sign-off at the evidence stop, saved by 5.2 with the old numbers.
+            state = {"overrides": [{"choice": "signoff", "stop": {
+                "kind": "evidence", "signoff": {"tree": tree, "unverified": ["2", "S1"]}}}]}
+            self.assertEqual(cmd_pr.unverified(state, ad), {"P2", "PS1"})
+            # An `app do` the transcript recorded as condition 3 counts for P3.
+            transcript = app_run.path(ad, "transcript")
+            transcript.parent.mkdir(parents=True, exist_ok=True)
+            transcript.write_text(json.dumps({"step": "exercise", "condition": "3"}) + "\n",
+                                  encoding="utf-8")
+            _, why = app_run.observations(ad, "P3", {})
+            self.assertNotEqual(why, "`autodev.py app do` recorded no run for it")
+            _, why = app_run.observations(ad, "P4", {})
+            self.assertEqual(why, "`autodev.py app do` recorded no run for it")
+        # The held-back conditions an earlier run saved are matched to the rows.
+        state = {"settings": {held_back.SETTING: True},
+                 "held_back": {"written": 1, "conditions": ["2"]}}
+        text = (f"## {held_back.SECTION}\n| # | Held-back check | Committed checks | Own probe |"
+                "\n|---|---|---|---|\n| 2 | passed | passed | passed |\n")
+        ev = {"rows": [{"#": "P2", "Verdict": "met"}], "defective": ""}
+        problems = held_back.spec_eval_problems(text, ev, Path(tmp), state)
+        self.assertFalse([p for p in problems if "has no row" in p], problems)
+
+    def test_a_fault_or_a_scope_names_a_condition_in_either_form(self):
+        faults, problems = self.art.running_faults("- 2: still listed\n- PS1: open\n- C3: x\n")
+        self.assertEqual(problems, [])
+        self.assertEqual([cid for cid, _ in faults], ["P2", "PS1", "P3"])
+        self.assertEqual(self.art.only_ids("ONLY conditions 1, S2, P3: why"),
+                         ["P1", "PS2", "P3"])
+
+
 class HeldBackManifestTest(ArtifactCase):
     """check-manifest and eval-status on a run that holds checks back."""
 
@@ -146,7 +273,7 @@ class HeldBackManifestTest(ArtifactCase):
     def test_on_each_condition_with_a_fail_to_pass_check_needs_one(self):
         r = self.check()
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        for cid in ("1", "2", "S1"):
+        for cid in ("P1", "P2", "PS1"):
             self.assertIn(f"gap: {cid}: no held-back check and no Not written row",
                           r.stdout)
         held_back_folder(self.dir)
@@ -154,7 +281,7 @@ class HeldBackManifestTest(ArtifactCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         held_back_folder(self.dir, ids=("1", "S1"))
         r = self.check()
-        self.assertIn("gap: 2: no held-back check and no Not written row", r.stdout)
+        self.assertIn("gap: P2: no held-back check and no Not written row", r.stdout)
         held_back_folder(self.dir, ids=("1", "S1"), not_written=("2",))
         self.assertEqual(self.check().returncode, 0)
 
@@ -166,8 +293,8 @@ class HeldBackManifestTest(ArtifactCase):
         manifest.write_text(MANIFEST.replace(
             "unit | fail-to-pass | failed: unsorted", "unit | pass-to-pass | passed").replace(
             "| S1 | owner only |", CheckManifestTest.BUILT_ROW + "| S1 | owner only |"))
-        (self.dir / "acceptance" / "base-run" / "C2.txt").write_text(
-            BASE_RUNS["C2.txt"].replace("failed: unsorted", "passed")
+        (self.dir / "acceptance" / "base-run" / "P2.txt").write_text(
+            BASE_RUNS["P2.txt"].replace("failed: unsorted", "passed")
             + CheckManifestTest.BUILT_RUN)
         state = json.loads((self.dir / "state.json").read_text())
         state["briefs"] = [{"worker": "acceptance-tester", "n": 2, "mode": "fault"}]
@@ -179,21 +306,21 @@ class HeldBackManifestTest(ArtifactCase):
         held_back_folder(self.dir)
         r = self.check()
         self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("gap: 2: a held-back check, but the condition has no fail-to-pass",
+        self.assertIn("gap: P2: a held-back check, but the condition has no fail-to-pass",
                       r.stdout)
 
     def test_a_pass_to_pass_condition_gets_none(self):
         manifest = self.dir / "acceptance" / "MANIFEST.md"
         manifest.write_text(MANIFEST.replace(
             "unit | fail-to-pass | failed: unsorted", "unit | pass-to-pass | passed"))
-        (self.dir / "acceptance" / "base-run" / "C2.txt").write_text(
-            BASE_RUNS["C2.txt"].replace("failed: unsorted", "passed"))
+        (self.dir / "acceptance" / "base-run" / "P2.txt").write_text(
+            BASE_RUNS["P2.txt"].replace("failed: unsorted", "passed"))
         held_back_folder(self.dir, ids=("1", "S1"))
         self.assertEqual(self.check().returncode, 0, self.check().stdout)
         held_back_folder(self.dir)
         r = self.check()
         self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("gap: 2: a held-back check, but the condition has no fail-to-pass",
+        self.assertIn("gap: P2: a held-back check, but the condition has no fail-to-pass",
                       r.stdout)
 
     def test_a_held_back_check_is_under_its_folder_fails_first_and_has_its_own_name(self):
@@ -209,14 +336,14 @@ class HeldBackManifestTest(ArtifactCase):
                       self.check().stdout)
         manifest.write_text(good)
         (folder / "checks" / "c2.test.ts").unlink()
-        self.assertIn("gap: 2: its held-back check's file", self.check().stdout)
+        self.assertIn("gap: P2: its held-back check's file", self.check().stdout)
         (folder / "checks" / "c2.test.ts").write_text("test")
-        base = folder / "base-run" / "C2.txt"
+        base = folder / "base-run" / "P2.txt"
         base.write_text(base.read_text().replace("failed: no field", "passed"))
-        self.assertIn("gap: 2: its held-back check did not fail on the untouched tree",
+        self.assertIn("gap: P2: its held-back check did not fail on the untouched tree",
                       self.check().stdout)
         base.unlink()
-        self.assertIn("gap: 2: held-back/base-run/C2.txt has no Result", self.check().stdout)
+        self.assertIn("gap: P2: held-back/base-run/P2.txt has no Result", self.check().stdout)
 
     def test_a_held_back_name_cannot_be_taken_for_a_committed_check_s(self):
         folder = held_back_folder(self.dir)
@@ -229,16 +356,16 @@ class HeldBackManifestTest(ArtifactCase):
             manifest.write_text(good.replace(HELD_BACK_NAMES["2"], name))
             r = self.check()
             self.assertEqual(r.returncode, 1, name + r.stdout)
-            self.assertIn(f"gap: 2: its held-back check's test name (`{name}`) {said}",
+            self.assertIn(f"gap: P2: its held-back check's test name (`{name}`) {said}",
                           r.stdout)
         # A committed name that is only part of a word is no clash.
         committed = self.dir / "acceptance" / "MANIFEST.md"
         committed.write_text(MANIFEST.replace("sorts earliest first", "list"))
-        base = self.dir / "acceptance" / "base-run" / "C2.txt"
-        base.write_text(BASE_RUNS["C2.txt"].replace("sorts earliest first", "list"))
+        base = self.dir / "acceptance" / "base-run" / "P2.txt"
+        base.write_text(BASE_RUNS["P2.txt"].replace("sorts earliest first", "list"))
         manifest.write_text(good.replace(HELD_BACK_NAMES["2"],
                                          "three todos are listed by date"))
-        (folder / "base-run" / "C2.txt").write_text(
+        (folder / "base-run" / "P2.txt").write_text(
             "Commit: abc\nCommand: x\nResult: three todos are listed by date: failed: "
             "x\nOutput:\n x\n")
         self.assertEqual(self.check().returncode, 0, self.check().stdout)
@@ -246,12 +373,12 @@ class HeldBackManifestTest(ArtifactCase):
         self.assertIn("is, holds or is part of a committed check's test name (`list`)",
                       self.check().stdout)
         committed.write_text(MANIFEST)
-        base.write_text(BASE_RUNS["C2.txt"])
+        base.write_text(BASE_RUNS["P2.txt"])
         # Nor may its file have a committed check file's name.
         manifest.write_text(good.replace("checks/c2.test.ts",
                                          "checks/sort.acceptance.test.ts"))
         (folder / "checks" / "sort.acceptance.test.ts").write_text("test")
-        self.assertIn("gap: 2: its held-back check's file has a committed check file's "
+        self.assertIn("gap: P2: its held-back check's file has a committed check file's "
                       "name (`sort.acceptance.test.ts`)", self.check().stdout)
 
     def test_a_test_name_written_as_an_identifier_has_its_words(self):
@@ -262,7 +389,7 @@ class HeldBackManifestTest(ArtifactCase):
                      "three-todos-list-in-date-order", "Todos > list > three in date order",
                      "todos.list: threeInDateOrder", "HTTPListKeepsDateOrder"):
             manifest.write_text(good.replace(HELD_BACK_NAMES["2"], name))
-            (folder / "base-run" / "C2.txt").write_text(
+            (folder / "base-run" / "P2.txt").write_text(
                 f"Commit: abc\nCommand: x\nResult: {name}: failed: x\nOutput:\n x\n")
             r = self.check()
             self.assertEqual(r.returncode, 0, name + r.stdout)
@@ -364,13 +491,13 @@ class HeldBackManifestTest(ArtifactCase):
         r = autodev("eval-status", "--dir", self.dir, env=self.env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("REPAIR", r.stdout)
-        self.assertIn("repair: 2", r.stdout)
+        self.assertIn("repair: P2", r.stdout)
 
 
 class CheckManifestTest(ArtifactCase):
     def test_not_re_run_for_a_repair_needs_a_check_a_tests_commit_holds(self):
-        (self.dir / "acceptance" / "base-run" / "C2.txt").write_text(
-            BASE_RUNS["C2.txt"].replace("failed: unsorted", "not re-run (repair)"))
+        (self.dir / "acceptance" / "base-run" / "P2.txt").write_text(
+            BASE_RUNS["P2.txt"].replace("failed: unsorted", "not re-run (repair)"))
         r = self.cmd("check-manifest")  # a new check: it never ran on the old code
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("no tests commit holds it", r.stdout)
@@ -388,10 +515,10 @@ class CheckManifestTest(ArtifactCase):
 
     def test_failed_on_the_built_code_is_only_for_a_check_fault_mode_wrote(self):
         manifest = self.dir / "acceptance" / "MANIFEST.md"
-        base = self.dir / "acceptance" / "base-run" / "C2.txt"
+        base = self.dir / "acceptance" / "base-run" / "P2.txt"
         manifest.write_text(MANIFEST.replace("| S1 | owner only |",
                                              self.BUILT_ROW + "| S1 | owner only |"))
-        base.write_text(BASE_RUNS["C2.txt"] + self.BUILT_RUN)
+        base.write_text(BASE_RUNS["P2.txt"] + self.BUILT_RUN)
         r = self.cmd("check-manifest")  # written before the code: it ran on the old tree
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("`lists them sorted` says `failed on the built code`, but no "
@@ -403,11 +530,11 @@ class CheckManifestTest(ArtifactCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         # MANIFEST.md and the base run say the same of it: never a plain
         # `failed`, which says the untouched tree.
-        base.write_text(BASE_RUNS["C2.txt"] + self.BUILT_RUN.replace(
+        base.write_text(BASE_RUNS["P2.txt"] + self.BUILT_RUN.replace(
             "failed on the built code", "failed"))
         r = self.cmd("check-manifest")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("MANIFEST.md's Base run and base-run/C2.txt disagree", r.stdout)
+        self.assertIn("MANIFEST.md's Base run and base-run/P2.txt disagree", r.stdout)
 
     def test_a_fault_no_test_reaches_is_a_row_of_its_own_under_not_automatable(self):
         manifest = self.dir / "acceptance" / "MANIFEST.md"
@@ -446,16 +573,16 @@ class CheckManifestTest(ArtifactCase):
                                   text=True, cwd=self.tmp, check=False)
         r = run()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        (self.dir / "acceptance" / "base-run" / "C2.txt").unlink()
+        (self.dir / "acceptance" / "base-run" / "P2.txt").unlink()
         r = run()
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("gap: 2:", r.stdout)
+        self.assertIn("gap: P2:", r.stdout)
 
     def test_a_check_file_not_in_the_worktree_is_a_gap(self):
         (self.tmp / "src" / "sort.acceptance.test.ts").unlink()
         r = self.cmd("check-manifest")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("gap: 2: src/sort.acceptance.test.ts is not in the worktree", r.stdout)
+        self.assertIn("gap: P2: src/sort.acceptance.test.ts is not in the worktree", r.stdout)
         self.assertFalse((self.dir / "acceptance" / "files").exists())
 
     def test_each_gap_is_named(self):
@@ -467,13 +594,13 @@ class CheckManifestTest(ArtifactCase):
                                     "| owner only | `src/due.acceptance.test.ts` :: \"owner "
                                     "only\" | Example | unit |")
         self.write("acceptance/MANIFEST.md", manifest)
-        (self.dir / "acceptance" / "base-run" / "C2.txt").unlink()
+        (self.dir / "acceptance" / "base-run" / "P2.txt").unlink()
         r = self.cmd("check-manifest")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("1: its Edge has no check", r.stdout)
-        self.assertIn("S1: a check is unit, below Verify by integration", r.stdout)
-        self.assertIn("2: no base-run/C2.txt", r.stdout)
-        self.assertIn("respawn: 1, 2, S1", r.stdout)
+        self.assertIn("PS1: a check is unit, below Verify by integration", r.stdout)
+        self.assertIn("P2: no base-run/P2.txt", r.stdout)
+        self.assertIn("respawn: P1, P2, PS1", r.stdout)
 
     def test_a_pass_to_pass_check_must_have_passed(self):
         self.write("acceptance/MANIFEST.md", MANIFEST.replace(
@@ -493,7 +620,7 @@ class CheckManifestTest(ArtifactCase):
         self.assertIn(self.EXAMPLE_ROW, MANIFEST)
         self.write("acceptance/MANIFEST.md", MANIFEST.replace(
             self.EXAMPLE_ROW, (self.EXAMPLE_ROW if keep_example else "") + self.PROPERTY_ROW))
-        self.write("acceptance/base-run/C2.txt", BASE_RUNS["C2.txt"].replace(
+        self.write("acceptance/base-run/P2.txt", BASE_RUNS["P2.txt"].replace(
             "Output:", "any list comes back in date order: failed: unsorted\nOutput:"))
         line = "" if library is None else f"- **Property testing:** {library}\n"
         self.write("profile.md", f"# Project profile\n\n{line}")
@@ -506,7 +633,7 @@ class CheckManifestTest(ArtifactCase):
     def test_a_property_check_alone_is_a_gap(self):
         r = self.with_property_row(keep_example=False)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("gap: 2: its only checks are property-based", r.stdout)
+        self.assertIn("gap: P2: its only checks are property-based", r.stdout)
 
     def test_a_decorated_property_cell_is_still_a_property_row(self):
         for cell in ("`Property: every list is sorted`", "**Property**: every list",
@@ -515,9 +642,9 @@ class CheckManifestTest(ArtifactCase):
                 "Property: every list is sorted, edge dates included", cell)
             r = self.with_property_row(keep_example=False)
             self.assertEqual(r.returncode, 1, cell + r.stdout + r.stderr)
-            self.assertIn("gap: 2: its only checks are property-based", r.stdout, cell)
+            self.assertIn("gap: P2: its only checks are property-based", r.stdout, cell)
             r = self.with_property_row(library=None)
-            self.assertIn("gap: 2: a Property check, but the profile names no",
+            self.assertIn("gap: P2: a Property check, but the profile names no",
                           r.stdout, cell)
 
     def test_a_property_part_beside_another_part_is_a_gap(self):
@@ -525,7 +652,7 @@ class CheckManifestTest(ArtifactCase):
             "Property: every list", "Example, `Property`: every list")
         r = self.with_property_row(keep_example=False)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("gap: 2: a check's Covers names Property beside another part",
+        self.assertIn("gap: P2: a check's Covers names Property beside another part",
                       r.stdout)
         self.assertNotIn("its only checks are property-based", r.stdout)
 
@@ -536,13 +663,13 @@ class CheckManifestTest(ArtifactCase):
             "   - Edge: two todos due the same day keep their order"))
         r = self.with_property_row()
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("gap: 2: its Edge has no check", r.stdout)
+        self.assertIn("gap: P2: its Edge has no check", r.stdout)
 
     def test_a_property_check_needs_a_library_in_the_profile(self):
         for library in ("none — none in profile", None):  # None: no profile.md line
             r = self.with_property_row(library=library)
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-            self.assertIn("gap: 2: a Property check, but the profile names no", r.stdout)
+            self.assertIn("gap: P2: a Property check, but the profile names no", r.stdout)
 
     def test_missing_spec_cannot_run(self):
         (self.dir / "PLAN.md").unlink()
@@ -550,14 +677,14 @@ class CheckManifestTest(ArtifactCase):
 
 
     def test_a_fail_to_pass_check_that_passed_is_a_gap(self):
-        self.write("acceptance/base-run/C2.txt", "Commit: abc\nCommand: npx vitest run\n"
+        self.write("acceptance/base-run/P2.txt", "Commit: abc\nCommand: npx vitest run\n"
                    "Result: sorts earliest first: passed\nOutput:\n x\n")
         r = self.cmd("check-manifest")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("2: `sorts earliest first` is fail-to-pass but did not fail", r.stdout)
 
     def test_an_exact_result_name_wins_over_a_longer_one(self):
-        self.write("acceptance/base-run/C1.txt", "Commit: abc\nCommand: npx vitest run\n"
+        self.write("acceptance/base-run/P1.txt", "Commit: abc\nCommand: npx vitest run\n"
                    "Result: rejects an invalid date twice: passed\n"
                    "shows the due date: failed: no field\n"
                    "rejects an invalid date: failed: got 200\nOutput:\n x\n")
@@ -565,7 +692,7 @@ class CheckManifestTest(ArtifactCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_two_longer_result_names_are_no_result(self):
-        self.write("acceptance/base-run/C1.txt", "Commit: abc\nCommand: npx vitest run\n"
+        self.write("acceptance/base-run/P1.txt", "Commit: abc\nCommand: npx vitest run\n"
                    "Result: shows the due date: failed: no field\n"
                    "rejects an invalid date twice: failed: got 200\n"
                    "rejects an invalid date again: failed: got 200\nOutput:\n x\n")
@@ -595,7 +722,7 @@ class EvalStatusTest(ArtifactCase):
         self.spec_eval(v1="unmet", judgment="Unjustified")
         r = self.cmd("eval-status")
         self.assertTrue(r.stdout.startswith("CORRECT"), r.stdout)
-        self.assertIn("condition 1 unmet", r.stdout)
+        self.assertIn("condition P1 unmet", r.stdout)
         self.assertIn("integrity REMOVED_ASSERTION", r.stdout)
 
     def test_partial_only_from_a_defective_check_is_a_repair(self):
@@ -603,7 +730,7 @@ class EvalStatusTest(ArtifactCase):
                        defective="`src/sort.acceptance.test.ts` too weak for its Edge")
         r = self.cmd("eval-status")
         self.assertTrue(r.stdout.startswith("REPAIR"), r.stdout)
-        self.assertIn("repair: 2", r.stdout)
+        self.assertIn("repair: P2", r.stdout)
 
     FAULTS = "\n## Faults the running system showed\n{}\n\n## Unresolved"
 
@@ -622,8 +749,8 @@ class EvalStatusTest(ArtifactCase):
                           "  Its checks pass.")
         r = self.cmd("eval-status")
         self.assertTrue(r.stdout.startswith("CORRECT"), r.stdout)
-        self.assertIn("condition 1 unmet", r.stdout)
-        self.assertIn("  fault: 1\n", r.stdout)
+        self.assertIn("condition P1 unmet", r.stdout)
+        self.assertIn("  fault: P1\n", r.stdout)
         # Only an open condition the report says was exercised in the app: not
         # one checked by tests alone, not one met, and not one whose check is
         # defective (that is a repair).
@@ -645,7 +772,7 @@ class EvalStatusTest(ArtifactCase):
         r = self.cmd("eval-status")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(r.stdout.startswith("CORRECT"), r.stdout)
-        self.assertIn("condition 2 unmet", r.stdout)
+        self.assertIn("condition P2 unmet", r.stdout)
         self.assertNotIn("repair:", r.stdout)
 
     def test_a_partial_condition_whose_check_is_listed_defective_is_a_repair(self):
@@ -654,14 +781,14 @@ class EvalStatusTest(ArtifactCase):
                                  'first" asserts nothing about the order')
         r = self.cmd("eval-status")
         self.assertTrue(r.stdout.startswith("REPAIR"), r.stdout)
-        self.assertIn("repair: 2", r.stdout)
+        self.assertIn("repair: P2", r.stdout)
 
     def test_a_check_named_in_a_shared_file_is_matched_by_its_name(self):
         self.spec_eval(v1="partial", defective='- `src/due.acceptance.test.ts` :: '
                                                '"rejects an invalid date" sends no date')
         r = self.cmd("eval-status")
         self.assertTrue(r.stdout.startswith("REPAIR"), r.stdout)
-        self.assertIn("repair: 1", r.stdout)
+        self.assertIn("repair: P1", r.stdout)
 
     def set_s1(self, verdict):
         path = self.dir / "SPEC_EVAL.md"
@@ -678,9 +805,9 @@ class EvalStatusTest(ArtifactCase):
         self.set_s1("unmet")
         r = self.cmd("eval-status")
         self.assertTrue(r.stdout.startswith("CORRECT"), r.stdout)
-        self.assertIn("repair: 1\n", r.stdout)
-        self.assertIn("condition S1 unmet", r.stdout)
-        self.assertNotIn("condition 1 partial", r.stdout)
+        self.assertIn("repair: P1\n", r.stdout)
+        self.assertIn("condition PS1 unmet", r.stdout)
+        self.assertNotIn("condition P1 partial", r.stdout)
 
     def test_a_check_name_that_prefixes_another_does_not_collide(self):
         self.write("acceptance/MANIFEST.md", MANIFEST.replace(
@@ -692,8 +819,8 @@ class EvalStatusTest(ArtifactCase):
         self.set_s1("partial")
         r = self.cmd("eval-status")
         self.assertTrue(r.stdout.startswith("CORRECT"), r.stdout)
-        self.assertIn("repair: S1\n", r.stdout)
-        self.assertIn("condition 1 partial", r.stdout)
+        self.assertIn("repair: PS1\n", r.stdout)
+        self.assertIn("condition P1 partial", r.stdout)
 
     def test_an_unmet_condition_with_a_defective_check_is_also_corrected(self):
         self.spec_eval(v2="unmet", e2="acceptance check failed: unsorted",
@@ -701,8 +828,8 @@ class EvalStatusTest(ArtifactCase):
                                  'first" asserts an order PLAN.md does not give')
         r = self.cmd("eval-status")
         self.assertTrue(r.stdout.startswith("CORRECT"), r.stdout)
-        self.assertIn("repair: 2", r.stdout)
-        self.assertIn("condition 2 unmet", r.stdout)
+        self.assertIn("repair: P2", r.stdout)
+        self.assertIn("condition P2 unmet", r.stdout)
 
     def test_a_defective_check_of_a_met_condition_is_all_met(self):
         self.spec_eval(defective='- `src/sort.acceptance.test.ts` :: "sorts earliest '
@@ -730,7 +857,7 @@ class EvalStatusTest(ArtifactCase):
                                   if not ln.startswith("| S1 |")))
         r = self.cmd("eval-status")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("no row for condition(s) S1", r.stderr)
+        self.assertIn("no row for condition(s) PS1", r.stderr)
 
 
 class SecurityReviewerTest(ArtifactCase):
@@ -959,6 +1086,61 @@ class VotesTest(ArtifactCase):
         self.assertIn("must-fix decided 2–1: C1", (self.dir / "CODE_REVIEW.md").read_text())
 
 
+# The codes a run knows, and what each is, for CodeTagTest.
+KNOWN_CODES = {"C1": "null due date crashes sort", "P2": "the list sorts by due date",
+               "D1": "a deviation", "C4": "the export drops a newline"}
+
+
+class CodeTagTest(unittest.TestCase):
+    """What the user is shown writes a code with its # (gate_view.tag); what
+    they answer gets a key line only for a code they plainly meant
+    (gate_view.answer_key)."""
+
+    KNOWN = KNOWN_CODES
+
+    def setUp(self):
+        from lib import gate_view
+        self.gv = gate_view
+
+    def test_tag_writes_each_known_code_once_with_its_hash(self):
+        tag = self.gv.tag
+        self.assertEqual(tag("D1: fix C1 and #P2, then C1 again", self.KNOWN),
+                         "#D1: fix #C1 and #P2, then #C1 again")
+        self.assertEqual(tag("(C1), C1, P2.", self.KNOWN), "(#C1), #C1, #P2.")
+        # Already tagged: never a second #, and tagging twice changes nothing.
+        once = tag("#C1 and C1", self.KNOWN)
+        self.assertEqual(once, "#C1 and #C1")
+        self.assertEqual(tag(once, self.KNOWN), once)
+
+    def test_tag_leaves_unknown_look_alikes_backticks_and_paths_alone(self):
+        tag = self.gv.tag
+        # S3 is no code this run knows: an S3 bucket stays one.
+        self.assertEqual(tag("keep it in an S3 bucket, see C1", self.KNOWN),
+                         "keep it in an S3 bucket, see #C1")
+        self.assertEqual(tag("an S3 bucket", {**self.KNOWN, "S3": "x"}), "an #S3 bucket")
+        self.assertEqual(tag("run `grep -n C1 src/P2.ts` for C1", self.KNOWN),
+                         "run `grep -n C1 src/P2.ts` for #C1")
+        for text in ("see .auto-dev/evidence/base-run/P2.txt", "C1.ts and C1-ish, P2P",
+                     "mark triage-C1", "PR #7, Draft PR #None"):
+            self.assertEqual(tag(text, self.KNOWN), text)
+
+    def test_answer_key_keys_a_hashed_code_always_and_a_bare_one_only_if_shown(self):
+        key = self.gv.answer_key
+        # #C4 was not shown, but the # says it is a code.
+        self.assertEqual(key("please fix #C4", (self.KNOWN, set())),
+                         {"C4": "the export drops a newline"})
+        # Bare C4, not shown: it may be any word that looks like one.
+        self.assertEqual(key("please fix C4", (self.KNOWN, set())), {})
+        # Bare P2, shown: the user named it.
+        self.assertEqual(key("keep P2 as is", (self.KNOWN, {"P2"})),
+                         {"P2": "the list sorts by due date"})
+        # P1 the run knows but did not show: a priority, not a condition.
+        self.assertEqual(key("this is a P1 priority",
+                             ({**self.KNOWN, "P1": "a condition"}, {"P2"})), {})
+        # A code nothing names gets no line, with or without its #.
+        self.assertEqual(key("#C9 and C9", (self.KNOWN, {"C9"})), {})
+
+
 class ReviewAndGateTest(RunCase):
     def setUp(self):
         super().setUp()
@@ -995,10 +1177,139 @@ class ReviewAndGateTest(RunCase):
         summary = "\n".join(out["summary"])
         self.assertIn("Acceptance — 3 met (2 Strong, 1 Adequate)", summary)
         self.assertIn("Test changes: 1 justified", summary)
-        self.assertIn("S2 (Medium) `src/auth.ts:88`", summary)
+        self.assertIn("Pre-existing security finding #S2 (Medium) at `src/auth.ts:88`", summary)
+        self.assertIn("Codes in this summary:\n  #C1  null due date crashes sort\n"
+                      "  #S2  session token not rotated", summary)
         self.assertEqual([q["header"] for q in out["questions"]], ["Gate", "S2"])
         self.assertEqual(out["questions"][0]["options"][0]["label"],
                          "Mark ready for review")
+
+    def assertDecision(self, summary, text):
+        """`text` is one of the summary's D items, under its code."""
+        self.assertTrue(any(re.fullmatch(r"  #D\d+  " + re.escape(text), ln) for ln in summary),
+                        (text, summary))
+
+    def summary(self, gate):
+        r = self.lib("gate-summary", "--dir", self.dir, gate, "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = json.loads(r.stdout)
+        return out["summary"], out["codes"]
+
+    def test_the_post_plan_summary_shows_what_a_person_decides_not_the_whole_plan(self):
+        plan = self.dir / "PLAN.md"
+        plan.write_text(plan.read_text().replace(
+            "## Assumptions\n- none", "## Assumptions\n- Due dates are stored in UTC, "
+            "since the ticket names no time zone\n- An empty list shows no header"))
+        summary, codes = self.summary("post-plan")
+        text = "\n".join(summary)
+        self.assertIn("What will be true when it's done (3):", summary)
+        self.assertIn("  #P1  A todo can carry a due date that the list shows next to its "
+                      "title", summary)
+        self.assertIn("  #PS1  Only the owner can set a todo's due date  [security]", summary)
+        self.assertIn("Needs your decision (2):", summary)
+        self.assertIn("  #D1  Assumption the plan made for you: Due dates are stored in UTC, "
+                      "since the ticket names no time zone", summary)
+        self.assertIn("  #D2  Assumption the plan made for you: An empty list shows no "
+                      "header", summary)
+        self.assertIn("  Risk: standard — only the owner may set a due date", summary)
+        self.assertIn("  Size: FITS — one field and one sort", summary)
+        self.assertIn("    `src/due.ts` — modify: add the due date", summary)
+        self.assertIn("  Migrations / config: none", summary)
+        # The parts written for the workers stay in PLAN.md.
+        for detail in ("A due date on each todo", "add the field", "Example:", "Verify by"):
+            self.assertNotIn(detail, text)
+        self.assertNotIn("Not checked in the running app", text)  # nothing is built yet
+        self.assertEqual(sorted(codes), ["D1", "D2"])
+        self.assertTrue(codes["D2"].endswith("An empty list shows no header"))
+        # A plan whose only assumption is "none" asks nothing.
+        plan.write_text(PLAN)
+        summary, codes = self.summary("post-plan")
+        self.assertIn("Needs your decision: nothing", summary)
+        self.assertEqual(codes, {})
+
+    def test_the_ready_summary_puts_what_needs_a_decision_first_with_names(self):
+        (self.worktree / "app.ts").write_text("export const one = 2;\n")
+        self.reports()
+        path = self.dir / "SPEC_EVAL.md"
+        path.write_text(path.read_text().replace(
+            "| 2 | sorted | met | Adequate | unit |",
+            "| 2 | sorted | met | Adequate | unit — not verified against the running "
+            "system: the tests cannot start the app |"))
+        summary, codes = self.summary("ready")
+        decide = summary.index(next(ln for ln in summary
+                                    if ln.startswith("Needs your decision (")))
+        unchecked = summary.index("Not checked in the running app (1):")
+        checks = summary.index("Checks:")
+        self.assertLess(decide, unchecked)
+        self.assertLess(unchecked, checks)
+        text = "\n".join(summary)
+        self.assertIn("Open must-fix finding #C1 at src/sort.ts:4 (code review)", text)
+        self.assertIn("Pre-existing security finding #S2 (Medium)", text)
+        self.assertIn("  #N1  #P2: not verified against the running system (checked at: "
+                      "unit): the tests cannot start the app", summary)
+        # The codes stay short in the lines; the key at the end says what each is.
+        key = summary.index("Codes in this summary:")
+        self.assertGreater(key, checks)
+        self.assertEqual(summary[key + 1:key + 4], [
+            "  #C1  null due date crashes sort", "  #S2  session token not rotated",
+            "  #P2  The list sorts todos by due date with the earliest first"])
+        self.assertIn("When you answer, you can name an item by its code (#D2, #P3).", summary)
+        # After the run's first gate, the hint goes; the key stays.
+        state = json.loads((self.dir / "state.json").read_text())
+        state["gates"].append({"gate": "post-plan", "choice": "proceed", "seq": 1})
+        (self.dir / "state.json").write_text(json.dumps(state))
+        later, _ = self.summary("ready")
+        self.assertNotIn("When you answer, you can name an item by its code (#D2, #P3).", later)
+        self.assertIn("  #C1  null due date crashes sort", later)
+        self.assertNotIn("Task:", "\n".join(later))  # the task was shown at the earlier gates
+        self.assertEqual(sorted(k for k in codes if k.startswith("N")), ["N1"])
+        for code, item in codes.items():  # each code is listed with what it stands for
+            self.assertNotIn("#", item)  # saved bare; only what the user sees has the #
+            self.assertIn(f"  #{code}  " + re.sub(r"\b([CPS]\d+)\b", r"#\1", item), summary)
+
+    def test_the_user_s_words_are_kept_with_a_key_to_the_codes_they_name(self):
+        self.reports()
+        state = json.loads((self.dir / "state.json").read_text())
+        state["gate_codes"] = {"gate": "post-plan", "shown": ["C1", "P1", "P2"], "codes": {
+            "D1": "Assumption the plan made for you: Due dates are stored in UTC"}}
+        (self.dir / "state.json").write_text(json.dumps(state))
+        said = "D1 is wrong, use the user's zone; keep P2 as is, and D9 and C1 too. D1 again"
+        r = self.cmd("gate", "post-plan", "revise", "--reason", said)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        entry = json.loads((self.dir / "state.json").read_text())["gates"][-1]
+        self.assertEqual(entry["reason"], said)  # as the user typed it
+        self.assertEqual(entry["key"], {
+            "D1": "Assumption the plan made for you: Due dates are stored in UTC",
+            "P2": "The list sorts todos by due date with the earliest first",
+            "C1": "null due date crashes sort"})
+        from lib import gate_view
+        self.assertEqual(gate_view.key_text(entry["reason"], entry["key"]), (
+            said + "\nCodes in the user's words: #D1 = Assumption the plan made for you: "
+            "Due dates are stored in UTC; #P2 = The list sorts todos by due date with the "
+            "earliest first; #C1 = null due date crashes sort"))
+        # Only codes that summary showed, standing alone, and never for another gate.
+        for said in ("keep it in an S3 bucket, see C1.ts and C1-ish code, P2P",
+                     "waiting on design"):
+            self.cmd("gate", "post-plan", "revise", "--reason", said)
+            entry = json.loads((self.dir / "state.json").read_text())["gates"][-1]
+            self.assertEqual((entry["reason"], entry.get("key")), (said, None))
+        self.cmd("gate", "ready", "hold", "--reason", "D1 waits on design")
+        entry = json.loads((self.dir / "state.json").read_text())["gates"][-1]
+        self.assertNotIn("key", entry)  # D1 was the plan gate's
+
+    def test_an_answer_at_a_stop_keeps_a_key_to_the_codes_the_stop_showed(self):
+        self.reports()
+        state = json.loads((self.dir / "state.json").read_text())
+        state["stop"] = {"rule": "a spec problem", "kind": "spec-problem",
+                         "report": ["The verifier says condition P2 can't be met."]}
+        state["gate_codes"] = {"gate": "ready", "shown": [], "codes": {"D1": "a deviation"}}
+        (self.dir / "state.json").write_text(json.dumps(state))
+        r = self.cmd("override", "fix", "--text", "P2 should sort by title; D1 and C1 too")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        fix = json.loads((self.dir / "state.json").read_text())["overrides"][-1]
+        self.assertEqual(fix["text"], "P2 should sort by title; D1 and C1 too")
+        self.assertEqual(fix["key"], {
+            "P2": "The list sorts todos by due date with the earliest first"})
 
     def test_the_ready_gate_names_a_condition_not_verified_at_its_level(self):
         (self.worktree / "app.ts").write_text("export const one = 2;\n")
@@ -1011,8 +1322,8 @@ class ReviewAndGateTest(RunCase):
         r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         summary = json.loads(r.stdout)["summary"]
-        self.assertIn("  2 not verified against the running system (checked at: unit): "
-                      "the tests cannot start the app", summary)
+        self.assertIn("  #N1  #P2: not verified against the running system (checked at: "
+                      "unit): the tests cannot start the app", summary)
         self.assertNotIn("1 not verified", "\n".join(summary))
         # A condition exercised in the running app is counted, and an app that
         # could not be stopped is said here, where the user reads it.
@@ -1027,11 +1338,11 @@ class ReviewAndGateTest(RunCase):
         r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         summary = json.loads(r.stdout)["summary"]
-        self.assertIn("  1 condition(s) checked against the running system (the built "
-                      "app was used through its own interface)", summary)
-        self.assertIn("  The app the run recipe started may still be running: the app could "
-                      "not be stopped: the readiness check still passes (process group "
-                      "4242). Stop it by hand.", summary)
+        self.assertIn("1 checked against the running system (the built app was used "
+                      "through its own interface)", "\n".join(summary))
+        self.assertDecision(summary, "The app the run recipe started may still be running: "
+                            "the app could not be stopped: the readiness check still passes "
+                            "(process group 4242). Stop it by hand.")
         shutil.rmtree(running)
         # A report written before the column existed is still summarized.
         head, rest = path.read_text().split("## Test integrity")
@@ -1073,12 +1384,15 @@ class ReviewAndGateTest(RunCase):
         r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         summary = json.loads(r.stdout)["summary"]
-        at = summary.index("  Behavior changes no condition asked for (2; confirm each "
-                           "is intended):")
-        self.assertEqual(summary[at + 1:at + 3], [
-            ("    - Listing todos with none due: before, an empty list; now, an error. "
-             "Seen by running `npx vitest run probes/empty.test.ts`."),
-            "    - The export now ends with a newline."])
+        changes = [re.sub(r"^  #D\d+  ", "", ln) for ln in summary
+                   if "Behavior change no condition asked for" in ln]
+        self.assertEqual(changes, [
+            ("Behavior change no condition asked for (the old code behaved "
+             "otherwise): Listing todos with none due: before, an empty list; now, an "
+             "error. Seen by running `npx vitest run probes/empty.test.ts`. — is it "
+             "intended?"),
+            ("Behavior change no condition asked for (the old code behaved "
+             "otherwise): The export now ends with a newline. — is it intended?")])
         # A change listed beside a "None" line, or continued on an unindented
         # line, is still shown whole: never dropped.
         path.write_text(report.replace(
@@ -1086,8 +1400,10 @@ class ReviewAndGateTest(RunCase):
             "- The export now ends\nwith a newline.\n\n## Unresolved"))
         r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("    - The export now ends with a newline.",
-                      json.loads(r.stdout)["summary"])
+        self.assertDecision(json.loads(r.stdout)["summary"],
+                            "Behavior change no condition asked for (the old code behaved "
+                            "otherwise): The export now ends with a newline. — is it "
+                            "intended?")
         # The conditions' verdicts stand: a change to confirm is not a failure.
         self.assertIn("Acceptance — 3 met (2 Strong, 1 Adequate)", "\n".join(summary))
 
@@ -1173,8 +1489,49 @@ class ReviewAndGateTest(RunCase):
         out = json.loads(r.stdout)
         self.assertEqual([q["header"] for q in out["questions"]],
                          ["Gate", "S4", "S2", "Others"])
-        self.assertIn("(S6, S7)", out["questions"][3]["question"])
-        self.assertIn("Pre-existing, for you: 4", "\n".join(out["summary"]))
+        self.assertIn('(#S6 "finding S6", #S7 "finding S7")', out["questions"][3]["question"])
+        found = [ln for ln in out["summary"] if "Pre-existing security finding" in ln]
+        self.assertEqual([re.search(r"finding #(S\d)", ln).group(1) for ln in found],
+                         ["S4", "S2", "S6", "S7"])  # the most severe first, each a decision
+
+    def test_the_main_gate_asks_only_what_is_new_and_lists_the_triage_answers(self):
+        self.reports()
+        head = subprocess.run(["git", "-C", str(self.worktree), "rev-parse", "HEAD"],
+                              capture_output=True, text=True, check=True).stdout.strip()
+        state = json.loads((self.dir / "state.json").read_text())
+        state.setdefault("marks", {})["triage-S2"] = {"value": "separate"}
+        (self.dir / "state.json").write_text(json.dumps(state))
+        view = {"state": "OPEN", "isDraft": False, "headRefOid": head, "reviews": [],
+                "url": "https://github.com/acme/app/pull/7", "comments": [],
+                "reviewDecision": "REVIEW_REQUIRED", "mergeable": "MERGEABLE",
+                "mergeStateStatus": "CLEAN"}
+        self.script_gh([{"args": ["pr", "view"], "stdout": json.dumps(view)}])
+        r = self.lib("gate-summary", "--dir", self.dir, "main", "--pr", "7", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = json.loads(r.stdout)
+        summary = out["summary"]
+        self.assertDecision(summary, "GitHub's review decision is REVIEW_REQUIRED, and "
+                            "nobody has reviewed or commented yet: the merge may be "
+                            "refused until someone does")
+        self.assertIn("    Pre-existing security finding #S2 at `src/auth.ts:88`: a separate "
+                      "PR (your answer at the ready-for-review gate)", summary)
+        self.assertIn("  #S2  session token not rotated", summary)
+        self.assertNotIn("(asked below)", "\n".join(summary))  # answered at the ready gate
+        self.assertEqual([q["header"] for q in out["questions"]], ["Gate"])
+        self.assertNotIn("Not checked in the running app", "\n".join(summary))
+
+    def test_a_summary_s_codes_are_the_ones_gate_may_write_out(self):
+        (self.worktree / "app.ts").write_text("export const one = 2;\n")
+        self.reports()
+        r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
+        codes = json.loads(r.stdout)["codes"]
+        self.assertTrue(codes)
+        # `next` itself is tested in test_next; here, what it saves is what
+        # `gate` reads: the codes and the codes the summary showed.
+        from lib import gate_view
+        summary = json.loads(r.stdout)["summary"]
+        self.assertIn("C1", gate_view.shown(summary))
+        self.assertIn("S2", gate_view.shown(summary))
 
     def test_main_gate_refuses_a_draft(self):
         self.script_gh([{"args": ["pr", "view"], "stdout": json.dumps(

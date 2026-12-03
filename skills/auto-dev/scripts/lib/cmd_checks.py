@@ -7,14 +7,14 @@ printed decision instead of judging the files itself. Each takes `--dir
 check-manifest
     Checks the acceptance tester's MANIFEST.md against PLAN.md: every condition
     has a check or a Not automatable row; every condition with a real Edge has
-    a check covering it or an `<n> (Edge)` row; a property-based check (its
+    a check covering it or an `<id> (Edge)` row; a property-based check (its
     Covers cell reads `Property: <the invariant>`) covers neither the Example
     nor the Edge, so a condition has another check beside it, has a row of
     its own (never `Example, Property: …`), and there is none unless
     profile.md's Property testing line names a library; no check's Level is
     below its
     condition's Verify by (unless the Level cell says why); every condition with
-    checks has base-run/C<n>.txt with a Result for each check that fits its
+    checks has base-run/<id>.txt with a Result for each check that fits its
     kind (pass-to-pass passed, fail-to-pass failed, `not re-run (repair)`
     only for a check a tests commit already holds, and `failed on the built
     code` only for a check the tester's fault mode wrote after the build, in
@@ -33,7 +33,7 @@ check-manifest
     the repo's test files, and MANIFEST.md lists none of them; its file's
     name is no committed check file's, and its test name has three words or
     more and neither is, holds, nor is part of a committed check's (case and
-    spacing aside); and held-back/base-run/C<n>.txt has its Result,
+    spacing aside); and held-back/base-run/<id>.txt has its Result,
     a failure (`not re-run (repair)` only for one written before). On any
     other run nothing of this is read.
     Prints `OK: <n> condition(s) covered`, or `GAPS: <n> condition(s) with
@@ -56,7 +56,7 @@ eval-status [--mutation-left-changes]
     MANIFEST.md names it, `path` :: "test name", matched exactly; or by path
     alone when only that condition has checks in that file) goes to `repair:`,
     and so does a condition the section names as `held-back check for
-    condition <n>` (a held-back check is named by its condition alone).
+    condition <id>` (a held-back check is named by its condition alone).
     A `partial` one is settled by the repair alone; an `unmet` one (a check
     failed, maybe on a real bug) is also corrected. A listed check whose
     condition is met changes nothing. CORRECT with a `repair:` line means
@@ -226,9 +226,9 @@ def committed_checks(ad):
 
 
 def gap_base_run(ad, cid, checks, gap, committed=frozenset()):
-    path = ad / "acceptance" / "base-run" / f"C{cid}.txt"
+    path = art.condition_path(ad / "acceptance" / "base-run", cid, ".txt")
     if not path.exists():
-        gap(cid, f"no base-run/C{cid}.txt")
+        gap(cid, f"no base-run/{path.name}")
         return
     results = art.base_run_results(path)
     after_build = fault_briefed(ad)
@@ -239,13 +239,13 @@ def gap_base_run(ad, cid, checks, gap, committed=frozenset()):
         kind = row.get("Kind", "").strip().lower()
         built = result is not None and result.lower().startswith(art.BUILT_FAIL)
         if result is None:
-            gap(cid, f"base-run/C{cid}.txt has no Result for `{name}`")
+            gap(cid, f"base-run/{path.name} has no Result for `{name}`")
         elif (built or art.after_build(row)) and not after_build:
             gap(cid, f"`{name}` says `{art.BUILT_FAIL}`, but no acceptance tester ran in "
                      "fault mode: a check written before the code runs on the untouched "
                      "tree")
         elif built != art.after_build(row):
-            gap(cid, f"`{name}`: MANIFEST.md's Base run and base-run/C{cid}.txt disagree "
+            gap(cid, f"`{name}`: MANIFEST.md's Base run and base-run/{path.name} disagree "
                      f"on whether it `{art.BUILT_FAIL}` (a check written after the build "
                      "says so in both)")
         elif result.startswith("not re-run (repair)"):
@@ -267,7 +267,7 @@ def result_for(results, name):
 
 
 def sort_key(cid):
-    return (cid.startswith("S"), int(re.sub(r"\D", "", cid) or 0))
+    return (art.is_security(cid), int(re.sub(r"\D", "", cid) or 0))
 
 
 @wrap
@@ -354,7 +354,7 @@ def defective_conditions(ad, section):
     if not section:
         return set()
     # A held-back check is named by its condition alone, never by path or name.
-    held = set(held_back.DEFECTIVE_RE.findall(section))
+    held = {art.condition_id(c) for c in held_back.DEFECTIVE_RE.findall(section)}
     rows, _ = art.manifest(ad / "acceptance" / "MANIFEST.md")
     named = {(p.strip(), n.strip()) for p, n in CHECK_REF_RE.findall(section)}
     paths = {p.strip() for p in PATH_REF_RE.findall(section)}
@@ -371,8 +371,8 @@ def defective_conditions(ad, section):
 
 
 def security_criteria(ad):
-    """PLAN.md's Security/Compliance criteria (`S<n>.` conditions)."""
-    return [c for c in art.spec_conditions(Path(ad) / "PLAN.md") if c["id"].startswith("S")]
+    """PLAN.md's Security/Compliance criteria (`PS<n>.` conditions)."""
+    return [c for c in art.spec_conditions(Path(ad) / "PLAN.md") if art.is_security(c["id"])]
 
 
 def security_agent(ad):

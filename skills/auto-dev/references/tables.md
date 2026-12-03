@@ -13,6 +13,7 @@ the user, and for the few steps `next` hands to you.
 - [What each gate option does](#what-each-gate-option-does)
 - [Freshness: when a report no longer matches the code](#freshness-when-a-report-no-longer-matches-the-code)
 - [Lookups](#lookups)
+- [Codes](#codes)
 
 ## The iteration budget
 
@@ -47,8 +48,9 @@ stops), and a `BLOCKED` step's one re-dispatch (blocked again in the same
 change stops). Free: every review pass (the verifier with the review), every
 quality-gate run, a user's "Revise plan" at the post-plan gate, a re-spawn after a
 worker failed once, the entry-point repair a plan revision calls for, a stop
-and whatever the user's answer to it runs (a fix, a retry, a sign-off), and
-the re-check after a sign-off. Open items a re-check finds are a new
+and whatever the user's answer to it runs (a fix, a retry, a sign-off), the
+re-check after a sign-off, and a fix the user names at the ready-for-review
+gate with the review pass on it. Open items a re-check finds are a new
 correction, paid as usual.
 
 ## Stop conditions
@@ -63,7 +65,7 @@ it (_Overriding a stop_, below).
 |---|---|---|
 | 1 | `gh` missing or signed out, `origin` not on GitHub, python3 < 3.9 or no PyYAML | `next` (setup) exit 4 |
 | 2 | invalid `.auto-dev.yml`, the profiler leaving no usable draft twice running (not ok, an invalid draft, or one of each), no test command in the quality gate, the user's Stop at the profile question or the gate-check question, a setup worker that never returned | `next` (setup) exit 4 |
-| 3 | a seeded file not gitignored, a setup command missing or failing (the run is kept: once the file the `REPORT` names is fixed, `auto-dev continue` runs setup again); in a worktree the user made, uncommitted changes, another task's run or a stray `.auto-dev/` there, or no `origin/<base>` it shares history with | `next` (setup) exit 4 |
+| 3 | a seeded file not gitignored, a setup command missing or failing (the run is kept: once the file the `REPORT` names is fixed, `auto-dev continue` runs setup again); in a worktree the user made, uncommitted changes, another task's run or a stray `.auto-dev/` there, or no `origin/<base>` it shares history with; a base origin doesn't have (the `REPORT` says whether it came from `--base`, `branches.base` or the default branch), before anything is made; a `--base` other than the base of the task's run that exists, which is fixed for that run | `next` (setup) exit 4 |
 | 4 | the run was started on auto-dev 3.x or 4.x | `resume` prints `OLD-VERSION` |
 | 5 | the task is too big for one PR | the planner returns `OVERSIZED` |
 | 6 | a worker did not return ok twice running: it stopped on purpose, failed, or one of each (lifted by `auto-dev continue`) | `next` records a second result that is not ok |
@@ -176,10 +178,11 @@ what they said, then run `next`.
 | | Hold (don't push yet) | `gate pr hold --reason "<why>"` | the run is held before anything is pushed |
 | | Stop | `gate pr stop --reason "<why>"` | the run stops; nothing is pushed |
 | Ready for review (Phase 6, once the reviews on the draft PR settle and CI on it was watched) | Mark ready for review | `gate ready proceed` | `gh pr ready`, then Jira In Review, CI once more, people's comments, the main gate |
+| | Fix these first (say what) | `gate ready fix --reason "<what the user wants fixed>"` (their words as typed, codes and all: `gate` records a key to the codes they name) | the fixer does what they said and nothing more (no round); once it fixed something, the quality gate, a commit and a review pass run on it, and this gate is asked again. A fixer that proposes something else or can't do it changes nothing, and the gate asks again, saying so |
 | | Hold (keep it a draft) | `gate ready hold --reason "<why>"` | the run is held; the PR stays a draft |
 | | Stop | `gate ready stop --reason "<why>"` | the run stops; the draft PR stays open |
 | | Add a round and fix it (only when a review pass left must-fix findings open for want of a round, before the PR is marked ready) | `budget raise --by 1` | one round is added; `next` spends it on the correction for what is open, then the review pass and the commit, and asks this gate again |
-| Main (Phase 6, once CI and human comments are settled) | Merge PR to main | `gate main proceed` | `merge-pr`, then Jira Done and the final report |
+| Main (Phase 6, once CI and human comments are settled) | Merge PR into `<base>` | `gate main proceed` | `merge-pr`, then Jira Done (In Review stays when the base isn't the repo's default branch: `references/gates-and-jira.md`) and the final report |
 | | Hold | `gate main hold --reason "<why>"` | the run is held at the main gate |
 | | Stop | `gate main stop --reason "<why>"` | the run stops; the PR stays open |
 | Worktree (after the final report) | Remove it / Keep it | `gate cleanup proceed` / `keep` | the worktree (and `.auto-dev/`) is removed or kept |
@@ -251,3 +254,45 @@ instead:`, and pass the answer on as a fact, never as a ruling. To ask one:
 1. `autodev.py brief lookup --set question='<the question>' --dir <artifact-dir>`
 2. Spawn the agent it names with the prompt it prints.
 3. Nothing to record: the next `next` you run records it.
+
+## Codes
+
+Each thing a run numbers has a code whose prefix names its kind, the same in
+every artifact, report and gate, so a code means one thing wherever the user
+reads or types it (`scripts/lib/codes.py` holds this list for the scripts). The
+run's files and the scripts write a code bare (`C2`); what `next` shows the
+user (a gate's summary, a stop's report) writes it with a `#` (`#C2`), which
+sets it apart from words that look like one (a priority P1, an S3 bucket), and
+ends with a key to the codes it uses: `Codes in this summary:` (or `report:`),
+one `#<code>  <what it is>` line each. When you name a code to the user in your
+own words, write it with its `#` and give a few words of what it is beside it
+("#C2, the unchecked null in the export"). The user may type a code with or
+without the `#`.
+
+| Code | What it numbers | Defined in |
+|---|---|---|
+| P1 | a plan condition | PLAN.md |
+| PS1 | a plan security/compliance criterion | PLAN.md |
+| B1 | a blocker the plan critic raised | plan-review/<n>.md |
+| R1 | a code-review panel slot (its lens) | review/pass-<n>/R<k>.md |
+| F1 | a panel finding, as merged for the judge | review/pass-<n>/findings.md |
+| J1 | the judge's call on one or more panel findings | review/pass-<n>/JUDGMENT.md |
+| C1 | a code-review finding | CODE_REVIEW.md |
+| S1 | a security-review finding | SECURITY_REVIEW.md |
+| M1 | a planted mutant | SPEC_EVAL.md |
+| D1 | an item a gate asks you to decide on | the gate's summary |
+| N1 | a condition a gate shows as not checked in the running app | the gate's summary |
+
+D and N are numbered afresh each time a gate is asked (`scripts/lib/gate_view.py`
+lays every gate summary out the same way: what needs a decision, what was not
+checked in the running app, the checks, where to read more). `next` saves what
+each one stood for. `autodev.py gate … --reason` and `autodev.py override …
+--text` keep the user's words as they typed them and record a key to the codes
+they name (a code typed with its `#`, any the run has; one typed without it,
+only if the summary or report they answer showed it), and the worker that acts
+on their words gets that key below them: `Codes in the user's words: #D2 = <the
+item>; #P3 = <its words>`.
+
+A run started before 5.3 numbered its conditions `1`, `2`, … and its criteria
+`S1`, … in PLAN.md, and named their evidence files `C1.txt` and `CS1.txt`: the
+scripts read those as P1 and PS1, so the run can be resumed.

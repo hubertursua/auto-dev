@@ -1,10 +1,30 @@
 <!-- auto-dev template: pr-body.md (required sections strict, prose flexible). Copy everything below this comment, filling in every <...>. -->
+<The description's form is the repo's. With a PR template (the one the
+profile's `pr_body.template` names, else the repo's default), its text before
+the first heading first, then each of its sections in its order, under its own
+heading at its own level (a heading that holds only the sections under it
+stays bare): the first that asks what changed
+and why (Description, What, Why, Changes…) holds the summary and the ticket
+link, and a Summary comes first when none asks; a checklist is copied with its
+items unchanged and a box ticked only when PLAN.md, the task (`autodev.py
+show`) or this description shows it is true; another testing section points
+at the evidence; any other section is answered in plain words from PLAN.md, or
+N/A. With no template, the sections the profile recorded from the repo's
+recent merged PRs; with neither, the Summary then the Verification section.>
 ## Summary
 <what changed and why, 2–4 sentences — drawn from PLAN.md's Context>
 
 <only when the run has a ticket: Ticket: [<KEY>](<link>)>
 
-## Acceptance conditions
+<the template's other sections, each under its own heading>
+
+<The evidence block, the same in every repo, under the template's first
+testing section (How has this been tested?, Testing…) with the template's
+heading text at level 2, below that section's own checklist if it has one, else the heading the profile's `pr_body.evidence_heading`
+names, else `## Verification`, added after the template's sections.>
+## Verification
+<!-- auto-dev:evidence -->
+### Acceptance conditions
 - **Requirements:** <n> of <n> met<, <n> partly met><, <n> not met><, <n> left for a person to check>
 - **Checks for a person:** <none | <n>, listed in the details below>
 <only when some are: - **Not verified against the running system:** <n requirements>, each with the reason in the details>
@@ -60,7 +80,7 @@ is under _Checks for a person_. Checked at commit <sha>.">
   ```
   <the last lines of output>
   ```
-  <for each further run in evidence/C<n>.txt: Also ran `<command>`, expecting
+  <for each further run in evidence/<id>.txt: Also ran `<command>`, expecting
   <the expectation>, and the same kind of block>
   <only for a condition SPEC_EVAL.md's Level column says was exercised in the
   running app, for each of its latest runs on this code that the script's
@@ -109,7 +129,7 @@ under _Not verified against the running system_ below.>
   old code: <…> · now: <passes | fails: <the failing assertion, one line>>>
   <details>…the same block, when something was run…</details>
 
-### Checks for a person
+#### Checks for a person
 <"None: every requirement was checked automatically." — or, per requirement or
 edge case no automated check could observe:>
 - [ ] **<condition, or the edge case, in the plan's own words>** <!-- auto-dev:quoted -->
@@ -122,7 +142,7 @@ edge case no automated check could observe:>
 
 <only when a requirement above reads "Not verified against the running
 system": one item per such requirement, from SPEC_EVAL.md's Level column>
-### Not verified against the running system
+#### Not verified against the running system
 Nobody started the built application and used it for these requirements: what is
 said about them above rests on tests, or on nothing where it says so. Each says why:
 - **<condition, in the plan's own words>** <!-- auto-dev:quoted -->
@@ -130,7 +150,7 @@ said about them above rests on tests, or on nothing where it says so. Each says 
   starting, the way or step the recipe lacks, …>.
   <!-- /auto-dev:quoted -->
 
-### Changes to tests
+#### Changes to tests
 <"No existing test was deleted, skipped or weakened, and every new test checks
 something." — only when SPEC_EVAL.md's Test integrity section is "None.". A
 clean new test is not listed: it is in the diff. Otherwise one line per finding
@@ -140,7 +160,7 @@ that asserts nothing, a change to the test setup):>
   <the requirement that changes this behavior> | not justified: <why it is
   being shipped anyway>>
 
-### Test strength
+#### Test strength
 We put <n> small deliberate bugs into the changed code (for example, a
 comparison flipped or a boundary moved by one) and ran the tests against each.
 They caught <n>. <"Every one was caught." — or, per bug they missed:>
@@ -156,14 +176,14 @@ for its requirement passed; a separate check by the verifier caught <n> of
 those too. On this code <they all pass | <n> pass and <n> fail>.>
 
 <only when SPEC_EVAL.md lists a behavior change no condition asked for:>
-### Behavior changes to confirm
+#### Behavior changes to confirm
 The same command was run on the old code and on this change, and what it showed
 differs in a way no requirement above asks for. Confirm each is intended:
 - <the change, as SPEC_EVAL.md lists it> <!-- auto-dev:quoted -->
 
 </details>
 
-## Quality gate
+### Quality gate
 The repo's own checks, run on commit <short sha>:
 - `<command>`: <passed | failed: <one line>> <!-- auto-dev:quoted -->
   <details><summary>Output</summary>
@@ -174,7 +194,7 @@ The repo's own checks, run on commit <short sha>:
   </details>
   <!-- /auto-dev:quoted -->
 
-## Review
+### Review
 - Code review (<n> independent reviewers) — confidence <High | Medium | Low>: <!-- auto-dev:quoted -->
   <its one-line reason>. <n> problems that had to be fixed: <n> fixed, <n> open
   <then one line per problem still open: what it is, where, and why it is
@@ -188,14 +208,19 @@ The repo's own checks, run on commit <short sha>:
 appears here only if the user chose `Separate PR` at the ready-for-review gate, listed as a
 follow-up.>
 
-<only when the repo has a default PR template: each of its sections this body
-lacks, under its own heading — a testing section points at the checks above, a
-checklist is copied with its items unchanged and a box ticked only when PLAN.md,
-the task (`autodev.py show`) or this description shows it is true, and any other section is
-answered in plain words from PLAN.md, or N/A>
+<only when the user overrode a stop:>
+### Overrides by the user
+The run stopped at these steps, and the user chose how it went on:
+- <each sign-off, fix and retry, in the user's words> <!-- auto-dev:quoted -->
+  <!-- /auto-dev:quoted -->
 
-## Assumptions
+### Assumptions to check
 <the unresolved assumptions from PLAN.md a reviewer should sanity-check>
+
+<!-- /auto-dev:evidence -->
+
+<a section of the repo's template after its testing section, under its own
+heading, when it has one>
 
 Generated with [Claude Code](https://claude.com/claude-code)
 <!-- auto-dev -->

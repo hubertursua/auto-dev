@@ -223,6 +223,42 @@ class InitTest(RunCase):
         self.assertIn("not gitignored", r.stderr)
         self.assertFalse((self.worktree / "app.local").exists())
 
+    def test_base_names_the_branch_this_run_is_cut_from_and_opens_its_pr_into(self):
+        self.sh("git", "push", "-q", "origin", "main:release-2", cwd=self.repo)
+        self.sh("git", "push", "-q", "origin", "main:develop", cwd=self.repo)
+        (self.repo / ".auto-dev.yml").write_text("branches:\n  base: develop\n")
+        r = self.init("--base", "release-2")  # over branches.base
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        repo = self.state()["repo"]
+        self.assertEqual(repo["base"], "release-2")
+        self.assertEqual(repo["default_branch"], "main")  # to tell a merge off it
+        upstream = self.sh("git", "rev-parse", "origin/release-2", cwd=self.repo).strip()
+        cut = self.sh("git", "merge-base", "HEAD", "origin/release-2",
+                      cwd=self.worktree).strip()
+        self.assertEqual(cut, upstream)
+
+    def test_a_base_origin_lacks_stops_before_any_worktree_naming_where_it_came_from(self):
+        r = self.init("--base", "nowhere")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("origin/nowhere does not exist", r.stderr)
+        self.assertIn("from --base", r.stderr)
+        self.assertFalse(self.worktree.exists())
+
+    def test_the_base_is_fixed_once_the_run_exists(self):
+        self.sh("git", "push", "-q", "origin", "main:release-2", cwd=self.repo)
+        self.assertEqual(self.init().returncode, 0)
+        r = self.init("--base", "release-2")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("the base is fixed for a run: --base release-2 can't change it",
+                      r.stderr)
+        self.assertEqual(self.init("--base", "main").returncode, 0)  # the same base
+
+    def test_a_base_from_the_override_origin_lacks_says_so(self):
+        (self.repo / ".auto-dev.yml").write_text("branches:\n  base: nowhere\n")
+        r = self.init()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("from branches.base in .auto-dev.yml", r.stderr)
+
     def test_override_wins_over_profile(self):
         (self.repo / ".auto-dev.yml").write_text("branches:\n  prefix: feature\n"
                                                  "iteration_budget: 2\n")
@@ -572,6 +608,43 @@ class InitTest(RunCase):
         self.assertIs(self.state()["settings"]["old_code_runs"], False)
         self.assertIn("- **Old-code runs:** off — `old_code_runs: false`\n",
                       (self.dir / "profile.md").read_text())
+
+    def test_a_profile_without_pr_conventions_keeps_the_defaults(self):
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        text = (self.dir / "profile.md").read_text()
+        for line in ("- **Commit format:** Conventional Commits — none in profile\n",
+                     "- **PR title:** the commit's subject — none in profile\n",
+                     ("- **PR body:** template none; the evidence under the template's "
+                      "testing section, else `Verification`\n"),
+                     "- **PR guidance:** none\n"):
+            self.assertIn(line, text)
+        settings = self.state()["settings"]
+        self.assertEqual((settings["commit_format"], settings["pr_body"],
+                          settings["pr_guidance"]), ("", {}, []))
+
+    def test_the_pr_conventions_reach_profile_md_and_the_repo_s_file_wins(self):
+        rules = self.tmp / "pr-skill.md"
+        rules.write_text("Write titles in the imperative.\n")
+        self.profile.write_text(PROFILE + (
+            'commit_format: "<area>: <summary>, e.g. todos: add due dates"\n'
+            'pr_title_format: "[<area>] <summary>"\n'
+            'pr_title_check: "node scripts/check-title.js <title>"\n'  # no longer used
+            'pr_body:\n  evidence_heading: "Proof"\n  sections: ["What", "Why"]\n'
+            f'pr_guidance: ["{rules}", "docs/gone.md"]\n'))
+        (self.repo / ".auto-dev.yml").write_text('commit_format: "<summary> (#<ticket>)"\n')
+        r = self.init()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        text = (self.dir / "profile.md").read_text()
+        for line in ("- **Commit format:** <summary> (#<ticket>)\n",
+                     "- **PR title:** [<area>] <summary>\n",
+                     ("- **PR body:** template none; sections of the repo's recent PRs: "
+                      "What, Why; the evidence under `Proof`\n"),
+                     f"- **PR guidance:** `{rules}` (not found: docs/gone.md)\n"):
+            self.assertIn(line, text)
+        self.assertEqual(self.state()["settings"]["pr_title_format"], "[<area>] <summary>")
+        self.assertNotIn("pr_title_check", self.state()["settings"])
+        self.assertNotIn("title check", text)
 
     def test_a_profile_without_property_testing_reads_none(self):
         r = self.init()
@@ -1147,27 +1220,31 @@ Generated with [Claude Code](https://claude.com/claude-code)
 GOOD_BODY = """## Summary
 Adds due dates.
 
-## Acceptance conditions
+## Verification
+<!-- auto-dev:evidence -->
+### Acceptance conditions
 Checked at commit {sha}: every result below was produced on this code.
 - [x] **A todo can have a due date**
 
-### Checks for a person
+#### Checks for a person
 None: every requirement was checked automatically.
 
-### Changes to tests
+#### Changes to tests
 No existing test was deleted, skipped or weakened, and every new test checks something.
 
-### Test strength
+#### Test strength
 We put 3 small deliberate bugs into the changed code. They caught 3.
 
-## Quality gate
+### Quality gate
 - `npm test`: passed
 
-## Review
+### Review
 - Code review (3 independent reviewers) — confidence High: all covered.
 
-## Assumptions
+### Assumptions to check
 none
+
+<!-- /auto-dev:evidence -->
 
 Generated with [Claude Code](https://claude.com/claude-code)
 """
@@ -1764,6 +1841,20 @@ class ShipTest(RunCase):
                                             "mergeCommitAllowed": True})}
         self.assertEqual(self.merge_body(repo=merge_only), MERGE_SUMMARY)
 
+    def test_merge_pr_squashes_with_the_section_the_summary_was_written_in(self):
+        # A repo whose PR template asks for a Description: the summary is there.
+        state = self.state()
+        state.setdefault("phase6", {})["summary_heading"] = "Description"
+        self.write_state(state)
+        text = MERGE_DESCRIPTION.replace("## Summary", "## Description")
+        self.assertEqual(self.merge_body(description={"stdout": json.dumps({"body": text})}),
+                         MERGE_SUMMARY)
+        # A PR a 5.2 run opened kept `## Summary`, whatever the template asked.
+        self.assertEqual(self.merge_body(), MERGE_SUMMARY)
+        neither = MERGE_DESCRIPTION.replace("## Summary", "## Notes")
+        self.assertEqual(self.merge_body(
+            description={"stdout": json.dumps({"body": neither})}), "")
+
     def test_merge_pr_without_a_summary_has_an_empty_body(self):
         for body in ("## Testing\n\nRan everything.\n\n## Review\n\nFine.\n",
                      "Just prose, no headings.", "",
@@ -1867,14 +1958,38 @@ class ShipTest(RunCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         (self.dir / "CODE_REVIEW.md").write_text(
             "# Code review\n\n| # | Finding |\n|---|---|\n| C2 | an empty list |\n")
-        body.write_text(GOOD_BODY.format(sha="b" * 40).replace("### Test strength", "")
-                        + f"See C2 in .auto-dev/PLAN.md, from {self.worktree}.\n"
+        body.write_text(GOOD_BODY.format(sha="b" * 40).replace("#### Test strength", "")
+                        .replace("### Assumptions to check\nnone",
+                                 "### Assumptions to check\nC2 stands.")
+                        + f"See .auto-dev/PLAN.md, from {self.worktree}.\n"
                         + "token = ghp_" + "x" * 30 + "\n")
         r = self.lib("pr-body", "--check", body, "--dir", self.dir)
         self.assertEqual(r.returncode, 1)
-        for text in ("### Test strength", "not the verified commit", ".auto-dev/",
+        for text in ("#### Test strength", "not the verified commit", ".auto-dev/",
                      "C2", "worktree", "secret"):
             self.assertIn(text, r.stdout)
+
+    def test_pr_body_lint_holds_only_the_evidence_block_to_its_wording(self):
+        # The rest of the description is the repo's: an ID or a pipeline term
+        # there passes; a path nobody else can open, or a secret, never does.
+        state = self.state()
+        state["phase6"]["verified_sha"] = "a" * 40
+        self.write_state(state)
+        (self.dir / "CODE_REVIEW.md").write_text(
+            "# Code review\n\n| # | Finding |\n|---|---|\n| C2 | an empty list |\n")
+        body = self.tmp / "body.md"
+        good = GOOD_BODY.format(sha="a" * 40)
+        body.write_text(good.replace("Adds due dates.", "Adds due dates (C2, held-out)."))
+        r = self.lib("pr-body", "--check", body, "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        body.write_text(good.replace("Adds due dates.", "See .auto-dev/PLAN.md."))
+        r = self.lib("pr-body", "--check", body, "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(".auto-dev/", r.stdout)
+        body.write_text(good.replace("<!-- auto-dev:evidence -->\n", ""))
+        r = self.lib("pr-body", "--check", body, "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("missing the evidence block", r.stdout)
 
     def test_pr_body_lint_passes_ordinary_words(self):
         state = self.state()
@@ -1893,8 +2008,9 @@ class ShipTest(RunCase):
         r = self.lib("pr-body", "--check", body, "--dir", self.dir)
         self.env = env
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        body.write_text(GOOD_BODY.format(sha="a" * 40)
-                        + "Fixes S1; see /app/src/x.ts | met | Strong |\n"
+        body.write_text(GOOD_BODY.format(sha="a" * 40).replace(
+            "### Assumptions to check\nnone",
+            "### Assumptions to check\nFixes S1; see /app/src/x.ts | met | Strong |")
                         + "GH=ghp_" + "y" * 36 + "\n")
         self.env["HOME"] = "/app"
         r = self.lib("pr-body", "--check", body, "--dir", self.dir)
@@ -3009,7 +3125,7 @@ class RunCommandTest(unittest.TestCase):
             self.assertIn("is not under", r.stderr)
         self.assertEqual((self.ad / "state.json").read_text(), state)
         self.assertEqual(manifest.read_text(), "sealed\n")
-        base_run = self.ad / "acceptance" / "base-run" / "C1.txt"
+        base_run = self.ad / "acceptance" / "base-run" / "P1.txt"
         self.assertEqual(self.run_("test", "--out", str(base_run)).returncode, 0)
         self.assertTrue(base_run.exists())
 
@@ -4722,7 +4838,7 @@ class RunWaitTest(unittest.TestCase):
 
     def test_wait_reads_a_run_given_out_under_evidence(self):
         self.checks(self.quick(0))
-        out = self.ad / "evidence" / "C1.txt"
+        out = self.ad / "evidence" / "P1.txt"
         done = self.cli("gate", "1", "--out", str(out))
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         r = self.cli("wait")
@@ -4939,7 +5055,7 @@ class VerifyPrepTest(unittest.TestCase):
         return (self.ad / "evidence" / name).read_text()
 
     def test_prep_drops_an_earlier_pass_s_runs_on_the_old_code(self):
-        self.write(".auto-dev/evidence/old-code/C1.txt", "an earlier pass's\n")
+        self.write(".auto-dev/evidence/old-code/P1.txt", "an earlier pass's\n")
         self.write(".auto-dev/evidence/mutation-set.json", "[]\n")
         temp = self.tmp / "temp"
         gone = subprocess.Popen([sys.executable, "-c", "pass"])
@@ -5014,18 +5130,18 @@ class VerifyPrepTest(unittest.TestCase):
         self.assertIn("export const todo = 2;", diff)
         # The acceptance run is scoped to the check files and names its tests.
         self.assertIn("ok  keeps the due date", self.evidence("acceptance.txt"))
-        c1 = self.evidence("C1.txt").splitlines()
+        c1 = self.evidence("P1.txt").splitlines()
         self.assertTrue(c1[0].startswith("Expected: "))
         self.assertIn("runner.py tests/due.test.ts", c1[1])
         self.assertIn("ok  keeps the due date", c1)
         self.assertNotIn("ok  an old test", c1)
         # Condition 2's check isn't in the check file: no line names it.
-        self.assertIn('  unnamed: 2: flags an overdue todo', r.stdout)
-        self.assertIn("C1.txt, C2.txt", r.stdout)
+        self.assertIn('  unnamed: P2: flags an overdue todo', r.stdout)
+        self.assertIn("evidence: P1.txt, P2.txt", r.stdout)
         # One check is named, so prep doesn't warn that none is.
         self.assertNotIn("warning:", r.stdout)
         # Each condition's checks run at the level its Verify by asks.
-        self.assertIn("  level: 1: unit\n  level: 2: unit\n", r.stdout)
+        self.assertIn("  level: P1: unit\n  level: P2: unit\n", r.stdout)
 
     def test_prep_leaves_a_file_the_running_app_left_out_of_the_change(self):
         self.write("data/dev.db", "rows the app wrote\n")
@@ -5067,9 +5183,9 @@ class VerifyPrepTest(unittest.TestCase):
         r = self.verify("prep")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         # The lowest of the condition's checks, and that check's own reason.
-        self.assertIn("  level: 1: unit, below Verify by end-to-end: unit (below "
+        self.assertIn("  level: P1: unit, below Verify by end-to-end: unit (below "
                       "end-to-end: the tests cannot start the app)\n", r.stdout)
-        self.assertIn("  level: 2: unit\n", r.stdout)
+        self.assertIn("  level: P2: unit\n", r.stdout)
 
     def test_prep_reads_a_manual_verify_by_as_asking_no_level(self):
         # The reason names a level; the condition asks for none.
@@ -5079,7 +5195,7 @@ class VerifyPrepTest(unittest.TestCase):
             "harness"))
         r = self.verify("prep")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("  level: 1: unit\n  level: 2: unit\n", r.stdout)
+        self.assertIn("  level: P1: unit\n  level: P2: unit\n", r.stdout)
 
     def test_a_property_check_s_level_counts_like_any_check_s(self):
         self.write(".auto-dev/PLAN.md", VERIFY_SPEC.replace(
@@ -5093,7 +5209,7 @@ class VerifyPrepTest(unittest.TestCase):
             'generator runs in-process) |'))
         r = self.verify("prep")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("  level: 1: unit, below Verify by integration: unit (below "
+        self.assertIn("  level: P1: unit, below Verify by integration: unit (below "
                       "integration: the generator runs in-process)\n", r.stdout)
 
     def test_an_edited_check_is_audited_against_every_tests_commit(self):
@@ -5130,7 +5246,7 @@ class VerifyPrepTest(unittest.TestCase):
                    "test: keeps the due date when edited\n")
         r = self.verify("prep")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        c1, c2 = self.evidence("C1.txt"), self.evidence("C2.txt")
+        c1, c2 = self.evidence("P1.txt"), self.evidence("P2.txt")
         self.assertIn("ok  keeps the due date\n", c1)
         self.assertNotIn("when edited", c1)
         self.assertIn("ok  keeps the due date when edited", c2)
@@ -5147,7 +5263,7 @@ class VerifyPrepTest(unittest.TestCase):
         r = self.verify("prep")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("unnamed:", r.stdout)
-        for name in ("C1.txt", "C2.txt"):
+        for name in ("P1.txt", "P2.txt"):
             self.assertIn("summary: keeps the due date, flags an overdue todo",
                           self.evidence(name))
 
@@ -5156,7 +5272,7 @@ class VerifyPrepTest(unittest.TestCase):
         r = self.verify("prep", "--budget", "1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("acceptance run ran past 1s and was stopped", r.stdout)
-        self.assertIn("Result: the run ran past 1s and was stopped;", self.evidence("C1.txt"))
+        self.assertIn("Result: the run ran past 1s and was stopped;", self.evidence("P1.txt"))
         self.assertNotIn("warning:", r.stdout)
 
     def test_without_a_scoped_form_the_whole_test_check_runs(self):
@@ -5167,7 +5283,7 @@ class VerifyPrepTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("the whole suite", r.stdout)
         self.assertIn("ok  keeps the due date", self.evidence("acceptance.txt"))
-        self.assertIn("runner.py tests\n", self.evidence("C1.txt"))
+        self.assertIn("runner.py tests\n", self.evidence("P1.txt"))
 
     def test_a_live_mutation_runner_is_waited_for(self):
         self.write(".auto-dev/evidence/mutation-run.lock", f"{os.getpid()}\n")
@@ -5213,11 +5329,11 @@ class VerifyPrepTest(unittest.TestCase):
         self.assertIn("runner.py tests/due.test.ts", acceptance[0])
         self.assertNotIn("the whole suite", acceptance[0])
         self.assertIn("ok  keeps the due date", self.evidence("acceptance.txt"))
-        command = [x for x in self.evidence("C1.txt").splitlines()
+        command = [x for x in self.evidence("P1.txt").splitlines()
                    if x.startswith("Command: ")]
-        self.assertEqual(len(command), 1, self.evidence("C1.txt"))
+        self.assertEqual(len(command), 1, self.evidence("P1.txt"))
         self.assertIn("runner.py tests/due.test.ts", command[0])
-        self.assertNotIn("  unnamed: 1:", r.stdout)
+        self.assertNotIn("  unnamed: P1:", r.stdout)
 
     def test_prep_runs_the_first_test_check_whole_when_none_has_a_scoped_form(self):
         py = shlex.quote(sys.executable)
@@ -5264,8 +5380,8 @@ class VerifyPrepTest(unittest.TestCase):
         self.assertEqual(len(warnings), 1, r.stdout)
         self.assertIn("names none of the 2 checks MANIFEST.md lists", warnings[0])
         self.assertIn(command, warnings[0])
-        self.assertIn("  unnamed: 1: keeps the due date", r.stdout.splitlines())
-        self.assertIn("  unnamed: 2: flags an overdue todo", r.stdout.splitlines())
+        self.assertIn("  unnamed: P1: keeps the due date", r.stdout.splitlines())
+        self.assertIn("  unnamed: P2: flags an overdue todo", r.stdout.splitlines())
         r = self.verify("prep", "--json")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         data = json.loads(r.stdout)
@@ -5277,7 +5393,7 @@ class VerifyPrepTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("warning:", r.stdout)
         unnamed = [x for x in r.stdout.splitlines() if x.startswith("  unnamed: ")]
-        self.assertEqual(unnamed, ["  unnamed: 2: flags an overdue todo"])
+        self.assertEqual(unnamed, ["  unnamed: P2: flags an overdue todo"])
 
     def test_prep_does_not_warn_when_the_manifest_lists_no_check(self):
         py = shlex.quote(sys.executable)
@@ -7324,7 +7440,7 @@ class QualityGateTest(RunCase):
         self.assertEqual(self.gate().returncode, 0)
         r, summary = self.summary()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        changed = next(line for line in summary if line.startswith("Files changed"))
+        changed = next(line for line in summary if line.strip().startswith("Files changed"))
         self.assertIn("src/b.test.ts", changed)
         self.assertNotIn("dev.db", changed)
 
@@ -7335,12 +7451,12 @@ class QualityGateTest(RunCase):
         checks = {"kind": "test", "command": "true", "report": "CHECKS.md"}
         for gate, line in (
                 ((self.lint_check(), self.unit_check()),
-                 ("Quality gate: LINT.md pass, TEST.md pass (the change's tests; CI runs "
-                  "the whole check)")),
+                 ("  Quality gate: green — LINT.md pass, TEST.md pass (the change's tests; "
+                  "CI runs the whole check)")),
                 ((self.lint_check(), unscoped),
-                 "Quality gate: LINT.md pass, TEST.md skipped (CI runs it)"),
+                 "  Quality gate: green — LINT.md pass, TEST.md skipped (CI runs it)"),
                 ((self.lint_check(), self.unit_check(), checks),
-                 "Quality gate: LINT.md pass, TEST.md pass, CHECKS.md pass")):
+                 "  Quality gate: green — LINT.md pass, TEST.md pass, CHECKS.md pass")):
             self.set_gate(*gate)
             r = self.gate()
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -7355,7 +7471,7 @@ class QualityGateTest(RunCase):
         self.assertEqual(self.gate().returncode, 0)
         r, summary = self.summary()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("Quality gate: LINT.md pass, TEST.md pass", summary)
+        self.assertIn("  Quality gate: green — LINT.md pass, TEST.md pass", summary)
         self.set_gate({"kind": "lint", "command": "false", "report": "LINT.md"},
                       self.unit_check())
         self.assertEqual(self.gate().returncode, 1)

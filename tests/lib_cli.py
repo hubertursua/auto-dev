@@ -64,14 +64,14 @@ def gate_summary(args):
                "pr": cmd_review.open_pr_summary, "ready": cmd_review.ready_summary,
                "main": cmd_review.main_summary}[args.gate]
     try:
-        lines, extra = builder(state, Path(args.dir), args)
+        lines, extra, codes = builder(state, Path(args.dir), args)
     except art.ArtifactError as exc:
         raise Fail(str(exc), FAILED, "MALFORMED") from None
     questions = [cmd_review.question("Gate", f"{args.gate} gate: how do you want to proceed?",
                                      cmd_review.gate_options(state, args.gate))] + extra
     if args.json:
-        print(json.dumps({"result": "SUMMARY", "summary": lines, "questions": questions},
-                         indent=2))
+        print(json.dumps({"result": "SUMMARY", "summary": lines, "questions": questions,
+                          "codes": codes}, indent=2))
     else:
         print("SUMMARY:")
         print("\n".join(f"  {ln}" for ln in lines))

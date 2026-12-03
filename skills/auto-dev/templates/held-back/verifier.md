@@ -31,14 +31,14 @@ c. A held-back check that fails counts as a failing acceptance check of its
 d. Judge each one as you judge a committed check. One that asserts something
    the condition does not say is `wrong`: it is evidence of nothing, pass or
    fail. List it under *Defective acceptance checks* as `held-back check for
-   condition <n>: <why, in words>`, never by its path or test name; when it
+   condition <id>: <why, in words>`, never by its path or test name; when it
    is all that keeps its condition from `met`, the condition is `partial`, as
    for any defective check. The acceptance tester repairs it, and you run it
    again.
 e. Never show a held-back check to anyone. Outside {artifact_dir}/held-back/
    and the output file of the run above, write none of its file path, its
    file's name, its test name, its inputs or its assertion text: not in
-   SPEC_EVAL.md, evidence/C<n>.txt (the PR description quotes it),
+   SPEC_EVAL.md, evidence/<id>.txt (the PR description quotes it),
    evidence/probe-plan.txt, evidence/corrections.md, {spec_problem_file} or
    your reply. Say what behavior was expected and what was seen, in your own
    words, for the kind of input and never the input itself ("two items due on

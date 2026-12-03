@@ -5,7 +5,8 @@ Usage:
                     [--ticket KEY] [--ticket-url URL] [--ask "<restated ask>"]
                     [--ticket-text-file PATH]
                     [--profile <profile.yml>] [--profile-source "<text>"]
-                    [--prefix feat] [--security-doc PATH ...] [--jira "<text>"]
+                    [--prefix feat] [--base BRANCH] [--security-doc PATH ...]
+                    [--jira "<text>"]
                     [--assumption "<text>" ...] [--note "<text>" ...]
                     [--profile-origin FILE] [--max-wait SECONDS] [--json]
     autodev.py init --continue <worktree> [--profile <profile.yml>]
@@ -37,8 +38,10 @@ Does, in order, stopping at the first failure:
     then apply the override over the profile. Without `--profile`, the override
     must set both `setup` and `gate`. The resolved gate must have a `test`
     check.
- 3. Branches: base from the override, else the repo's default branch; prefix
-    from the override, else `--prefix` (default `feat`).
+ 3. Branches: base from `--base` (this run only), else the override's
+    branches.base, else the repo's default branch; prefix from the override,
+    else `--prefix` (default `feat`). The base must exist on origin: the run is
+    cut from it, checked against it, and its PR opens and merges into it.
  4. `git fetch origin`, then `git worktree add ../<repo>-<slug> -b
     <prefix>/<slug> origin/<base>`.
     When `--repo` is a linked worktree (one `git worktree add` made) on a branch
@@ -132,6 +135,8 @@ def add_arguments(parser):
     parser.add_argument("--profile-source", default="",
                         help="where the profile came from, for profile.md")
     parser.add_argument("--prefix", default="feat", help="branch prefix default")
+    parser.add_argument("--base", help="the branch to cut the run from and open its PR "
+                        "into (over branches.base and the default branch)")
     parser.add_argument("--security-doc", action="append", default=[],
                         help="a security-directive path (repeatable); default: "
                              "security_docs in .auto-dev.yml, else SECURITY.md, "
@@ -189,8 +194,9 @@ def main(args):
     config = resolve_config(repo, args.profile)
     default_branch = gh_default_branch(repo)
     branches = config.get("branches", {})
-    base = branches.get("base") or default_branch
+    base = getattr(args, "base", None) or branches.get("base") or default_branch
     prefix = branches.get("prefix") or args.prefix
+    args.default_branch = default_branch
     if current is not None and current not in (base, default_branch):
         return adopt(repo, current, config, args, base, prefix)
     worktree = sibling(repo, args.slug)
@@ -199,6 +205,7 @@ def main(args):
         if found is not None:
             return found
     git(repo, "fetch", "origin")
+    check_base(repo, base, args)
     branch = f"{prefix}/{args.slug}"
     code, _, err = git(repo, "worktree", "add", str(worktree), "-b", branch,
                        f"origin/{base}", check=False)
@@ -227,6 +234,10 @@ def existing_run(worktree, args, adopted=False):
         artifact_dir = worktree / ".auto-dev"
         state = st.load(artifact_dir)
         if same_task(state["task"], args):
+            asked, base = getattr(args, "base", None), state["repo"].get("base")
+            if asked and base and asked != base:
+                raise Fail(f"this task's run in {worktree} is cut from {base}, and the "
+                           f"base is fixed for a run: --base {asked} can't change it")
             return wait_for_setup(artifact_dir, state, args)
         other = state["task"].get("text", "")
         if adopted:
@@ -276,11 +287,7 @@ def adopt(repo, current, config, args, base, prefix):
         raise Fail(f"{worktree} has uncommitted changes; commit or stash them, then "
                    "run init again:\n" + dirty[:500])
     git(repo, "fetch", "origin")
-    code, _, _ = git(repo, "rev-parse", "-q", "--verify", f"origin/{base}^{{commit}}",
-                     check=False)
-    if code != 0:
-        raise Fail(f"origin/{base} does not exist after `git fetch origin`; check "
-                   "the base branch (`branches.base` in .auto-dev.yml)")
+    check_base(repo, base, args)
     code, _, err = git(repo, "merge-base", f"origin/{base}", "HEAD", check=False)
     if code != 0:
         raise Fail(f"{worktree}'s HEAD shares no history with origin/{base}: "
@@ -363,6 +370,22 @@ def remove_worktree(repo, worktree, branch):
     git(repo, "branch", "-D", branch, check=False)
 
 
+def check_base(repo, base, args):
+    """Refuse a base origin does not have, before a worktree is made, naming
+    where it came from."""
+    code, _, _ = git(repo, "rev-parse", "-q", "--verify", f"origin/{base}^{{commit}}",
+                     check=False)
+    if code != 0:
+        if getattr(args, "base", None):
+            where = "--base"
+        elif base == getattr(args, "default_branch", None):
+            where = "the repo's default branch"
+        else:
+            where = "branches.base in .auto-dev.yml"
+        raise Fail(f"origin/{base} does not exist after `git fetch origin` (the base, "
+                   f"from {where}): push the branch first, or name another")
+
+
 def create_run(repo, worktree, branch, config, args, base, prefix, seed_from=None):
     """Steps 5-7: exclude .auto-dev/, seed files, write profile.md and state.
     Files are seeded from `seed_from` (default: `repo`)."""
@@ -408,6 +431,13 @@ def create_run(repo, worktree, branch, config, args, base, prefix, seed_from=Non
         "sensitive_paths": list(config.get("sensitive_paths") or []),
         # How to run the app (5.2): the recipe, `none` (turned off), or None.
         recipe.KEY: config.get(recipe.KEY),
+        # How the repo writes a commit and a PR (5.3), each "" / {} / [] when the
+        # profile recorded none: then a Conventional Commits subject, the
+        # commit's subject as the PR's title, and the repo's default template.
+        "commit_format": str(config.get("commit_format") or "").strip(),
+        "pr_title_format": str(config.get("pr_title_format") or "").strip(),
+        "pr_body": dict(config.get("pr_body") or {}),
+        "pr_guidance": [str(p) for p in config.get("pr_guidance") or []],
     }
     task = {"text": args.task, "ticket": args.ticket or "none",
             "ticket_url": args.ticket_url or "", "ask": args.ask or args.task}
@@ -415,6 +445,8 @@ def create_run(repo, worktree, branch, config, args, base, prefix, seed_from=Non
         task["ticket_text"] = args.ticket_text
     repo_info = {"name": name, "main_checkout": repo, "base": base,
                  "prefix": prefix}
+    if getattr(args, "default_branch", None):  # to tell a merge off it (Jira stays In Review)
+        repo_info["default_branch"] = args.default_branch
     state = st.new_state(task, repo_info, worktree, branch, settings,
                          config.get("iteration_budget", DEFAULTS["iteration_budget"]))
     held_back.sweep(state)  # an earlier run in this worktree's place left its own
@@ -591,6 +623,44 @@ def property_testing(config):
     return f"`{library}`" if library else "none — none in profile"
 
 
+def worktree_of(state):
+    return state.get("worktree") or state["repo"]["main_checkout"]
+
+
+def pr_lines(settings, worktree):
+    """profile.md's lines on how the repo writes a commit and a PR: what the
+    commit step and the PR description follow (references/ship.md)."""
+    from .cmd_pr import VERIFICATION, find_template, guidance_paths
+    body = settings.get("pr_body") or {}
+    named = str(body.get("template") or "").strip()
+    found = find_template(worktree, settings)
+    if named and found is not None and found == Path(worktree) / named:
+        template = f"`{named}`"
+    else:
+        template = (f"`{found.relative_to(worktree).as_posix()}` (the repo's default)"
+                    if found is not None else "none") + (
+            f" (`{named}` not found)" if named else "")
+    sections = [str(h) for h in body.get("sections") or []]
+    if found is None and sections:
+        template += "; sections of the repo's recent PRs: " + ", ".join(sections)
+    heading = str(body.get("evidence_heading") or "").strip()
+    evidence = (f"`{heading}`" if heading else
+                f"the template's testing section, else `{VERIFICATION}`")
+    listed = [str(p) for p in settings.get("pr_guidance") or []]
+    there = guidance_paths(settings, worktree)
+    gone = [p for p in listed if p not in there]
+    guidance = (", ".join(f"`{p}`" for p in there) or "none") + (
+        f" (not found: {', '.join(gone)})" if gone else "")
+    return [
+        "- **Commit format:** " + (settings.get("commit_format") or
+                                   "Conventional Commits — none in profile"),
+        "- **PR title:** " + (settings.get("pr_title_format") or
+                              "the commit's subject — none in profile"),
+        f"- **PR body:** template {template}; the evidence under {evidence}",
+        f"- **PR guidance:** {guidance}",
+    ]
+
+
 def sensitive_paths_text(settings):
     globs = settings.get("sensitive_paths") or []
     return ", ".join(f"`{g}`" for g in globs) or "none declared"
@@ -638,6 +708,7 @@ def render_profile(state, config, args, seeded, missing, missing_docs=()):
                                       "off — `old_code_runs: false`"),
         "- **App output in the PR:** " + ("shown" if s["publish_app_output"] else
                                               "not shown — `publish_app_output: false`"),
+        *pr_lines(s, worktree_of(state)),
         # Only on a run that holds checks back: every worker reads this file.
         *([f"- **Held-back checks:** {held_back.profile_line(config)}"]
           if config.get(held_back.SETTING) is True else []),

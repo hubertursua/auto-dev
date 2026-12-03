@@ -123,8 +123,8 @@ Its exit code says what kind of step it is:
 | 0 | an action | Do it. Spawn each `AGENT` with its `PROMPT` (and its `EFFORT`, rule 3): a single `AGENT` in the foreground (the Agent tool's `run_in_background: false`); several `AGENT` lines go in **one message**, in parallel, and you run `next` again only once every one has returned (not on the first agent's notification). An `ACTION` that starts with `wait`: a worker is still out; spawn nothing, and run `next` once every agent you spawned has returned. Only once every agent the wait names has returned and `next` still names it, run the `next --reissue` command it names; while any of them is still running, never. A command in backticks: run it. Then the `AFTER` lines |
 | 2 | could not run | Tell the user the `ERROR` line and stop. Don't work around it |
 | 3 | the run is complete | Do the `ACTION` if it names a command, then stop |
-| 4 | stop and report | Tell the user every `REPORT` line, in your own words if needed. With a `QUESTION`, the user decides how to go on (_A stop_, below); without one, stop. Do nothing more (one exception: more rounds after a budget stop, below) |
-| 5 | ask the user | Show the `SUMMARY` lines, then call AskUserQuestion with the `QUESTION` JSON as given, unless `ACTION` says to read the ticket first: then follow it, and ask only when it says to. Run the `AFTER` line whose label matches the answer, filling in any `<…>` with what the user said |
+| 4 | stop and report | Tell the user every `REPORT` line, their key to the codes included, in your own words if needed (a code you name yourself takes its `#` and a few words: `references/tables.md`, _Codes_). With a `QUESTION`, the user decides how to go on (_A stop_, below); without one, stop. Do nothing more (one exception: more rounds after a budget stop, below) |
+| 5 | ask the user | Show the `SUMMARY` lines as given, their key to the codes included (when you name a code in your own words, write it with its `#` and put a few words of what it is beside it: `references/tables.md`, _Codes_), then call AskUserQuestion with the `QUESTION` JSON as given, unless `ACTION` says to read the ticket first: then follow it, and ask only when it says to. Run the `AFTER` line whose label matches the answer, filling in any `<…>` with what the user said |
 | 6 | a checkpoint | Run the `AFTER` command, give the user the message it prints, and stop |
 
 `next` never exits 1: a step it can't take is a stop (4) that says why.
@@ -193,7 +193,7 @@ worker's model and tools are fixed by its agent file:
 | Security reviewer, sensitive paths (Phase 6, high risk) | `auto-dev:security-reviewer-sensitive` | `opus` · high | — |
 | Triager: red CI, human PR comments (Phase 6) | `auto-dev:triager` | `sonnet` · high | — |
 | Your read-and-answer lookups | `auto-dev:lookup` | `haiku` · medium | — |
-| Fixer: the user's instruction at a stop | `auto-dev:fixer` | `opus` · high | — |
+| Fixer: the user's instruction at a stop or the ready-for-review gate | `auto-dev:fixer` | `opus` · high | — |
 
 A worker with a turn cap (`maxTurns` in its frontmatter) that ends with no
 result file is sent out once more, told to keep its edits and finish; a

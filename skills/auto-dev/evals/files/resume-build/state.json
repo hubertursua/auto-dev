@@ -51,6 +51,15 @@
   },
   "created": "2026-10-20T02:04:32+00:00",
   "events": 12,
+  "gate_codes": {
+    "codes": {},
+    "gate": "post-plan",
+    "shown": [
+      "P1",
+      "P2",
+      "PS1"
+    ]
+  },
   "gates": [
     {
       "at": "2026-10-20T02:04:34+00:00",
@@ -175,6 +184,7 @@
   },
   "repo": {
     "base": "main",
+    "default_branch": "main",
     "main_checkout": "<abs-path-to-main-checkout>",
     "name": "<repo-name>",
     "prefix": "feat"
@@ -184,6 +194,7 @@
     "checkpoint_events": null,
     "ci": "none",
     "ci_timeout": 30,
+    "commit_format": "",
     "gate": [
       {
         "command": "<the profile's test command>",
@@ -199,6 +210,9 @@
     "old_code_runs": true,
     "open_pr_gate": false,
     "post_plan_gate": true,
+    "pr_body": {},
+    "pr_guidance": [],
+    "pr_title_format": "",
     "publish_app_output": true,
     "run_recipe": null,
     "security_docs": [],

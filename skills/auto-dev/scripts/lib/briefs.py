@@ -43,7 +43,7 @@ CALLER = {"repo", "draft_path", "scope", "mode", "reviewer", "findings", "review
           "instruction", "stopped"}
 OPTIONAL = {"review_file", "ambiguous", "direction", "files", "since", "what_changed",
             "previous_issues", "earlier", "focus", "spec_kept", "checks_kept",
-            "review_effort"}
+            "review_effort", "claude_dir"}
 # review_file is AUTO for the plan critic, who writes it; OPTIONAL for the
 # planner, who revises from it.
 AUTO_FOR = {"review_file": {"plan-critic"}}
