@@ -7894,7 +7894,20 @@ class CiTest(NextCase):
         out = self.next(4)
         self.assertIn("its 2 corrections", " ".join(out["REPORT"]), json.dumps(out, indent=2))
 
-    def test_a_red_whole_rerun_s_correction_is_re_checked_committed_and_pushed(self):
+    def test_corrections_that_change_no_code_never_read_as_a_gate_that_never_finished(self):
+        # The coder may leave a check alone (red on the base, flaky): the tree
+        # stays the same, and every run on it was recorded.
+        self.unwatchable_after_a_gate_that_left_a_check_to_ci()
+        self.quality_gate(red="echo run one; false")
+        for red in ("echo run two; false", "echo run three; false"):
+            self.expect("coder", "BUILT", blocked="0", test_changes="none")
+            self.quality_gate(red=red)
+        out = self.next(4)
+        report = " ".join(out["REPORT"])
+        self.assertIn("its 2 corrections", report, json.dumps(out, indent=2))
+        self.assertNotIn("no run was recorded", report)
+
+    def test_a_red_whole_rerun_s_correction_is_re_checked_before_its_commit(self):
         self.unwatchable_after_a_gate_that_left_a_check_to_ci()
         self.quality_gate(red=True)
         _, jobs = self.expect("coder")
@@ -14004,7 +14017,7 @@ class CiFullRunDocsTest(unittest.TestCase):
         rows = [ln for ln in self.read("skills/auto-dev/references/tables.md").splitlines()
                 if ln.startswith("| 9 |")]
         self.assertEqual(len(rows), 1, "references/tables.md: no single row for stop 9")
-        self.assert_says(rows[0], "run whole after CI can't be watched, is red",
+        self.assert_says(rows[0], "on the gate run whole after CI can't be watched",
                          "references/tables.md stop 9")
         self.assert_says(rows[0], "_I fixed it myself_ runs the gate again",
                          "references/tables.md stop 9")

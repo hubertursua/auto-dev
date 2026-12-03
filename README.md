@@ -241,7 +241,8 @@ weakening them. Verification is built around that:
   leaves it to CI when it has no scoped form or the change has no test file:
   CI is the one full run of the test suite. When the gate has two or more test
   checks, or CI isn't watched, it runs every check whole. A red gate goes back
-  to the coder once (no round); red again, the run stops and asks you.
+  to the coder (no round), a second time only when the first correction
+  changed what fails; still red, the run stops and asks you.
 - **An independent verifier that runs things.** Once the build is pushed as a
   draft PR, a fresh verifier, spawned with the review while CI runs,
   **runs** the checks, judging against PLAN.md's conditions, not its
@@ -755,7 +756,8 @@ run on the change, and the gate is asked again. What each option does is in
   CI that can't be watched (none, GitLab, or a watch that timed out or found
   no checks), the quality gate runs the whole test suite before the push; when
   that is only learned after the push, `next` runs the gate again, every check
-  whole, before the ready-for-review gate, and a red run stops. When
+  whole, before the ready-for-review gate; a red run goes to the coder as on
+the Build stage's gate, and stops when it is still red after that. When
   a review pass leaves findings open, CI settles first, and red CI that the
   code caused is fixed in the same correction, on the same round. CI is
   watched on the pushed commit, even when an unpushed tests commit sits on top
@@ -1250,9 +1252,9 @@ Autonomous but bounded:
 - **One iteration budget per task** (default 4 revise rounds) covers the
   planner's one revision for the critic and every fix loop (a review pass's
   open findings and red CI share one; people's comments, or red CI alone,
-  get their own), one round each. The tester's one more go for gaps, a red
-  gate's correction and a `BLOCKED` step's re-dispatch are free, once each:
-  the same again stops and asks you. When the budget
+  get their own), one round each. The tester's one more go for gaps and a
+  `BLOCKED` step's re-dispatch are free, once each, and a red gate's
+  corrections (up to two) are free: past that the run stops and asks you. When the budget
   runs out the run stops and names what is still open, except for review
   findings before the PR is marked ready: those go to the ready-for-review gate, which names each one,
   and you decide: ship them listed in the PR, add a round there to fix

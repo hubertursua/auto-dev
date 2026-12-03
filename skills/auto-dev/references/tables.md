@@ -44,8 +44,8 @@ Then `next` takes the step that stopped, spending the new rounds as usual.
 Free (no round), but bounded: the acceptance tester's one more go for gaps
 (gaps again stop) and its rewrite for the other reading of an ambiguous
 condition, the coder's corrections for a red quality gate (up to two, the
-second only when the first changed what fails; red after them stops), and a `BLOCKED` step's one re-dispatch (blocked again in the same
-change stops). Free: every review pass (the verifier with the review), every
+second only when the first changed what fails; red after them stops), and a
+`BLOCKED` step's one re-dispatch (blocked again in the same change stops). Free: every review pass (the verifier with the review), every
 quality-gate run, a user's "Revise plan" at the post-plan gate, a re-spawn after a
 worker failed once, the entry-point repair a plan revision calls for, a stop
 and whatever the user's answer to it runs (a fix, a retry, a sign-off), the

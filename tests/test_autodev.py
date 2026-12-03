@@ -7572,7 +7572,7 @@ class QualityGateTest(RunCase):
     def test_a_red_run_records_a_digest_of_each_failing_check_s_output(self):
         self.set_ci("none")
         outputs = []
-        for words in ("one error", "one error", "two errors"):
+        for words in ("1 error in 0.12s", "1 error in 0.31s", "2 errors in 0.12s"):
             self.set_gate({"kind": "lint", "command": f"echo {words}; false",
                            "report": "LINT.md"},
                           {"kind": "lint", "command": "true", "report": "FMT.md"})
@@ -7580,8 +7580,8 @@ class QualityGateTest(RunCase):
             outputs.append(json.loads((self.dir / "state.json").read_text())
                            ["gate_runs"][-1]["outputs"])
         self.assertEqual(list(outputs[0]), ["LINT.md"])  # a passing check has none
-        self.assertEqual(outputs[0], outputs[1])  # the same output, the same digest
-        self.assertNotEqual(outputs[1], outputs[2])
+        self.assertEqual(outputs[0], outputs[1])  # only a number changed: the same
+        self.assertNotEqual(outputs[1], outputs[2])  # another word: another digest
 
     def timings(self):
         path = self.dir / "tmp" / "run" / "timings.json"

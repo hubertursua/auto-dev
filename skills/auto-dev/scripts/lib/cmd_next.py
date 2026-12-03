@@ -2171,7 +2171,9 @@ def gate_step(c, start):
     reports = ", ".join(f"{c.ad}/lint/{r}" for r in failing)
     reds = [g for g in runs if g["result"] == "RED"]
     corr = gate_correction(c, start)
-    fixes = len(c.recs("coder", after=reds[0]["seq"])) + (1 if corr else 0)
+    # A BLOCKED coder and its re-dispatch after the planner are one fix.
+    fixes = len([r for r in c.recs("coder", after=reds[0]["seq"]) if r["next"] != "BLOCKED"]
+                ) + (1 if corr else 0)
     before = reds[-2] if len(reds) > 1 else (corr or {}).get("red")
     if fixes >= GATE_FIXES or (fixes and same_failure(before, latest)):
         why = ("it changed nothing in what fails" if fixes < GATE_FIXES else
@@ -3972,10 +3974,6 @@ def whole_gate_step(c, status):
             c.state)):
         return None
     reports = ", ".join(f"{c.ad}/lint/{r}" for r in failing)
-    if any(k.get("entry") == "gate" and k.get("seq", 0) > latest.get("seq", 0)
-           and not k.get("closed") and not k.get("aside")
-           for k in c.p6.get("corrections") or []):
-        return None  # its correction is open (open_correction runs it)
     if any(k.get("entry") == "gate" and k.get("seq", 0) > owed.get("seq", 0)
            and not k.get("aside") for k in c.p6.get("corrections") or []):
         return stop([("CI can't be watched and the quality gate, run whole, is still red "

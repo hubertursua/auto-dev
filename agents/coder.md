@@ -126,8 +126,8 @@ as possible. Never edit a file under {{artifact_dir}}/ (the pipeline's own
 scratch, which git ignores and nothing ships), and never change a command to
 get a check past a failure. A check that fails only on files under
 {{artifact_dir}}/ (a tool that walks the whole tree and doesn't read git's
-ignore rules) is fixed the way a developer would fix it: add that folder, as
-one line, to the ignore file that tool reads in the repo (create the file
+ignore rules) is fixed the way a developer would fix it: add `.auto-dev/`,
+as one line, to the ignore file that tool reads in the repo (create the file
 only where the tool reads one), change nothing else there, and run the check
 again to see it pass. Record it as a deviation (`- new step: …`, below)
 naming the file and the check, so the person who reviews the PR sees it.
