@@ -282,11 +282,17 @@ def attempts(state, lines=()):
 def continued(lines, offered, owned):
     """Whether an attempt offered to the worker that did job `offered` went to
     it: its tokens line names the same agent as a line of that job. None when
-    it wasn't offered, or the hook recorded no line to tell."""
-    if not offered or not owned:
+    it wasn't offered, or no line with an agent id on each side tells."""
+    def ids(found):
+        return {(x.get("session"), x["agent"]) for x in found
+                if isinstance(x.get("agent"), str) and x["agent"]}
+
+    if not offered:
         return None
-    earlier = {(x.get("session"), x.get("agent")) for x in lines if x["job"] == offered}
-    return any((x.get("session"), x.get("agent")) in earlier for x in owned)
+    earlier, mine = ids(x for x in lines if x["job"] == offered), ids(owned)
+    if not earlier or not mine:
+        return None
+    return bool(earlier & mine)
 
 
 def iso(seconds):

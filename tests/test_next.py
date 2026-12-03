@@ -5318,6 +5318,33 @@ class ContinueTest(NextCase):
         self.assertEqual(sorted(p.name for p in (self.dir / "briefs").glob("*.continue.md")),
                          [f"coder-{jobs[0][1]}.continue.md"])
 
+    def test_a_second_correction_s_short_brief_still_says_what_to_fix(self):
+        # The corrections file keeps its path from one correction to the next:
+        # its line and the mode are listed even though their text is the same.
+        self.draft_pr()
+        self.solo(verifier="CORRECT")
+        _, first = self.expect("coder")
+        (self.worktree / "sort.ts").write_text("export const sort = 1;\n")
+        self.answer(*first[0], "BUILT", blocked="0", test_changes="none")
+        self.quality_gate()
+        self.solo(verifier="CORRECT")
+        out, jobs = self.expect("coder")
+        self.assertEqual(out["CONTINUE"], [f"coder-{first[0][1]}"])
+        short = (self.dir / "briefs" / f"coder-{jobs[0][1]}.continue.md").read_text()
+        corrections = self.sets(*jobs[0])["corrections_file"]
+        self.assertEqual(corrections, self.sets(*first[0])["corrections_file"])
+        self.assertIn(f"corrections_file: {corrections}\n", short)
+        self.assertIn("mode: correction\n", short)
+        self.assertIn("may have new contents even where its path is the same", short)
+
+    def test_a_refused_verifier_s_retry_goes_back_to_that_verifier_only(self):
+        self.draft_pr()
+        ver, _ = self.solo(verifier=None)
+        self.answer(*ver, "ALL_MET")  # no SPEC_EVAL.md: refused
+        out = self.next(0, refused_ok=True)
+        self.assertEqual([w for w, _ in self.spawned(out)], ["verifier"])
+        self.assertEqual(out["CONTINUE"], [f"verifier-{ver[1]}"])  # its own job only
+
     def test_a_capped_worker_s_re_spawn_goes_back_to_it(self):
         self.draft_pr()
         self.solo(verifier="CORRECT")
@@ -12676,6 +12703,23 @@ class MetricsTest(OverrideCase):
         self.assertEqual(data["spawns"]["continued"],
                          {"offered": 2, "continued": 1, "fresh": 1})
         self.assertEqual(data["spawns"]["by_worker"], {"planner": 2, "plan-critic": 2})
+
+    def test_a_follow_up_with_no_agent_id_on_either_side_is_not_called_continued(self):
+        sys.path.insert(0, str(SCRIPTS))
+        try:
+            from lib import metrics as metrics_lib
+        finally:
+            sys.path.remove(str(SCRIPTS))
+        line = {"job": "planner-1", "session": "s", "agent": None}
+        later = {"job": "planner-2", "session": "s", "agent": None}
+        self.assertIsNone(metrics_lib.continued([line, later], "planner-1", [later]))
+        later["agent"] = "a2"
+        self.assertIsNone(metrics_lib.continued([line, later], "planner-1", [later]))
+        line["agent"] = "a1"
+        self.assertIs(metrics_lib.continued([line, later], "planner-1", [later]), False)
+        later["agent"] = "a1"
+        self.assertIs(metrics_lib.continued([line, later], "planner-1", [later]), True)
+        self.assertIsNone(metrics_lib.continued([line, later], None, [later]))
 
     def test_rounds_count_what_was_spent_left_and_added(self):
         state = self.state()

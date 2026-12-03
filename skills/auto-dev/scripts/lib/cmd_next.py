@@ -112,9 +112,10 @@ judge, the security reviewer, and the acceptance tester's repair and fault
 modes are always fresh. A judge's refused or capped retry of the same job is
 continued, as any worker's is. `next` writes the whole brief as usual and,
 beside it, briefs/<worker>-<n>.continue.md: the job's mode and own lines, and
-the other lines that changed since that job's brief; the PROMPT names both, so the same step works whether the job goes to
-that worker or to a fresh spawn. Either way it is one spawn: a brief in
-state.json, counted like any other.
+the other lines that changed since that job's brief; the PROMPT names both,
+so the same step works whether the job goes to that worker or to a fresh
+spawn. Either way it is one spawn: a brief in state.json, counted like any
+other.
 
 One iteration budget of rounds covers the run: the planner's one revision for
 the plan critic's blockers, and each fix loop (the correction after a review
