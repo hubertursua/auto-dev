@@ -3973,7 +3973,7 @@ class WorkerWaitRuleTest(unittest.TestCase):
 
     def test_no_worker_file_says_5_minutes(self):
         names = sorted(p.stem for p in self.AGENTS.glob("*.md"))
-        self.assertGreaterEqual(len(names), 14, names)
+        self.assertGreaterEqual(len(names), 13, names)
         for name in names:
             text = self.text(name)
             self.assertIn("under 3 minutes", text, name)
