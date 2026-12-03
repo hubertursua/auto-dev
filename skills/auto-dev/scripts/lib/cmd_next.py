@@ -192,10 +192,13 @@ stopped; resuming after a checkpoint lifts no stop, since nothing was fixed in
 between.
 
 Metrics: whenever `next` (not --explain) exits 3 or 4 for a run, it writes
-.auto-dev/metrics.json from state.json: spawns per worker, rounds, stops by
-their number in references/tables.md (each counted once while `next` keeps
-reporting it), refused results, review findings kept and dropped, events and
-the build's diff size. `next --repo` writes it too when setup failed in the
+.auto-dev/metrics.json from state.json: spawns per worker, each spawn's
+seconds and tokens (null when the plugin's hook recorded none), each gate's
+wait for the user (from the first time `next` asked it, kept in
+state["asked"], to the answer), rounds, stops by their number in
+references/tables.md (each counted once while `next` keeps reporting it),
+refused results, review findings kept and dropped, events and the build's
+diff size (lib/metrics.py). `next --repo` writes it too when setup failed in the
 run it created (exit 4; that stop is not counted), and a step `next` could not
 take (exit 4) writes it from the run as saved. It writes the same file to
 <metrics-dir>/<repo folder>/<branch>.json, so it outlives the worktree;
@@ -567,8 +570,16 @@ def effort_for(c, worker):
     return (passes[-1].get("effort") if passes else None) or plan_effort(c)
 
 
-def ask(c, gate, summary, questions, answers, rule):
-    """A gate or pause: answers is [(option label, command)]."""
+def ask(c, gate, summary, questions, answers, rule, key=None):
+    """A gate or pause: answers is [(option label, command)]. `key` is the
+    gate `autodev.py gate` records the answer under: the first time it is
+    asked since its last answer is kept (state["asked"]), quietly, so
+    metrics.json can tell the time a person took from the run's own. A brief
+    written or sent out again, or a stop, clears the stamps (cmd_work.write_brief,
+    pending_briefs, main): the work between two asks is not the person's."""
+    if key and not c.readonly and key not in (c.state.get("asked") or {}):
+        c.state.setdefault("asked", {})[key] = st.now()
+        c.quiet = True
     return {"code": NEXT_ASK,
             "ACTION": f"show the user SUMMARY, then ask QUESTION with AskUserQuestion "
                       f"({gate}); run the AFTER line for their answer ({FILL})",
@@ -864,6 +875,8 @@ def main(args):
             changed = metrics.note_stop(c.state, result.get(TALLY) or {},
                                         result.get("RULE", ""),
                                         (st.first_open_phase(c.state) or (6, None))[0])
+            # A gate asked before the stop is timed anew when it is asked again.
+            changed = c.state.pop("asked", None) is not None or changed
         else:
             changed = metrics.clear_stop(c.state)
         if changed:
@@ -1211,6 +1224,7 @@ def capped_reissue(c, b, cap, tries):
             # The stop ends this spawn: it is not waited for, so the stop is
             # asked again (after talk, leave, or a fixer's proposal).
             b["stopped_seq"] = c.seq()
+            b.setdefault("stopped", []).append(st.now())  # its attempt ends here
             c.quiet = True
         report = (f"{worker} #{b['n']} ended without writing its result file twice: once, "
                   "then again after it was sent out once more and told to keep its edits "
@@ -1296,6 +1310,7 @@ def pending_briefs(c):
                     if x.get("emitted", 1) >= MAX_EMITS and \
                             x.get("stopped_seq", 0) <= issued(x)[1]:
                         x["stopped_seq"] = c.seq()
+                        x.setdefault("stopped", []).append(st.now())  # ends its attempt
                         c.quiet = True
             return stop([(f"{b['worker']} #{b['n']} was spawned {MAX_EMITS} times and "
                          "never left a result that `next` accepts. Tell the user; its "
@@ -1316,6 +1331,9 @@ def pending_briefs(c):
             b["emitted"] = tries
             b["resent"] = b.get("resent", 0) + 1  # a spawn of its own (metrics.json)
             b["issued_at"], b["issued_seq"] = st.now(), c.seq()
+            # When each send went out: one attempt each in metrics.json.
+            b.setdefault("resends", []).append(b["issued_at"])
+            c.state.pop("asked", None)  # a gate asked before is timed anew
             # What changed since is not this spawn's; it also re-dates the
             # brief file, the start of this spawn (`run gate`'s attempt count).
             cmd_work.fresh_tree(c.state, b)
@@ -1465,7 +1483,7 @@ def jira_step(c, key, step):
                    (already, c.cmd("gate", "jira", "already")),
                    ("Leave Jira alone", c.cmd("gate", "jira", "leave")),
                    ("Stop", c.cmd("gate", "jira", "stop"))],
-                  "a ticket exists and the size check says FITS")
+                  "a ticket exists and the size check says FITS", key="jira")
         # Read the status first, so a ticket that is there already isn't asked about.
         out["ACTION"] = (f"first read {ticket}'s status (references/gates-and-jira.md, "
                          f"_Asking first_); if it is already `{name}` or past it, don't ask: "
@@ -1745,7 +1763,7 @@ def gate_question(c, gate, answers, rule):
         for label, value in cmd_review.TRIAGE_VALUES.items():
             pairs.append((f"{triage['header']}: {label}",
                           c.cmd("mark", f"triage-{triage['header']}", "--value", value)))
-    return ask(c, f"the {gate} gate", lines, questions, pairs, rule)
+    return ask(c, f"the {gate} gate", lines, questions, pairs, rule, key=gate)
 
 
 # ---------------------------------------------------------------- Phase 4
@@ -3974,7 +3992,7 @@ def main_step(c, sha):
                                         ["Remove it", "Keep it"])],
                    [("Remove it", c.cmd("gate", "cleanup", "proceed")),
                     ("Keep it", c.cmd("gate", "cleanup", "keep"))],
-                   "the final report is written")
+                   "the final report is written", key="cleanup")
     c.finish(6, f"merged PR #{p6.get('pr')}")
     if gate["choice"] == "proceed":
         return remove_worktree(c)

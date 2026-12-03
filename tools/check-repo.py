@@ -31,6 +31,9 @@ Checks:
   SLOTS one lens of its own (a `- **R<k> — <lens>.**` line), and no lens to a
   slot the panel lacks;
 - every template a script parses exists in templates/;
+- every file a command in hooks/hooks.json names under ${CLAUDE_PLUGIN_ROOT}
+  exists, and each hook it runs exits 0 whatever happens (it says so in its
+  docstring: a SubagentStop hook's exit 2 would keep a worker from stopping);
 - every evals/files/ path a string in evals/evals.json names exists (the
   setup and expectations as well as each eval's `files`);
 - SKILL.md's description fits Claude Code's 1024-character limit;
@@ -365,6 +368,33 @@ def check_codes(tables=SKILL_DIR / "references" / "tables.md", codes=None):
 EVAL_PATH = re.compile(r"(?<![\w./-])(?:skills/auto-dev/)?(evals/files/[\w./-]*[\w-])")
 
 
+# The exit-codes line of a hook's docstring: `0  always`.
+ALWAYS_0 = re.compile(r"^\s*0\s+always\b", re.MULTILINE)
+HOOK_PATH = re.compile(r"\$\{CLAUDE_PLUGIN_ROOT\}/([\w./-]+)")
+
+
+def check_hooks(path=ROOT / "hooks" / "hooks.json"):
+    """Each script hooks/hooks.json runs exists and says it always exits 0."""
+    if not path.is_file():
+        return
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        return  # check_json says so
+    commands = [h.get("command", "") for groups in (data.get("hooks") or {}).values()
+                for group in groups for h in group.get("hooks") or []]
+    if not commands:
+        fail(f"{path.relative_to(path.parent.parent)}: runs no command")
+    for command in commands:
+        for rel in HOOK_PATH.findall(command):
+            script = path.parent.parent / rel
+            if not script.is_file():
+                fail(f"hooks/hooks.json: runs {rel}, which does not exist")
+            elif not ALWAYS_0.search(script.read_text(encoding="utf-8")):
+                fail(f"{rel}: a hook's exit codes must be `0  always`: a failing "
+                     "hook must never keep a worker from stopping")
+
+
 def strings(value):
     if isinstance(value, str):
         yield value
@@ -495,6 +525,7 @@ def main():
     check_panel_lenses()
     check_codes()
     check_eval_paths()
+    check_hooks()
     check_skill_description()
     check_runbook_setup()
     check_personal_paths()

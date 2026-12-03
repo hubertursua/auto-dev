@@ -37,6 +37,34 @@ class CheckRepoTest(unittest.TestCase):
             tool.check_eval_paths(path)
         return tool.errors
 
+    def check_hooks(self, command, script=None):
+        tool = load_tool()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "hooks").mkdir()
+            hooks = {"hooks": {"SubagentStop": [{"hooks": [
+                {"type": "command", "command": command}]}]}}
+            (root / "hooks" / "hooks.json").write_text(json.dumps(hooks))
+            if script is not None:
+                (root / "scripts").mkdir()
+                (root / "scripts" / "hook.py").write_text(script)
+            tool.check_hooks(root / "hooks" / "hooks.json")
+        return tool.errors
+
+    def test_a_hook_script_that_always_exits_0_passes(self):
+        command = 'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/hook.py"'
+        self.assertEqual(self.check_hooks(command, "Exit codes:\n    0  always\n"), [])
+
+    def test_a_hook_script_that_is_missing_or_may_fail_fails(self):
+        command = 'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/hook.py"'
+        self.assertEqual(len(self.check_hooks(command)), 1)
+        errors = self.check_hooks(command, "Exit codes:\n    0  written\n    2  failed\n")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("0  always", errors[0])
+        # The words in prose are not the exit-codes line.
+        prose = "It exits 0  always, they say.\nExit codes:\n    2  failed\n"
+        self.assertEqual(len(self.check_hooks(command, prose)), 1)
+
     def test_eval_path_in_setup_that_exists_passes(self):
         evals = {"evals": [{"setup": "Copy evals/files/resume-build/state.json over it.",
                             "files": ["evals/files/resume-build/WORK_LOG.md"]}]}

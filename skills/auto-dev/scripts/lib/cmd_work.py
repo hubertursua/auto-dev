@@ -1022,6 +1022,9 @@ def write_brief(state, where, worker, mode, given, retry=None, note=None):
             entry["artifacts_n"] = n
             entry["settings"] = copy.deepcopy(state["settings"])  # never the fixer's
         state.setdefault("briefs", []).append(entry)
+        # A gate asked before this spawn is timed anew when asked again
+        # (metrics.json): the spawn's time is not the person's.
+        state.pop("asked", None)
         for old in state["briefs"]:
             if retry is not None and old["worker"] == worker and old["n"] == retry:
                 old["retried_as"] = n  # replaced: `next` never re-issues it
@@ -1835,11 +1838,32 @@ def record_job(state, worker, n):
         if job(worker, n) not in state.get("refused", {}):  # not the same return again
             state.setdefault("refusals", []).append(
                 {"worker": worker, "n": n, "token": token, "seq": st.seq(state)})
+        note_end(state, worker, n, "refused", token)
         state.setdefault("refused", {})[job(worker, n)] = issues
         st.add_note(state, f"{worker} #{n} refused ({token})")
         return token, message, issues, data
     record_ok(state, ad, worker, n, data)
+    note_end(state, worker, n, "accepted")
     return "RECORDED", f"{worker}-{n}", [], data
+
+
+def note_end(state, worker, n, outcome, token=None):
+    """Stamp brief <worker>-<n>'s entry with when its result was first
+    recorded (`ended`: at, outcome `accepted` or `refused`, and a refusal's
+    token), for metrics.json's seconds per spawn. The first time stands: a
+    result recorded again keeps it, and only a refused one accepted later
+    changes its outcome."""
+    issued = next((b for b in state.get("briefs") or []
+                   if b["worker"] == worker and b["n"] == n), None)
+    if issued is None:
+        return
+    ended = issued.get("ended")
+    if ended is None:
+        issued["ended"] = {"at": st.now(), "outcome": outcome,
+                           **({"token": token} if token else {})}
+    elif outcome == "accepted" and ended.get("outcome") == "refused":
+        ended["outcome"] = "accepted"
+        ended.pop("token", None)
 
 
 def tree_issues(state, ad, worker, n):

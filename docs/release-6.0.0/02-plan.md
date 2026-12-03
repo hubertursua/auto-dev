@@ -71,6 +71,16 @@ and look at which tasks flipped. Applied here:
    standard-risk task, one standard-risk task whose build needs a correction,
    one high-risk task, and one run that crosses a checkpoint. Name them in
    W1's PR and use the same four for the whole release.
+   W1 named them (ids in `skills/auto-dev/evals/evals.json`):
+
+   | Eval | Role in the set | Notes |
+   | ---- | --------------- | ----- |
+   | 5 | small, standard-risk | one file, one behavior |
+   | 2 | standard-risk, the correction path | no fresh-run eval forces a correction; eval 2's expectations cover one. Read `rounds.spent` in each run's `metrics.json` to see whether one ran, and compare like with like |
+   | 1 | high-risk | an access rule: the panel, the judge and the security reviewer |
+   | 60 | crosses a checkpoint | no eval crosses one on its own: add `checkpoint_events: 25` to the `.auto-dev.yml` on its base branch after `eval-run.py setup`, and continue each checkpoint in a fresh session as the evals' notes say. Its own expectations still hold |
+
+   Compare runs with `python3 tools/compare-metrics.py <before.json> <after.json>`.
 2. **The baseline.** Once W1 has merged into the release branch, run the
    measured set twice on it. That is the 5.3 pipeline with the new metrics.
    Save the eight `metrics.json` copies outside the repo.

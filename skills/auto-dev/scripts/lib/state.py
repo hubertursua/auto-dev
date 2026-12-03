@@ -54,7 +54,7 @@ def new_state(task, repo, worktree, branch, settings, budget_total):
         "size": None,          # FITS | OVERSIZED, from the planner
         "high_risk": None,     # True | False: the planner's tier, raised by the critic or the diff
         "phases": {str(n): {"status": "pending", "notes": ""} for n, _ in PHASES},
-        "gates": [],           # {gate, choice, reason, at}
+        "gates": [],           # {gate, choice, reason, at, asked: when `next` asked it}
         "notes": [],           # decisions and assumptions, {text, at}
         "budget": {"total": budget_total, "remaining": budget_total, "spends": []},
         "settings": settings,  # ci, ci_timeout, mutation_max, post_plan_gate, ...

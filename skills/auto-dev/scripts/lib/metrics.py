@@ -16,14 +16,49 @@ every committed check of the condition passed (`failed_alone`), how many of thos
 the verifier's own probe caught too (`probe_caught`), and each coder or fixer
 briefed after they existed, with whether their folder was out of the worktree.
 
-The file holds counts, worker names, round ids and texts, and stop rule texts
-only: no task text, path or code.
+Format 2 adds time and tokens. `spawns.list` has one entry per attempt: each
+time a brief was sent out (its first send, then each time `next` sent it out
+again with no result), with its worker, mode, brief number, attempt (counted
+along a job's retries: a refused result's or a capped worker's re-spawn is the
+next attempt), when it started, its seconds and how it ended (`accepted` or
+`refused` by `record`, `no result` when it was sent out again or replaced
+without one, `stopped` when `next` stopped the run on it (sent out too often
+with no result, or a capped worker's second miss), `open` while it is out).
+Its seconds run from the send to when its result was recorded, to the send
+that replaced it, or to the stop that ended it, so the user's time to answer a
+stop is not a worker's. That is the time between two `next` calls, which is
+what the script can see: it includes the orchestrator's own turn, and for
+workers spawned together, the slowest one's wait. `spawns.seconds` sums them
+by worker (parallel spawns each count in full). `gates.list` has each answered
+gate (lib/cmd_state.gate) with the seconds from `next` first asking it
+(state["asked"]) to the answer, null for a gate answered without being asked;
+a spawn or a stop between two asks clears the stamp, so the wait starts at the
+later ask; `time` has the run's seconds from its creation to this write, with
+and without the gates' waits. A stop's question is not timed.
+
+Tokens come from the plugin's SubagentStop hook (scripts/spawn-tokens.py),
+which appends one line per stopped auto-dev worker to the run's tokens file,
+beside its metrics copy (tokens_path): the worker's job and the cumulative
+usage in its transcript. Each line counts toward the latest attempt of that
+job sent out no later than the line (and none after the job's last attempt
+ended); a line for an agent seen before counts only what it added since. An
+attempt with no line has `tokens` null, never an estimate: without the plugin
+install there is no hook, so every attempt is null.
+`tokens.by_worker` and `tokens.total` sum the measured attempts (`measured`,
+`unmeasured` say how many of each), and are null when none was measured.
+
+Every key is always present; a value that could not be measured is null.
+
+The file holds counts, times, worker names, round ids and texts, and stop rule
+texts only: no task text, path or code.
 """
 
+import hashlib
 import json
 import os
 import re
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import artifacts as art
@@ -31,7 +66,9 @@ from . import held_back, judgment
 from . import state as st
 
 FILE = "metrics.json"
-FORMAT = 1
+FORMAT = 2
+# The token counts a line of the tokens file carries (scripts/spawn-tokens.py).
+TOKEN_KEYS = ("input", "output", "cache_read", "cache_write")
 UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
 # How write() begins the line for a copy it could not write.
 COPY_NOT_WRITTEN = "metrics copy not written"
@@ -62,6 +99,26 @@ def saved_path(state):
                                                               + ".json")
 
 
+def tokens_path(state):
+    """The run's tokens file, beside its metrics copy: <branch>.tokens.jsonl."""
+    copy = saved_path(state)
+    return copy.with_name(copy.stem + ".tokens.jsonl")
+
+
+def run_key(artifact_dir):
+    """The run's key in the tokens file: a digest of its artifact dir as the
+    briefs name it, so the file holds no path."""
+    return hashlib.sha256(str(artifact_dir).encode("utf-8")).hexdigest()[:16]
+
+
+def epoch(stamp):
+    """An ISO time as seconds since the epoch; None when it isn't one."""
+    try:
+        return datetime.fromisoformat(str(stamp)).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
 def tally(items, key):
     counts = {}
     for item in items:
@@ -75,20 +132,29 @@ def build(state, ad):
     Read-only; every key is always there."""
     ad = Path(ad)
     first = st.first_open_phase(state)
+    written = st.now()
     spawns = {}
     for b in state.get("briefs") or []:
         spawns[b["worker"]] = spawns.get(b["worker"], 0) + 1 + int(b.get("resent", 0) or 0)
+    attempts_ = attempts(state, token_lines(state))
+    gates_ = gate_waits(state)
     budget = state.get("budget") or {}
     spends = budget.get("spends") or []
     stops = state.get("stops") or []
     refusals = state.get("refusals") or []
     return {
         "metrics": FORMAT,
-        "written": st.now(),
+        "written": written,
         "run": {"state": st.run_state(state), "phase": first[0] if first else None,
                 "size": state.get("size"), "high_risk": state.get("high_risk")},
         "events": state.get("events", 0),
-        "spawns": {"total": sum(spawns.values()), "by_worker": spawns},
+        "spawns": {"total": sum(spawns.values()), "by_worker": spawns,
+                   "list": attempts_, "seconds": seconds_by_worker(attempts_)},
+        "tokens": token_totals(attempts_),
+        "gates": {"total": len(gates_),
+                  "seconds": sum(g["seconds"] for g in gates_ if g["seconds"] is not None),
+                  "list": gates_},
+        "time": run_time(state, written, attempts_, gates_),
         "rounds": {"total": budget.get("total"), "spent": len(spends),
                    "remaining": budget.get("remaining"),
                    "raised": sum(int(r.get("by", 0) or 0)
@@ -108,6 +174,154 @@ def build(state, ad):
         # An experiment (lib/held_back.py): None on a run that holds no check back.
         "held_back": held_back.numbers(state),
     }
+
+
+def attempts(state, lines=()):
+    """One entry per time a brief was sent out, in the order sent (see the
+    module docstring)."""
+    briefs_ = state.get("briefs") or []
+    by_job = {(b["worker"], b["n"]): b for b in briefs_}
+    last_attempt, out = {}, []
+    for b in briefs_:
+        sends = [b.get("at")] + list(b.get("resends") or [])
+        # Sent out again with no times kept (a run from before format 2).
+        sends += [None] * max(0, int(b.get("resent", 0) or 0) - len(b.get("resends") or []))
+        attempt = last_attempt.get((b["worker"], b.get("retry")), 0) \
+            if b.get("retry") is not None else 0
+        replaced = by_job.get((b["worker"], b.get("retried_as")))
+        ended = b.get("ended") or {}
+        ends = []
+        for i in range(len(sends)):
+            if i + 1 < len(sends):
+                ends.append((sends[i + 1], "no result"))
+            elif ended:
+                ends.append((ended.get("at"), ended.get("outcome")))
+            elif replaced is not None:
+                ends.append((replaced.get("at"), "no result"))
+            else:
+                ends.append((None, "open"))
+        stopped = [epoch(s) for s in b.get("stopped") or []]
+        for i, start in enumerate(sends):
+            # A stop ended the attempt (it was not waited for after it): its
+            # seconds stop there, not at the user's answer.
+            a, e = epoch(start), epoch(ends[i][0])
+            at = [s for s in stopped if s is not None and a is not None and s >= a
+                  and (e is None or s < e)]
+            if at:
+                ends[i] = (iso(min(at)), "stopped")
+        owned = spawn_lines(lines, f"{b['worker']}-{b['n']}", sends, ends[-1][0])
+        for i, start in enumerate(sends):
+            attempt += 1
+            end, outcome = ends[i]
+            out.append({"worker": b["worker"], "mode": b.get("mode"), "brief": b["n"],
+                        "attempt": attempt, "started": start,
+                        "seconds": seconds_between(start, end), "outcome": outcome,
+                        "tokens": summed(owned[i])})
+        last_attempt[(b["worker"], b["n"])] = attempt
+    return out
+
+
+def iso(seconds):
+    return datetime.fromtimestamp(seconds, timezone.utc).isoformat()
+
+
+def seconds_between(start, end):
+    a, b = epoch(start), epoch(end)
+    return None if a is None or b is None else max(0, round(b - a))
+
+
+def seconds_by_worker(attempts_):
+    by = {}
+    for a in attempts_:
+        if a["seconds"] is not None:
+            by[a["worker"]] = by.get(a["worker"], 0) + a["seconds"]
+    return {"total": sum(by.values()), "by_worker": by}
+
+
+def token_lines(state):
+    """The run's lines of its tokens file, each with `added`: the counts it
+    adds to what the same agent's earlier line had (a continued agent's
+    transcript holds both jobs). [] when there is no file or it can't be read;
+    a line that isn't one the hook writes is skipped."""
+    try:
+        text = tokens_path(state).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    key, lines = run_key(state.get("artifact_dir")), []
+    for raw in text.splitlines():
+        try:
+            line = json.loads(raw)
+            if line.get("run") != key or not isinstance(line.get("job"), str):
+                continue
+            line["t"] = float(line["at"])
+            line["usage"] = {k: int(line["usage"][k]) for k in TOKEN_KEYS}
+        except (ValueError, TypeError, KeyError, AttributeError):
+            continue
+        lines.append(line)
+    lines.sort(key=lambda x: x["t"])
+    seen = {}
+    for line in lines:
+        agent = (line.get("session"), line.get("agent"))
+        before = seen.get(agent, dict.fromkeys(TOKEN_KEYS, 0))
+        line["added"] = {k: max(0, line["usage"][k] - before[k]) for k in TOKEN_KEYS}
+        seen[agent] = line["usage"]
+    return lines
+
+
+def spawn_lines(lines, job_, sends, last_end):
+    """The lines of job `job_`, by send: a line belongs to the latest send
+    stamped no later than it (a worker stops before its result is recorded),
+    and none after the last send's end (its second included) or before the
+    first send. A send with no time owns none."""
+    starts = [epoch(s) for s in sends]
+    stop = epoch(last_end)
+    owned = [[] for _ in sends]
+    for line in lines:
+        if line["job"] != job_ or (stop is not None and line["t"] >= stop + 1):
+            continue
+        at = [i for i, a in enumerate(starts) if a is not None and a <= line["t"]]
+        if at:
+            owned[at[-1]].append(line)
+    return owned
+
+
+def summed(lines):
+    """The lines' added counts, with their total; None for no line."""
+    if not lines:
+        return None
+    total = {k: sum(x["added"][k] for x in lines) for k in TOKEN_KEYS}
+    total["total"] = sum(total.values())
+    return total
+
+
+def token_totals(attempts_):
+    measured = [a for a in attempts_ if a["tokens"] is not None]
+    by = {}
+    for a in measured:
+        into = by.setdefault(a["worker"], dict.fromkeys(TOKEN_KEYS + ("total",), 0))
+        for k in into:
+            into[k] += a["tokens"][k]
+    total = None
+    if measured:
+        total = {k: sum(w[k] for w in by.values()) for k in TOKEN_KEYS + ("total",)}
+    return {"measured": len(measured), "unmeasured": len(attempts_) - len(measured),
+            "total": total, "by_worker": by or None}
+
+
+def gate_waits(state):
+    """Each answered gate, with the seconds from `next` asking it to the answer."""
+    return [{"gate": g.get("gate"), "choice": g.get("choice"),
+             "seconds": seconds_between(g.get("asked"), g.get("at"))}
+            for g in state.get("gates") or []]
+
+
+def run_time(state, written, attempts_, gates_):
+    total = seconds_between(state.get("created"), written)
+    waits = sum(g["seconds"] for g in gates_ if g["seconds"] is not None)
+    return {"run_seconds": total,
+            "worker_seconds": seconds_by_worker(attempts_)["total"],
+            "gate_seconds": waits,
+            "run_seconds_without_gates": None if total is None else max(0, total - waits)}
 
 
 def code_review(state, ad):
@@ -165,8 +379,11 @@ def write(artifact_dir):
         state = st.load(artifact_dir)
     except st.StateError as exc:
         return [f"metrics.json not written: {exc}"]
-    text = json.dumps(build(state, Path(state["artifact_dir"])), indent=2,
-                      sort_keys=True) + "\n"
+    try:
+        text = json.dumps(build(state, Path(state["artifact_dir"])), indent=2,
+                          sort_keys=True) + "\n"
+    except Exception as exc:  # a state it can't read must never fail `next`
+        return [f"metrics.json not written: {type(exc).__name__}: {exc}"]
     errors = []
     try:
         st._atomic_write(Path(artifact_dir) / FILE, text)
