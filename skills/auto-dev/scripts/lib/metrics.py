@@ -53,6 +53,49 @@ install there is no hook, so every attempt is null.
 `tokens.by_worker` and `tokens.total` sum the measured attempts (`measured`,
 `unmeasured` say how many of each), and are null when none was measured.
 
+Three blocks hold the numbers that decide whether a later release folds a
+worker away (each fold is kept only if these numbers say it costs nothing).
+`panel` is the high-risk review panel's findings per slot, from each pass's
+findings.md, JUDGMENT.md and CODE_REVIEW.before.md (judgment.build run again
+on them) and CODE_REVIEW.md for the re-votes' outcomes: each pass with how
+many reviewers finished (`list`); per slot (R1..R3) the findings it raised,
+the judged findings it raised that the judge kept (said they hold: must-fix,
+advisory, or still pending a re-vote), the judged findings no other slot
+raised (`alone`) and those of them the judge said hold, a pending re-vote
+counted as kept (`alone_kept`); and the re-votes: findings put to one,
+decided, and moved to must-fix (`changed`: without the re-vote a lone finding
+stays advisory). `alone` and `alone_kept` count passes where all three
+reviewers finished only: on a short-handed pass a finding can be lone because
+a panelist never read the code, so those go to `short` instead. It is null
+on a run with no panel pass (a standard-risk run); a pass whose files can't
+be read again is counted in `unread`, not guessed. `ci_triage` lists each CI triage by the
+triager: its class (null when it gave none), seconds and tokens (its job's
+attempts, retries included), and for a CODE triage the coder spawns of the
+correction it led to (`with_review` when that correction also carried a
+review pass's findings). `lookups` lists each lookup by who asked:
+`saved_profile` (the gate-tool check `next --repo` asks before the run
+exists, from profile-origin.json's `lookups`: its seconds from the first send
+to when setup read the result; tokens null, as no run existed for the hook to
+find) or `orchestrator` (a `brief lookup` in the run). A lookup briefed with
+--out before the run exists is recorded nowhere, so it is not counted.
+
+What each block decides, so a later release need not guess (each fold is its
+own PR, kept only if the measured set of runs holds; the thresholds are
+starting points, to change with the data):
+- One reviewer with three lenses in place of the panel: try it when, across
+  at least 20 high-risk runs, under 1 run in 10 has a finding only one slot
+  raised that the judge kept (`panel.alone_kept`); leave the panel when such
+  findings are kept often, since then it finds what one reader misses.
+- The coder reads red CI itself, without the triager: try it when most
+  triages return CODE and the triager's seconds are a large share of the
+  correction's; leave it when the other classes are common (they never reach
+  the coder) or the saving is small. The triager has no write access and
+  reads untrusted text, which is worth some seconds.
+- A script answers the saved-profile lookup: try it when that lookup is most
+  of the lookups and its fixed question can be answered from the profile and
+  the repo's files; leave it when its answers vary in ways a script can't
+  tell apart.
+
 Every key is always present; a value that could not be measured is null.
 
 The file holds counts, times, worker names, round ids and texts, and stop rule
@@ -177,6 +220,10 @@ def build(state, ad):
                     "by_token": tally(refusals, lambda r: r.get("token"))},
         "code_review": code_review(state, ad),
         "security_review": security_review(ad),
+        # The numbers that decide three later folds (see the module docstring).
+        "panel": guarded(panel, ad),
+        "ci_triage": guarded(ci_triage, state, attempts_),
+        "lookups": guarded(lookups, state, ad, attempts_),
         "diff": diff(state),
         # An experiment (lib/held_back.py): None on a run that holds no check back.
         "held_back": held_back.numbers(state),
@@ -389,6 +436,219 @@ def security_review(ad):
     refuted = sum(1 for r in rows if r.get("Verified", "").strip().lower() == "refuted")
     return {"findings": len(rows), "refuted": refuted, "kept": len(rows) - refuted,
             "dropped": refuted}
+
+
+def guarded(block, *args):
+    """`block`'s numbers, or None when it fails on a state or a file it can't
+    read: one block that can't be counted never costs the others."""
+    try:
+        return block(*args)
+    except Exception:  # metrics never stop the run
+        return None
+
+
+SLOT = re.compile(r"R\d")  # a panel slot's name, as findings.md's `Raised by` gives it
+PANEL_COUNTS = ("raised", "kept", "must_fix", "advisory", "alone", "alone_kept")
+
+
+def panel(ad):
+    """The review panel's findings per slot, and its re-votes; None with no
+    panel pass (see the module docstring)."""
+    review = ad / "review"
+    passes = []
+    for folder in sorted(review.iterdir()) if review.is_dir() else ():
+        match = re.fullmatch(r"pass-(\d+)", folder.name)
+        if match and (folder / "findings.md").is_file():
+            passes.append((int(match.group(1)), folder))
+    if not passes:
+        return None
+    slots = {f"R{k}": dict.fromkeys(PANEL_COUNTS, 0) for k in range(1, judgment.PANEL + 1)}
+    revotes = {"findings": 0, "decided": 0, "changed": 0}
+    try:
+        final = judgment.earlier_report(art.read(ad / "CODE_REVIEW.md")) or {}
+    except art.ArtifactError:
+        final = {}
+    ids = {key: {r["ID"].strip() for r in final.get(key) or []}
+           for key in ("must_fix", "advisory")}
+    counted, unread, listed = 0, 0, []
+    short = {"passes": 0, "alone": 0, "alone_kept": 0}
+    for n, folder in sorted(passes):
+        try:
+            findings_md = art.read(folder / "findings.md")
+            before = folder / "CODE_REVIEW.before.md"
+            earlier = art.read(before) if before.is_file() else None
+            if earlier is None and n > 1:
+                raise art.ArtifactError("no snapshot of the report before the pass")
+            _, result = judgment.build(branch="", pass_n=n, scope="", tree="",
+                                       findings_md=findings_md,
+                                       judgment_md=art.read(folder / "JUDGMENT.md"),
+                                       earlier_md=earlier or "")
+        except (art.ArtifactError, judgment.JudgmentError):
+            unread += 1  # the judge has not judged it yet, or its files changed
+            continue
+        counted += 1
+        found, finished = judgment.parse_findings(findings_md)[:2]
+        listed.append({"pass": n, "finished": len(finished)})
+        # A lone finding means one reader in three saw it only when all three read.
+        full = len(finished) == judgment.PANEL
+        short["passes"] += not full
+        for item in found.values():
+            if SLOT.fullmatch(item["raised_by"]):
+                slots.setdefault(item["raised_by"],
+                                 dict.fromkeys(PANEL_COUNTS, 0))["raised"] += 1
+        for item in result["judged"]:
+            outcome = item["outcome"]
+            if outcome == "pending":
+                revotes["findings"] += 1
+                outcome = ("must_fix" if item["id"] in ids["must_fix"] else
+                           "advisory" if item["id"] in ids["advisory"] else "pending")
+                revotes["decided"] += outcome != "pending"
+                revotes["changed"] += outcome == "must_fix"
+            if outcome == "pre-existing":
+                continue
+            kept = outcome in ("must_fix", "advisory", "pending")
+            raisers = [r for r in item["raisers"] if SLOT.fullmatch(r)]
+            alone = len(raisers) == 1
+            if alone and not full:
+                short["alone"] += 1
+                short["alone_kept"] += kept
+            for slot in raisers:
+                into = slots.setdefault(slot, dict.fromkeys(PANEL_COUNTS, 0))
+                into["alone"] += alone and full
+                into["alone_kept"] += alone and full and kept
+                into["kept"] += kept
+                if outcome in ("must_fix", "advisory"):
+                    into[outcome] += 1
+    return {"passes": counted, "unread": unread, "list": listed, "slots": slots,
+            "alone_kept": sum(s["alone_kept"] for s in slots.values()),
+            "short": short, "revotes": revotes}
+
+
+def chains(state, worker, mode=None):
+    """Each job of `worker` (in `mode`) briefed fresh, followed by the briefs
+    that re-spawned it after a refusal: [[brief, retry, ...]]."""
+    briefs_ = [b for b in state.get("briefs") or [] if b["worker"] == worker
+               and (mode is None or b.get("mode") == mode)]
+    by_n = {b["n"]: b for b in briefs_}
+    out = []
+    for b in briefs_:
+        if b.get("retry") in by_n:
+            continue  # counted in the chain of the job it re-spawns
+        chain, seen = [b], {b["n"]}
+        while chain[-1].get("retried_as") in by_n and chain[-1]["retried_as"] not in seen:
+            chain.append(by_n[chain[-1]["retried_as"]])
+            seen.add(chain[-1]["n"])
+        out.append(chain)
+    return out
+
+
+def job_cost(attempts_, worker, ns):
+    """(attempts, seconds, tokens) of `worker`'s attempts on briefs `ns`:
+    seconds and tokens each a sum, or None when there is no attempt or one of
+    them was not measured (never a partial sum)."""
+    mine = [a for a in attempts_ if a["worker"] == worker and a["brief"] in ns]
+    if not mine:
+        return 0, None, None
+    seconds = None if any(a["seconds"] is None for a in mine) else \
+        sum(a["seconds"] for a in mine)
+    tokens = None if any(a["tokens"] is None for a in mine) else \
+        sum(a["tokens"]["total"] for a in mine)
+    return len(mine), seconds, tokens
+
+
+def results(state, worker):
+    """{brief n: the `next` of its accepted ok return} for `worker`."""
+    return {e["n"]: e.get("next") for e in state.get("log") or []
+            if e["worker"] == worker and e.get("status") == "ok"}
+
+
+TRIAGE_CLASSES = ("CODE", "INFRA", "FLAKY", "SECRET", "UNKNOWN")
+
+
+def ci_triage(state, attempts_):
+    """Each CI triage: its class, its cost, and for CODE its correction's coder."""
+    said = results(state, "triager")
+    items = []
+    for chain in chains(state, "triager", "ci"):
+        ns = [b["n"] for b in chain]
+        answered = [n for n in ns if said.get(n) in TRIAGE_CLASSES]
+        cls = said[answered[-1]] if answered else None
+        _, seconds, tokens = job_cost(attempts_, "triager", ns)
+        items.append({"class": cls, "seconds": seconds, "tokens": tokens,
+                      "correction": (triage_correction(state, attempts_, answered[-1])
+                                     if cls == "CODE" else None)})
+    by_class = dict.fromkeys(TRIAGE_CLASSES + ("none",), 0)
+    for item in items:
+        by_class[item["class"] or "none"] += 1
+    return {"total": len(items), "by_class": by_class, "list": items}
+
+
+def triage_correction(state, attempts_, n):
+    """The coder spawns of every correction CI triage <n> led to (its own, or
+    a review pass's correction that took it on), a set-aside one included (it
+    changed nothing and the user went on: its coder still ran): {spawns,
+    seconds, tokens, with_review}, or None when none was started for it. A
+    coder counts when briefed from a correction's start until the next
+    correction or pass."""
+    p6 = state.get("phase6") or {}
+    corrections = p6.get("corrections") or []
+    spend = f"ci-{n}"
+    ns, with_review, found = [], False, False
+    for i, corr in enumerate(corrections):
+        if corr.get("spend_id") != spend and spend not in (corr.get("also") or []):
+            continue
+        found = True
+        with_review = with_review or corr.get("spend_id") != spend
+        start = corr.get("seq", 0)
+        later = [k.get("seq", 0) for k in corrections[i + 1:]] + \
+            [p.get("seq", 0) for p in p6.get("passes") or [] if p.get("seq", 0) > start]
+        end = min(later, default=None)
+        ns += [b["n"] for b in state.get("briefs") or [] if b["worker"] == "coder"
+               and b.get("seq", 0) >= start and (end is None or b.get("seq", 0) < end)
+               and b["n"] not in ns]
+    if not found:
+        return None
+    spawns, seconds, tokens = job_cost(attempts_, "coder", ns)
+    return {"spawns": spawns, "seconds": seconds, "tokens": tokens,
+            "with_review": with_review}
+
+
+LOOKUP_RESULTS = ("ANSWERED", "OUT_OF_SCOPE")
+
+
+def lookups(state, ad, attempts_):
+    """Each lookup, by who asked it: the saved-profile check setup made, and
+    the orchestrator's own in the run."""
+    items = []
+    try:
+        origin = json.loads((ad / "profile-origin.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        origin = None
+    saved = origin.get("lookups") if isinstance(origin, dict) else None
+    for job_ in saved if isinstance(saved, list) else []:
+        if not isinstance(job_, dict):
+            continue
+        seconds = job_.get("seconds")
+        items.append({"asked_by": "saved_profile",
+                      "result": job_["result"] if job_.get("result") in LOOKUP_RESULTS
+                      else None,
+                      "seconds": seconds if type(seconds) is int else None,
+                      "tokens": None})
+    said = results(state, "lookup")
+    for chain in chains(state, "lookup"):
+        ns = [b["n"] for b in chain]
+        answered = [n for n in ns if said.get(n) in LOOKUP_RESULTS]
+        _, seconds, tokens = job_cost(attempts_, "lookup", ns)
+        items.append({"asked_by": "orchestrator",
+                      "result": said[answered[-1]] if answered else None,
+                      "seconds": seconds, "tokens": tokens})
+    by_asker = {"saved_profile": 0, "orchestrator": 0}
+    by_result = dict.fromkeys(LOOKUP_RESULTS + ("none",), 0)
+    for item in items:
+        by_asker[item["asked_by"]] += 1
+        by_result[item["result"] or "none"] += 1
+    return {"total": len(items), "by_asker": by_asker, "by_result": by_result,
+            "list": items}
 
 
 def diff(state):

@@ -394,8 +394,10 @@ def raisers(item, findings):
 
 def build(*, branch, pass_n, scope, tree, findings_md, judgment_md, earlier_md,
           solo=False):
-    """(CODE_REVIEW.md text, {next, must_fix_open, revote, new_must_fix: [ids],
-    open_ids: [ids]}), or JudgmentError. `solo`: one reviewer judged its own
+    """(CODE_REVIEW.md text, {next, must_fix_open, revote, open_ids: [ids],
+    categories, judged: [{id, raisers, outcome}]}), or JudgmentError. A judged
+    finding's outcome is must_fix, pending (a re-vote), advisory, noise or
+    pre-existing (no id). `solo`: one reviewer judged its own
     findings (no findings.md): each that holds in a must-fix category is
     must-fix on its one vote of one."""
     if solo:
@@ -414,26 +416,32 @@ def build(*, branch, pass_n, scope, tree, findings_md, judgment_md, earlier_md,
     decided = list((earlier or {}).get("decided", []))
     for item in judged:
         votes = [SOLO] if solo else raisers(item, findings)
+        item["raisers"] = votes
         if item["holds"] == "pre-existing":
             dropped += 1
+            item["outcome"] = "pre-existing"
             continue
         item["id"] = f"C{next_id}"
         next_id += 1
-        item["raisers"] = votes
         category = item["Category"]
         if item["holds"] == "no":
             noise.append(item)
+            item["outcome"] = "noise"
         elif category in ADVISORY_CATEGORIES:
             advisory.append(item)
+            item["outcome"] = "advisory"
         elif solo or len(votes) >= 2:
             must.append(item)
+            item["outcome"] = "must_fix"
             if len(votes) == 2 and finished == PANEL:  # the third reviewer didn't raise it
                 decided.append(item["id"])
         elif finished >= 2:
             item["revoters"] = [n for n in names if n not in votes]
             pending.append(item)
+            item["outcome"] = "pending"
         else:
             advisory.append(item)  # no one left to re-vote: one vote of three
+            item["outcome"] = "advisory"
     lines = [f"# Code review — {branch}", ""]
     level = "provisional (re-votes pending)" if pending else LEVEL
     full = "full" if coverage == "full" else "partial"
@@ -533,6 +541,9 @@ def build(*, branch, pass_n, scope, tree, findings_md, judgment_md, earlier_md,
     nxt = "REVOTE" if pending else "MUST_FIX" if open_ids else "CLEAN"
     return text, {"next": nxt, "must_fix_open": len(open_ids), "revote": len(pending),
                   "open_ids": open_ids,
+                  # What became of each judged finding, for metrics.json's panel counts.
+                  "judged": [{"id": i.get("id"), "raisers": i["raisers"],
+                              "outcome": i["outcome"]} for i in judged],
                   "categories": {**{r["ID"].strip(): r.get("Category", "").strip()
                                     for r in (earlier or {}).get("must_fix", [])},
                                  **{i["id"]: i["Category"] for i in must}}}
