@@ -170,9 +170,10 @@ person must check) is no finding.
 
 The coder may change the contract when the build shows it wrong, never
 silently: the run finds each change by comparing PLAN.md, MANIFEST.md and
-the checks with the contract the user approved, and the coder gives each one
-its reason. The reviewer's brief lists them, each with what it was and its
-reason, and a changed check is diffed against the commit that wrote it. Judge each as a reader who didn't write the code, against the
+the check files, file by file, with the contract the user approved, and the
+coder gives each one its reason (a plan revision's change carries the
+revision's). The reviewer's brief lists them, each with who made it, its
+reason and a changed check file's lines. Judge each as a reader who didn't write the code, against the
 ticket and the plan the user approved. It is a **contract** finding when:
 
 - a check change weakens what its condition asks: a wrong implementation of
@@ -184,8 +185,10 @@ ticket and the plan the user approved. It is a **contract** finding when:
 - an added condition is outside the task's scope: the ticket doesn't ask for
   it and the change doesn't need it.
 
-Its trigger path names the change, its recorded reason, and what in the
-ticket, the plan or the code shows it doesn't hold. A change whose reason
+What the user settled at a gate or a stop (the brief's kept items) is
+theirs, and never a **contract** finding. Its trigger path names the change,
+its recorded reason, and what in the ticket, the plan or the code shows it
+doesn't hold. A change whose reason
 holds is no finding: the ready-for-review gate shows it to the user, who
 accepts or reverses it.
 

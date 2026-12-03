@@ -16,11 +16,11 @@ check-manifest
     condition's Verify by (unless the Level cell says why); every condition with
     checks has base-run/<id>.txt with a Result for each check that fits its
     kind (pass-to-pass passed, fail-to-pass failed, `not re-run (repair)`
-    only for a check a tests commit already holds), except a condition the
-    coder added during the build (one the approved contract in state.json
-    lacks, lib/contract.py), whose checks' Base run
-    reads `not run (added during the build)` and which needs no base-run
-    file; and every check's
+    only for a check a tests commit already holds), except a check added
+    during the build, once the contract is sealed (lib/contract.py): its Base
+    run reads `not run (added during the build)` and it needs no Result
+    (every check of a condition the approved contract in state.json lacks
+    reads so); and every check's
     file is
     in the worktree (the tester leaves its checks there, and `next` commits
     them). A check's Result is the
@@ -119,15 +119,17 @@ def check_manifest(args):
 def manifest_gaps(ad, worktree):
     """{condition id: [why, …]} for each condition MANIFEST.md leaves a gap in
     (check_manifest's checks); {} when there is none. A condition the coder
-    added during the build (lib/contract.py) has no run on
-    the old code: each of its checks' Base run reads `not run (added during
-    the build)`, and it needs no base-run file. Which conditions were added
-    is read from the approved copy in state.json, never from PLAN.md."""
+    added during the build (lib/contract.py) has no run on the old code:
+    each of its checks' Base run reads `not run (added during the build)`,
+    as may a check added later for an approved condition; neither needs a
+    base-run Result. Which conditions were added is read from the approved
+    copy in state.json, never from PLAN.md; before the seal no check may say
+    so."""
     ad, worktree = Path(ad), Path(worktree)
     conditions = art.spec_conditions(ad / "PLAN.md")
     rows, na_rows = art.manifest(ad / "acceptance" / "MANIFEST.md")
     gaps = {}
-    added = added_conditions(ad)
+    added, sealed = added_conditions(ad)
 
     def gap(cid, why):
         if why not in gaps.setdefault(cid, []):
@@ -176,12 +178,13 @@ def manifest_gaps(ad, worktree):
                              f"the old code: a check's Base run reads `{contract.ADDED_BASE}`")
         elif checks:
             for row in checks:
-                if contract.is_added(row):
-                    gap(cid, f"a check says `{contract.ADDED_BASE}`, but its condition is "
-                             "one the user approved, not one added during the build: a "
-                             "check written before the code runs on the old code")
-            gap_base_run(ad, cid, [r for r in checks if not contract.is_added(r)], gap,
-                         committed_checks(ad))
+                if contract.is_added(row) and not sealed:
+                    gap(cid, f"a check says `{contract.ADDED_BASE}`, but the checks are not "
+                             "committed yet: a check written before the code runs on the old "
+                             "code")
+            ran = [r for r in checks if not (sealed and contract.is_added(r))]
+            if ran:  # a check added during the build never ran on the old code
+                gap_base_run(ad, cid, ran, gap, committed_checks(ad))
         for row in checks:
             path = art.check_path(row["Check (path :: test name)"])
             if not path:
@@ -193,18 +196,22 @@ def manifest_gaps(ad, worktree):
 
 
 def added_conditions(ad):
-    """The conditions PLAN.md has that the approved contract in state.json
-    lacks: the ones the coder added during the build (lib/contract.py). None
-    before the seal."""
+    """(the conditions PLAN.md has that the approved contract in state.json
+    lacks: the ones added during the build, lib/contract.py; whether the
+    contract is sealed). After the seal a check added during the build may
+    belong to an approved condition too, or to one the user approved since."""
     try:
         state = st.load(ad)
     except st.StateError:
-        return set()
+        return set(), False
     approved = (state.get("contract") or {}).get("conditions")
     if approved is None:
-        return set()
-    now = contract.conditions(Path(ad) / "PLAN.md") or {}
-    return {cid for cid in now if cid not in approved}
+        return set(), False
+    try:
+        now = {c["id"] for c in art.spec_conditions(Path(ad) / "PLAN.md")}
+    except art.ArtifactError:
+        now = set()
+    return {cid for cid in now if cid not in approved}, True
 
 
 def committed_checks(ad):

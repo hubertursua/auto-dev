@@ -199,8 +199,9 @@ class ConditionIdTest(unittest.TestCase):
 
 
 class ContractLineTest(unittest.TestCase):
-    """The coder's contract changes, as its deviations file records them
-    (lib/contract.py), and a condition's marks under it in PLAN.md."""
+    """The reasons the coder gives for its contract changes, as lines of its
+    deviations file (lib/contract.py): what changed comes from the diff, the
+    line gives the reason, matched by the file's path or the condition's id."""
 
     def setUp(self):
         from lib import contract
@@ -208,11 +209,14 @@ class ContractLineTest(unittest.TestCase):
 
     def test_each_kind_reads_its_target_and_its_reason(self):
         check = self.contract.parse_line(
-            '- check changed: `src/due.test.ts` :: "rejects an invalid date" — it expected '
+            '- check changed: `src/due.test.ts` :: "rejects — an invalid date" — it expected '
             'a 200: the condition says 400')
         self.assertEqual((check["kind"], check["path"], check["name"]),
-                         ("check changed", "src/due.test.ts", "rejects an invalid date"))
+                         ("check changed", "src/due.test.ts", "rejects — an invalid date"))
         self.assertEqual(check["reason"], "it expected a 200: the condition says 400")
+        unnamed = self.contract.parse_line("- check added: `src/edge.test.ts` — the Edge")
+        self.assertEqual((unnamed["path"], unnamed["name"], unnamed["reason"]),
+                         ("src/edge.test.ts", "", "the Edge"))
         added = self.contract.parse_line("- condition added: 3 -- the ticket asks for it")
         self.assertEqual((added["kind"], added["id"], added["reason"]),
                          ("condition added", "P3", "the ticket asks for it"))
@@ -220,22 +224,14 @@ class ContractLineTest(unittest.TestCase):
         self.assertEqual((changed["id"], changed["reason"]), ("PS1", "owner or admin"))
         self.assertIsNone(self.contract.parse_line("- step 2: the field goes on Todo"))
         bare = self.contract.parse_line("- check changed: `src/due.test.ts`")
-        self.assertEqual(bare["reason"], "")
+        self.assertEqual((bare["path"], bare["reason"]), ("src/due.test.ts", ""))
         self.assertIn("gives no reason", self.contract.problems([bare])[0])
 
-    def test_a_test_is_found_by_its_name_up_to_the_next_test(self):
-        # Example in TypeScript.
-        lines = ['import { show } from "./due";', "",
-                 'test("shows the due date", () => {', "  expect(show(7)).toBe(1);", "});",
-                 "", 'test("my own test", () => {', "  expect(1).toBe(1);", "});"]
-        found = self.contract.spans(lines, ["shows the due date", "rejects a date"])
-        self.assertEqual(found, {"shows the due date": (2, 5)})
-        text = "\n".join(lines)
-        self.assertEqual(self.contract.name_at(text, 4, ["shows the due date"]),
-                         "shows the due date")
-        self.assertIsNone(self.contract.name_at(text, 1, ["shows the due date"]))
-        self.assertIsNone(self.contract.name_at(text, 8, ["shows the due date"]))
-        self.assertIsNone(self.contract.test_text(text, "rejects a date", ["rejects a date"]))
+    def test_a_check_file_s_change_shows_as_its_lines(self):
+        old = "a\nb\nc\n"
+        self.assertEqual(self.contract.hunks(old, "a\nB\nc\n"), ["-b", "+B"])
+        many = self.contract.hunks("", "\n".join(str(i) for i in range(20)), limit=3)
+        self.assertEqual(many, ["+0", "+1", "+2", "… 17 more changed lines"])
 
 
 def art_module():
@@ -266,20 +262,18 @@ class CheckManifestTest(ArtifactCase):
                      "   - Verify by: unit\n\n")
         rows = ('| 3 | overdue | `src/sort.acceptance.test.ts` :: "marks it" | Example, Edge '
                 '| unit | fail-to-pass | {base} |\n')
-        sys.path.insert(0, str(SCRIPTS))
-        from lib import contract
-        approved = contract.conditions(self.dir / "PLAN.md")
+        approved = {c["id"]: {} for c in art_module().spec_conditions(self.dir / "PLAN.md")}
 
-        def setup(base, approve=False):
+        def setup(base, sealed=True, approve=False):
             self.write("PLAN.md", PLAN.replace("## Assumptions", condition + "## Assumptions",
                                                1))
             self.write("acceptance/MANIFEST.md", MANIFEST.replace(
                 "\n\n## Not automatable", "\n" + rows.format(base=base).rstrip("\n")
                 + "\n\n## Not automatable"))
-            copy = contract.conditions(self.dir / "PLAN.md") if approve else approved
-            self.write("state.json", json.dumps({"schema": 6, "worktree": str(self.tmp),
-                                                 "contract": {"conditions": copy,
-                                                              "rows": [], "kept": []}}))
+            copy = {**approved, **({"P3": {}} if approve else {})}
+            self.write("state.json", json.dumps(
+                {"schema": 6, "worktree": str(self.tmp),
+                 **({"contract": {"conditions": copy}} if sealed else {})}))
             return self.cmd("check-manifest")
         r = setup("not run (added during the build)")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -287,9 +281,12 @@ class CheckManifestTest(ArtifactCase):
         r = setup("failed: no mark")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("gap: P3: it was added during the build", r.stdout)
-        r = setup("not run (added during the build)", approve=True)  # the user's own
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("its condition is one the user approved", r.stdout)
+        # Approved since (the fixer, at the user's word): its added check stands.
+        r = setup("not run (added during the build)", approve=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = setup("not run (added during the build)", sealed=False, approve=True)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)  # the tester's: it must run
+        self.assertIn("but the checks are not committed yet", r.stdout)
 
     def test_complete_manifest_passes(self):
         r = self.cmd("check-manifest")

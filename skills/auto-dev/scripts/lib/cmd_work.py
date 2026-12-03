@@ -73,19 +73,20 @@ record <worker> <n>
     comments in `checks_file`); the lookup's answer at lookups/<n>.md; for
     the acceptance tester, that each file MANIFEST.md names is in the
     worktree (it leaves its checks there; `next` commits them). A coder may
-    change the contract, never silently (lib/contract.py): each change its
-    job made to the diff against the approved copy in state.json (a
-    condition added or changed, a sealed check changed or removed, a second
-    change to a check it added) needs its reason in its deviations file
-    (`- check changed: <path> :: <test name> — <why>`, `- check removed: …`,
-    `- condition added: <id> — <why>`, `- condition changed: <id> — <why>`);
-    its return is refused without it, when it removed an approved condition,
-    changed an item the user kept, or added a check for an approved
-    condition, and when a condition it added leaves a gap in MANIFEST.md
-    (check-manifest's rules: its checks' Base run reads `not run (added
-    during the build)`). Whatever its status. The planner's, the tester's and
-    the fixer's changes are taken into the approved copy when recorded (the
-    fixer's as kept).
+    change the contract, never silently (lib/contract.py): each item its job
+    moved in the diff against the approved copy in state.json (a condition
+    added or changed, a check file changed, added or removed) needs its
+    reason in its deviations file (``- check changed: `<path>` — <why>``,
+    `- check added: …`, `- check removed: …`, `- condition added: <id> —
+    <why>`, `- condition changed: <id> — <why>`); its return is refused
+    without it, when it removed an approved condition, lowered `Risk:` or
+    `Review effort:`, changed an item the user kept, left a condition with
+    no check, or added a condition that leaves a gap in MANIFEST.md, when the
+    diff can't be read, and when the approved copy no longer matches its
+    stamp. Whatever its status. Each item a contract worker moved is logged
+    on its log entry with who and why (a planner's or tester's with its
+    brief's reason); only the fixer's, on the user's words, goes into the
+    approved copy, kept.
     A required-changes file that reaches the coder unedited (the reviewer's,
     the triager's) must follow its template.
     The planner's result must agree with PLAN.md (its size check and its
@@ -187,9 +188,10 @@ VERDICTS = {"met", "partial", "unmet", "manual"}
 # The workers that judge against PLAN.md and may report a criterion wrong or
 # missing (spec-problems/<worker>-<n>.md); they never edit PLAN.md.
 SPEC_JUDGES = ("reviewer", "triager")
-# The workers that may change the contract: the coder (each change with its
-# reason), and the planner, the tester and the fixer, whose changes are the
-# approved contract's own (lib/contract.py).
+# The workers that may change the contract after the seal: the coder (each
+# change with its reason), the planner and the tester (a plan revision's
+# change, with its brief's reason), and the fixer (the user's, which becomes
+# the approved contract's own: lib/contract.py).
 CONTRACT_WORKERS = ("coder", "planner", "acceptance-tester", "fixer")
 # The planner's keys `next` acts on, compared word for word.
 PLANNER_VALUES = {"reading": {"none", "tester", "other"},
@@ -472,10 +474,18 @@ def auto_values(worker, n, state, ad, mode):
         "spec_problem_file": str(ad / "spec-problems" / f"{worker}-{n}.md"),
         "fix_report": str(ad / overrides.FIX_DIR / f"fixer-{n}.md"),
         # Only the reviewer's brief names it: the diff reads every check file.
-        "contract_changes": contract.brief_text(state, ad) if worker == "reviewer"
-        else "none",
+        "contract_changes": changes_text(state, ad) if worker == "reviewer" else "none",
+        "contract_kept": contract.kept_text(state),
     }
     return values
+
+
+def changes_text(state, ad):
+    """The reviewer's contract_changes slot (lib/contract.py)."""
+    try:
+        return contract.brief_text(state, ad)
+    except contract.ContractError as exc:
+        return f"unreadable: {exc}. Judge the change without it, and say so"
 
 
 # After every `run` line a brief gives: the Bash tool's default 120 s would cut
@@ -945,69 +955,123 @@ def derive(worker, data, ad, state, n):
 
 def contract_issues(state, ad, n, issued):
     """A coder may change the contract, never silently (agents/coder.md,
-    _Changing the contract_; lib/contract.py). Each change this job made to
-    the diff against the approved copy needs its reason in this job's
-    deviations file; an approved condition is never removed; an item the user
-    kept is never changed again; a check is added only for a condition added
-    during the build; and a condition it added has its checks in MANIFEST.md.
-    A change put back is no change."""
-    before = issued.get("contract_before")
-    if before is None or not state.get("contract"):
+    _Changing the contract_; lib/contract.py). Each item this job moved in the
+    diff against the approved copy needs its reason in this job's deviations
+    file; an approved condition is never removed; an item the user kept is
+    never changed again; `Risk:` and `Review effort:` are never lowered; no
+    condition is left without a check; and a condition it added has its
+    checks in MANIFEST.md. A change put back is no change. A diff that can't
+    be read, or an approved copy that no longer matches its stamp, is refused."""
+    if "contract_before" not in issued or not state.get("contract"):
         return []  # a brief from before the seal: nothing to hold it to
+    issues = [p for p in [contract.stamp_problem(state)] if p]
+    try:
+        items = contract.diff(state, ad)
+        issues += contract.lowered(state, ad)
+    except contract.ContractError as exc:
+        return issues + [(f"{exc}. The run compares PLAN.md, MANIFEST.md and the check "
+                         "files with the contract the user approved, and can't until they "
+                         "read: put them in the shape their templates give")]
+    before = issued.get("contract_before") or {}
     path = ad / "deviations" / f"coder-{n}.md"
     reasons = [r for r in contract.parse(path) if r["reason"]]
-    copy = state["contract"]
-    kept = set(copy.get("kept") or [])
-    issues, added = [], []
-    for item in contract.diff(state, ad):
+    kept = set(state["contract"].get("kept") or [])
+    added, moved = [], False
+    for item in items:
         key = item["key"]
         if before.get(key) == item["digest"]:
             continue  # as it was at the brief: not this job's change
+        moved = True
         what = contract.describe(item)
         if key in kept:
             issues.append(f"{what}: the user decided it at a gate or a stop. Put it back "
-                          "as PLAN.md, MANIFEST.md and the check had it, and build to it")
+                          "as the user left it, and build to it")
             continue
         if item["kind"] == contract.REMOVED:
             issues.append(f"{what}: never remove a condition the user approved. Put it "
                           "back; when it is wrong, change it, with its reason")
             continue
-        if item["kind"] == contract.CHECK_ADDED:
-            if item["condition"] in (copy.get("conditions") or {}):
-                issues.append(f"{what}, for condition {item['condition']}, which the user "
-                              "approved: a check is added only with a condition added "
-                              "during the build; take its MANIFEST.md row out, or add the "
-                              "gap as a condition of its own")
-                continue
-            if key not in before:
-                continue  # a new check of a condition this job added: its reason covers it
-        elif item["kind"] == contract.ADDED:
+        if item["kind"] == contract.ADDED:
             added.append(item["id"])
         if not any(contract.covers(r, item) for r in reasons):
             issues.append(f"{what}, and {path.name} gives no reason for it: "
-                          + LINE_HINT.get(item["kind"], LINE_HINT[contract.CHECK])
-                          .format(id=item.get("id"), path=item.get("path"),
-                                  name_=item.get("name") or "<test name>")
+                          + LINE_HINT[item["kind"]].format(id=item.get("id"),
+                                                           path=item.get("path"))
                           + ", or put it back as it was")
-    if added:
+    moved = moved or any(k not in {i["key"] for i in items} for k in before)
+    if moved:
         from .cmd_checks import manifest_gaps
         try:
             gaps = manifest_gaps(ad, state["worktree"])
         except art.ArtifactError as exc:
             return issues + [f"MANIFEST.md can't be read: {exc}"]
-        issues += [f"acceptance/MANIFEST.md: condition {cid} you added: {why}"
-                   for cid in added for why in gaps.get(cid, [])]
+        for cid, whys in sorted(gaps.items()):
+            for why in whys:
+                if cid in added:
+                    issues.append(f"acceptance/MANIFEST.md: condition {cid} you added: {why}")
+                elif why.startswith(LEFT_WITHOUT) or why.endswith(NOT_IN_TREE):
+                    issues.append(f"acceptance/MANIFEST.md: condition {cid}: {why}")
     return issues
 
 
+# The check-manifest gaps a coder's contract change can open on an approved
+# condition: its last check gone.
+LEFT_WITHOUT = "no check and no Not automatable row"
+NOT_IN_TREE = "is not in the worktree: write the check there"
 # What `record` asks for when a change has no reason, by the change's kind.
 LINE_HINT = {
     contract.ADDED: "add `- condition added: {id} — <why>`",
     contract.CHANGED: "add `- condition changed: {id} — <why>`",
-    contract.CHECK: "add `- check changed: `{path}` :: \"{name_}\" — <why the check was "
-                    "wrong>`",
-    contract.CHECK_REMOVED: "add `- check removed: `{path}` :: \"{name_}\" — <why>`",
+    contract.CHECK: "add ``- check changed: `{path}` — <why the check was wrong>``",
+    contract.CHECK_ADDED: "add ``- check added: `{path}` — <why>``",
+    contract.CHECK_REMOVED: "add ``- check removed: `{path}` — <why>``",
 }
+
+
+def contract_log(state, ad, worker, n, data, issued, entry):
+    """After a contract worker's result: note on its log entry each item it
+    moved, who moved it and why (lib/contract.py), and the copy's stamp. The
+    fixer's change, on the user's words, becomes the approved contract's and
+    is kept; every other worker's stays in the diff, with its reason."""
+    if "contract_before" not in issued or not state.get("contract"):
+        return
+    after = contract.digests(state, ad)
+    if after is None:
+        return  # unreadable: `record` refused the coder; the next record retries
+    moved = contract.touched(issued.get("contract_before") or {}, after)
+    if worker == "fixer":
+        if data.get("status") == "ok" and data.get("next") == "FIXED":
+            contract.apply(state, ad, moved)
+    elif moved:
+        sets = issued.get("sets") or {}
+        if worker == "coder":
+            by = f"coder #{n}"
+            reasons = [r for r in contract.parse(ad / "deviations" / f"coder-{n}.md")
+                       if r["reason"]]
+        elif worker == "planner":
+            direction = str(sets.get("direction") or "")
+            by = ("the planner, reconsidering the approach" if "reconsider" in direction
+                  else "the planner, settling a step the coder stopped"
+                  if issued.get("mode") == "blocked" else "the planner, revising the plan")
+            reasons = []
+            why = direction or "it settled the steps the coder stopped"
+        else:
+            by = "the acceptance tester, re-pointing checks after a plan revision"
+            reasons = []
+            why = str(sets.get("report") or sets.get("scope") or "its repair")
+        items = {i["key"]: i for i in contract.diff(state, ad)}
+        changes = {}
+        for key in moved:
+            item = items.get(key)
+            if worker == "coder":
+                found = [r for r in reasons if item and contract.covers(r, item)]
+                why = found[-1]["reason"] if found else ("put back" if not item else "")
+            changes[key] = {"digest": after.get(key), "by": by,
+                            "reason": " ".join(str(why).split())[:300]}
+        entry["contract_by"] = changes
+    if worker == "coder":
+        contract.note_added(state, ad)
+    entry["contract_stamp"] = state.get("contract_stamp")
 
 
 def spec_problem_items(path):
@@ -1691,13 +1755,8 @@ def record_ok(state, ad, worker, n, data):
     if ok and worker == "coder" and data.get("next") == "BUILT":
         # The contract its evidence was written against (cmd_next.verify_step).
         state["evidence_spec"] = digest(ad / "PLAN.md")
-    if worker in CONTRACT_WORKERS and worker != "coder" and ok and \
-            issued.get("contract_before") is not None and (
-                worker != "fixer" or data.get("next") == "FIXED"):
-        # The planner's, the tester's and the fixer's changes to the contract
-        # are the approved one's: the fixer's, the user's own, are kept.
-        changed = contract.touched(issued["contract_before"], contract.digests(state, ad))
-        contract.apply(state, ad, changed, keep=worker == "fixer")
+    if worker in CONTRACT_WORKERS:
+        contract_log(state, ad, worker, n, data, issued, entry)
     if worker in ("coder", "fixer"):
         # A file the running app left that this worker took into its change
         # is part of the change from now on (lib/appeared.py).

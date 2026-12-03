@@ -10,10 +10,11 @@ commit --message "<subject>" [--body TEXT]
     Re-checks that every report checked the code as it is now (check-fresh.py;
     before the first review pass, which runs on the draft PR, only the quality
     gate's lint reports),
-    refuses when a committed acceptance check changed (the guard check-tests.py
-    applies, read against the approved contract: lib/contract.py) with no
-    recorded coder line giving its reason (a fix the user asks for is a tests
-    commit of its own), stages every
+    refuses when an acceptance check file differs from the approved contract
+    (lib/contract.py) with no logged reason for it (a fix the user asks for
+    becomes the approved contract's own), or the approved copy in state.json
+    no longer matches its stamp, and exits 2 when the comparison can't read
+    a file; then stages every
     changed path outside .auto-dev/ by name (deleted paths with
     `git rm --cached`), runs check-staged.py on exactly that list, commits, then
     checks the commit carries the checked code (check-fresh.py --ref HEAD) and
@@ -29,8 +30,10 @@ commit --message "<subject>" [--body TEXT]
     each one; delete it, or list it in the repository's local exclude file
     (unstaging it first when it is in the index), and fix the run recipe.
     Exit: 0 committed and verified (push it); 1 refused: stale results (run
-    `next`: it re-runs them), nothing to commit, an acceptance check changed,
-    staged-set check or the commit failed; 2 could not run, as below, or a
+    `next`: it re-runs them), nothing to commit, an acceptance check changed
+    with no reason, the approved contract edited by hand, staged-set check or
+    the commit failed; 2 could not run, as below (a check file, PLAN.md or
+    MANIFEST.md the contract comparison can't read included), or a
     file the running app left is there (`next` stops and asks the user
     before it would ask for a commit); 3 committed but NOT verified: do
     not push, stop and report.
@@ -462,13 +465,13 @@ def make_commit(args, state):
 
 
 def changed_checks(state):
-    """The committed acceptance checks changed in the worktree with no reason
-    recorded, as `path:line` or `path :: test name` (`path` for a file that is
-    gone). After the seal, a sealed check the diff against the approved
-    contract shows changed or removed is committed with the code once a
-    recorded coder line gives its reason (lib/contract.py), and check-tests.py
-    still diffs it against the commit that sealed it; before it, every
-    changed line is refused."""
+    """The acceptance check files changed in the worktree with no reason
+    logged for them, as paths (`path:line` before the seal). After the seal,
+    a check file the diff against the approved contract shows changed,
+    removed or added is committed with the code once a logged change gives
+    its reason (lib/contract.py); before it, every changed line a tests
+    commit wrote is refused. A diff that can't be read is exit 2; an approved
+    copy that no longer matches its stamp is refused."""
     from . import contract, protected
     shas = [c["sha"] for c in state.get("tests_commits") or []]
     if not shas:
@@ -479,9 +482,15 @@ def changed_checks(state):
         except protected.GuardError as exc:
             raise Fail(f"cannot check the committed acceptance checks: {exc}",
                        CANNOT_RUN, "ERROR") from None
-    return [f"{i['path']}" + (f" :: {i['name']}" if i["name"] else "")
-            for i in contract.with_reasons(state, state["artifact_dir"])
-            if i["kind"] in (contract.CHECK, contract.CHECK_REMOVED) and not i["reason"]]
+    problem = contract.stamp_problem(state)
+    if problem:
+        raise Fail(problem, FAILED, "CONTRACT-EDITED")
+    try:
+        items = contract.with_reasons(state, state["artifact_dir"])
+    except contract.ContractError as exc:
+        raise Fail(f"cannot compare the acceptance checks with the approved contract: {exc}",
+                   CANNOT_RUN, "ERROR") from None
+    return [i["path"] for i in items if i["group"] == "check" and not i["reason"]]
 
 
 def fresh_phase(state):

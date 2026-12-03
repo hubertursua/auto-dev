@@ -195,10 +195,11 @@ what they said, then run `next`.
 The ready-for-review gate lists first, before any other decision, each change
 to the contract a comparison with the approved copy in state.json finds: each
 condition changed (now and before), added or removed, then each acceptance
-check changed or removed, each with the coder's reason. Going on accepts them;
-to reverse one, the user answers Fix these first naming it, and the fixer puts
-it back (what it changed is kept as the user's, and a coder that changes it
-again is refused). The main gate asks about a change made since as its first
+check file changed, removed or added, each with who changed it (the coder, or
+a plan revision) and why. Going on accepts them; to reverse one, the user
+answers Fix these first naming it, and the fixer puts it back (only the
+fixer's change, on the user's words, becomes the approved contract, kept as
+the user's: a coder that changes it again is refused). The main gate asks about a change made since as its first
 decision. It lists
 each pre-existing code finding (on code the change didn't touch) with no
 question: it never blocks, and this PR never fixes

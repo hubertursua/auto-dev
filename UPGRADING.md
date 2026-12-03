@@ -95,12 +95,19 @@ longer used).
   PLAN.md's conditions and MANIFEST.md's rows: it changes an acceptance check
   the build shows wrong (or removes it), adds a condition for a gap (its
   checks' Base run reads `not run (added during the build)`), and changes a
-  wrong condition, and the run doesn't stop for any of these. The first
-  tests commit seals the contract: state.json's new `contract` keeps the
-  approved conditions and check rows, and every change is found by comparing
-  against it; the coder gives each its reason on a `- check changed:`,
+    wrong condition, and the run doesn't stop for any of these. The coder now
+  writes its own tests in files of its own: a change anywhere in a file that
+  holds acceptance checks is a change to them. The first tests commit seals
+  the contract: state.json's new `contract` keeps the approved conditions
+  (with their Not automatable rows), the check rows, each check file's text,
+  and the risk tier and review effort, stamped in `contract_stamp`; every
+  change is found by comparing against it, file by file. The coder gives each
+  its reason on a ``- check changed: `<path>` — <why>``, `- check added:`,
   `- check removed:`, `- condition added:` or `- condition changed:` line of
-  its deviations file, and `record` refuses a change with none. The
+  its deviations file, and `record` refuses a change with none, a lowered
+  risk tier or review effort, and a copy that no longer matches its stamp.
+  A plan revision after the seal is listed with the revision's reason; only
+  a fix you asked for becomes the approved contract. The
   ready-for-review gate lists every change first, for you to accept or
   reverse with *Fix these first* (what the fixer restores is kept as yours),
   and the main gate asks about one made since. The review's must-fix

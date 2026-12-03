@@ -1,46 +1,55 @@
-"""The contract changes the coder makes during the build (agents/coder.md,
-_Changing the contract_), found by a diff against the contract the user
-approved, never from the coder's own word.
+"""The contract changes made after the acceptance checks are sealed: the
+coder's (agents/coder.md, _Changing the contract_), and the planner's or the
+acceptance tester's when a plan revision touches it. Each is found by a diff
+against the approved copy, never from what a worker says it changed.
 
 The seal. When the acceptance checks are first committed (`commit-tests`),
 state.json's `contract` keeps the approved copy: each PLAN.md condition's
-text, Example, Edge and Verify by, and each MANIFEST.md row. The coder can't
-edit state.json. A later worker that may change the contract for the user (the
-planner, the acceptance tester, the fixer) has its own change applied to the
-copy when its result is recorded; the fixer's, being the user's, is also
-marked `kept`, and a coder that changes a kept item again is refused.
+words, Example, Edge, Verify by and Not automatable rows, PLAN.md's `Risk:`
+and `Review effort:`, each MANIFEST.md check row, and the full text of each
+check file. Workers are told never to edit state.json. It is a file any
+worker with a shell could still write, so the scripts keep a stamp of the
+copy (state's `contract_stamp`, noted again on each log entry) and `record`
+refuses a coder's return, and `commit` refuses, when the copy no longer
+matches it.
 
-The diff (`diff`): PLAN.md and MANIFEST.md now, and the check files in the
-worktree, against the copy and the commit that sealed each check file.
-  - A condition added (not in the copy), changed (any of the four fields
-    differ) or removed.
-  - A sealed check changed (its test's lines, found by its name in the file,
-    or its MANIFEST.md row) or removed (its row, its test or its file gone).
-    Lines a tests commit wrote that lie in no test found by name (an import,
-    or a test whose name the file doesn't spell out) count as the file's own
-    change, with no test name.
-  - A check the coder added (a MANIFEST.md row the copy lacks), which belongs
-    to a condition it added.
-A coder that puts its change back makes the item disappear.
+The diff (`diff`): PLAN.md, MANIFEST.md and the check files now against that
+copy, compared as text, file by file, with no reading of any test language:
+  - a condition added, changed (any of its fields, Not automatable rows
+    included) or removed;
+  - a sealed check file changed (any line, or a MANIFEST.md row naming it) or
+    removed;
+  - a check file added (a MANIFEST.md row naming a file the copy lacks), for
+    a condition added during the build or an approved one; once recorded,
+    its removal is a change too.
+A change put back is no change: the item disappears.
 
-The reasons. Each change carries its reason as a line of the coder's
-deviations file (deviations/coder-<n>.md), beside its `- step <n>:` lines:
+Who changed it, and why. When a worker's result is recorded, each item it
+moved (its digest differs from the brief's) is logged on its log entry with
+the worker and the reason: the coder's from its deviations file (below), the
+planner's and the tester's from their brief. `record` refuses a coder's change
+with no reason. Only the fixer, acting on the user's words, changes the copy
+itself: what it moved becomes approved and `kept`, and `record` refuses a
+coder that changes a kept item again.
 
-    - check changed: `<path>` :: "<test name>" — <why the check was wrong>
-    - check removed: `<path>` :: "<test name>" — <why>
-    - condition added: <id> — <why the task needs it>
+The coder's reasons are lines of its deviations file (deviations/coder-<n>.md),
+beside its `- step <n>:` lines, one per changed file or condition:
+
+    - check changed: `<path>` :: "<test name>" — <why>     (the name is optional)
+    - check added: `<path>` — <why>
+    - check removed: `<path>` — <why>
+    - condition added: <id> — <why>
     - condition changed: <id> — <why>
 
-They supply the reason only, matched by id, or by path and test name (a line
-with no test name covers the file's own lines, and a removed file); what
-changed comes from the diff. `record` refuses a coder's return that made a
-change it finds no reason for in that job's file, or one the diff forbids (an
-approved condition removed, a kept item changed, a check added for an
-approved condition); `commit` refuses a sealed check changed with no reason
-in any coder's file; and the gate summaries, the PR description and the
-reviewer's brief all show the diff with its reasons.
+A check line is matched by its path, a condition line by its id.
+
+The gate summaries, the PR description, the reviewer's brief and `commit`
+all read the same diff with the logged reasons. A diff that can't be read
+(PLAN.md, MANIFEST.md or a check file unreadable) raises ContractError: the
+callers refuse, or exit 2, never pass.
 """
 
+import difflib
 import hashlib
 import json
 import re
@@ -48,24 +57,30 @@ from pathlib import Path
 
 from . import artifacts as art
 
-CHECK, CHECK_REMOVED, CHECK_ADDED = "check changed", "check removed", "check added"
+CHECK, CHECK_ADDED, CHECK_REMOVED = "check changed", "check added", "check removed"
 ADDED, CHANGED, REMOVED = "condition added", "condition changed", "condition removed"
-LINE_RE = re.compile(r"^\s*[-*]\s+(check changed|check removed|condition added|"
+CHECK_KINDS = (CHECK, CHECK_ADDED, CHECK_REMOVED)
+LINE_RE = re.compile(r"^\s*[-*]\s+(check changed|check added|check removed|condition added|"
                      r"condition changed)\s*:\s*(.*)$", re.IGNORECASE)
-# The reason follows the first dash set off by spaces: an em or en dash, or `--`.
-REASON_RE = re.compile(r"\s+(?:—|–|--)\s+")
+DASH = r"\s+(?:—|–|--)\s+"
+# `<path>` :: "<name>" — <why>: a name in quotes may hold a dash of its own.
+CHECK_TARGET_RE = re.compile(r'^`([^`]+)`(?:\s*::\s*"(.*?)")?' + DASH + r"(.*)$")
+PLAIN_TARGET_RE = re.compile(r"^(.*?)" + DASH + r"(.*)$")
 # The Base run a check added during the build has in MANIFEST.md: it never ran
 # on the code before the change, which did not have it.
 ADDED_BASE = "not run (added during the build)"
-FIELDS = ("text", "example", "edge", "verify")
+FIELDS = ("text", "example", "edge", "verify", "not automatable")
 FIELD_NAMES = {"text": "words", "example": "Example", "edge": "Edge",
-               "verify": "Verify by"}
+               "verify": "Verify by", "not automatable": "Not automatable rows"}
 CHECK_CELL = "Check (path :: test name)"
 ORDER = (CHANGED, ADDED, REMOVED, CHECK, CHECK_REMOVED, CHECK_ADDED)
-# A line that starts a test in common stacks: where the test before it ends.
-TEST_DEF_RE = re.compile(r"(\b(?:test|it|describe|context|specify)\s*[(.]"
-                         r"|\bdef\s+test\w*|\bfunc\s+Test\w*|#\[test\]|@Test\b"
-                         r"|^\s*test\s+\")")
+RISK_ORDER = {"standard": 0, "high": 1}
+EFFORT_ORDER = {"high": 0, "xhigh": 1}
+HUNK_LINES = 12  # changed lines a gate or brief shows of one file
+
+
+class ContractError(Exception):
+    """The diff can't be read: a file it compares is missing or malformed."""
 
 
 # ---------------------------------------------------------------- the reasons
@@ -75,29 +90,32 @@ def is_line(line):
 
 
 def parse_line(line):
-    """One deviation line as a contract change's reason, or None when it is
-    another kind (`- step <n>:`): {kind, target, reason, path, name, id}."""
+    """One deviation line as a contract reason, or None when it is another
+    kind (`- step <n>:`): {kind, path, name, id, reason, line}. A line whose
+    form can't be read has an empty reason."""
     match = LINE_RE.match(line)
     if not match:
         return None
-    kind = match.group(1).lower()
-    parts = REASON_RE.split(match.group(2).strip(), maxsplit=1)
-    target, reason = parts[0].strip(), (parts[1].strip() if len(parts) > 1 else "")
-    item = {"kind": kind, "target": target, "reason": reason, "path": None, "name": "",
-            "id": None, "line": line.strip()}
-    if kind in (CHECK, CHECK_REMOVED):
-        item["path"] = art.check_path(target) or (
-            target.split("::", 1)[0].strip().strip("`").strip() or None)
-        if "::" in target:
-            item["name"] = target.split("::", 1)[1].strip().strip('"').strip()
+    kind, rest = match.group(1).lower(), match.group(2).strip()
+    item = {"kind": kind, "path": None, "name": "", "id": None, "reason": "",
+            "line": line.strip()}
+    if kind in CHECK_KINDS:
+        found = CHECK_TARGET_RE.match(rest)
+        if found:
+            item.update(path=found.group(1).strip(), name=(found.group(2) or "").strip(),
+                        reason=found.group(3).strip())
+        else:
+            item["path"] = (re.match(r"^`([^`]+)`", rest) or [None, None])[1]
     else:
+        found = PLAIN_TARGET_RE.match(rest)
+        target = found.group(1).strip() if found else rest
         item["id"] = art.condition_id(target) if target else None
+        item["reason"] = found.group(2).strip() if found else ""
     return item
 
 
 def parse(path):
-    """The contract lines in one deviations file, in its order ([] when it
-    can't be read)."""
+    """The contract lines in one deviations file ([] when it can't be read)."""
     try:
         text = Path(path).read_text(encoding="utf-8")
     except OSError:
@@ -106,8 +124,7 @@ def parse(path):
 
 
 def problems(items, plan=None):
-    """What check-artifact reports about these lines: no reason, a check line
-    naming no file, a condition line naming one PLAN.md (when given) lacks."""
+    """What check-artifact reports about these lines."""
     try:
         ids = {c["id"] for c in art.spec_conditions(plan)} if plan else None
     except art.ArtifactError:
@@ -115,45 +132,56 @@ def problems(items, plan=None):
     out = []
     for item in items:
         if not item["reason"]:
-            out.append(f"`{item['line']}` gives no reason: end it with ` — <why>`")
-        if item["kind"] in (CHECK, CHECK_REMOVED) and not item["path"]:
-            out.append(f"`{item['line']}` names no check file: `- check changed: `<path>` "
-                       ":: \"<test name>\" — <why>`")
+            out.append(f"`{item['line']}` gives no reason: write ``- check changed: `<path>` "
+                       ":: \"<test name>\" — <why>`` (the name optional), or `- condition "
+                       "changed: <id> — <why>`")
         if item["kind"] in (ADDED, CHANGED) and ids is not None and item["id"] not in ids:
             out.append(f"`{item['line']}`: PLAN.md has no condition {item['id']}")
     return out
 
 
-def recorded(state, ad):
-    """Every reason the recorded coder results give, oldest first, each with
-    its job `n` and the `file` it is in."""
-    out = []
-    for n in [e["n"] for e in state.get("log") or [] if e["worker"] == "coder"]:
-        path = Path(ad) / "deviations" / f"coder-{n}.md"
-        out += [{**item, "n": n, "file": str(path)} for item in parse(path)
-                if item["reason"]]
+def covers(reason, item):
+    """Whether a coder's reason line gives the reason for `item`."""
+    if item["group"] == "condition":
+        return reason["kind"] in (ADDED, CHANGED) and reason["id"] == item["id"]
+    return reason["kind"] in CHECK_KINDS and reason["path"] == item["path"]
+
+
+# ---------------------------------------------------------------- reading
+
+def plan_text(ad):
+    try:
+        return art.read(Path(ad) / "PLAN.md")
+    except art.ArtifactError as exc:
+        raise ContractError(f"PLAN.md can't be read: {exc}") from None
+
+
+def manifest(ad):
+    """(check rows, Not automatable rows) of MANIFEST.md, each cell's
+    whitespace evened."""
+    try:
+        found, na = art.manifest(Path(ad) / "acceptance" / "MANIFEST.md")
+    except art.ArtifactError as exc:
+        raise ContractError(f"acceptance/MANIFEST.md can't be read: {exc}") from None
+    even = [{k: " ".join(str(v).split()) for k, v in r.items()} for r in found]
+    return even, [" | ".join(" ".join(str(v).split()) for v in r.values()) for r in na]
+
+
+def conditions(ad):
+    """{id: {text, example, edge, verify, not automatable}} of PLAN.md, with
+    MANIFEST.md's Not automatable rows for each."""
+    try:
+        found = art.spec_conditions(Path(ad) / "PLAN.md")
+    except art.ArtifactError as exc:
+        raise ContractError(f"PLAN.md's conditions can't be read: {exc}") from None
+    _, na = manifest(ad)
+    out = {}
+    for c in found:
+        mine = sorted(r for r in na if (r.split(" | ", 1)[0].split() or [""])[0]
+                      and art.condition_id(r.split(" | ", 1)[0].split()[0]) == c["id"])
+        out[c["id"]] = {"text": c["text"], "example": c["example"], "edge": c["edge"],
+                        "verify": c["verify"], "not automatable": "; ".join(mine)}
     return out
-
-
-# ---------------------------------------------------------------- the copy
-
-def conditions(plan):
-    """{id: {text, example, edge, verify}} of PLAN.md, or None when it can't
-    be read."""
-    try:
-        return {c["id"]: {f: c[f] for f in FIELDS} for c in art.spec_conditions(plan)}
-    except (art.ArtifactError, OSError):
-        return None
-
-
-def rows(ad):
-    """MANIFEST.md's check rows, each cell's whitespace evened, or None when
-    it can't be read."""
-    try:
-        found, _ = art.manifest(Path(ad) / "acceptance" / "MANIFEST.md")
-    except (art.ArtifactError, OSError):
-        return None
-    return [{k: " ".join(str(v).split()) for k, v in r.items()} for r in found]
 
 
 def row_key(row):
@@ -164,101 +192,63 @@ def row_key(row):
     return art.condition_id(row.get("#", "")), path, name
 
 
-def snapshot(ad):
-    """The contract as PLAN.md and MANIFEST.md hold it now."""
-    return {"conditions": conditions(Path(ad) / "PLAN.md") or {}, "rows": rows(ad) or []}
+def read_check(wt, path):
+    """A check file's text, None when it is gone; ContractError when it can't
+    be read."""
+    full = Path(wt) / path
+    if not full.exists():
+        return None
+    try:
+        return full.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ContractError(f"{path} can't be read: {exc}") from None
+
+
+def snapshot(state, ad):
+    """The contract as the files hold it now: what the seal keeps."""
+    text = plan_text(ad)
+    rows, _ = manifest(ad)
+    paths = sorted({row_key(r)[1] for r in rows if row_key(r)[1]})
+    return {"conditions": conditions(ad), "rows": rows, "risk": art.risk(text),
+            "effort": art.review_effort(text),
+            "files": {p: read_check(state["worktree"], p) for p in paths}}
 
 
 def seal(state, ad):
     """Keep the approved contract in state, once: when the checks are first
     committed (or, in a run with none committed, at the coder's first brief)."""
     if state.get("contract") is None:
-        state["contract"] = {**snapshot(ad), "kept": []}
+        try:
+            state["contract"] = {**snapshot(state, ad), "kept": [], "added_files": []}
+        except ContractError:
+            return  # nothing to seal yet: the next try seals it
+        stamp(state)
+
+
+def stamp_of(copy):
+    return hashlib.sha256(json.dumps(copy, sort_keys=True).encode()).hexdigest()
+
+
+def stamp(state):
+    """Note the copy's stamp, after a script changed it."""
+    state["contract_stamp"] = stamp_of(state["contract"])
+
+
+def stamp_problem(state):
+    """Why the approved copy is not what the scripts last left, or None."""
+    copy = state.get("contract")
+    if copy is None:
+        return None
+    if stamp_of(copy) != state.get("contract_stamp"):
+        return ("state.json's approved contract (`contract`) no longer matches the stamp "
+                "the scripts left on it: something edited it by hand. Workers never edit "
+                "state.json; tell the user")
+    return None
 
 
 def is_added(row):
     """Whether MANIFEST.md row `row` says it is a check added during the build."""
     return row.get("Base run", "").strip().lower().startswith(ADDED_BASE)
-
-
-# ---------------------------------------------------------------- check files
-
-def blob(wt, sha, path):
-    from . import protected
-    try:
-        return protected.git(wt, "cat-file", "blob", f"{sha}:{path}")
-    except protected.GuardError:
-        return None
-
-
-def read(wt, path):
-    try:
-        return (Path(wt) / path).read_text(encoding="utf-8", errors="surrogateescape")
-    except OSError:
-        return None
-
-
-def spans(lines, names):
-    """{name: (first, end)} 0-based: each test named in `lines`, from the
-    first line naming it to the next line that starts a test or names another,
-    less the blank lines before that."""
-    starts = {}
-    for name in names:
-        if name and name not in starts:
-            found = next((i for i, ln in enumerate(lines) if name in ln), None)
-            if found is not None:
-                starts[name] = found
-    marks = sorted({i for i, ln in enumerate(lines) if TEST_DEF_RE.search(ln)}
-                   | set(starts.values()))
-    out = {}
-    for name, first in starts.items():
-        end = next((m for m in marks if m > first), len(lines))
-        while end > first + 1 and not lines[end - 1].strip():
-            end -= 1
-        out[name] = (first, end)
-    return out
-
-
-def test_text(text, name, names):
-    """The lines of test `name` in `text`, or None when the text doesn't name it."""
-    if text is None:
-        return None
-    lines = text.splitlines()
-    found = spans(lines, names).get(name)
-    return None if found is None else "\n".join(lines[found[0]:found[1]])
-
-
-def name_at(text, line, names):
-    """The test whose lines hold 1-based `line` of `text`, or None."""
-    for name, (first, end) in spans((text or "").splitlines(), names).items():
-        if first < line <= end:
-            return name
-    return None
-
-
-def sealed_refs(state):
-    """{path: the last tests commit that touched it}."""
-    from . import protected
-    shas = [c["sha"] for c in state.get("tests_commits") or []]
-    if not shas or not state.get("worktree"):
-        return {}
-    try:
-        return protected.references(state["worktree"], shas)
-    except protected.GuardError:
-        return {}
-
-
-def broken_lines(state):
-    """{path: the line numbers a tests commit wrote that changed now, at that
-    commit, or "missing"}."""
-    from . import protected
-    shas = [c["sha"] for c in state.get("tests_commits") or []]
-    if not shas:
-        return {}
-    try:
-        return protected.broken(state["worktree"], shas)
-    except protected.GuardError:
-        return {}
 
 
 # ---------------------------------------------------------------- the diff
@@ -267,97 +257,80 @@ def digest(*parts):
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def key_of(item):
-    if item["group"] == "condition":
-        return f"condition:{item['id']}"
-    return f"check:{item['path']}::{item['name']}"
+def hunks(old, new, limit=HUNK_LINES):
+    """The changed lines from `old` to `new`, `-`/`+` first, at most `limit`,
+    then a line saying how many more."""
+    out = [ln for ln in difflib.unified_diff((old or "").splitlines(),
+                                             (new or "").splitlines(), lineterm="", n=0)
+           if ln[:1] in "+-" and not ln.startswith(("+++", "---"))]
+    return out[:limit] + ([f"… {len(out) - limit} more changed lines"]
+                          if len(out) > limit else [])
 
 
 def diff(state, ad):
     """Every way the contract now differs from the approved copy, conditions
-    changed, added and removed first, then checks changed, removed and added:
-    [{group, kind, id, or path, name and condition; fields (old, new) for a
-    condition; key, digest}]. [] before the seal."""
+    changed, added and removed first, then check files changed, removed and
+    added: [{group, kind, id or path, fields or text and rows, key,
+    digest}]. [] before the seal. Raises ContractError when a file it compares
+    can't be read."""
     copy = state.get("contract")
     if not copy:
         return []
     ad = Path(ad)
     items = []
-    now = conditions(ad / "PLAN.md")
+    now = conditions(ad)
     approved = copy.get("conditions") or {}
-    if now is not None:
-        for cid, fields in now.items():
-            old = approved.get(cid)
-            if old is None:
-                items.append({"group": "condition", "kind": ADDED, "id": cid,
-                              "fields": {f: ("", fields[f]) for f in FIELDS}})
-            elif any(old.get(f, "") != fields[f] for f in FIELDS):
-                items.append({"group": "condition", "kind": CHANGED, "id": cid,
-                              "fields": {f: (old.get(f, ""), fields[f]) for f in FIELDS
-                                         if old.get(f, "") != fields[f]}})
-        for cid, old in approved.items():
-            if cid not in now:
-                items.append({"group": "condition", "kind": REMOVED, "id": cid,
-                              "fields": {f: (old.get(f, ""), "") for f in FIELDS}})
-    current = rows(ad)
-    if current is not None:
-        items += check_items(state, copy.get("rows") or [], current)
+    for cid, fields in now.items():
+        old = approved.get(cid)
+        if old is None:
+            items.append({"group": "condition", "kind": ADDED, "id": cid,
+                          "fields": {f: ("", fields[f]) for f in FIELDS if fields[f]}})
+        elif any(old.get(f, "") != fields[f] for f in FIELDS):
+            items.append({"group": "condition", "kind": CHANGED, "id": cid,
+                          "fields": {f: (old.get(f, ""), fields[f]) for f in FIELDS
+                                     if old.get(f, "") != fields[f]}})
+    for cid, old in approved.items():
+        if cid not in now:
+            items.append({"group": "condition", "kind": REMOVED, "id": cid,
+                          "fields": {f: (old.get(f, ""), "") for f in FIELDS if old.get(f)}})
+    rows, _ = manifest(ad)
+    sealed_rows = copy.get("rows") or []
+    files = copy.get("files") or {}
+    named = {row_key(r)[1] for r in rows if row_key(r)[1]}
+    for path in sorted(set(files) | named | set(copy.get("added_files") or [])):
+        text = read_check(state["worktree"], path)
+        mine = sorted((r for r in rows if row_key(r)[1] == path), key=row_key)
+        base = {"group": "check", "path": path, "rows": mine}
+        if path in files:
+            old_rows = sorted((r for r in sealed_rows if row_key(r)[1] == path), key=row_key)
+            if text is None or not mine:
+                items.append({**base, "kind": CHECK_REMOVED, "text": None,
+                              "hunks": hunks(files[path], text)})
+            elif text != files[path] or mine != old_rows:
+                items.append({**base, "kind": CHECK, "text": text,
+                              "hunks": hunks(files[path], text),
+                              "rows_changed": mine != old_rows})
+        elif text is None or not mine:
+            items.append({**base, "kind": CHECK_REMOVED, "text": None, "hunks": []})
+        else:
+            items.append({**base, "kind": CHECK_ADDED, "text": text,
+                          "conditions": sorted({row_key(r)[0] for r in mine})})
     items.sort(key=lambda i: ORDER.index(i["kind"]))
     for item in items:
-        item["key"] = key_of(item)
+        item["key"] = (f"condition:{item['id']}" if item["group"] == "condition"
+                       else f"check:{item['path']}")
         item["digest"] = digest(item["kind"], item.get("fields"), item.get("text"),
-                                item.get("row"))
-    return items
-
-
-def check_items(state, sealed_rows, current):
-    wt = state["worktree"]
-    refs = sealed_refs(state)
-    broken = broken_lines(state)
-    now_by = {row_key(r): r for r in current}
-    sealed_by = {row_key(r): r for r in sealed_rows}
-    items = []
-    for path in sorted({k[1] for k in list(sealed_by) + list(now_by) if k[1]}):
-        names = sorted({k[2] for k in list(sealed_by) + list(now_by) if k[1] == path})
-        now_text = read(wt, path)
-        ref = refs.get(path)
-        ref_text = blob(wt, ref, path) if ref else None
-        ref_lines = (ref_text or "").splitlines()
-        located = spans(ref_lines, names)
-        for key in [k for k in sealed_by if k[1] == path]:
-            cid, _, name = key
-            base = {"group": "check", "path": path, "name": name, "condition": cid}
-            row = now_by.get(key)
-            new_t = test_text(now_text, name, names)
-            if row is None or now_text is None or (name in located and new_t is None):
-                items.append({**base, "kind": CHECK_REMOVED, "text": None, "row": row})
-            elif row != sealed_by[key] or (name in located and new_t != test_text(
-                    ref_text, name, names)):
-                items.append({**base, "kind": CHECK, "text": new_t, "row": row})
-        hit = broken.get(path)
-        if hit and hit != "missing" and now_text is not None:
-            inside = {i + 1 for first, end in located.values() for i in range(first, end)}
-            outside = [n for n in hit if n not in inside]
-            if outside:
-                now_lines = now_text.splitlines()
-                kept = {i for first, end in spans(now_lines, list(located)).values()
-                        for i in range(first, end)}
-                items.append({"group": "check", "path": path, "name": "",
-                              "condition": None, "kind": CHECK, "row": None,
-                              "text": "\n".join(ln for i, ln in enumerate(now_lines)
-                                                if i not in kept)})
-        for key in [k for k in now_by if k[1] == path and k not in sealed_by]:
-            text = test_text(now_text, key[2], names)
-            items.append({"group": "check", "path": path, "name": key[2],
-                          "condition": key[0], "kind": CHECK_ADDED, "row": now_by[key],
-                          "text": now_text if text is None else text})
+                                item.get("rows"))
     return items
 
 
 def digests(state, ad):
-    """{key: digest} of the diff now: what a brief keeps, so `record` tells
-    what that job changed from what was there before it."""
-    return {item["key"]: item["digest"] for item in diff(state, ad)}
+    """{key: digest} of the diff now, or None when it can't be read: what a
+    brief keeps, so `record` tells what that job moved."""
+    try:
+        return {item["key"]: item["digest"] for item in diff(state, ad)}
+    except ContractError:
+        return None
 
 
 def touched(before, after):
@@ -365,59 +338,83 @@ def touched(before, after):
     return sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
 
 
-def covers(reason, item):
-    """Whether recorded line `reason` gives the reason for `item`."""
-    if item["group"] == "condition":
-        return reason["kind"] in (ADDED, CHANGED) and reason["id"] == item["id"]
-    if reason["kind"] not in (CHECK, CHECK_REMOVED) or reason["path"] != item["path"]:
-        return False
-    if not item["name"]:  # the file's own lines: any line for the file
-        return True
-    if not reason["name"]:  # a file removed whole
-        return item["kind"] == CHECK_REMOVED and reason["kind"] == CHECK_REMOVED
-    return reason["name"] == item["name"]
+def lowered(state, ad):
+    """What the coder lowered of PLAN.md's `Risk:` and `Review effort:`
+    against the approved copy, as lines; raising is fine."""
+    copy = state.get("contract") or {}
+    text = plan_text(ad)
+    out = []
+    for name, now, old, order in (("Risk", art.risk(text), copy.get("risk"), RISK_ORDER),
+                                  ("Review effort", art.review_effort(text),
+                                   copy.get("effort"), EFFORT_ORDER)):
+        if old in order and order.get(now, -1) < order[old]:
+            out.append(f"PLAN.md's `{name}:` reads {now or 'nothing'}, below the {old} the "
+                       "user approved: never lower it (raising it is fine)")
+    return out
 
 
-def reason_for(item, reasons):
-    """The latest of `reasons` for `item` (a check the coder added: its own
-    `check changed` line, else its condition's), or None."""
-    found = [r for r in reasons if covers(r, item)]
-    if not found and item["kind"] == CHECK_ADDED:
-        found = [r for r in reasons if r["kind"] == ADDED and r["id"] == item["condition"]]
-    return found[-1] if found else None
+# ---------------------------------------------------------------- who and why
+
+def logged(state):
+    """{key: {digest, by, reason, n}}: the latest logged change to each item."""
+    out = {}
+    for entry in state.get("log") or []:
+        for key, change in (entry.get("contract_by") or {}).items():
+            out[key] = change
+    return out
 
 
 def with_reasons(state, ad):
-    """The diff, each item with its `reason` (the recorded line, or None)."""
-    reasons = recorded(state, ad)
-    return [{**item, "reason": reason_for(item, reasons)} for item in diff(state, ad)]
+    """The diff, each item with `reason`: who changed it to what it is now and
+    why ({by, reason}), or None when no logged change matches it (an edit by
+    hand)."""
+    found = logged(state)
+    out = []
+    for item in diff(state, ad):
+        change = found.get(item["key"])
+        out.append({**item, "reason": change if change and change.get("digest") ==
+                    item["digest"] else None})
+    return out
 
 
-def apply(state, ad, keys, keep=False):
-    """Take the items `keys` into the approved copy as they are now: another
-    worker's change for the user (the planner's, the tester's, the fixer's).
-    With `keep`, the user's own (the fixer's): `record` refuses a coder that
-    changes them again."""
+def apply(state, ad, keys):
+    """The fixer's change, on the user's words: take the items `keys` into the
+    approved copy as they are now, and keep them. Every other worker's change
+    stays in the diff."""
     copy = state.get("contract")
     if not copy or not keys:
         return
-    now = conditions(Path(ad) / "PLAN.md") or {}
-    current = rows(ad) or []
-    approved = copy.setdefault("conditions", {})
+    snap = snapshot(state, ad)
     for key in keys:
         group, _, ident = key.partition(":")
         if group == "condition":
-            if ident in now:
-                approved[ident] = now[ident]
+            if ident in snap["conditions"]:
+                copy["conditions"][ident] = snap["conditions"][ident]
             else:
-                approved.pop(ident, None)
+                copy["conditions"].pop(ident, None)
             continue
-        path, _, name = ident.partition("::")
-        same = [r for r in current if row_key(r)[1:] == (path, name)] if name else []
-        copy["rows"] = [r for r in copy.get("rows") or []
-                        if not name or row_key(r)[1:] != (path, name)] + same
-    if keep:
-        copy["kept"] = sorted(set(copy.get("kept") or []) | set(keys))
+        copy["rows"] = [r for r in copy.get("rows") or [] if row_key(r)[1] != ident] + [
+            r for r in snap["rows"] if row_key(r)[1] == ident]
+        if ident in snap["files"] and snap["files"][ident] is not None:
+            copy["files"][ident] = snap["files"][ident]
+        else:
+            copy["files"].pop(ident, None)
+        copy["added_files"] = [p for p in copy.get("added_files") or [] if p != ident]
+    copy["kept"] = sorted(set(copy.get("kept") or []) | set(keys))
+    stamp(state)
+
+
+def note_added(state, ad):
+    """Remember each check file the coder added, so its removal is a change."""
+    copy = state.get("contract")
+    if not copy:
+        return
+    rows, _ = manifest(ad)
+    new = {row_key(r)[1] for r in rows if row_key(r)[1]} - set(copy.get("files") or {})
+    merged = sorted(set(copy.get("added_files") or []) | new)
+    if merged != copy.get("added_files"):
+        copy["added_files"] = merged
+        stamp(state)
 
 
 # ---------------------------------------------------------------- shown to people
@@ -427,37 +424,47 @@ def describe(item):
     if item["group"] == "condition":
         cid, fields = item["id"], item["fields"]
         if item["kind"] == ADDED:
-            return f"Condition {cid} added during the build: \"{fields['text'][1]}\""
+            return f"Condition {cid} added: \"{fields['text'][1]}\""
         if item["kind"] == REMOVED:
-            return f"Condition {cid} removed during the build (it read \"{fields['text'][0]}\")"
-        return f"Condition {cid} changed during the build: " + "; ".join(
-            f"{FIELD_NAMES[f]} now \"{new}\", was \"{old}\""
-            for f, (old, new) in fields.items())
-    where = f"`{item['path']}`" + (f" › {item['name']}" if item["name"] else
-                                   " (its lines outside a named test)")
+            return f"Condition {cid} removed (it read \"{fields['text'][0]}\")"
+        return f"Condition {cid} changed: " + "; ".join(
+            f"{FIELD_NAMES[f]} now \"{new}\", was \"{old}\"" for f, (old, new) in fields.items())
     verb = {CHECK: "changed", CHECK_REMOVED: "removed", CHECK_ADDED: "added"}[item["kind"]]
-    return f"Acceptance check {verb} during the build: {where}"
+    line = f"Acceptance check file {verb}: `{item['path']}`"
+    if item["kind"] == CHECK_ADDED:
+        line += " (for " + ", ".join(item["conditions"]) + ")"
+    elif item.get("hunks"):
+        shown = [h for h in item["hunks"] if not h.startswith("…")][:3]
+        line += " (" + " · ".join(f"`{h[:80]}`" for h in shown) + (
+            f", {len(item['hunks']) - len(shown)} more" if len(item["hunks"]) > len(shown)
+            else "") + ")"
+    elif item.get("rows_changed"):
+        line += " (its MANIFEST.md rows)"
+    return line
 
 
 def because(item):
     reason = item.get("reason")
-    return (f" — {reason['reason']} (coder #{reason['n']})" if reason
+    return (f" — {reason['reason']} ({reason['by']})" if reason
             else " — no reason recorded")
 
 
 REVERSE = {ADDED: "drop it", CHANGED: "reverse it", REMOVED: "restore it",
-           CHECK: "put the check back", CHECK_REMOVED: "restore the check"}
-
-
-def shown(items):
-    """The items a gate lists: a check the coder added comes with the
-    condition it added."""
-    return [i for i in items if i["kind"] != CHECK_ADDED]
+           CHECK: "put the check back", CHECK_REMOVED: "restore the check",
+           CHECK_ADDED: "drop the check"}
 
 
 def gate_line(item):
     return (describe(item) + because(item) + ". Accept it, or answer Fix these first "
             f"naming it to {REVERSE[item['kind']]}")
+
+
+def shown(items):
+    """The items a gate lists: a check file added with a condition added
+    comes with that condition."""
+    added = {i["id"] for i in items if i["kind"] == ADDED}
+    return [i for i in items if not (i["kind"] == CHECK_ADDED
+                                     and set(i["conditions"]) <= added)]
 
 
 def gate_items(state, ad):
@@ -466,35 +473,37 @@ def gate_items(state, ad):
 
 
 def brief_text(state, ad):
-    """The reviewer's contract_changes slot: each change with its reason and
-    where to see it, or `none`."""
-    refs = sealed_refs(state)
+    """The reviewer's contract_changes slot: each change, its reason, and a
+    changed check file's lines, or `none`."""
     lines = []
     for item in with_reasons(state, ad):
-        line = "- " + describe(item) + because(item)
-        if item["group"] == "check" and refs.get(item["path"]):
-            line += (f"; `git -C {state['worktree']} diff {refs[item['path']]} -- "
-                     f"{item['path']}` shows it")
-        lines.append(line)
+        lines.append("- " + describe(item) + because(item))
+        lines += [f"    {h}" for h in item.get("hunks") or []]
     return "\n".join(lines) or "none"
 
 
-def excuses(state, row, items):
-    """Whether check-tests.py's integrity row `row` (ACCEPTANCE_MODIFIED at
-    `path:line` of the sealed file, or ACCEPTANCE_MISSING at `path`) is a
-    change the diff lists with its reason: the test at that line, or every
-    removed test of a missing file. The PR description lists the change in its
-    place; a finding on another test of the same file stays."""
+def kept_text(state):
+    """The coder's and the reviewer's contract_kept slot: each item the user
+    settled at a gate or a stop, as the approved copy holds it, or `none`."""
+    copy = state.get("contract") or {}
+    lines = []
+    for key in copy.get("kept") or []:
+        group, _, ident = key.partition(":")
+        if group == "condition":
+            words = (copy.get("conditions") or {}).get(ident, {}).get("text")
+            lines.append(f"- condition {ident}: " + (f"\"{words}\"" if words else "removed"))
+        else:
+            lines.append(f"- check file `{ident}`: as the user left it"
+                         if ident in (copy.get("files") or {}) else
+                         f"- check file `{ident}`: removed")
+    return "\n".join(lines) or "none"
+
+
+def excuses(row, items):
+    """Whether check-tests.py's ACCEPTANCE_* row `row` is on a check file the
+    diff lists with its reason: the PR description lists that change instead."""
     if not row.get("Finding", "").strip("` ").upper().startswith("ACCEPTANCE_"):
         return False
-    path, _, line = row.get("Location", "").strip("` ").partition(":")
-    mine = [i for i in items if i["group"] == "check" and i["path"] == path
-            and i["kind"] in (CHECK, CHECK_REMOVED)]
-    if not line.lstrip("-").isdigit():
-        return bool(mine) and all(i.get("reason") for i in mine)
-    names = sorted({row_key(r)[2] for r in (state.get("contract") or {}).get("rows") or []
-                    if row_key(r)[1] == path})
-    ref = sealed_refs(state).get(path)
-    name = name_at(blob(state["worktree"], ref, path) if ref else None,
-                   int(line.lstrip("-")), names) or ""
-    return any(i["name"] == name and i.get("reason") for i in mine)
+    path = row.get("Location", "").strip("` ").partition(":")[0]
+    return any(i["group"] == "check" and i["path"] == path and i.get("reason")
+               for i in items)

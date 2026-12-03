@@ -167,20 +167,25 @@ inventory rows it touches, since line numbers move.
    - Today the coder can't touch a check or a condition, has no channel to
      report one, and the run stops (stop 9 at the gate, or stop 20 when a later
      worker finds a spec problem).
-   - As built: the first tests commit seals the contract: state.json's
+      - As built: the first tests commit seals the contract: state.json's
      `contract` keeps the approved conditions (words, Example, Edge, Verify
-     by) and MANIFEST.md rows, where no worker edits them. Every change is
-     the diff of PLAN.md, MANIFEST.md and the check files against that copy
-     and the sealing commit (`lib/contract.py`): a condition added, changed
-     or removed; a sealed check changed (found by its test name) or removed;
-     a check added. The coder's deviations lines (``- check changed:
-     `<path>` :: "<test>" — <why>``, `- check removed: …`, `- condition
-     added: <id> — <why>`, `- condition changed: <id> — <why>`) give only
-     the reason. `record` refuses a change the job made with no reason, an
-     approved condition removed, a check added to an approved condition, and
-     a change to an item the user kept; `commit` refuses a sealed check
-     changed with no reason. The planner's, tester's and fixer's changes go
-     into the copy; the fixer's (the user's reversal at a gate) are kept.
+     by, Not automatable rows), `Risk:` and `Review effort:`, the MANIFEST.md
+     rows and each check file's full text, with a stamp `record` and
+     `commit` check. Every change is the diff of PLAN.md, MANIFEST.md and the
+     check files against that copy, file by file, with no reading of any
+     test language (`lib/contract.py`): a condition added, changed or
+     removed; a check file changed anywhere, removed or added. The coder's
+     deviations lines (``- check changed: `<path>` — <why>``, `- check added:
+     …`, `- check removed: …`, `- condition added: <id> — <why>`,
+     `- condition changed: <id> — <why>`) give only the reason, and the
+     reason is logged on the result's log entry. `record` refuses a change
+     the job made with no reason, an approved condition removed, a lowered
+     tier or effort, a condition left without a check, a change to an item
+     the user kept, and a diff it can't read; `commit` refuses a check file
+     changed with no reason, and exits 2 on a diff it can't read. A
+     planner's or tester's change after the seal is listed with its brief's
+     reason, never absorbed; only the fixer's (the user's words) becomes the
+     approved contract, kept.
      The gates, the PR body and the reviewer's `contract_changes` all show
      the diff with its reasons; the main gate asks about a change made since
      the ready-for-review gate. The new must-fix category `contract`

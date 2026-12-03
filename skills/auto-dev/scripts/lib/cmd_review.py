@@ -64,8 +64,9 @@ The gate summaries (post-plan, pr, ready, main)
     stop. The pr and ready gates list first, before any other decision, each
     change to the contract the diff against the approved copy shows
     (lib/contract.py): each condition changed, added or removed, then each
-    acceptance check changed or removed, with the coder's reason, for the
-    user to accept, or reverse by answering Fix these first naming it. The
+    acceptance check file changed, removed or added, with who changed it and
+    why, for the user to accept, or reverse by answering Fix these first
+    naming it (a comparison that can't be read is exit 2). The
     main gate lists one the ready-for-review gate showed under its checks, as
     seen there (state.json's contract_seen, saved when that gate is asked),
     and one made since as a decision, first.
@@ -567,8 +568,8 @@ def pr_summary(state, ad, args, reviewed=True):
                        + ", ".join(gate_entries))
     # The contract is the user's: each change the coder made to it comes
     # before everything else, for the user to accept or reverse.
-    for item in contract.gate_items(state, ad):
-        view.decide(item)
+    for item in contract.shown(contract_items(state, ad)):
+        view.decide(contract.gate_line(item))
     for item in deviation_lines(state, ad, items=True):
         view.decide(f"The coder built it differently from the plan you approved: {item}")
     if reviewed:
@@ -579,6 +580,16 @@ def pr_summary(state, ad, args, reviewed=True):
                           "finding ships listed in the PR body")
     view.checks += overrides.summary_lines(state)
     return view
+
+
+def contract_items(state, ad):
+    """The contract's changes with their reasons (lib/contract.py); a gate is
+    never asked on a comparison that can't be read (exit 2)."""
+    try:
+        return contract.with_reasons(state, ad)
+    except contract.ContractError as exc:
+        raise Fail(f"cannot compare the contract with the one the user approved: {exc}",
+                   CANNOT_RUN, "ERROR") from None
 
 
 def deviation_lines(state, ad, items=False):
@@ -661,7 +672,7 @@ def main_summary(state, ad, args):
     # A contract change the ready-for-review gate never showed (made since,
     # say from a PR comment) is the user's to decide here, first.
     seen = state.get("contract_seen") or {}
-    changes = contract.shown(contract.with_reasons(state, ad))
+    changes = contract.shown(contract_items(state, ad))
     for item in changes:
         if seen.get(item["key"]) != item["digest"]:
             view.decide("Made since the ready-for-review gate: " + contract.gate_line(item))

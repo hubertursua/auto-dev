@@ -220,12 +220,14 @@ write the code judges that evidence against the diff.
 - **Diffed against their commit.** From then on every line a tests commit
   added stays diffed against it: `check-tests.py` reports any change to one,
   even in a file the coder's tests share, so the seal is visible rather than
-  locked. The coder may change a check the build shows wrong, but only with
-  its reason recorded, test by test: `record` refuses a coder's result that
-  changed a check (found by its test name in the file, or its `MANIFEST.md`
-  row) with no `check changed` line naming that test, and `commit` refuses
-  such a change too. A check the coder adds with a condition is held the same
-  way from then on. The acceptance tester (re-pointing checks after a plan
+  locked. The run also keeps the text of each check file as it was sealed,
+  and compares each file whole: a change anywhere in it (an assertion, an
+  import, a mock, a skip) is a change to the checks. The coder may change a
+  check file the build shows wrong, but only with its reason recorded:
+  `record` refuses a coder's result that changed one with no `check changed`
+  line naming that file, and `commit` refuses such a change too. The coder
+  writes its own tests in files of its own. A check file the coder adds is
+  held the same way from then on. The acceptance tester (re-pointing checks after a plan
   revision) or the fixer (at your instruction) changes checks as a new tests
   commit: only what that worker changed, leaving out the coder's own lines in
   a shared file (the whole file, noted, when the two can't be taken apart).
@@ -384,16 +386,22 @@ write the code judges that evidence against the diff.
   Later work may show that a plan step, an acceptance check or the plan's
   conditions themselves are wrong. The coder has the most context on what the
   build needs, so it acts on what it finds: a wrong plan step it builds the
-  way that works; a wrong check it changes (or removes); a gap (a missing
-  edge, or a whole missing condition) it adds to `PLAN.md` as a condition,
-  with its checks; a wrong condition it changes in `PLAN.md`, and builds what
-  it believes is right. The run doesn't stop for any of these. When the
-  checks are first committed, the run keeps the approved conditions and
-  check rows in `state.json`, where no worker edits them, and finds every
-  change by comparing against that copy and the sealing commit; the coder
-  gives each change its reason in `deviations/coder-<n>.md`, and `record`
-  refuses a change with none, an approved condition removed, or a check
-  added to an approved condition. The reviewer
+  way that works; a wrong check it changes (or removes); a missing check it
+  adds, and a whole missing condition it adds to `PLAN.md`, with its checks;
+  a wrong condition it changes in `PLAN.md`, and builds what it believes is
+  right. The run doesn't stop for any of these. When the checks are first
+  committed, the run keeps a copy of the approved contract in `state.json`
+  (the conditions, their Not automatable rows, the check rows, each check
+  file's text, the risk tier and review effort) and finds every change by
+  comparing against it, file by file. Workers are told never to edit
+  `state.json`; the scripts keep a stamp of the copy, and `record` refuses a
+  coder whose run left it changed. The coder gives each change its reason in
+  `deviations/coder-<n>.md`, and `record` refuses a change with none, an
+  approved condition removed, a lowered risk tier or review effort, or a
+  condition left without a check. A plan revision after the seal (the
+  planner's, or the tester's re-pointing of checks) is listed the same way,
+  with the revision's reason; only your own change, through the fixer,
+  becomes the approved contract. The reviewer
   judges each one (a check change that weakens its condition, a condition
   changed to fit the code rather than the ask, or one added outside the task
   is a must-fix `contract` finding, back to the coder), and the
@@ -1275,12 +1283,14 @@ Autonomous but bounded:
   new job); a second miss stops the run and asks you. Any other worker that
   returns no result is sent the same brief again, up to three spawns.
 - **The contract is yours, and no change to it is silent.** Once the
-  planner has returned the plan, only the coder (when the build shows a check
-  or a condition wrong, or a condition missing) and you (through the fixer)
-  change the conditions and the checks. Each change is found by comparing
-  against the approved copy the run keeps in `state.json`, and each coder
-  change carries its reason: `record` refuses one with none, or that removed
-  an approved condition, `check-tests.py` keeps every check diffed against
+  checks are committed, the coder (when the build shows a check or a
+  condition wrong, or one missing), a plan revision, and you (through the
+  fixer) change the conditions and the checks. Each change is found by
+  comparing against the approved copy the run keeps in `state.json` (workers
+  are told never to edit it, and `record` refuses a coder whose run left the
+  copy unlike the stamp the scripts keep of it), and each carries its reason:
+  `record` refuses a coder's change with none, or that removed an approved
+  condition, `check-tests.py` keeps every check diffed against
   the commit that wrote it, the reviewer judges each change, and the
   ready-for-review gate lists every one first (the main gate, one made since),
   so nothing merges without you seeing it. What you restored at a gate is

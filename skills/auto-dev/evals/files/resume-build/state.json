@@ -47,27 +47,37 @@
     "total": 4
   },
   "contract": {
+    "added_files": [],
     "conditions": {
       "P1": {
         "edge": "an invalid date is rejected \u2192 400",
         "example": "Given todo 7, when its due date is set to 2026-01-02, then the list shows 2026-01-02.",
+        "not automatable": "",
         "text": "A todo can carry a due date that the list shows next to its title",
         "verify": "integration"
       },
       "P2": {
         "edge": "none \u2014 every todo has a place in the order",
         "example": "Given two todos, when listed, then the earlier one is first.",
+        "not automatable": "",
         "text": "The list sorts todos by due date with the earliest first",
         "verify": "unit"
       },
       "PS1": {
         "edge": "",
         "example": "Given user B, when B sets A's due date, then it is refused with 404.",
+        "not automatable": "",
         "text": "Only the owner can set a todo's due date",
         "verify": "integration"
       }
     },
+    "effort": "high",
+    "files": {
+      "src/due.acceptance.test.ts": "test",
+      "src/sort.acceptance.test.ts": "test"
+    },
     "kept": [],
+    "risk": "high",
     "rows": [
       {
         "#": "P1",
@@ -107,6 +117,7 @@
       }
     ]
   },
+  "contract_stamp": "c7b02dd39f8131f467973c3acc290f74cf7952f992d31f561a2da72c509d8f17",
   "created": "2026-10-20T02:04:32+00:00",
   "events": 10,
   "gate_codes": {

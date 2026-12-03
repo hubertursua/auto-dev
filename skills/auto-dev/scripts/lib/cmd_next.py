@@ -1838,7 +1838,8 @@ def gate_question(c, gate, answers, rule):
         c.quiet = True
     if gate == "ready" and not c.readonly:
         # The contract changes this gate shows: the main gate names any since.
-        seen = {i["key"]: i["digest"] for i in contract.shown(contract.diff(c.state, c.ad))}
+        seen = {i["key"]: i["digest"]
+                for i in contract.shown(cmd_review.contract_items(c.state, c.ad))}
         if c.state.get("contract_seen") != seen:
             c.state["contract_seen"] = seen
             c.quiet = True
@@ -3107,8 +3108,13 @@ def committed_by_hand(c, sha, fix):
     head = git(c.wt, "rev-parse", "HEAD").strip()
     if head in (sha, c.p6.get("unverified_commit")):
         return None, None
-    if cmd_ship.changed_checks(c.state):
-        return None, None
+    try:
+        if cmd_ship.changed_checks(c.state):
+            return None, None
+    except Fail as exc:
+        if exc.code == CANNOT_RUN:
+            raise
+        return None, None  # `commit` refuses it too, and says why
     if check_fresh(c, "--ref", head, *cmd_ship.fresh_phase(c.state)):
         return None, None
     p = correction_pass(c, fix)

@@ -135,8 +135,10 @@ own commit (the latest whose subject starts `test: acceptance checks`; `git -C
 Make them pass. A check stays as its commit has it unless the build shows
 it is wrong: then change it as _Changing the contract_ (below) says, never to
 get wrong code past it. `check-tests.py` compares every line that commit added
-against it, so each change is visible to the reviewer and the user. Add your
-own tests freely, in those files too.
+against it, so each change is visible to the reviewer and the user. Write
+your own tests in test files of your own, never inside a file that holds
+acceptance checks: a change anywhere in such a file is a change to the
+checks, and needs its reason.
 
 Tests are evidence, so keep them honest. A later, independent check audits every
 test change:
@@ -146,9 +148,8 @@ test change:
 - Never make a test pass by special-casing its inputs, detecting the test
   environment, hard-coding the expected value, or mocking out the very behavior
   the test names. Every test you add must fail if that behavior breaks.
-- Change an acceptance check only as _Changing the contract_ says. A file
-  that holds one may hold other tests too: you may edit those, and add your
-  own.
+- Change an acceptance check, or anything else in a file that holds one,
+  only as _Changing the contract_ says.
 If the plan conflicts with the code as you find it, or a step can only be made
 green by breaking one of these rules, STOP that step — do not force it. Report it
 under BLOCKED and carry on with the steps it does not affect.
@@ -711,42 +712,52 @@ on {{artifact_dir}}/SPEC_EVAL.md and fix anything it reports.
 PLAN.md's conditions and the acceptance checks are the contract the user
 approved, and you have the most context on what the build really needs. When
 the build shows part of it is wrong, change it yourself rather than stop or
-build around it, and say why: the run keeps the approved copy where you can't
-edit it, finds each change by comparing against it, and the reviewer judges
-each one; the ready-for-review gate shows each one to the user first, to
-accept or reverse.
+build around it, and say why. When the checks were committed the run kept a
+copy of the approved contract in state.json (never edit
+{{artifact_dir}}/state.json: `record` refuses your return when that copy no
+longer matches the stamp the scripts keep of it) and finds each change by
+comparing against it, file by file: a check file changed anywhere (an
+import, a mock or a skip as much as an assertion) is a change to it. The
+reviewer judges each change, and the ready-for-review gate shows each one to
+the user first, to accept or reverse.
 
 - **A check is wrong, its condition right** (it asserts what the condition
-  doesn't say, or can't fail when the condition is unmet): change the check so
-  it tests what the condition says. Keep its test name, so its MANIFEST.md row
-  stays its own. Record ``- check changed: `<path>` :: "<test name>" — <why
-  the check was wrong>``: one line per test you change. A check that can't be
-  saved you remove, with its row: ``- check removed: `<path>` :: "<test
-  name>" — <why>``.
-- **A gap** (an edge the task needs that no condition covers, or a whole
-  missing condition): add a condition to PLAN.md after the last one in its
-  section, with the next free code (`P<k>`, or `PS<k>` for a security
-  criterion), in the shape the others have. Write its checks where the repo
-  would put a test for that code, add their rows to
+  doesn't say, or can't fail when the condition is unmet): change the check
+  so it tests what the condition says, keeping its test name. Record one
+  line per file you change: ``- check changed: `<path>` :: "<test name>" —
+  <why the check was wrong>`` (the test name is for the reader, and may be
+  left out). A check file that can't be saved you remove, with its rows:
+  ``- check removed: `<path>` — <why>``.
+- **A missing check** (an edge an approved condition asks for that no check
+  covers): write it in a test file of its own, add its MANIFEST.md row with
+  the Base run `not run (added during the build)`, and record ``- check added:
+  `<path>` — <why>``.
+- **A gap** (a whole condition the task needs that PLAN.md lacks): add a
+  condition to PLAN.md after the last one in its section, with the next free
+  code (`P<k>`, or `PS<k>` for a security criterion), in the shape the others
+  have. Write its checks in test files of their own, add their rows to
   {{artifact_dir}}/acceptance/MANIFEST.md with the Base run `not run (added
   during the build)`, and verify it like any other condition. Record
-  `- condition added: <id> — <why the task needs it>`. A check you add
-  belongs to a condition you add, never to one the user approved.
+  `- condition added: <id> — <why the task needs it>`.
 - **A condition is wrong** (the build shows the task needs something else,
   or it contradicts the code or the ticket): build what you believe is right,
-  change the condition's words (and its Example, Edge and Verify by as
-  needed) and its checks to match. Record `- condition changed: <id> —
-  <why>`.
+  change the condition's words (and its Example, Edge, Verify by and Not
+  automatable rows as needed) and its checks to match. Record `- condition
+  changed: <id> — <why>`.
 
-Each record line goes in {{deviations_file}}, with the deviations below; the
-reason is all it gives, since what changed comes from the comparison. A
+Each record line goes in {{deviations_file}}, with the deviations below; it
+gives the reason only, since what changed comes from the comparison. A check
+you added is held the same way from then on: a later change to it, or its
+removal, needs a line too, and no condition may be left without a check. A
 change you later find wrong you put back as it was: it then needs no line.
 Change the contract only for what the build shows, never to get wrong code
-past a check. Never remove a condition the user approved: change it. A
-change the user reversed at a gate is theirs: build to it. Change nothing
-else in PLAN.md, and in MANIFEST.md only the rows of checks you add or
-change. `record` refuses a return with a change it finds no reason for, a
-second change to a check you added with no line for it, or any of these.
+past a check. Never remove a condition the user approved: change it. Never
+lower PLAN.md's `Risk:` or `Review effort:`. What the user settled at a gate
+or a stop is theirs: build to it, and change none of it ({{contract_kept}}).
+PLAN.md's Assumptions are not compared: keep them true. Change nothing else
+in PLAN.md, and in MANIFEST.md only the rows of checks you add, change or
+remove. `record` refuses a return with a change it finds no reason for, or
+any of these.
 
 ## Deviations from the plan
 

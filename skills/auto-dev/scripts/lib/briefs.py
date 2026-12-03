@@ -40,7 +40,7 @@ AUTO = {"worktree", "artifact_dir", "skill_dir", "base", "branch", "task", "tick
         "tree", "cut", "pr",
         "triage_file", "checks_file",
         "answer_file", "blocked_file", "deviations_file", "spec_problem_file",
-        "fix_report", "contract_changes"}
+        "fix_report", "contract_changes", "contract_kept"}
 CALLER = {"repo", "draft_path", "scope", "mode", "report", "blocked", "failing",
           "question", "corrections_file", "instruction", "stopped"}
 OPTIONAL = {"ambiguous", "direction", "files", "since", "what_changed",
