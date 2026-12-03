@@ -190,7 +190,6 @@ worker's model and tools are fixed by its agent file:
 | Code reviewer, ×3 panel + re-votes (Phase 6, high risk) | `auto-dev:code-reviewer` | `opus` · high | — |
 | Review judge (Phase 6, high risk) | `auto-dev:review-judge` | `opus` · high | — |
 | Security reviewer (Phase 6, high risk) | `auto-dev:security-reviewer` | `opus` · high | — |
-| Security reviewer, sensitive paths (Phase 6, high risk) | `auto-dev:security-reviewer-sensitive` | `opus` · high | — |
 | Triager: red CI, human PR comments (Phase 6) | `auto-dev:triager` | `sonnet` · high | — |
 | Your read-and-answer lookups | `auto-dev:lookup` | `haiku` · medium | — |
 | Fixer: the user's instruction at a stop or the ready-for-review gate | `auto-dev:fixer` | `opus` · high | — |

@@ -96,7 +96,6 @@ DEFAULT_KEYS = {"coder": {"deviations": "0"}, "verifier": {"spec_problems": "0"}
                 "reviewer": {"spec_problems": "0"},
                 "review-judge": {"spec_problems": "0"},
                 "security-reviewer": {"spec_problems": "0"},
-                "security-reviewer-sensitive": {"spec_problems": "0"},
                 "triager": {"spec_problems": "0"}}
 
 
@@ -1955,8 +1954,7 @@ class ShipTest(NextCase):
         self.draft_pr()
         state = self.state()
         self.assertFalse([b for b in state["briefs"] if b["worker"] in (
-            "code-reviewer", "review-judge", "security-reviewer",
-            "security-reviewer-sensitive")])
+            "code-reviewer", "review-judge", "security-reviewer")])
         pushed = state["marks"]["pushed"]["seq"]
         published = state["phase6"]["body"]["published_seq"]
         log = [json.loads(ln) for ln in (self.tmp / "gh.log").read_text().splitlines()]
@@ -2528,10 +2526,43 @@ class ShipTest(NextCase):
         self.verifier_answer(again[0])
         out = self.next(0)
         self.assertEqual(sorted({w for w, _ in self.spawned(out)}),
-                         ["code-reviewer", "security-reviewer-sensitive"])
+                         ["code-reviewer", "security-reviewer"])
         sec = next(j for j in self.spawned(out) if j[0].startswith("security"))
         # The panel of this pass has written nothing yet: no stale leads.
         self.assertEqual(self.sets(*sec)["leads"], "none")
+
+    def security_brief(self, criteria=True):
+        """The panel's spawn on a high-risk pass: (the security reviewer's
+        agent type, its brief values). Without `criteria`, PLAN.md loses its
+        Security/Compliance criteria before the pass starts."""
+        self.draft_pr()
+        if not criteria:
+            plan = self.dir / "PLAN.md"
+            text = plan.read_text()
+            plan.write_text(text.split("## Security/Compliance criteria")[0]
+                            + "## Size check" + text.split("## Size check")[1])
+        self.verifier_first()
+        out = self.next(0)
+        jobs = self.spawned(out)
+        sec = next(j for j in jobs if j[0].startswith("security"))
+        values = {}
+        for line in (self.dir / "briefs" / f"{sec[0]}-{sec[1]}.md"
+                     ).read_text().splitlines()[1:]:
+            if not line.startswith("  "):
+                name, _, value = line.partition(": ")
+                values[name] = value
+        return out["AGENT"][jobs.index(sec)], values
+
+    def test_security_criteria_weight_the_sensitive_paths_in_the_one_reviewer(self):
+        agent, values = self.security_brief()
+        self.assertEqual(agent, "auto-dev:security-reviewer")
+        self.assertEqual(values["sensitive_weight"],
+                         "Weight the sensitive paths `PLAN.md` names hardest.")
+
+    def test_a_plan_without_security_criteria_gets_none_for_the_weight(self):
+        agent, values = self.security_brief(criteria=False)
+        self.assertEqual(agent, "auto-dev:security-reviewer")
+        self.assertEqual(values["sensitive_weight"], "none")
 
     def test_a_security_must_fix_is_verified_then_corrected(self):
         self.draft_pr()
@@ -2575,7 +2606,7 @@ class ShipTest(NextCase):
         review = CLEAN_REVIEW.replace("## Security leads\nnone",
                                       f"## Security leads\n{lead}\n{covered}")
         self.assertEqual(self.panel(review), [])
-        _, jobs = self.expect("security-reviewer-sensitive")
+        _, jobs = self.expect("security-reviewer")
         self.assertEqual(self.sets(*jobs[0])["leads"], lead)
         self.assertEqual(self.state()["phase6"]["security_run"], 2)
         self.answer(*jobs[0], "CLEAN", must_fix="0", pre_existing="0")
@@ -2598,7 +2629,7 @@ class ShipTest(NextCase):
              ).write_text(r_report("none"))
             self.answer(w, n, "REVIEWED", findings="0", leads="0")
         (self.dir / "CODE_REVIEW.md").write_text(CLEAN_REVIEW.format(tree=self.tree()))
-        _, jobs = self.expect("security-reviewer-sensitive")
+        _, jobs = self.expect("security-reviewer")
         self.assertEqual(self.sets(*jobs[0])["leads"], "none")
 
     def test_with_no_round_left_open_findings_go_to_the_gate_after_the_leads_run(self):
@@ -2619,7 +2650,7 @@ class ShipTest(NextCase):
         self.answer(*jobs[0], "VERIFIED", must_fix_open="1", revote="0")
         # No round for the correction, but the lead still gets its security run:
         # the gate can only name what someone checked.
-        _, jobs = self.expect("security-reviewer-sensitive")
+        _, jobs = self.expect("security-reviewer")
         self.assertEqual(self.sets(*jobs[0])["leads"], lead)
         (self.dir / "SECURITY_REVIEW.md").write_text(SECURITY_MUST_FIX.format(
             tree=self.tree()))
@@ -2642,7 +2673,7 @@ class ShipTest(NextCase):
         self.panel(CLEAN_REVIEW.replace("## Security leads\nnone",
                                         f"## Security leads\n{leads}"),
                    security=(refuted, "CLEAN", "0", "0"))
-        _, jobs = self.expect("security-reviewer-sensitive")
+        _, jobs = self.expect("security-reviewer")
         sent = self.sets(*jobs[0])["leads"]
         self.assertIn("`src/due.ts:9` — the owner is not checked when a todo's date", sent)
         self.assertIn("is moved (raised by R2)", sent)
@@ -2655,14 +2686,14 @@ class ShipTest(NextCase):
                 "the security review")
         self.panel(CLEAN_REVIEW.replace("## Security leads\nnone",
                                         f"## Security leads\n{lead}"))
-        _, jobs = self.expect("security-reviewer-sensitive")
+        _, jobs = self.expect("security-reviewer")
         sets = self.sets(*jobs[0])
         # The pass's first run covered the whole change: this one skips
         # /security-review and follows the leads.
         self.assertIn("leads", sets["focus"])
         self.assertNotEqual(sets["focus"], "none")
         self.answer(*jobs[0], "", status="failed")
-        _, again = self.expect("security-reviewer-sensitive", "", status="failed")
+        _, again = self.expect("security-reviewer", "", status="failed")
         self.assertEqual(self.sets(*again[0])["focus"], sets["focus"])
         self.assertEqual(self.sets(*again[0])["leads"], sets["leads"])
 
@@ -2699,7 +2730,7 @@ class ShipTest(NextCase):
                 (self.dir / "review" / "pass-1" / f"{self.sets(w, n)['reviewer']}.md"
                  ).write_text(r_report("none"))
                 self.answer(w, n, "REVIEWED", findings="0", leads="0")
-        _, again = self.expect("security-reviewer-sensitive", "", status="failed")
+        _, again = self.expect("security-reviewer", "", status="failed")
         self.assertEqual(len(again), 1)
         self.assertEqual(self.sets(*again[0])["leads"], "none")
         out = self.next(4)
@@ -2716,7 +2747,7 @@ class ShipTest(NextCase):
                 (self.dir / "review" / "pass-1" / f"{self.sets(w, n)['reviewer']}.md"
                  ).write_text(r_report("none"))
                 self.answer(w, n, "REVIEWED", findings="0", leads="0")
-        _, again = self.expect("security-reviewer-sensitive")
+        _, again = self.expect("security-reviewer")
         brief = (self.dir / "briefs" / f"{again[0][0]}-{again[0][1]}.md").read_text()
         self.assertIn("returned `blocked`, and the run spawned you again once", brief)
 
@@ -3961,7 +3992,7 @@ class HandCommitTest(NextCase):
         self.panel_returns(panel)
         self.expect("review-judge", "CLEAN", must_fix_open="0", revote="0")
         self.retried_at_the_stamped_stop(earlier, self.next(4))
-        _, (sec,) = self.expect("security-reviewer-sensitive")  # out again
+        _, (sec,) = self.expect("security-reviewer")  # out again
         head = self.commit_and_push_by_hand("fix: guard sort")  # before it reads it
         (self.dir / "SECURITY_REVIEW.md").write_text(SECURITY_REVIEW.format(tree=self.tree()))
         self.answer(*sec, "CLEAN", must_fix="0", pre_existing="0")
@@ -3992,7 +4023,7 @@ class HandCommitTest(NextCase):
         self.expect("review-judge", "CLEAN", must_fix_open="0", revote="0")
         # The `next` that finds the pass returned stamps its end, then sends
         # the leads out.
-        _, (sec,) = self.expect("security-reviewer-sensitive")
+        _, (sec,) = self.expect("security-reviewer")
         self.assertEqual(self.sets(*sec)["leads"], lead)
         head = self.commit_and_push_by_hand("fix: guard sort")  # while it is out
         (self.dir / "SECURITY_REVIEW.md").write_text(SECURITY_REVIEW.format(tree=self.tree()))

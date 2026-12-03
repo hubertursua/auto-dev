@@ -26,7 +26,7 @@ brief lookup --out <dir> --set worktree=<repo> --set question='<question>'
     overrides), and job N is marked replaced, so `next` never re-spawns it
     too. Without --retry it is `none`. It refuses when a slot the worker needs has no value.
     A brief for a worker that judges against PLAN.md and may report it wrong
-    (the verifier, the reviewer, the review judge, the security reviewers,
+    (the verifier, the reviewer, the review judge, the security reviewer,
     the triager)
     keeps PLAN.md's digest on its state entry (a --retry keeps the first
     brief's): `record` refuses a return that changed PLAN.md.
@@ -110,7 +110,7 @@ record <worker> <n>
     report or votes, CODE_REVIEW.md and SECURITY_REVIEW.md. Each must exist.
     Spec problems (spec-problems/<worker>-<n>.md, counted by the result's
     `spec_problems` key): only the verifier, the reviewer, the review judge in consolidate
-    mode, the security reviewers and the triager in human mode may report one;
+    mode, the security reviewer and the triager in human mode may report one;
     the count must match the file's `- condition <id>: <why>` and `- missing:
     <why>` lines, and each id must be a condition or criterion PLAN.md has.
     Such a worker's return is refused, whatever its status, when PLAN.md
@@ -214,7 +214,7 @@ VERDICTS = {"met", "partial", "unmet", "manual"}
 # The workers that judge against PLAN.md and may report a criterion wrong or
 # missing (spec-problems/<worker>-<n>.md); they never edit PLAN.md.
 SPEC_JUDGES = ("verifier", "reviewer", "review-judge", "security-reviewer",
-               "security-reviewer-sensitive", "triager")
+               "triager")
 # The planner's keys `next` acts on, compared word for word.
 PLANNER_VALUES = {"reading": {"none", "tester", "other"},
                   "entry_points_changed": {"none", "yes", "no"}}
@@ -866,9 +866,16 @@ def run_recipe(ad):
     return recipe.brief_text(st.load(ad), ad)
 
 
+def sensitive_weight(ad):
+    """The security reviewer's `sensitive_weight` line: what to weight hardest
+    when PLAN.md has Security/Compliance criteria, else `none`."""
+    from . import cmd_checks
+    return cmd_checks.sensitive_weight(ad)
+
+
 LAZY = {"acceptance_paths": acceptance_paths, "survivors": survivors,
         "symbol_lookup": symbol_lookup, "property_testing": property_testing,
-        "run_recipe": run_recipe}
+        "run_recipe": run_recipe, "sensitive_weight": sensitive_weight}
 
 
 def brief(args):
@@ -1306,7 +1313,7 @@ def written_files(worker, data, ad, state, n):
     elif worker == "review-judge":
         files.append((ad / ("SECURITY_REVIEW.md" if nxt == "VERIFIED" else "CODE_REVIEW.md"),
                       True))
-    elif worker in ("security-reviewer", "security-reviewer-sensitive"):
+    elif worker == "security-reviewer":
         files.append((ad / "SECURITY_REVIEW.md", True))
     elif worker == "reviewer":
         files += [(ad / "CODE_REVIEW.md", True), (ad / "SECURITY_REVIEW.md", True)]
@@ -1369,7 +1376,7 @@ def result_issues(worker, data, ad, state, n):
             issues += held_back_report_issues(state, ad, n)
     elif worker == "reviewer":
         issues += derive_reviewer(data, ad, state)
-    elif worker in ("security-reviewer", "security-reviewer-sensitive"):
+    elif worker == "security-reviewer":
         issues += derive_security(data, ad)
     elif worker == "review-judge":
         issues += derive_judge(data, ad, state)

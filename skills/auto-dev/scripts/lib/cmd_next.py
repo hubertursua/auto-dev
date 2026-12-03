@@ -288,7 +288,7 @@ MAX_EMITS = 3
 IN_FLIGHT_HOURS = 3
 CHECKPOINT_EVENTS = 80  # about 35 workers; tune on the fixture repo
 SLOTS = ("R1", "R2", "R3")
-SECURITY = ("security-reviewer", "security-reviewer-sensitive")
+SECURITY = ("security-reviewer",)
 JIRA_DEFAULTS = {"in_progress": "In Progress", "in_review": "In Review", "done": "Done"}
 # Workers whose results make a change (Phases 4-6); the quality gate follows.
 LOOP = ("coder", "acceptance-tester", "planner")
@@ -2164,7 +2164,6 @@ KEPT_SLOTS = {"verifier": ("spec_kept", "checks_kept"),
               "reviewer": ("spec_kept",),
               "code-reviewer": ("spec_kept",),
               "security-reviewer": ("spec_kept",),
-              "security-reviewer-sensitive": ("spec_kept",),
               "triager": ("spec_kept", "checks_kept")}
 
 
@@ -3082,9 +3081,8 @@ def refuted_security(c):
 def spawn_security(c, jobs, leads, rule, focus="none"):
     """Spawn `jobs` and the security reviewer, given `leads` and `focus`, in one
     message."""
-    agent = cmd_checks.security_agent(c.ad)
-    jobs = jobs + [(agent.split(":", 1)[1], None, {"leads": leads, "focus": focus},
-                    agent)]
+    jobs = jobs + [(SECURITY[0], None, {"leads": leads, "focus": focus},
+                    cmd_checks.SECURITY_AGENT)]
     result = spawn_many(c, jobs, rule)
     c.p6["security_run"] = c.p6.get("security_run", 0) + 1
     return result
