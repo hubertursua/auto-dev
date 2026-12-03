@@ -220,7 +220,7 @@ def check_paths():
 
 
 # Templates a script reads by name (scripts/lib/artifacts.py and cmd_*.py).
-PARSED_TEMPLATES = ("PLAN.md", "PLAN_REVIEW.md", "MANIFEST.md", "SPEC_EVAL.md",
+PARSED_TEMPLATES = ("PLAN.md", "MANIFEST.md", "SPEC_EVAL.md",
                     "R.md", "VOTES.md", "CODE_REVIEW.md", "SECURITY_REVIEW.md", "lint.md",
                     "corrections.md", "pr-body.md", "rubric.md")
 TEMPLATE_REF = re.compile(r"templates/([\w.-]+\.md)")

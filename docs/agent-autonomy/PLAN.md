@@ -104,7 +104,7 @@ What stays, because each one is a guarantee rather than friction:
 | E14 | The coder verifies its own work; the reviewer judges its evidence and every contract change; the separate verifier goes | **Yes, 6.0.0** |
 | E15 | The coder reads CI logs and fixes what the PR caused; everything else goes to the user | **Yes, 6.0.0**; the triager's CI mode goes |
 | E16 | The coder reads the PR's review comments itself | **Yes, 6.0.0**; with E15 the `triager` goes entirely |
-| E17 | The planner reviews its own draft, with the review instructions sent after the draft | **Yes, 6.0.0**; the `plan-critic` goes |
+| E17 | The planner reviews its own draft, reading the review checklist only once the draft exists | **Yes, 6.0.0**; the `plan-critic` goes |
 | E18 | Review follows Anthropic's own design: one reviewer, find-verify-rank inside `/code-review`, depth matched to risk, capped rounds | **Yes, 6.0.0**; the `code-reviewer` panel, `review-judge` and `security-reviewer` go |
 
 ## Worklist
@@ -236,15 +236,25 @@ inventory rows it touches, since line numbers move.
     people with write access to the repo; any other comment is shown to the
     user, not acted on. A comment that asks to change a PLAN.md condition is a
     contract change (item 3). With item 13, the `triager` worker goes.
-15. **E17: the planner reviews its own plan.** After the planner's draft is
-    recorded, `next` sends the same planner a follow-up job (a `CONTINUE` line,
-    sent with SendMessage) carrying the review instructions, so they stay out of
-    its context until the draft exists. They start with "re-read the task as if
-    you hadn't written this plan", then check each condition and step against
-    the task and the code. It revises the plan once for what it finds. The
-    `plan-critic` worker goes; the post-plan gate on a high-risk plan stays, as
-    does the planner's revise mode for the user's direction and for a blocked
-    step.
+15. **E17: the planner reviews its own plan.** In write mode, once the
+    planner has written PLAN.md, it reads a self-review checklist from
+    `skills/auto-dev/templates/plan-self-review.md` (its write-mode
+    instructions name the file and say to read it only then, never before, so
+    the checklist stays out of its context until the draft exists), reviews
+    its own draft and revises PLAN.md for what it finds, all in the same job:
+    no second spawn and no `CONTINUE` follow-up. The checklist starts with
+    "re-read the task as if you hadn't written this plan", then carries the
+    plan critic's six checks (the ask whole and no more; conditions a test can
+    decide; grounded in the code; covered both ways, checked where it is seen
+    and only what the condition states; risk, raised to high when warranted and
+    never lowered; size and order), rewritten as things the planner checks and
+    fixes in its own plan. It fixes each problem once, in PLAN.md: no review
+    file, no blocker list, no counts in its result. The `plan-critic` worker
+    goes, with `PLAN_REVIEW.md`, `plan-review/`, the round its revision spent,
+    the open blockers that forced the post-plan gate on, and the `B` code. The
+    post-plan gate on a high-risk plan (or `gates.post_plan`) stays, as does
+    the planner's revise mode for the user's direction and an ambiguous
+    condition, and its blocked mode.
 16. **E18: one review, built like Anthropic's.** Anthropic's own review
     ([Bringing Code Review to Claude Code](https://claude.com/blog/code-review),
     [How the Claude Code team does code review](https://claude.dev/blog/solving-code-review-at-anthropic/))
@@ -286,9 +296,9 @@ on a happy path) must hold: none of these adds a spawn to the happy path, and
 items 12 and 15 remove the verifier and the plan critic from it, leaving the
 planner, the acceptance tester and the coder to the first push and the
 reviewer to ready (3 and 4); each PR that removes one lowers the pinned counts
-and says so. Seven of the 13 workers remain: profiler, planner, acceptance tester, coder,
-reviewer, lookup and fixer (the planner's self-review is a follow-up job of
-the same planner, through `CONTINUE`); the `verifier`, `plan-critic`,
+and says so (item 15 alone: 3 and 5). Seven of the 13 workers remain: profiler, planner, acceptance tester, coder,
+reviewer, lookup and fixer (the planner's self-review is part of its write
+job, not a spawn); the `verifier`, `plan-critic`,
 `triager`, `code-reviewer`, `review-judge` and `security-reviewer` go.
 
 These documents are planning notes: like the earlier 6.0.0 planning documents,

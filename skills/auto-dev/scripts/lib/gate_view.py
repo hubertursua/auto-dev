@@ -28,14 +28,14 @@ from . import codes
 # The longest a name may get beside its code before it is cut, in characters.
 NAME_MAX = 120
 DECIDE, UNCHECKED = "D", "N"
-# The codes a user's answer may name (lib/codes.py): the conditions, the plan
-# critic's blockers, the findings, and the gate's own D and N items.
+# The codes a user's answer may name (lib/codes.py): the conditions, the
+# findings, and the gate's own D and N items.
 # A code stands alone: not inside a word, a path or a file name (`P2P`,
 # `C1.ts`, `C1-ish`); in a range (`D1-D3`) only the first end counts. What the user
 # sees writes it with a `#` (`#C1`, TAG); the run's files and the scripts keep
 # it bare, and the user may type it either way.
 TAG = "#"
-CODE_RE = re.compile(r"(?<![\w/.#-])(#?" + codes.pattern(("P", "PS", "B", "C", "S",
+CODE_RE = re.compile(r"(?<![\w/.#-])(#?" + codes.pattern(("P", "PS", "C", "S",
                                                          DECIDE, UNCHECKED))
                      + r")(?!\w|\.\w|-[a-z])")
 
@@ -152,25 +152,9 @@ def finding_names(ad):
     return out
 
 
-def blocker_names(ad, state):
-    """{B1: the blocker} from the plan review whose blockers are open, or the
-    latest one."""
-    folder = ad / "plan-review"
-    n = (state or {}).get("plan_blockers")
-    paths = [folder / f"{n}.md"] if n is not None else sorted(
-        folder.glob("*.md"), key=lambda p: (len(p.stem), p.stem)) if folder.is_dir() else []
-    for path in reversed(paths):
-        try:
-            return {b["id"]: b["text"] for b in art.plan_review(path)["blockers"]}
-        except (art.ArtifactError, OSError):
-            continue
-    return {}
-
-
 def names(ad, state):
-    """{code: name} for every condition, finding and plan-critic blocker the
-    run has."""
-    return {**plan_names(ad), **finding_names(ad), **blocker_names(ad, state)}
+    """{code: name} for every condition and finding the run has."""
+    return {**plan_names(ad), **finding_names(ad)}
 
 
 def shown(lines):
@@ -180,7 +164,7 @@ def shown(lines):
 
 def gate_names(ad, state, gate):
     """({code: name} the user may name answering `gate`, {the codes its last
-    summary showed}): the run's conditions, findings and blockers, and that
+    summary showed}): the run's conditions and findings, and that
     summary's D and N items (gate_codes, which `next` saves; none for a gate
     that summary was not for)."""
     saved = (state or {}).get("gate_codes") or {}

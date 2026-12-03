@@ -103,23 +103,22 @@ or never ran on, is asked for again.
 
 A follow-up job that builds on a worker's own last one may go to that worker
 rather than a fresh one (`continue_workers`, on unless .auto-dev.yml sets it
-false): the planner's revision, the plan critic's re-check of it, the coder's
-correction, a job `record` refused and a capped worker's re-spawn. It is
-offered only when the earlier job was sent out in this session (a checkpoint
-or `resume` since then means its worker is gone), and never for a judge's
-later look: a later pass of the verifier, the reviewers, the panel, the
-judge, the security reviewer, and the acceptance tester's repair and fault
-modes are always fresh. A judge's refused or capped retry of the same job is
-continued, as any worker's is. `next` writes the whole brief as usual and,
-beside it, briefs/<worker>-<n>.continue.md: the job's mode and own lines, and
-the other lines that changed since that job's brief; the PROMPT names both,
-so the same step works whether the job goes to that worker or to a fresh
-spawn. Either way it is one spawn: a brief in state.json, counted like any
-other.
+false): the planner's revision, the coder's correction, a job `record` refused
+and a capped worker's re-spawn. It is offered only when the earlier job was
+sent out in this session (a checkpoint or `resume` since then means its worker
+is gone), and never for a judge's later look: a later pass of the verifier,
+the reviewers, the panel, the judge, the security reviewer, and the acceptance
+tester's repair and fault modes are always fresh. A judge's refused or capped
+retry of the same job is continued, as any worker's is. `next` writes the
+whole brief as usual and, beside it, briefs/<worker>-<n>.continue.md: the
+job's mode and own lines, and the other lines that changed since that job's
+brief; the PROMPT names both, so the same step works whether the job goes to
+that worker or to a fresh spawn. Either way it is one spawn: a brief in
+state.json, counted like any other.
 
-One iteration budget of rounds covers the run: the planner's one revision for
-the plan critic's blockers, and each fix loop (the correction after a review
-pass, red CI folded into it, a PR comment's, or red CI's alone) spend one.
+One iteration budget of rounds covers the run: each fix loop (the correction
+after a review pass, red CI folded into it, a PR comment's, or red CI's alone)
+spends one.
 Everything else is free but bounded: the tester goes once more for gaps, a
 red quality gate gets one coder correction, a BLOCKED step one planner
 decision; the same again is a stop. With
@@ -567,7 +566,7 @@ def spawn_many(c, jobs, rule, budget=None):
 # offers the rest, for any worker, a judge too: a job `record` refused, and a
 # capped worker's re-spawn. Each is the same job again, so it goes back to the
 # worker that did it, never to an earlier pass's.
-FOLLOW_UPS = {("planner", "revise"), ("plan-critic", "recheck"), ("coder", "correction")}
+FOLLOW_UPS = {("planner", "revise"), ("coder", "correction")}
 
 
 def session_start(c):
@@ -1562,9 +1561,6 @@ def phase2(c):
     steps = steps_step(c, plan)
     if steps:
         return steps
-    critic = critic_step(c, plan["seq"])
-    if critic:
-        return critic
     if c.state["settings"].get("post_plan_gate"):
         # Before any check is written: the tester writes them from the plan
         # the user approved, and a revision never leaves a check stale.
@@ -1619,58 +1615,19 @@ FITS_DIRECTION = ("the user kept this as one PR: set the Size check to FITS and 
 def steps_step(c, plan):
     """An OVERSIZED plan the user kept as one PR (a sign-off, or a fix at the
     stop) may have no steps: the planner writes them once, with no round,
-    before the critic reads the plan."""
+    before anything is built."""
     try:
         text = art.read(c.ad / "PLAN.md")
     except art.ArtifactError:
-        return None  # the critic's brief reports a missing plan
+        return None  # `record` refuses a planner return without one
     if cmd_work.plan_has_steps(text) and cmd_work.plan_size(text) != "OVERSIZED":
         return None
     if any(r.get("sets", {}).get("direction") == FITS_DIRECTION
            for r in c.recs("planner", after=plan["seq"], mode="revise")):
-        return None  # written once: the critic judges what is there
+        return None  # written once: the run goes on with what is there
     return spawn(c, "planner", "revise", {"direction": FITS_DIRECTION},
                  rule="the plan was OVERSIZED and the user kept it as one PR: the planner "
                       "writes its steps (no round)")
-
-
-def critic_step(c, after):
-    """A fresh plan critic reviews PLAN.md. Blockers send it back to the planner
-    once (a round), and the critic re-checks only the revision; a blocker still
-    open after that goes to the user at the post-plan gate."""
-    review = c.last("plan-critic", after=after, mode="review")
-    if review is None:
-        return spawn(c, "plan-critic", "review",
-                     rule="a fresh critic reviews the plan before anything is built")
-    if review["next"] == "APPROVE":
-        return None
-    findings = str(c.ad / "plan-review" / f"{review['n']}.md")
-    # The first revision after the review answers it; a later one is the
-    # user's, at the post-plan gate, which the critic doesn't see again.
-    revised = (c.recs("planner", after=review["seq"], mode="revise") or [None])[0]
-    if revised is None:
-        budget = c.spend(f"plan-critic-{review['n']}", "plan revision")
-        if budget is None:
-            return exhausted(c, "no round left to revise the plan",
-                             f"Tell the user each blocker in {findings}, one by one.")
-        return spawn(c, "planner", "revise", {"review_file": findings},
-                     rule="the critic found blockers: the planner revises once (a round)",
-                     budget=budget)
-    recheck = c.last("plan-critic", after=revised["seq"], mode="recheck")
-    if recheck is None:
-        return spawn(c, "plan-critic", "recheck", {"earlier": findings},
-                     rule="the critic checks the revision and each blocker (no round)")
-    answered = c.gate("post-plan", after=recheck["seq"])  # the user saw them already
-    if recheck["next"] == "REVISE" and answered is None and \
-            c.state.get("plan_blockers") != recheck["n"]:
-        c.would("send the open blockers to the post-plan gate",
-                "blockers are still open after the one revision")
-        c.state["plan_blockers"] = recheck["n"]
-        c.state["settings"]["post_plan_gate"] = True
-        st.add_note(c.state, f"{recheck['data'].get('blockers')} plan blocker(s) still open "
-                    "after the revision: the post-plan gate asks the user")
-        c.dirty = True
-    return None
 
 
 # ---------------------------------------------------------------- Phase 3
@@ -1825,12 +1782,6 @@ def post_plan_gate(c, after):
             return spawn(c, "planner", "revise", {"direction": words or
                                                   "the user asked for changes"},
                          rule="the user chose to revise the plan (no round is spent)")
-        if c.state.get("plan_blockers") is not None and not c.readonly:
-            # The user has seen the open blockers and revised: the gate's next
-            # summary no longer lists them as left open. Bookkeeping, so
-            # --explain previews the gate question rather than this.
-            c.state.pop("plan_blockers")
-            c.dirty = True
     latest = max([e["seq"] for e in c.recs("planner", after=after)] + [after])
     if gate is None or (gate["choice"] == "revise" and gate["seq"] < latest):
         return gate_question(c, "post-plan", {
@@ -1838,7 +1789,7 @@ def post_plan_gate(c, after):
             "Revise plan (tell me what to change)":
                 c.cmd("gate", "post-plan", "revise", "--reason", "<what the user said>"),
             "Stop": c.cmd("gate", "post-plan", "stop")},
-            "the post-plan gate is on (high risk, plan blockers left open, or the config)")
+            "the post-plan gate is on (high risk or the config)")
     return None
 
 

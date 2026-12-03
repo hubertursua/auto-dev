@@ -26,9 +26,9 @@ user fixed the cause.
   4. Write the issue's summary and description, exactly as `getJiraIssue`
      returned them, to a new file under `$TMPDIR` (`<ticket-text>`): the
      summary on the first line, a blank line, then the description. Don't
-     shorten, reword or translate them. The planner and the plan critic have
-     no Jira access; the run stores this file's text and gives it to them
-     verbatim as the task.
+     shorten, reword or translate them. The planner has no Jira access; the
+     run stores this file's text and gives it to the planner verbatim as the
+     task.
 - ELSE the task is the user's words.
 
 Write a one- or two-sentence restatement of the ask in the user's words
@@ -52,7 +52,7 @@ into release-2.1"): the run is cut from it, checked against it and its PR
 opens and merges into it, so it is fixed for the run. Without it, the base is
 `.auto-dev.yml`'s `branches.base`, else the repo's default branch.
 Pass `--ticket-text-file` whenever step 1 wrote one: without it, the planner
-and the plan critic work from your restated ask. The run keeps the ask, so a
+works from your restated ask. The run keeps the ask, so a
 later `resume` or `next --repo` given the user's own wording finds the run by
 it. Then follow **The loop** in `SKILL.md` with this same command (the `next
 --repo` line its `AFTER` lines name) in place of `next --dir`, until it says to
