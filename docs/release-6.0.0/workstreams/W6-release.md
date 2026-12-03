@@ -5,8 +5,8 @@
 
 ## What to do
 
-1. **Schema.** Raise `SCHEMA` in `skills/auto-dev/scripts/lib/state.py` to 6,
-   unless the maintainer chose to let 5.x runs resume (`02-plan.md`, D2).
+1. **Schema.** Raise `SCHEMA` in `skills/auto-dev/scripts/lib/state.py` to 6
+   (`02-plan.md`, D2).
    In `lib/cmd_resume.py`, a schema 5 run is a 5.x run: `resume` prints
    `OLD-VERSION` and names the last 5.x release to finish it on (5.3 unless a
    later 5.x shipped; check the tags). Update `resume`'s docstring, the
@@ -27,9 +27,9 @@
    branch's diff from `main`, using the table in `CLAUDE.md` (*Every PR keeps
    README.md current*). Each workstream updated its own sections; this pass
    catches what fell between them.
-5. **Evals.** If a fixture repo is available, run the full measured set twice
-   on the release branch and put the comparison with the baseline in the PR.
-   If not, say so in Testing.
+5. **Evals.** Run the measured set twice on the release branch, against the
+   fixture repo (`02-plan.md`, D1), and put the comparison with the baseline
+   in the PR.
 6. **Remove this folder.** Delete `docs/release-6.0.0/` in the last commit.
    Anything in it still worth keeping (the decision rules in W5, the "never
    continue a judge" rule in W4) must by then live in `CLAUDE.md`, a
@@ -41,9 +41,8 @@
 
 ## If a workstream was dropped
 
-Say so under *Not included*, with the reason. If W2 was dropped and D2 kept
-5.x runs resumable, nothing in the release is breaking: it is then 5.4.0,
-titled `feat:`, and the maintainer should be asked before it is opened.
+Say so under *Not included*, with the reason. The release is still 6.0.0:
+schema 6 is itself the breaking change.
 
 ## Done when
 

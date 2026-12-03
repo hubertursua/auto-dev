@@ -79,14 +79,14 @@ and look at which tasks flipped. Applied here:
    worker, tokens by worker, rounds spent, stops, refusals.
 4. **Keep rule.** A change is kept as the default when no expectation that
    passed in both baseline runs fails in either run after it, and total
-   tokens or total wall time went down. Otherwise it ships off by default
-   behind a `.auto-dev.yml` key (W4), or is reverted (W3).
-5. **Without live evals.** The pipeline evals need a GitHub-hosted fixture
-   repo and `gh` with push access (`CLAUDE.md`, *Changing the skill's
-   Markdown*; `tools/eval-run.py`). If the builders have no fixture repo
-   (decision D1), W1, W2, W3 and W5 ship on their unit tests and
-   `tools/check-repo.py`, W4 ships **off by default**, and every PR's Testing
-   section says the evals were not run.
+   tokens or total wall time went down. Otherwise W3's change is reverted,
+   and for W4 the builders stop and tell the maintainer (D3).
+5. **If the evals can't be run.** The fixture repo exists (D1), so this
+   should not happen. If a session can't reach it, or can't drive the
+   interactive gates the evals need, the PR's Testing section says which
+   evals were not run and why, and the orchestrator tells the maintainer
+   before the release PR opens. A change is never described as measured when
+   it wasn't.
 
 Each run of an eval gets its own branches with `tools/eval-run.py setup`, and
 the run's PRs, branches and clones are removed with `tools/eval-run.py
@@ -124,19 +124,17 @@ these. The plan is not to: W6 raises `SCHEMA` in `lib/state.py` to 6, and
 `autodev.py resume` answers `OLD-VERSION` for a 5.x run, naming the last 5.x
 release to finish it on, as it does today for 3.x and 4.x
 (`lib/cmd_resume.py`). That is one small, tested change instead of several
-compatibility paths. If the maintainer wants 5.x runs to resume, see D2.
+compatibility paths. The maintainer accepted this (D2).
 
-## Decisions for the maintainer
+## Decisions, as the maintainer settled them
 
-Each has a recommendation, which the builders follow unless told otherwise.
-
-| # | Decision | Recommendation |
-| - | -------- | -------------- |
-| D1 | Which fixture repo the evals run against, and whether the builders may push to it | Name one before W3 starts. Without it, the fallback in *How a change is measured*, step 5, applies |
-| D2 | May a 5.x run resume on 6.0? | No: schema 6, `OLD-VERSION` for 5.x. Runs are short, and 5.3 stays installable |
-| D3 | W4's default when the evals support it | On, with `continue_workers: false` in `.auto-dev.yml` to turn it off |
-| D4 | Who merges workstream PRs into the release branch | The orchestrator, after the three checks, the identity check and the fresh-agent review pass; the maintainer merges the release PR |
-| D5 | How tokens are captured (W1) | A hook the plugin ships, if W1's first step shows it works; else nulls. Never a step the orchestrator must remember |
+| # | Decision | Settled |
+| - | -------- | ------- |
+| D1 | Which fixture repo the evals run against | The maintainer's existing fixture repo, `<owner>/auto-dev-fixture` (the same owner as this repo). Pass it as `--repo`, or set `AUTODEV_EVAL_REPO`. The builders' session needs it attached with push access, and `gh` with the `repo` scope (`workflow` too for the evals that change CI) |
+| D2 | May a 5.x run resume on 6.0? | No. A breaking change is accepted: schema 6, and `OLD-VERSION` for a 5.x run |
+| D3 | W4's default | On: continuing a worker is the new behavior, with `continue_workers: false` in `.auto-dev.yml` to turn it off. The measured set still runs; if it shows a regression, stop and tell the maintainer rather than shipping it on or flipping the default alone |
+| D4 | Who merges workstream PRs into the release branch | The orchestrator, once the three checks, the identity check and the fresh-agent review pass. The maintainer merges the release PR into `main` |
+| D5 | How tokens are captured (W1) | Still open, and W1's spike settles it: a hook the plugin ships if it works, else nulls. Never a step the orchestrator must remember |
 
 ## Risks
 

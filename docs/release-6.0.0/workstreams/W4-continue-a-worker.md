@@ -83,8 +83,7 @@ is then dropped from 6.0.0 and the release goes on without it.
   Never a stop.
 - **The off switch.** A `.auto-dev.yml` key `continue_workers` (and the same
   key in a saved profile if the others of its kind are there), validated by
-  `validate-config.py`. Its default follows `02-plan.md`, D3, and the keep
-  rule: on if the measured set supports it, off otherwise.
+  `validate-config.py`. It is on by default (`02-plan.md`, D3).
 - **Counted as a spawn.** A continuation is a brief like any other in
   `state.json` and counts toward the spawn budget and the iteration budget.
   Mark it, so `metrics.json` (W1) can show fresh and continued spawns apart.
@@ -119,7 +118,9 @@ worker; after `auto-dev continue` in a new session, it is a fresh spawn.
 
 ## Measure
 
-Run the measured set twice and apply the keep rule in `02-plan.md`. The eval
+Run the measured set twice and compare with the baseline (`02-plan.md`). If
+an expectation that passed in both baseline runs now fails, stop and tell the
+maintainer: the default is theirs to change. The eval
 with a correction is the one that should move. Report tokens and seconds for
 the planner, the plan critic and the coder, fresh against continued.
 
@@ -136,5 +137,5 @@ the planner, the plan critic and the coder, fresh against continued.
 
 The spike's answers are in the PR, every continuation has a tested
 fresh-spawn fallback, no judge is ever continued, `LeanTest` is unchanged,
-the three checks and the identity check pass, and the default matches what
-was measured.
+the three checks and the identity check pass, and the PR shows the measured
+comparison.

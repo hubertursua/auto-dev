@@ -77,8 +77,8 @@ stack's terms) apply to part files too.
 ## Measure
 
 With W1 merged: report the size of each worker's system prompt and brief
-before and after, per mode. If a fixture repo is available (`02-plan.md`,
-D1), run the measured set twice and apply the keep rule. A rule that only
+before and after, per mode. Run the measured set twice against the fixture
+repo (`02-plan.md`, D1) and apply the keep rule. A rule that only
 shows up missing in a live run is exactly what this change risks.
 
 ## Docs
