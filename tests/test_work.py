@@ -431,9 +431,8 @@ class BriefTest(WorkCase):
         # Three jobs of one worker: #1 wrote nothing, #2 stopped on purpose (no
         # issues), #3 left a key out.
         self.returned("reviewer", 2, status="blocked", next="CLEAN", must_fix_open="0",
-                      must_fix="0", pre_existing="0", spec_problems="0")
-        self.returned("reviewer", 3, next="CLEAN", must_fix_open="0", must_fix="0",
-                      spec_problems="0")
+                      must_fix="0", spec_problems="0")
+        self.returned("reviewer", 3, next="CLEAN", must_fix_open="0", spec_problems="0")
         self.assertEqual(self.cmd("record", "reviewer", "1").returncode, 1)
         self.assertEqual(self.cmd("record", "reviewer", "2").returncode, 0)
         self.assertEqual(self.cmd("record", "reviewer", "3").returncode, 1)
@@ -444,8 +443,8 @@ class BriefTest(WorkCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             return Path(r.stdout.split("BRIEF: ", 1)[1].splitlines()[0]).read_text()
         self.assertIn("you wrote no result file", retry(1))
-        self.assertNotIn("`pre_existing`", retry(1))
-        self.assertIn("`pre_existing`", retry(3))
+        self.assertNotIn("`must_fix`", retry(1))
+        self.assertIn("`must_fix`", retry(3))
         # Only a return there is to fix up gets the fix-up line: #1 returned nothing.
         self.assertNotIn("still in place", retry(1))
         self.assertIn("refused your last return for this job, and the files", retry(3))
@@ -2201,7 +2200,8 @@ class VerifierMutationBriefTest(VerifierBriefCase):
         self.assertIn("never on a line no condition depends on", step)
         self.assertIn("each condition one mutant before any gets a second", step)
         # The reviewer reads the same tree: the runner holds the mutants for it.
-        self.assertIn("plants nothing until the reviewer has returned", step)
+        self.assertIn("Whatever the risk tier, the reviewer reads the same tree while you "
+                      "run, so the runner plants nothing until it has returned", step)
 
     def test_the_verifier_s_wait_for_the_reviewer_is_the_runner_s(self):
         lib = SCRIPTS / "lib"
@@ -2463,17 +2463,18 @@ class RecordTest(WorkCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("PLAN.md", r.stdout)
 
-    def reviewer_returns(self, review, security=None, **data):
-        """A reviewer's result over CODE_REVIEW.md `review` and a JUDGMENT.md."""
+    def reviewer_returns(self, review, security=None, pass_n=1, **data):
+        """A reviewer's result over CODE_REVIEW.md `review` and a JUDGMENT.md,
+        on review pass `pass_n`."""
         state = self.state()
-        state["phase6"] = {"review_pass": 1}
+        state["phase6"] = {"review_pass": pass_n}
         self.write_state(state)
-        self.write("review/pass-1/JUDGMENT.md",
+        self.write(f"review/pass-{pass_n}/JUDGMENT.md",
                    "# Judgment — pass 1\n\n## Earlier must-fix\nnone\n")
         self.write("CODE_REVIEW.md", review.format(tree="0" * 40))
         self.write("SECURITY_REVIEW.md", (security or SECURITY_REVIEW).format(tree="0" * 40))
         self.returned("reviewer", 1, **{"next": "CLEAN", "must_fix_open": "0", "must_fix": "0",
-                                        "pre_existing": "0", "spec_problems": "0", **data})
+                                        "spec_problems": "0", **data})
         return self.cmd("record", "reviewer", "1")
 
     def test_a_review_report_must_follow_its_template(self):
@@ -2483,6 +2484,18 @@ class RecordTest(WorkCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("CODE_REVIEW.md: no `## Noise` section", r.stdout)
         self.assertEqual(self.reviewer_returns(CLEAN_REVIEW).returncode, 0)
+
+    def test_a_reviewer_that_ended_before_review_build_is_refused(self):
+        # 5.3.0: a reviewer wrote its JUDGMENT.md, then ended its turn on a
+        # skill's report: CODE_REVIEW.md is still the earlier pass's.
+        from test_next import CLEAN_REVIEW
+        r = self.reviewer_returns(CLEAN_REVIEW, pass_n=2)  # stamped `Latest pass: 1`
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("CODE_REVIEW.md is pass 1's, not this pass's (2): run `autodev.py "
+                      "review-build`", r.stdout)
+        r = self.reviewer_returns(CLEAN_REVIEW.replace("Latest pass: 1", "Latest pass: 2"),
+                                  pass_n=2)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_a_must_fix_verdict_needs_its_corrections_file(self):
         from test_next import OPEN_REVIEW
@@ -4184,7 +4197,7 @@ class WorkerWaitRuleTest(unittest.TestCase):
 
     def test_no_worker_file_says_5_minutes(self):
         names = sorted(p.stem for p in self.AGENTS.glob("*.md"))
-        self.assertGreaterEqual(len(names), 7, names)
+        self.assertGreaterEqual(len(names), 10, names)
         for name in names:
             text = self.text(name)
             self.assertIn("under 3 minutes", text, name)

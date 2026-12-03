@@ -1758,9 +1758,8 @@ def review_lines(ad, state, ready=True):
             out.append(f"- {label}: not run")
             continue
         head = art.header_line(text, "**Overall confidence")
-        if name == "CODE_REVIEW.md":  # one reviewer (an earlier release's panel: three)
-            panel = re.search(r"reviewers finished:\s*\d+/3\b", head)
-            label += " (3 independent reviewers)" if panel else " (one reviewer)"
+        if name == "CODE_REVIEW.md":
+            label += " (one reviewer)"
         level = re.search(r"Overall confidence:\s*([A-Za-z]+)", head)
         reason = head.split("—", 1)[-1].strip() if "—" in head else ""
         counts = re.search(r"Must-fix:\s*(\d+) open · (\d+) fixed", text)

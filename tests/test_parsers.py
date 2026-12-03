@@ -1268,6 +1268,18 @@ class ReviewAndGateTest(RunCase):
         self.assertEqual([re.search(r"finding #(S\d)", ln).group(1) for ln in found],
                          ["S4", "S2", "S6", "S7"])  # the most severe first, each a decision
 
+    def test_ready_gate_flags_a_code_review_whose_coverage_was_partial(self):
+        self.reports()
+        path = self.dir / "CODE_REVIEW.md"
+        path.write_text(path.read_text().replace(
+            "**Overall confidence: Medium** — reviewers finished: 1/1; coverage: full",
+            "**Overall confidence: Low** — reviewers finished: 1/1; coverage: partial — "
+            "/code-review did not finish (pass 1)"))
+        r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        decide = "\n".join(json.loads(r.stdout)["summary"]).split("Checks:", 1)[0]
+        self.assertIn("Code review has Low confidence, which is not a clean pass", decide)
+
     def test_ready_gate_lists_each_pre_existing_code_finding_and_asks_nothing(self):
         # A finding on code the change didn't touch never blocks: the gate
         # lists it, with no question and no decision, and nothing else changes.

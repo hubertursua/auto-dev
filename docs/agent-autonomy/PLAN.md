@@ -280,7 +280,8 @@ inventory rows it touches, since line numbers move.
     - The `code-reviewer`, `review-judge` and `security-reviewer` workers go,
       with the panel's slots and lenses, re-votes, `votes`, the judge's
       bookkeeping (`findings.md`, the panel's `JUDGMENT.md`, `review-build`
-      without `--solo`, now a no-op flag) and `metrics.json`'s `panel` block.
+      without `--solo`, and then the flag itself, since one mode is left) and
+      `metrics.json`'s `panel` block.
 
 Order: 1 first (it unblocks the benchmark's gate), then the rest in any order;
 7 and 8 are the safest, and 3, 12 and 16 go together (the one reviewer must

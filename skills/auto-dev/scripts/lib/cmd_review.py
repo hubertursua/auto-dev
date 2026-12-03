@@ -16,7 +16,10 @@ review-build [--pass <n>]
     finding fixed or open as JUDGMENT.md says, writes the Tree line (the
     reviewer's tree when the code is unchanged, else `changed during the
     run`), the scope from the reviewer's brief, the counts and the overall
-    confidence (Medium at best: one reviewer), then CODE_REVIEW.md and
+    confidence (Medium; Low when JUDGMENT.md's `Coverage:` line, or an
+    earlier pass's, says the review was partial: a gap one pass could not
+    cover stays, since a later pass reviews only its own scope), then
+    CODE_REVIEW.md and
     review/pass-<n>/corrections.md (an entry per open must-fix finding that
     is not acceptance-check).
     Prints `BUILT` with `next:` (MUST_FIX or CLEAN) and `must_fix_open:`,
@@ -24,8 +27,6 @@ review-build [--pass <n>]
     Exit: 0 built; 1 JUDGMENT.md can't be used (`MALFORMED`, a `problem:`
     line each; nothing is written); 2 no judgment or reviewer brief, or
     CODE_REVIEW.md already holds this pass with no snapshot from before it.
-    --solo is accepted and changes nothing (before 6.0 it told the one
-    reviewer's build from the panel judge's).
 
 The gate summaries (post-plan, pr, ready, main)
     `next` builds one when it asks a gate: it checks the gate's
@@ -115,8 +116,6 @@ TRIAGE = list(TRIAGE_VALUES)
 def add_arguments(parser, name):
     parser.add_argument("--dir", default=".auto-dev", help="the run's .auto-dev/")
     if name == "review-build":
-        parser.add_argument("--solo", action="store_true",
-                            help="accepted for compatibility; changes nothing")
         parser.add_argument("--pass", dest="pass_n", type=int,
                             help="the pass (default: the run's current pass)")
 
@@ -142,11 +141,11 @@ def detail_line(block, key):
     return match.group(1).strip() if match else None
 
 
-def add_corrections(text, path, ids, where=None):
+def add_corrections(text, path, ids):
     """Append each new must-fix finding's Required change to corrections.md.
 
-    Each entry also carries the finding's Where (else `where[id]`, the row's
-    Location), Now (its Trigger path) and Test lines, when it has them."""
+    Each entry also carries the finding's Where, Now (its Trigger path) and
+    Test lines, when it has them."""
     if not ids:
         return
     entries = []
@@ -159,8 +158,7 @@ def add_corrections(text, path, ids, where=None):
             raise art.ArtifactError(f"CODE_REVIEW.md: {fid} has no `Required change:` "
                                     "line under its heading")
         lines = [f"{fid}: {change}"]
-        for label, value in (("Where", detail_line(block, "Where")
-                              or (where or {}).get(fid)),
+        for label, value in (("Where", detail_line(block, "Where")),
                              ("Now", detail_line(block, "Trigger path")),
                              ("Test", detail_line(block, "Test"))):
             if value:

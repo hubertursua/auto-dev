@@ -115,8 +115,9 @@ that ran out of turns. `next` marks it with a `CONTINUE` line, and the
 orchestrator sends it to the worker that did the earlier job, which still has
 that job's context, with a short brief of what changed; when it can't reach
 that worker, a fresh spawn gets the whole brief. A judge's later look (the
-verifier, the reviewer, the acceptance tester ruling on its own check) is
-always a fresh worker; only a
+verifier, the reviewer, the acceptance tester ruling on its own check), and
+the planner's revision that reconsiders the approach after three review
+passes, is always a fresh worker; only a
 retry of its own job, refused or cut off at its turn cap, goes back to it.
 `continue_workers: false` in `.auto-dev.yml` turns this off. It doesn't choose
 the order of steps either: it runs `autodev.py next`, does the one action
@@ -1146,7 +1147,7 @@ The levels start from Anthropic's guidance for the Claude 5.5 models
 ([choosing a model](https://platform.claude.com/docs/en/about-claude/models/choosing-a-model)),
 which says to start at each model's default and tune from your own evals.
 The last five below were then checked on small scenarios (planted bugs for
-the reviewers, the lookups and the acceptance tester's checks; a ticket with
+the reviewer, the lookups and the acceptance tester's checks; a ticket with
 hidden checks for the coder), each against the stronger setting it replaced:
 
 - **`sonnet` workers run at `high`, Sonnet's default.** At `medium`, Sonnet 5.5

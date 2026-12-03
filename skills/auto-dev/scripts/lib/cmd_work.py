@@ -76,7 +76,8 @@ record <worker> <n>
     ok return, it re-derives the same decision from the artifacts the worker
     wrote: the verifier's `next` against `eval-status`, and its required
     changes (one entry at least for CORRECT); the reviewer's `next` and
-    must-fix counts against CODE_REVIEW.md and SECURITY_REVIEW.md; the
+    must-fix counts against CODE_REVIEW.md (which must be this pass's, as its
+    `Latest pass:` line says) and SECURITY_REVIEW.md; the
     triager's class and counts
     against its triage files (blockers in `triage_file`, acceptance check
     comments in `checks_file`); the lookup's answer at lookups/<n>.md; for
@@ -661,7 +662,6 @@ def auto_values(worker, n, state, ad, mode):
         "result_file": str(ad / "returns" / f"{worker}-{n}.json"),
         "pr": str(phase6.get("pr") or "none"),
         "pass": str(phase6.get("review_pass") or 1),
-        "run": str(phase6.get("security_run", 0) + 1),
         "triage_file": str(ad / "triage" / f"{mode or 'triage'}-{n}.md"),
         "checks_file": str(ad / "triage" / f"{mode or 'triage'}-{n}-checks.md"),
         "answer_file": str(ad / "lookups" / f"{n}.md"),
@@ -1670,7 +1670,8 @@ def derive_verifier(nxt, ad):
 
 def derive_reviewer(data, ad, state):
     """The reviewer: its counts and `next` against the CODE_REVIEW.md that
-    `review-build` wrote and its SECURITY_REVIEW.md."""
+    `review-build` wrote for this pass (its `Latest pass:` line; a stale one
+    means the reviewer ended before running it) and its SECURITY_REVIEW.md."""
     nxt = data.get("next")
     n = state.get("phase6", {}).get("review_pass") or 1
     folder = ad / "review" / f"pass-{n}"
@@ -1678,7 +1679,14 @@ def derive_reviewer(data, ad, state):
     if not (folder / "JUDGMENT.md").exists():
         issues.append(f"no {folder / 'JUDGMENT.md'}: write your calls there and run "
                       "`autodev.py review-build`, which writes CODE_REVIEW.md")
-    open_rows = count_open(art.read(ad / "CODE_REVIEW.md"))
+    text = art.read(ad / "CODE_REVIEW.md")
+    stamp = re.search(r"Latest pass:\s*(\d+)", text)
+    if not stamp or int(stamp.group(1)) != n:
+        issues.append("CODE_REVIEW.md is "
+                      + (f"pass {stamp.group(1)}'s" if stamp else "not stamped with a pass")
+                      + f", not this pass's ({n}): run `autodev.py review-build` on your "
+                      "JUDGMENT.md, which writes it, before you return")
+    open_rows = count_open(text)
     if as_int(data, "must_fix_open") != open_rows:
         issues.append(f"must_fix_open is {data.get('must_fix_open')} but CODE_REVIEW.md "
                       f"has {open_rows} open must-fix rows")

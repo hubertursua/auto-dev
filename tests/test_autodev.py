@@ -6658,9 +6658,11 @@ class StaleMutantRecordTest(StaleMutantRepoCase):
         self.assertIn("tests/a.test.ts", out["reason"] or "", out)
 
 
-def judged(label, sources, title, category="correctness", holds="yes", detail=True):
-    lines = [f"## {label}", f"- From: {sources}", f"- Finding: {title}",
-             "- Location: `src/sort.ts:4`", f"- Category: {category}", f"- Holds: {holds}"]
+def judged(label, title, category="correctness", holds="yes", detail=True,
+           location="src/sort.ts:4"):
+    """One `## J<k>` block of a JUDGMENT.md."""
+    lines = [f"## {label}", f"- Finding: {title}", f"- Location: `{location}`",
+             f"- Category: {category}", f"- Holds: {holds}"]
     if detail:
         lines += ["- Trigger path: `src/api.ts:3` → sort → throws",
                   "- Judge: the sort reads `due` without a check",
@@ -6671,20 +6673,19 @@ def judged(label, sources, title, category="correctness", holds="yes", detail=Tr
     return "\n".join(lines) + "\n\n"
 
 
-if __name__ == "__main__":
-    unittest.main()
+def judgment(n, *blocks, coverage="full", earlier="none"):
+    """A JUDGMENT.md for pass `n`."""
+    return (f"# Judgment — pass {n}\n\nCoverage: {coverage}\n\n" + "".join(blocks)
+            + f"## Earlier must-fix\n{earlier}\n")
 
 
 class ReviewBuildTest(RunCase):
     """`review-build`: the reviewer judged its own findings (JUDGMENT.md), and
-    the script builds CODE_REVIEW.md and the pass's corrections.md from them.
-    `--solo` is accepted and changes nothing."""
+    the script builds CODE_REVIEW.md and the pass's corrections.md from them."""
 
     def setUp(self):
         super().setUp()
         self.assertEqual(self.init().returncode, 0)
-        self.folder = self.dir / "review" / "pass-1"
-        self.folder.mkdir(parents=True)
         self.tree = subprocess.run([sys.executable, str(SCRIPTS / "check-fresh.py"),
                                     "--print-tree", str(self.worktree)], capture_output=True,
                                    text=True, check=True).stdout.strip()
@@ -6701,21 +6702,20 @@ class ReviewBuildTest(RunCase):
         self.folder = self.dir / "review" / f"pass-{n}"
         self.folder.mkdir(parents=True, exist_ok=True)
 
-    def solo(self, judgment_text, *flags):
+    def build(self, judgment_text):
         (self.folder / "JUDGMENT.md").write_text(judgment_text)
-        return self.autodev("review-build", *flags, "--dir", self.dir)
+        return self.autodev("review-build", "--dir", self.dir)
 
-    def finding(self, title="null due date crashes sort", **kw):
-        return "\n".join(ln for ln in judged("J1", "-", title, **kw).splitlines()
-                         if not ln.startswith("- From:")) + "\n\n"
+    def report(self):
+        return (self.dir / "CODE_REVIEW.md").read_text()
 
-    def test_a_finding_that_holds_is_must_fix_on_its_one_vote(self):
-        r = self.solo("# Judgment — pass 1\n\n" + self.finding()
-                      + "## Earlier must-fix\nnone\n")
+    def test_a_finding_that_holds_is_must_fix(self):
+        r = self.build(judgment(1, judged("J1", "null due date crashes sort")))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("next: MUST_FIX", r.stdout)
-        report = (self.dir / "CODE_REVIEW.md").read_text()
-        self.assertIn("**Overall confidence: Medium** — reviewers finished: 1/1", report)
+        report = self.report()
+        self.assertIn("**Overall confidence: Medium** — reviewers finished: 1/1; "
+                      "coverage: full", report)
         self.assertIn("| C1 | null due date crashes sort | `src/sort.ts:4` | correctness | "
                       "Medium | open |", report)
         for gone in ("## Pending re-vote", "## Security leads", "Votes", "decided 2"):
@@ -6724,59 +6724,122 @@ class ReviewBuildTest(RunCase):
         self.assertIn("make the comparator handle a missing due date",
                       (self.folder / "corrections.md").read_text())
 
-    def test_an_advisory_or_refuted_finding_is_not_must_fix(self):
-        r = self.solo("# Judgment — pass 1\n\n"
-                      + self.finding("names are long", category="conventions", detail=False)
-                      + "## Earlier must-fix\nnone\n")
+    def test_the_entry_copies_where_now_and_test(self):
+        r = self.build(judgment(1, judged("J1", "null due date crashes sort")))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        entry = (self.folder / "corrections.md").read_text()
+        self.assertIn("1. C1: make the comparator handle a missing due date", entry)
+        self.assertIn("   Where: `src/sort.ts:4` — the comparator", entry)
+        self.assertIn("   Now: `src/api.ts:3` → sort → throws", entry)
+        self.assertIn("   Test: a todo with no due date sorts last", entry)
+        self.assertNotIn("In plain words", entry)  # for the PR's reader, not the coder
+
+    def test_an_acceptance_check_finding_is_kept_out_of_corrections_md(self):
+        r = self.build(judgment(1, judged("J1", "the check passes on the old code",
+                                          category="acceptance-check",
+                                          location="src/due.acceptance.test.ts:3")))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("next: MUST_FIX", r.stdout)  # must-fix, for the acceptance tester
+        self.assertIn("| C1 | the check passes on the old code |", self.report())
+        self.assertEqual((self.folder / "corrections.md").read_text(),
+                         "# Required changes\nNone.\n")
+
+    def test_an_advisory_finding_is_not_must_fix(self):
+        r = self.build(judgment(1, judged("J1", "names are long", category="conventions",
+                                          detail=False)))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("next: CLEAN", r.stdout)
-        self.assertIn("conventions is an advisory category",
-                      (self.dir / "CODE_REVIEW.md").read_text())
+        self.assertIn("conventions is an advisory category", self.report())
 
     def test_a_later_pass_marks_the_earlier_finding_fixed(self):
-        self.solo("# Judgment — pass 1\n\n" + self.finding()
-                  + "## Earlier must-fix\nnone\n")
+        self.build(judgment(1, judged("J1", "null due date crashes sort")))
         self.set_pass(2)
-        r = self.solo("# Judgment — pass 2\n\n## Earlier must-fix\n- C1: fixed\n")
+        r = self.build(judgment(2, earlier="- C1: fixed"))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("next: CLEAN", r.stdout)
-        self.assertIn("| fixed (pass 2) |", (self.dir / "CODE_REVIEW.md").read_text())
+        self.assertIn("| fixed (pass 2) |", self.report())
 
-    def test_solo_is_accepted_and_changes_nothing(self):
-        text = "# Judgment — pass 1\n\n" + self.finding() + "## Earlier must-fix\nnone\n"
-        r = self.solo(text, "--solo")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        with_flag = (self.dir / "CODE_REVIEW.md").read_text()
-        (self.folder / "CODE_REVIEW.before.md").unlink()
-        (self.dir / "CODE_REVIEW.md").unlink()
-        r = self.solo(text)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual((self.dir / "CODE_REVIEW.md").read_text(), with_flag)
+    def test_an_earlier_must_fix_finding_must_be_named_and_only_an_open_one(self):
+        self.build(judgment(1, judged("J1", "null due date crashes sort")))
+        self.set_pass(2)
+        r = self.build(judgment(2))  # C1 is open: say whether it is fixed
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("MALFORMED", r.stdout)
+        self.assertIn("say whether C1 is fixed or open", r.stdout)
+        r = self.build(judgment(2, earlier="- C1: fixed\n- C7: fixed"))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("C7 is not an open must-fix finding of an earlier pass", r.stdout)
 
-    def test_a_pre_existing_finding_is_listed_and_never_must_fix(self):
-        pre = self.finding("export drops the trailing newline",
-                           holds="pre-existing — the line is older than the change",
-                           detail=False)
-        r = self.solo("# Judgment — pass 1\n\n" + pre + "## Earlier must-fix\nnone\n")
+    def test_a_category_outside_the_rubric_is_refused(self):
+        r = self.build(judgment(1, judged("J1", "it is slow", category="speed")))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("Category `speed` is not one of", r.stdout)
+        self.assertFalse((self.dir / "CODE_REVIEW.md").exists())
+
+    def test_a_missing_detail_line_is_malformed(self):
+        text = judged("J1", "null due date crashes sort").replace("- Required change:",
+                                                                  "- Something:")
+        r = self.build(judgment(1, text))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("a must-fix candidate needs `Required change:`", r.stdout)
+        self.assertFalse((self.dir / "CODE_REVIEW.md").exists())
+
+    def test_a_report_that_already_holds_the_pass_with_no_snapshot_cannot_run(self):
+        self.build(judgment(1, judged("J1", "null due date crashes sort")))
+        (self.folder / "CODE_REVIEW.before.md").unlink()  # the snapshot is lost
+        r = self.build(judgment(1))
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("no snapshot", r.stdout + r.stderr)
+
+    def test_partial_coverage_makes_the_report_low_and_it_stays_low(self):
+        r = self.build(judgment(1, coverage="partial — /code-review did not finish on "
+                                            "src/big.ts"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        head = self.report().splitlines()[2]
+        self.assertEqual(head, "**Overall confidence: Low** — reviewers finished: 1/1; "
+                               "coverage: partial — /code-review did not finish on "
+                               "src/big.ts (pass 1)")
+        # A later pass reviews only the correction: the gap stays.
+        self.set_pass(2)
+        r = self.build(judgment(2))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("**Overall confidence: Low**", self.report())
+        self.assertIn("src/big.ts (pass 1)", self.report())
+
+    def test_a_coverage_line_is_full_or_partial_with_why(self):
+        for line in ("", "Coverage: partial", "Coverage: most of it"):
+            with self.subTest(line=line):
+                text = judgment(1).replace("Coverage: full", line)
+                r = self.build(text)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("the `Coverage:` line is `full`, or `partial — <why>`",
+                              r.stdout)
+
+    def test_a_pre_existing_finding_is_listed_once_and_never_must_fix(self):
+        pre = judged("J1", "export drops the trailing newline",
+                     holds="pre-existing — the line is older than the change", detail=False,
+                     location="src/export.ts:12")
+        r = self.build(judgment(1, pre))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("next: CLEAN", r.stdout)
         self.assertIn("must_fix_open: 0", r.stdout)
-        report = (self.dir / "CODE_REVIEW.md").read_text()
+        report = self.report()
         listed = report.split("## Pre-existing")[1].split("##")[0]
-        self.assertIn("| export drops the trailing newline | `src/sort.ts:4` | correctness | "
-                      "the line is older than the change |", listed)
+        self.assertIn("| export drops the trailing newline | `src/export.ts:12` | "
+                      "correctness | the line is older than the change |", listed)
         self.assertNotIn("| C1 |", report)  # no ID: it is no finding of this change
         self.assertIn("Pre-existing: 1", report)
         self.assertEqual((self.folder / "corrections.md").read_text(),
                          "# Required changes\nNone.\n")
-        # A later pass carries it forward, and counts its own.
+        # A later pass finds it again (at another line) and a new one: the
+        # first is not listed twice.
         self.set_pass(2)
-        r = self.solo("# Judgment — pass 2\n\n" + pre.replace("trailing newline",
-                                                                "leading space")
-                      + "## Earlier must-fix\nnone\n")
+        again = pre.replace("src/export.ts:12", "src/export.ts:14")
+        new = pre.replace("J1", "J2").replace("trailing newline", "leading space")
+        r = self.build(judgment(2, again, new))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        report = (self.dir / "CODE_REVIEW.md").read_text()
-        self.assertIn("export drops the trailing newline", report)
+        report = self.report()
+        self.assertEqual(report.count("export drops the trailing newline"), 1, report)
         self.assertIn("export drops the leading space", report)
         self.assertIn("Pre-existing: 2", report)
         self.assertIn("| 2 | the uncommitted correction (the working tree against HEAD) | 0 "
@@ -6785,42 +6848,18 @@ class ReviewBuildTest(RunCase):
     def test_code_changed_since_the_reviewer_s_tree_says_so(self):
         (self.worktree / "late.ts").write_text("export const late = 1;\n")
         self.sh("git", "add", "-N", "late.ts", cwd=self.worktree)
-        r = self.solo("# Judgment — pass 1\n\n" + self.finding()
-                      + "## Earlier must-fix\nnone\n")
+        r = self.build(judgment(1, judged("J1", "null due date crashes sort")))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("Tree: changed during the run", (self.dir / "CODE_REVIEW.md").read_text())
+        self.assertIn("Tree: changed during the run", self.report())
 
-    def test_a_report_from_before_6_0_is_carried_forward(self):
-        # An earlier release's panel report (votes, re-votes, security leads):
-        # its rows are carried by their column names.
-        old = ("# Code review — feat/x\n\n**Overall confidence: High** — reviewers finished: "
-               "3/3; coverage: full; must-fix decided 2–1: none\nLatest pass: 1 — scope: "
-               "whole\nTree: x\nMust-fix: 1 open · 0 fixed   ·   Advisory: 0   ·   Noise: 0"
-               "   ·   Dropped (pre-existing): 2\n\n## Must-fix\n| ID | Finding | Location | "
-               "Category | Votes | Confidence | Status |\n|---|---|---|---|---|---|---|\n| C1 "
-               "| null due date crashes sort | `src/sort.ts:4` | correctness | 3/3 | High | open "
-               "|\n\n## Pending re-vote\n| ID | Finding | Location | Category | Raised by | "
-               "Re-voters | Votes |\n|---|---|---|---|---|---|---|\n\n## Advisory\n| ID | "
-               "Finding | Location | Category | Votes | Confidence | Why advisory |\n|---|---|"
-               "---|---|---|---|---|\n\n## Noise\nnone\n\n## Security leads\nnone\n\n## "
-               "Passes\n| Pass | Scope | Reviewers finished | Must-fix found | Re-votes |\n|"
-               "---|---|---|---|---|\n| 1 | whole | 3/3 | 1 | 0 |\n")
-        (self.dir / "CODE_REVIEW.md").write_text(old)
-        self.set_pass(2)
-        r = self.solo("# Judgment — pass 2\n\n## Earlier must-fix\n- C1: fixed\n")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        report = (self.dir / "CODE_REVIEW.md").read_text()
-        self.assertIn("| C1 | null due date crashes sort | `src/sort.ts:4` | correctness | "
-                      "High | fixed (pass 2) |", report)
-        self.assertIn("Pre-existing: 2", report)
-        self.assertIn("| 1 | whole | 1 |", report)
+    def test_the_solo_flag_is_gone(self):
+        (self.folder / "JUDGMENT.md").write_text(judgment(1))
+        r = self.autodev("review-build", "--solo", "--dir", self.dir)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
 
-    def test_a_missing_detail_line_is_malformed(self):
-        text = self.finding().replace("- Required change:", "- Something:")
-        r = self.solo("# Judgment — pass 1\n\n" + text + "## Earlier must-fix\nnone\n")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("a must-fix candidate needs `Required change:`", r.stdout)
-        self.assertFalse((self.dir / "CODE_REVIEW.md").exists())
+
+if __name__ == "__main__":
+    unittest.main()
 
 
 class QualityGateTest(RunCase):

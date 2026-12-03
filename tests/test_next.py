@@ -92,7 +92,7 @@ SECURITY_MUST_FIX = SECURITY_REVIEW.replace(
 # The keys a worker's result block holds that most tests leave at their
 # default: a count of nothing found.
 DEFAULT_KEYS = {"coder": {"deviations": "0"}, "verifier": {"spec_problems": "0"},
-                "reviewer": {"spec_problems": "0", "pre_existing": "0"},
+                "reviewer": {"spec_problems": "0"},
                 "triager": {"spec_problems": "0"}}
 
 
@@ -371,18 +371,20 @@ class NextCase(RunCase):
         leave it: CODE_REVIEW.md `review` (CLEAN_REVIEW, or self.review_text),
         the pass's corrections.md for its open rows (`corrections`, else
         C1_CORRECTION), SECURITY_REVIEW.md from `security` (text, next or None,
-        must_fix, pre_existing; clean by default) with its security
-        corrections, and `problems`, a spec-problems file's text, when given.
-        Its `next` follows the reports."""
-        folder = self.dir / "review" / f"pass-{self.state()['phase6']['review_pass']}"
+        must_fix; clean by default) with its security corrections, and
+        `problems`, a spec-problems file's text, when given. Its `next`
+        follows the reports."""
+        n = self.state()['phase6']['review_pass']
+        folder = self.dir / "review" / f"pass-{n}"
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "JUDGMENT.md").write_text("# Judgment\n")
         review = review or getattr(self, "review_text", CLEAN_REVIEW)
-        (self.dir / "CODE_REVIEW.md").write_text(review.format(tree=self.tree()))
+        (self.dir / "CODE_REVIEW.md").write_text(review.format(tree=self.tree()).replace(
+            "Latest pass: 1 —", f"Latest pass: {n} —", 1))
         open_rows = len(re.findall(r"^\| C\d+ \|.*\| open \|\s*$", review, re.MULTILINE))
         if corrections is not None or open_rows:
             (folder / "corrections.md").write_text(corrections or C1_CORRECTION)
-        text, nxt, must_fix, pre = security or (SECURITY_REVIEW, None, "0", "0")
+        text, nxt, must_fix = (security or (SECURITY_REVIEW, None, "0"))[:3]
         (self.dir / "SECURITY_REVIEW.md").write_text(text.format(tree=self.tree()))
         if must_fix != "0":
             (self.dir / "review" / "security-corrections.md").write_text(
@@ -396,7 +398,7 @@ class NextCase(RunCase):
                                              if ln.startswith("- ")))
         nxt = nxt or ("MUST_FIX" if open_rows or must_fix != "0" else "CLEAN")
         self.answer(*rev, nxt, status=status, must_fix_open=str(open_rows),
-                    must_fix=must_fix, pre_existing=pre, **extra)
+                    must_fix=must_fix, **extra)
 
     def review_pass(self, review=None, judged=None, corrections=None, security=None,
                     verifier="ALL_MET", problems=None):
@@ -3777,7 +3779,7 @@ class LeanTest(NextCase):
     def solo(self, verifier="ALL_MET", finding=False, security=None, problems=None):
         """The pass: the verifier and the reviewer, spawned together. Answer the
         verifier `verifier` (None: leave it), and the reviewer with one open
-        must-fix finding when `finding`, built by `review-build --solo`.
+        must-fix finding when `finding`, built by `review-build`.
         Returns (verifier job, reviewer job)."""
         out = self.next(0)
         jobs = self.spawned(out)
@@ -3794,7 +3796,7 @@ class LeanTest(NextCase):
         n = self.state()["phase6"]["review_pass"]
         folder = self.dir / "review" / f"pass-{n}"
         earlier = "\n".join(f"- {r}: fixed" for r in self.open_rows()) or "none"
-        (folder / "JUDGMENT.md").write_text(f"# Judgment — pass {n}\n\n"
+        (folder / "JUDGMENT.md").write_text(f"# Judgment — pass {n}\n\nCoverage: full\n\n"
                                             + (SOLO_FINDING if finding else "")
                                             + f"## Earlier must-fix\n{earlier}\n")
         r = self.autodev("review-build", "--dir", self.dir)
@@ -3812,8 +3814,7 @@ class LeanTest(NextCase):
             extra["spec_problems"] = "1"
         open_ = int(finding)
         self.answer(*rev, nxt or ("MUST_FIX" if open_ or must_fix != "0" else "CLEAN"),
-                    must_fix_open=str(open_), must_fix=must_fix, pre_existing="1",
-                    **extra)
+                    must_fix_open=str(open_), must_fix=must_fix, **extra)
 
     def open_rows(self):
         path = self.dir / "CODE_REVIEW.md"
@@ -4218,7 +4219,7 @@ class LeanTest(NextCase):
         self.assertEqual([ln for ln in brief.splitlines() if ln.startswith("probes:")], [])
         self.assertEqual(self.sets(*rev)["scope"], "first")
         self.assertEqual(self.sets(*rev)["tree"], self.state()["phase6"]["passes"][0]["tree"])
-        self.assertEqual(self.state()["phase6"]["passes"][0]["lane"], "standard")
+        self.assertNotIn("lane", self.state()["phase6"]["passes"][0])
         report = (self.dir / "CODE_REVIEW.md").read_text()
         self.assertIn("reviewers finished: 1/1", report)
         self.assertIn("Latest pass: 1 — scope: the whole change, as committed on the "
@@ -5120,16 +5121,12 @@ class PublishTest(NextCase):
         self.assertNotIn("old", merged)
         self.assertIn("- [x] **Looks right on a phone**", merged)
 
-    def test_the_review_line_names_one_reviewer_or_an_earlier_release_s_panel(self):
+    def test_the_review_line_names_one_reviewer(self):
         sys.path.insert(0, str(SCRIPTS))
         cmd_pr = import_module("lib.cmd_pr")
         (self.dir / "CODE_REVIEW.md").write_text(CLEAN_REVIEW.format(tree="x"))
         lines = " ".join(cmd_pr.review_lines(self.dir, self.state()))
         self.assertIn("Code review (one reviewer)", lines)
-        (self.dir / "CODE_REVIEW.md").write_text(CLEAN_REVIEW.format(tree="x").replace(
-            "reviewers finished: 1/1", "reviewers finished: 3/3"))
-        lines = " ".join(cmd_pr.review_lines(self.dir, self.state()))
-        self.assertIn("Code review (3 independent reviewers)", lines)
 
     def test_a_refresh_keeps_a_checklist_a_person_edited_on_github(self):
         cmd_pr = self.cmd_pr()
@@ -8834,16 +8831,34 @@ class ReviewRoundsTest(NextCase):
                          f"{self.dir}/review/pass-3/corrections.md")
 
     def test_a_pass_with_only_the_verifier_s_items_breaks_the_row(self):
+        # found, found, the verifier's items alone, found: no three in a row.
         self.draft_pr()
+        for k, verifier, review in ((1, "ALL_MET", OPEN_REVIEW), (2, "ALL_MET", OPEN_REVIEW),
+                                    (3, "CORRECT", CLEAN_REVIEW)):
+            self.review_pass(review, verifier=verifier)
+            self.corrected(k)
         self.review_pass(OPEN_REVIEW)
-        self.corrected(1)
-        self.review_pass(verifier="CORRECT")  # nothing the review found must-fix
-        self.corrected(2)
-        self.review_pass(OPEN_REVIEW)
-        self.corrected(3)
+        self.expect("coder")  # not the planner
         self.assertFalse([b for b in self.state()["briefs"] if b["worker"] == "planner"
                           and b.get("mode") == "revise"])
 
+    def test_the_reconsider_revision_never_continues_the_planner_that_wrote_the_plan(self):
+        # The planner that wrote the plan did so in this session and could be
+        # sent the job, but it is anchored on the approach: a fresh spawn.
+        self.draft_pr()
+        for k in (1, 2):
+            self.review_pass(OPEN_REVIEW)
+            self.corrected(k)
+        state = self.state()  # as if no resume came since the plan was written
+        state["session_seq"] = state["checkpoint_seq"] = 0
+        self.write_state(state)
+        self.review_pass(OPEN_REVIEW)
+        out, (planner,) = self.expect("planner")
+        self.assertNotIn("CONTINUE", out)
+        entry = next(b for b in self.state()["briefs"]
+                     if b["worker"] == "planner" and b["n"] == planner[1])
+        self.assertNotIn("continues", entry)
+        self.assertFalse((self.dir / "briefs" / f"planner-{planner[1]}.continue.md").exists())
 
 class RiskRecheckTest(NextCase):
     """Once the build is verified (the end of Phase 5), `next` re-checks the
@@ -10175,6 +10190,37 @@ class OverrideShipTest(OverrideCase):
     draft_pr = ShipTest.draft_pr
     published = ShipTest.published
     refresh_body = ShipTest.refresh_body
+    corrected = ReviewRoundsTest.corrected
+
+    def test_a_clean_pass_and_a_fix_between_passes_with_findings_break_the_row(self):
+        # found, found, a clean pass, the user's "Fix these first", found: the
+        # last pass is not the third in a row, so the coder corrects it.
+        self.draft_pr()
+        for k in (1, 2):
+            self.review_pass(OPEN_REVIEW)
+            self.corrected(k)
+        self.review_pass()  # pass 3: clean
+        self.assertIn("commit: run", self.next(0)["ACTION"])
+        r = self.autodev("commit", "--message", "fix: guard the sort", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = self.next(0)
+        self.sh("git", "push", "-q", "origin", "HEAD", cwd=self.worktree)
+        self.after(out)
+        self.refresh_body()
+        self.assertIn("ready gate", self.next(5)["QUESTION"])
+        r = self.autodev("gate", "ready", "fix", "--reason", "rename the helper",
+                         "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, (fixer,) = self.expect("fixer")
+        (self.worktree / "helper.ts").write_text("export const renamed = 1;\n")
+        self.report(fixer[1], changed="- `helper.ts` — the rename")
+        self.answer(*fixer, "FIXED", fix_report="x", changed="1")
+        self.quality_gate()
+        self.review_pass(OPEN_REVIEW)  # pass 4 finds must-fix again
+        out, _ = self.expect("coder")
+        self.assertIn("spent `pass-4`", out["BUDGET"])
+        self.assertFalse([b for b in self.state()["briefs"] if b["worker"] == "planner"
+                          and b.get("mode") == "revise"])
 
     def unchanged_correction(self):
         """Pass 1's must-fix C1, and a correction that changes nothing."""
@@ -13737,7 +13783,7 @@ class HeldBackRunTest(NextCase):
         """The verifier judges a held-back check wrong; the tester repairs it,
         which changes nothing in the tree; the verifier answers `then`.
         `first` spawns the pass and returns its verifier's job (default: the
-        standard lane's), and `panel` answers the rest of a high-risk pass."""
+        reviewer answered as solo() does), and `panel` answers the rest."""
         self.switch()
         self.rows = self.WRONG
         self.draft_pr()

@@ -6,13 +6,10 @@ agents, keeps only the findings that verification kept, and judges each one
 itself: which findings are one, whether each trigger path holds, its
 category, whether it is on code this change didn't touch (pre-existing), the
 detail lines a must-fix finding needs and the earlier must-fix findings'
-status. It writes review/pass-<n>/JUDGMENT.md, and `autodev.py review-build`
-applies the rubric's fixed table and writes CODE_REVIEW.md
-(templates/CODE_REVIEW.md) and the pass's corrections.md.
-
-A report an earlier release wrote (with a `## Pending re-vote` or `##
-Security leads` section, or `Votes` columns) is still read: its rows are
-carried forward by their column names.
+status, and whether it covered its whole scope. It writes
+review/pass-<n>/JUDGMENT.md, and `autodev.py review-build` applies the
+rubric's fixed table and writes CODE_REVIEW.md (templates/CODE_REVIEW.md) and
+the pass's corrections.md.
 """
 
 import re
@@ -26,7 +23,9 @@ CATEGORIES = MUST_FIX_CATEGORIES + ADVISORY_CATEGORIES
 DETAIL_KEYS = ("Trigger path", "Judge", "Where", "Test", "Required change",
                "In plain words")
 LEVEL = "Medium"  # one reviewer: never High
-PRE_EXISTING_RE = re.compile(r"(?:Dropped \(pre-existing\)|Pre-existing):\s*(\d+)")
+LOW = "Low"  # the reviewer could not cover its whole scope
+COVERAGE_RE = re.compile(r"^Coverage:[ \t]*(.*)$", re.MULTILINE)
+PARTIAL_RE = re.compile(r"coverage:\s*partial\s*[—-]*\s*(.*)$")
 
 
 class JudgmentError(Exception):
@@ -57,10 +56,27 @@ def snapshot_before(ad, pass_n):
 
 # ---------------------------------------------------------------- the judgment
 
+def parse_coverage(text, problems):
+    """JUDGMENT.md's `Coverage:` line, above its first `##`: None for `full`,
+    else the reason after `partial —`."""
+    found = COVERAGE_RE.search(text.split("\n## ", 1)[0])
+    value = found.group(1).strip() if found else ""
+    kind = value.split(" ", 1)[0].rstrip(":—-").lower()
+    if kind == "full":
+        return None
+    why = re.sub(r"^\S+\s*[—-]*\s*", "", value).strip()
+    if kind != "partial" or len(why.split()) < 2:
+        problems.append("the `Coverage:` line is `full`, or `partial — <why>` (what you "
+                        f"could not cover, or the skill that did not finish), not `{value[:40]}`")
+        return None
+    return why
+
+
 def parse_judgment(text, earlier_open):
-    """JUDGMENT.md: ([judged finding], {earlier id: fixed|open}), or
-    JudgmentError listing every problem."""
+    """JUDGMENT.md: ([judged finding], {earlier id: fixed|open}, the reason its
+    coverage was partial or None), or JudgmentError listing every problem."""
     problems, judged = [], []
+    partial = parse_coverage(text, problems)
     blocks = re.split(r"^## ", text, flags=re.MULTILINE)[1:]
     earlier = {}
     for block in blocks:
@@ -113,7 +129,7 @@ def parse_judgment(text, earlier_open):
                             "earlier pass")
     if problems:
         raise JudgmentError("\n".join(problems))
-    return judged, earlier
+    return judged, earlier, partial
 
 
 # ---------------------------------------------------------------- the earlier report
@@ -127,8 +143,7 @@ def table_rows(text, name, key="ID"):
 
 
 def detail_blocks(text):
-    """{id: the `### <id> — …` block, verbatim}, wherever it sits (an earlier
-    release's report could keep one under `## Pending re-vote`)."""
+    """{id: the `### <id> — …` block, verbatim}."""
     return {m.group(1): m.group(0).rstrip()
             for m in re.finditer(r"^### (C\d+)\b.*?(?=^### |^## |\Z)", text,
                                  re.MULTILINE | re.DOTALL)}
@@ -138,14 +153,20 @@ def earlier_report(text):
     """What a later pass carries forward from the previous CODE_REVIEW.md."""
     if not text:
         return None
-    count = PRE_EXISTING_RE.search(text)
+    partial = PARTIAL_RE.search(art.header_line(text, "**Overall confidence") or "")
     return {"must_fix": table_rows(text, "Must-fix")[1],
             "must_fix_blocks": detail_blocks(text),
             "advisory": table_rows(text, "Advisory")[1],
             "noise": table_rows(text, "Noise")[1],
             "pre_existing": table_rows(text, "Pre-existing", key="Finding")[1],
             "passes": table_rows(text, "Passes", key="Pass")[1],
-            "pre_existing_count": int(count.group(1)) if count else 0}
+            "partial": partial.group(1).strip() if partial else None}
+
+
+def finding_key(title, location):
+    """A pre-existing finding as rows identify it: its title and its file."""
+    return (" ".join(title.split()).lower(),
+            location.strip().strip("`").split(":", 1)[0].strip())
 
 
 def ids_in(earlier):
@@ -170,14 +191,21 @@ def build(*, branch, pass_n, scope, tree, judgment_md, earlier_md):
     earlier = earlier_report(earlier_md)
     earlier_open = [r["ID"].strip() for r in (earlier or {}).get("must_fix", [])
                     if r.get("Status", "").strip().startswith("open")]
-    judged, statuses = parse_judgment(judgment_md, earlier_open)
+    judged, statuses, partial = parse_judgment(judgment_md, earlier_open)
     used = [int(m.group(1)) for m in (re.match(r"C(\d+)", i) for i in ids_in(earlier)) if m]
     next_id = max(used, default=0) + 1
     must, advisory, noise, pre = [], [], [], []
+    # A finding on code the change didn't touch is listed once: a later pass
+    # (an outside one runs /code-review again) may find it again.
+    seen = {finding_key(r.get("Finding", ""), r.get("Location", ""))
+            for r in (earlier or {}).get("pre_existing", [])}
     for item in judged:
         if item["holds"] == "pre-existing":
-            pre.append(item)
             item["outcome"] = "pre-existing"
+            key = finding_key(item["Finding"], item["Location"])
+            if key not in seen:
+                seen.add(key)
+                pre.append(item)
             continue
         item["id"] = f"C{next_id}"
         next_id += 1
@@ -191,8 +219,13 @@ def build(*, branch, pass_n, scope, tree, judgment_md, earlier_md):
         else:
             must.append(item)
             item["outcome"] = "must_fix"
-    lines = [f"# Code review — {branch}", "",
-             f"**Overall confidence: {LEVEL}** — reviewers finished: 1/1; coverage: full",
+    # A gap a pass could not cover stays: a later pass reviews only its own scope.
+    gaps = [g for g in ((earlier or {}).get("partial"),
+                        f"{partial} (pass {pass_n})" if partial else None) if g]
+    coverage = ("partial — " + "; ".join(gaps)) if gaps else "full"
+    head = (f"**Overall confidence: {LOW if gaps else LEVEL}** — reviewers finished: 1/1; "
+            f"coverage: {coverage}")
+    lines = [f"# Code review — {branch}", "", head,
              f"Latest pass: {pass_n} — scope: {scope}",
              f"Tree: {tree}",
              "\0counts\0", "", "## Must-fix",
@@ -257,8 +290,7 @@ def build(*, branch, pass_n, scope, tree, judgment_md, earlier_md):
                 or statuses.get(r["ID"].strip()) == "fixed")
     advisory_n = len((earlier or {}).get("advisory", [])) + len(advisory)
     noise_n = len((earlier or {}).get("noise", [])) + len(noise)
-    pre_n = max((earlier or {}).get("pre_existing_count", 0),
-                len((earlier or {}).get("pre_existing", []))) + len(pre)
+    pre_n = len((earlier or {}).get("pre_existing", [])) + len(pre)
     counts = (f"Must-fix: {len(open_ids)} open · {fixed} fixed   ·   Advisory: {advisory_n}"
               f"   ·   Noise: {noise_n}   ·   Pre-existing: {pre_n}")
     text = text.replace("\0counts\0", counts, 1)

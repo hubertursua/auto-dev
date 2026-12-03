@@ -1,7 +1,7 @@
 <!-- auto-dev template: CODE_REVIEW.md (strict) — written by `autodev.py review-build` from the reviewer's JUDGMENT.md, never by hand. Copy everything below this comment, filling in every <...>. -->
 # Code review — <branch>
 
-**Overall confidence: <Medium | Low>** — reviewers finished: 1/1; coverage: <full | partial>
+**Overall confidence: <Medium | Low>** — reviewers finished: 1/1; coverage: <full | partial — <why> (pass <n>)>
 Latest pass: <n> — scope: <scope>
 Tree: <hash from check-fresh.py --print-tree for this pass>
 Must-fix: <open> open · <fixed> fixed   ·   Advisory: <n>   ·   Noise: <n>   ·   Pre-existing: <n>

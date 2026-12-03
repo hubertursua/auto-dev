@@ -405,8 +405,7 @@ def code_review(state, ad):
         return None
     must, advisory = len(earlier.get("must_fix") or []), len(earlier.get("advisory") or [])
     noise = len(earlier.get("noise") or [])
-    pre = max(int(earlier.get("pre_existing_count") or 0),
-              len(earlier.get("pre_existing") or []))
+    pre = len(earlier.get("pre_existing") or [])
     return {"passes": len((state.get("phase6") or {}).get("passes") or []),
             "must_fix": must, "advisory": advisory, "noise": noise, "pre_existing": pre,
             "kept": must + advisory, "dropped": noise + pre}

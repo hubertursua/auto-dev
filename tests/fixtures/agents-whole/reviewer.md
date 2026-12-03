@@ -115,7 +115,10 @@ Then do the two reviews in this order, each ending with its report written.
    template at `{{skill_dir}}/templates/JUDGMENT.md` (strict): read it there
    and copy everything below its first comment line. One `## J<k>` block per
    finding, merging duplicates (the same root cause at the same place is one
-   finding). For each, write `Holds: yes` only when you traced its trigger
+   finding). Write its `Coverage:` line: `full` when you reviewed the whole
+   scope, else `partial — <why>` (what you could not cover, or the skill that
+   did not finish), which makes the report's confidence Low. For each
+   finding, write `Holds: yes` only when you traced its trigger
    path in the code, else `Holds: no — <why>` or `Holds: pre-existing —
    <why>`; its Category by the rubric (a broken binding rule is correctness);
    and, when it holds and its Category is correctness, tests or
@@ -245,6 +248,5 @@ status: ok
 next: CLEAN | MUST_FIX
 must_fix_open: <open must-fix rows in CODE_REVIEW.md>
 must_fix: <open must-fix findings in SECURITY_REVIEW.md>
-pre_existing: <pre-existing findings for the user: CODE_REVIEW.md's Pre-existing rows and SECURITY_REVIEW.md's for-the-user findings>
 spec_problems: <number of lines in {{spec_problem_file}}; 0 if none>
 ```

@@ -114,7 +114,8 @@ correction, a job `record` refused and a capped worker's re-spawn. It is
 offered only when the earlier job was sent out in this session (a checkpoint
 or `resume` since then means its worker is gone), and never for a judge's
 later look: a later pass of the verifier, the reviewer, and the acceptance
-tester's repair and fault modes are always fresh. A judge's refused or capped
+tester's repair and fault modes are always fresh, and so is the planner's
+revision that reconsiders the approach after three review passes. A judge's refused or capped
 retry of the same job is continued, as any worker's is. `next` writes the whole brief as usual and,
 beside it, briefs/<worker>-<n>.continue.md: the job's mode and own lines, and
 the other lines that changed since that job's brief; the PROMPT names both,
@@ -558,7 +559,8 @@ def spawn_many(c, jobs, rule, budget=None):
             c.dirty = True
             n = int(path.stem.rsplit("-", 1)[1])
         entry = {"worker": worker, "n": n} if c.readonly else c.state["briefs"][-1]
-        earlier = earlier_job(c, worker) if (worker, mode) in FOLLOW_UPS else None
+        earlier = earlier_job(c, worker) if (worker, mode) in FOLLOW_UPS and \
+            not reconsidering(c, worker, mode, sets) else None
         token, prompt = follow_up(c, entry, earlier, path)
         agents.append(job_agent or f"auto-dev:{worker}")
         briefs_.append(str(path))
@@ -572,11 +574,20 @@ def spawn_many(c, jobs, rule, budget=None):
 # (`continue_workers`, on unless .auto-dev.yml turns it off), as (worker, mode).
 # A judge's later look is never one: the verifier's later passes, the
 # reviewer and the acceptance tester's repair and fault modes always go to a
-# fresh spawn. pending_briefs
+# fresh spawn, and so does the planner's revision that reconsiders the
+# approach after REVIEW_PASSES review passes (reconsidering). pending_briefs
 # offers the rest, for any worker, a judge too: a job `record` refused, and a
 # capped worker's re-spawn. Each is the same job again, so it goes back to the
 # worker that did it, never to an earlier pass's.
 FOLLOW_UPS = {("planner", "revise"), ("plan-critic", "recheck"), ("coder", "correction")}
+
+
+def reconsidering(c, worker, mode, sets):
+    """Whether this is the planner's revision that reconsiders the approach
+    after REVIEW_PASSES review passes (corr_coder): it always goes to a fresh
+    spawn, since the planner that wrote the plan is anchored on its approach."""
+    return worker == "planner" and mode == "revise" and bool(sets.get("direction")) and \
+        any(k.get("reconsider") == sets["direction"] for k in c.p6.get("corrections") or [])
 
 
 def session_start(c):
@@ -2799,7 +2810,6 @@ def start_pass(c, scope, files, rule, since=None):
     returned: lib/mutation_run.py). The reviewer runs at the pass's effort
     (review_effort): depth is matched to risk by effort, not by more workers."""
     n = c.p6.get("review_pass", 0) + 1
-    high = bool(c.state.get("high_risk"))
     c.would(f"start review pass {n} ({scope}) and spawn the verifier and the reviewer",
             rule)
     c.p6["review_pass"] = n
@@ -2812,8 +2822,7 @@ def start_pass(c, scope, files, rule, since=None):
     # HEAD as the pass starts: committed_by_hand compares the HEAD it ends at
     # with it, so only a commit made while the pass was out reads as one.
     p = {"n": n, "scope": scope, "files": files or [], "tree": tree, "seq": c.seq(),
-         "effort": effort, "lane": "high" if high else "standard",
-         "start_head": git(c.wt, "rev-parse", "HEAD").strip()}
+         "effort": effort, "start_head": git(c.wt, "rev-parse", "HEAD").strip()}
     if since:
         p["since"] = since
     c.p6["passes"].append(p)
@@ -2885,8 +2894,7 @@ def reviewer_sets(c, p):
 
 def review_step(c, p):
     """Pass p: the verifier and the reviewer, then one correction for whatever
-    they left open. A pass started by an earlier release's high-risk lane (a
-    panel) settles the same way: its reviewer is spawned now."""
+    they left open."""
     vjobs, vrec, vstop = verifier_part(c, p)
     if vstop is not None:
         return vstop
@@ -3110,22 +3118,29 @@ def review_correction(c, p, rows, sec, vrec=None, triage=None):
                     fault=carry["fault"], found=bool(rows or sec))
 
 
-def reconsider_due(c):
-    """Whether a review correction started now follows REVIEW_PASSES review
-    passes in a row that each found must-fix issues (this one too): it then
-    goes to the planner first, to reconsider the approach. The count starts
-    again after such a correction, and a pass whose correction was for the
-    verifier's items alone breaks the row."""
-    streak = 0
+PASS_SPEND_RE = re.compile(r"pass-(\d+)(?:-|$)")
+
+
+def reconsider_due(c, n):
+    """Whether review pass `n`, which found must-fix issues, is the
+    REVIEW_PASSES-th pass in a row to do so: its correction then goes to the
+    planner first, to reconsider the approach. Walks the passes before it: one
+    counts when it ended in a review correction for must-fix findings of the
+    code or security review; any other pass (clean, the verifier's items
+    alone, findings left for want of a round or signed off, a pass on a fix,
+    CI, a comment or an outside change that found nothing) breaks the row, and
+    so does a correction that reconsidered the approach."""
+    ended = {}
     for k in c.p6.get("corrections") or []:
-        if k["entry"] != "review" or k.get("aside"):
-            continue
-        if k.get("reconsider"):
-            streak = 0
-        elif k.get("found"):
-            streak += 1
-        else:
-            streak = 0
+        match = PASS_SPEND_RE.match(str(k.get("spend_id") or ""))
+        if k["entry"] == "review" and match and not k.get("aside"):
+            ended[int(match.group(1))] = k
+    streak = 0
+    for q in c.p6.get("passes") or []:
+        if q["n"] >= n:
+            break
+        k = ended.get(q["n"])
+        streak = streak + 1 if k and k.get("found") and not k.get("reconsider") else 0
     return streak + 1 >= REVIEW_PASSES
 
 
@@ -3173,7 +3188,8 @@ def must_fix(c, file, tag, rule, checks=None, coder=True, security=False, also=N
                     no_signoff="a confirmed security finding is open" if security else None,
                     kind="open-findings", number=None)
     reconsider = None
-    if coder and found and reconsider_due(c):
+    match = PASS_SPEND_RE.match(tag)
+    if coder and found and match and reconsider_due(c, int(match.group(1))):
         reconsider = reconsider_text(file)
         rule += (f"; {REVIEW_PASSES} review passes in a row found must-fix issues, so the "
                  "planner reconsiders the approach first")

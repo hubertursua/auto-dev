@@ -254,7 +254,7 @@ instead of reading it. It answers only these kinds of question:
 
 Ask for a fact, never a verdict, and only to route the run or to answer
 the user. Whether code is correct, safe or done, or what should change, is not
-yours to settle (hard rule 2): run `next`, and the verifier and the reviewers
+yours to settle (hard rule 2): run `next`, and the verifier and the reviewer
 give that verdict from evidence. A lookup returns `OUT_OF_SCOPE` for a verdict
 question. If you still need a fact, ask the question it suggests after `ask
 instead:`, and pass the answer on as a fact, never as a ruling. To ask one:

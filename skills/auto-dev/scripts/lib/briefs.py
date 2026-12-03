@@ -38,7 +38,7 @@ AUTO = {"worktree", "artifact_dir", "skill_dir", "base", "branch", "task", "tick
         "symbol_lookup", "property_testing", "run_recipe", "old_code_runs", "run_notes",
         "extra_rules",
         "pass",
-        "tree", "cut", "run", "pr",
+        "tree", "cut", "pr",
         "triage_file", "checks_file",
         "answer_file", "blocked_file", "deviations_file", "spec_problem_file",
         "fix_report"}

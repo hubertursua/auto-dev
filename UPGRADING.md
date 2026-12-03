@@ -7,10 +7,10 @@ can resume on the new one. Newest first. The current version is in
 ## Upgrading from 5.3
 
 6.0 measures what each worker spawn costs and stops paying for what a worker
-repeats: one security reviewer instead of two, a worker's brief carries only
-the instructions its mode needs, and a worker's follow-up job can go back to
-that same worker. No step of the pipeline is added or removed, and the spawn
-budget is unchanged. A saved profile or `.auto-dev.yml` that validated on 5.3
+repeats: one reviewer at every risk level instead of a high-risk panel, a
+worker's brief carries only the instructions its mode needs, and a worker's
+follow-up job can go back to that same worker. The spawn budget is unchanged,
+and a high-risk run now takes the same spawns as a standard-risk one. A saved profile or `.auto-dev.yml` that validated on 5.3
 still does.
 
 - **A run in flight on 5.x does not resume.** The run state is schema 6.
@@ -19,12 +19,23 @@ still does.
   <tree>`) and start again. A 5.x run that already ended or stopped is
   `FINISHED`, as a 4.x one is: to override its stop, finish it on 5.3, and if
   you chose to remove its worktree and it is still there, remove it yourself.
-- **One security reviewer.** The agent type `security-reviewer-sensitive` is
-  gone. A high-risk run always spawns `auto-dev:security-reviewer`; when the
-  plan has security criteria, its brief tells it to weight the sensitive paths
-  `PLAN.md` names hardest (the `sensitive_weight` slot). If you linked the
-  agents by hand (*Install without the plugin* in `README.md`), remove the
-  stale `security-reviewer-sensitive.md` link.
+- **One reviewer at every risk level.** The agent types `code-reviewer`,
+  `review-judge`, `security-reviewer` and `security-reviewer-sensitive` are
+  gone, with the panel's re-votes and `autodev.py votes` and `autodev.py
+  security-reviewer`. Every review pass spawns `auto-dev:reviewer` beside the
+  verifier, for code and security both; depth follows risk through its effort
+  (the `EFFORT` line): the plan's `Review effort:` on a standard-risk run, at
+  least `xhigh` on a high-risk one, whose brief also carries the weighting for
+  sensitive paths when the change touches them. A finding on code the change
+  didn't touch is listed in CODE_REVIEW.md's new `## Pre-existing` section and
+  at the ready-for-review gate, and never blocks. After three review passes in
+  a row each found must-fix issues, the planner reconsiders the approach before
+  the coder's next correction. CODE_REVIEW.md has no `Votes` columns and no
+  `Pending re-vote` or `Security leads` section, and its confidence is Low when
+  the reviewer's coverage was partial. `review-build` has no `--solo` flag. If
+  you linked the agents by hand (*Install without the plugin* in `README.md`),
+  remove the stale `code-reviewer.md`, `review-judge.md`,
+  `security-reviewer.md` and `security-reviewer-sensitive.md` links.
 - **A follow-up job goes to the worker that did the job before it.** In the
   same session, the planner's revision, the plan critic's re-check of it, the
   coder's correction (after the verifier, the review, red CI or the quality
@@ -34,9 +45,10 @@ still does.
   SendMessage tool. The worker reads a short brief of what changed
   (`briefs/<worker>-<n>.continue.md`); when the worker can't be reached, a
   fresh spawn reads the whole brief, and the run never stops for it. A judge's
-  later look (the verifier, the reviewers, the panel, the judge, the security
-  reviewer, and the acceptance tester's repair and fault modes) and any job
-  after a checkpoint or `resume` always gets a fresh spawn. A continued
+  later look (the verifier, the reviewer, and the acceptance tester's repair
+  and fault modes), the planner's revision that reconsiders the approach after
+  three review passes, and any job after a checkpoint or `resume` always gets
+  a fresh spawn. A continued
   worker's turn count starts again. **New `.auto-dev.yml` key:**
   `continue_workers`, default `true`; `false` sends every job to a fresh
   spawn. A saved profile can't set it.
@@ -50,9 +62,9 @@ still does.
   (`spawns.list`, `spawns.seconds`, `tokens`), how long each gate waited for
   you (`gates`), the run's time with and without those waits (`time`), which
   follow-ups went to the same worker (`continues`, `continued`,
-  `spawns.continued`), and the numbers that will decide later folds: what each
-  panel slot raised and the judge kept (`panel`), each CI triage's class and
-  cost (`ci_triage`), and each lookup by who asked it (`lookups`). A value
+  `spawns.continued`), and the numbers that will decide later folds: each CI
+  triage's class and cost (`ci_triage`), and each lookup by who asked it
+  (`lookups`). A value
   that could not be measured is `null`, never estimated. The keys are
   described in `skills/auto-dev/scripts/lib/metrics.py`.
   `tools/compare-metrics.py` sets two or more runs' files side by side.
