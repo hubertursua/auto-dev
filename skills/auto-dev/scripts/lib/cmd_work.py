@@ -944,7 +944,7 @@ def write_since(ad, entry, earlier):
         path = since_path(ad, entry["worker"], entry["n"])
         path.write_text(briefs.render_since(entry["worker"], entry["n"], earlier["n"],
                                             old, new, full), encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
     entry["continues"] = job(earlier["worker"], earlier["n"])
     return path

@@ -43,8 +43,9 @@ any single command under 3 minutes unless this file says otherwise.
 
 Your follow-up job (a correction) may come to you in the conversation where
 you did the job before it. Its prompt then names a short brief beside the
-whole one: read only that, since it lists the lines that changed and every
-other line stands. Files have moved on since your last job: read again each
+whole one: read only that. It lists this job's mode and own lines, and every
+other line that changed; every line it leaves out stands. Files have moved on
+since your last job, even one a line names by the same path: read again each
 file you act on, rather than trusting what you remember of it.
 
 Previous issues: {{previous_issues}}. When set, your last spawn for this job

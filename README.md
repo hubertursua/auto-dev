@@ -114,15 +114,16 @@ orchestrator sends it to the worker that did the earlier job, which still has
 that job's context, with a short brief of what changed; when it can't reach
 that worker, a fresh spawn gets the whole brief. A judge's later look (the
 verifier, the reviewers, the panel, the judge, the security reviewer, the
-acceptance tester ruling on its own check) is always a fresh worker.
-`continue_workers: false` in `.auto-dev.yml` turns this off. It doesn't choose the order of steps either: it runs
-`autodev.py next`, does the one action printed, and runs it again. It doesn't
-judge the build or write correction briefs; the workers that found a problem
-write those, and the orchestrator passes them on unedited. It never reads the
-code (a `lookup` worker answers its questions of fact in a line, and declines
-to say whether code is right, since the orchestrator would act on that verdict
-unchecked), and it sees the plan only as the parts `pr-write.md` quotes for the
-PR description.
+acceptance tester ruling on its own check) is always a fresh worker; only a
+retry of its own job, refused or cut off at its turn cap, goes back to it.
+`continue_workers: false` in `.auto-dev.yml` turns this off. It doesn't choose
+the order of steps either: it runs `autodev.py next`, does the one action
+printed, and runs it again. It doesn't judge the build or write correction
+briefs; the workers that found a problem write those, and the orchestrator
+passes them on unedited. It never reads the code (a `lookup` worker answers
+its questions of fact in a line, and declines to say whether code is right,
+since the orchestrator would act on that verdict unchecked), and it sees the
+plan only as the parts `pr-write.md` quotes for the PR description.
 The run's history lives in `.auto-dev/state.json`, which only `autodev.py`
 writes, and each judge is a fresh worker that sees only what its brief names.
 
@@ -484,24 +485,26 @@ resume every follow-up job goes to a fresh spawn with its whole brief.
 
 The planner says whether the task fits one PR:
 
-- **FITS** — the pipeline runs every step: on a standard-risk task **6
-  worker roles** (planner, plan critic, acceptance tester, coder, verifier,
+- **FITS** — the pipeline runs every step: on a standard-risk task **6 worker
+  roles** (planner, plan critic, acceptance tester, coder, verifier,
   reviewer), and on a high-risk one the code review panel, the review judge
   and a security reviewer in the reviewer's place (roles, not spawns). A test
   holds the standard-risk happy path to its **spawn budget**: at most 5 worker
   spawns to the first push and 7 to ready-for-review. Today it takes 4 and 6;
   one plan revision makes it 6 and 8, since the critic's re-check is a spawn
   too. A follow-up sent to the worker that did the job before it (the
-  revision, the re-check, a correction) counts as a spawn like a fresh one. The running-system pass, the runs on the old code, mutation and the
+  revision, the re-check, a correction) counts as a spawn like a fresh one.
+  The running-system pass, the runs on the old code, mutation and the
   held-back experiment add no spawn: they are part of the verifier's pass. A
   fault the running app showed that no check caught adds one, the acceptance
-  tester's fault mode, before the coder's correction. The profiler runs only when the repo has
-  no saved profile (once more for each change you ask for to its draft), the triager only when CI fails or a person comments,
-  `lookup` when the orchestrator needs a fact from the code, and the fixer
-  only when you tell a stopped run how to fix it, or name what to fix at the
-  ready-for-review gate. When `PLAN.md`
-  has security criteria, the security reviewer's brief tells it to weight
-  the sensitive paths `PLAN.md` names hardest, with no extra spawn.
+  tester's fault mode, before the coder's correction. The profiler runs only
+  when the repo has no saved profile (once more for each change you ask for to
+  its draft), the triager only when CI fails or a person comments, `lookup`
+  when the orchestrator needs a fact from the code, and the fixer only when
+  you tell a stopped run how to fix it, or name what to fix at the
+  ready-for-review gate. When `PLAN.md` has security criteria, the security
+  reviewer's brief tells it to weight the sensitive paths `PLAN.md` names
+  hardest, with no extra spawn.
 - **OVERSIZED** — several independent deliverables or subsystems, or a large
   file count. auto-dev builds nothing and hands the task back with its reasons
   and suggested lines to split along. Jira is left alone, and the worktree and
@@ -1249,10 +1252,10 @@ Autonomous but bounded:
 - **A capped worker gets one more go.** The coder (150 turns) and the
   acceptance tester (120) cap their turns, so a spawn that loops ends. One
   that ends without writing its result file is sent out once more, as a new
-  brief that tells it to keep the edits its earlier spawn made and finish
-  (in the same session, to that same worker, whose turn count starts again
-  on the new job); a second miss stops the run and asks you. Any other worker that returns no
-  result is sent the same brief again, up to three spawns.
+  brief that tells it to keep the edits its earlier spawn made and finish (in
+  the same session, to that same worker, whose turn count starts again on the
+  new job); a second miss stops the run and asks you. Any other worker that
+  returns no result is sent the same brief again, up to three spawns.
 - **No worker changes the contract.** The conditions, the checks and the
   plan's intent change only through you, once the plan critic's one round is
   over. A later worker that finds a criterion wrong

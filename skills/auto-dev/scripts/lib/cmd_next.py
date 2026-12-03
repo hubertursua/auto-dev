@@ -107,11 +107,12 @@ false): the planner's revision, the plan critic's re-check of it, the coder's
 correction, a job `record` refused and a capped worker's re-spawn. It is
 offered only when the earlier job was sent out in this session (a checkpoint
 or `resume` since then means its worker is gone), and never for a judge's
-later look: the verifier, the reviewers, the panel, the judge, the security
-reviewer and the acceptance tester's repair and fault modes are always fresh.
-`next` writes the whole brief as usual and, beside it,
-briefs/<worker>-<n>.continue.md, the lines that changed since that job's
-brief; the PROMPT names both, so the same step works whether the job goes to
+later look: a later pass of the verifier, the reviewers, the panel, the
+judge, the security reviewer, and the acceptance tester's repair and fault
+modes are always fresh. A judge's refused or capped retry of the same job is
+continued, as any worker's is. `next` writes the whole brief as usual and,
+beside it, briefs/<worker>-<n>.continue.md: the job's mode and own lines, and
+the other lines that changed since that job's brief; the PROMPT names both, so the same step works whether the job goes to
 that worker or to a fresh spawn. Either way it is one spawn: a brief in
 state.json, counted like any other.
 
@@ -562,7 +563,9 @@ def spawn_many(c, jobs, rule, budget=None):
 # A judge's later look is never one: the verifier's later passes, the
 # reviewers, the panel, the judge, the security reviewer and the acceptance
 # tester's repair and fault modes always go to a fresh spawn. pending_briefs
-# offers the rest: a job `record` refused, and a capped worker's re-spawn.
+# offers the rest, for any worker, a judge too: a job `record` refused, and a
+# capped worker's re-spawn. Each is the same job again, so it goes back to the
+# worker that did it, never to an earlier pass's.
 FOLLOW_UPS = {("planner", "revise"), ("plan-critic", "recheck"), ("coder", "correction")}
 
 

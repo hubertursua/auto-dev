@@ -153,7 +153,8 @@ when it is listed only by name). It resumes in the background: wait for its
 completion notification as for a parallel spawn. If you don't have it, or the
 send is refused, spawn the `AGENT` with the same `PROMPT` as usual; the
 `PROMPT` works for both. Either way, run `next` once it has returned. `next`
-never offers a judge's later look, or a worker from an earlier session.
+never offers a judge's later look (only a retry of the same job it refused or
+cut off), or a worker from an earlier session.
 
 **A stop** is not final. Some stops are the user's call by design: a worker
 found a PLAN.md condition wrong or missing, or the acceptance tester ruled a

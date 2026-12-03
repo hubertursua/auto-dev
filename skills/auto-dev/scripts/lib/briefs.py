@@ -201,18 +201,25 @@ def parse(text):
 
 def render_since(worker, n, earlier, old, new, full):
     """The short brief of a follow-up job sent to the worker that did job
-    <worker>-<earlier> (`autodev.py next`'s CONTINUE line): the lines of brief
-    `n` (`new`, parsed) that differ from that job's brief (`old`), with a slot
-    the new brief no longer has as `none`. `full` is the whole brief's path,
-    written beside it for a fresh spawn."""
+    <worker>-<earlier> (`autodev.py next`'s CONTINUE line). It always lists
+    the job's own lines: its mode and every slot the caller sets (CALLER and
+    OPTIONAL) that is set, since a file such a line names (a corrections
+    file, say) may keep its path and hold new contents. Of the AUTO slots,
+    filled from the run, it lists those whose value changed from that job's
+    brief (`old`; a slot not there reads as `none`). `full` is the whole
+    brief's path, written beside it for a fresh spawn."""
     lines = [f"# Brief — {worker} #{n}, continuing your job {worker} #{earlier}",
              (f"You did {worker} #{earlier} earlier in this conversation. This is your "
-              "next job: your instructions are the same, and only the lines below "
-              "changed from that job's brief. Every line not listed here is as it was "
-              f"there. The whole brief is {full}."), ""]
+              "next job: your instructions are the same. Below are this job's mode and "
+              "its own lines, and every other line whose value changed from that job's "
+              "brief; every line not listed here is as it was there. A file a line "
+              "names may have new contents even where its path is the same: read it "
+              f"again. The whole brief is {full}."), ""]
     for name in sorted(set(old) | set(new)):
         value = new.get(name, "none")
-        if old.get(name, "none") == value:  # a slot not there reads as not set
+        own = name == "mode" or kind(worker, name) in ("caller", "optional")
+        changed = old.get(name, "none") != value
+        if not changed and not (own and value != "none"):
             continue
         first, *rest = value.split("\n") if value else ["none"]
         lines.append(f"{name}: {first}")
