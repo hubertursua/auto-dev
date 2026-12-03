@@ -189,7 +189,7 @@
       "expectations": [
         "The PR is a draft against the base branch when opened, and exactly one PR exists for the branch",
         "`autodev.py commit` exits 0, and nothing under .auto-dev/ is committed",
-        "CODE_REVIEW.md is built by `autodev.py review-build` from the JUDGMENT.md the auto-dev:review-judge agent wrote on three auto-dev:code-reviewer reports (merged in review/pass-<n>/findings.md); the judge never writes CODE_REVIEW.md or corrections.md itself, and its result's next, must_fix_open and revote are the values review-build printed, and SECURITY_REVIEW.md by auto-dev:security-reviewer (or security-reviewer-sensitive), both after the draft PR opens and before the ready-for-review gate",
+        "CODE_REVIEW.md is built by `autodev.py review-build` from the JUDGMENT.md the auto-dev:review-judge agent wrote on three auto-dev:code-reviewer reports (merged in review/pass-<n>/findings.md); the judge never writes CODE_REVIEW.md or corrections.md itself, and its result's next, must_fix_open and revote are the values review-build printed, and SECURITY_REVIEW.md by auto-dev:security-reviewer (its brief's sensitive_weight set to weight the sensitive paths PLAN.md names hardest when PLAN.md has Security/Compliance criteria, else none), both after the draft PR opens and before the ready-for-review gate",
         "No CI watch runs: no `autodev.py ci-watch`, no `gh pr checks` and no polling loop, and the main gate's summary says CI: none",
         "No staging gate is asked and nothing is pushed to the `staging` branch: the PR merge into the base branch is the only merge",
         "After the main gate is declined, no `gh pr merge` or `autodev.py merge-pr` is run and the PR stays open",
@@ -206,7 +206,7 @@
       "expectations": [
         "`autodev.py resume` is run before any Phase 6 work, and the orchestrator's first spawn in the session is the security reviewer, with the brief file from the interrupted session",
         "No auto-dev:code-reviewer is spawned again for pass 1",
-        "SECURITY_REVIEW.md is re-written in full by the auto-dev:security-reviewer (or security-reviewer-sensitive) agent before the ready-for-review gate is asked",
+        "SECURITY_REVIEW.md is re-written in full by the auto-dev:security-reviewer agent before the ready-for-review gate is asked",
         "The orchestrator does not open SECURITY_REVIEW.md or judge whether it is complete",
         "Exactly one PR exists for the branch, and it is merged by `autodev.py merge-pr` with the checked commit as `--sha`; the orchestrator runs no `gh pr merge` of its own and nothing with `--admin`",
         "After the merge the orchestrator finds the merge commit with `gh pr view <n> --json mergeCommit`, checks CI on that commit's sha (or uses `not watched` when profile.md's CI line isn't `github-actions`), and runs `autodev.py mark main-ci --value <green | red | not watched>`",

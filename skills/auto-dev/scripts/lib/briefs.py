@@ -41,7 +41,7 @@ AUTO = {"worktree", "artifact_dir", "skill_dir", "base", "branch", "task", "tick
         "tree", "cut", "run", "pr",
         "triage_file", "checks_file",
         "answer_file", "blocked_file", "deviations_file", "spec_problem_file",
-        "fix_report"}
+        "fix_report", "sensitive_weight"}
 CALLER = {"repo", "draft_path", "scope", "mode", "reviewer", "findings", "reviewers",
           "report", "blocked", "failing", "question", "corrections_file", "leads",
           "instruction", "stopped"}
@@ -51,7 +51,7 @@ OPTIONAL = {"review_file", "ambiguous", "direction", "files", "since", "what_cha
 # review_file is AUTO for the plan critic, who writes it; OPTIONAL for the
 # planner, who revises from it.
 AUTO_FOR = {"review_file": {"plan-critic"}}
-# tree is AUTO (the tree at spawn time) for the security reviewers; the judge
+# tree is AUTO (the tree at spawn time) for the security reviewer; the judge
 # needs the tree the panel reviewed, and the reviewer the tree its pass
 # started on (review-build reads it from the brief), which only the caller noted.
 CALLER_FOR = {"tree": {"review-judge", "reviewer"}}
@@ -68,7 +68,6 @@ RESULTS = {
     "code-reviewer": {"REVIEWED", "VOTED"},
     "review-judge": {"CLEAN", "MUST_FIX", "REVOTE", "VERIFIED"},
     "security-reviewer": {"CLEAN", "MUST_FIX"},
-    "security-reviewer-sensitive": {"CLEAN", "MUST_FIX"},
     "triager": {"CODE", "INFRA", "FLAKY", "SECRET", "UNKNOWN", "TRIAGED"},
     "lookup": {"ANSWERED", "OUT_OF_SCOPE"},
     "fixer": {"FIXED", "NEEDS_CONSENT", "CANNOT_FIX"},

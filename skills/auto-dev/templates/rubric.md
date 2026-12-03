@@ -1,4 +1,4 @@
-<!-- auto-dev: the review rubric, read by the code reviewers, the reviewer, the review judge and the security reviewers. -->
+<!-- auto-dev: the review rubric, read by the code reviewers, the reviewer, the review judge and the security reviewer. -->
 # The review rubric
 
 ### Before you report a finding

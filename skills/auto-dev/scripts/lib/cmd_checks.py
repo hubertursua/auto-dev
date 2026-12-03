@@ -71,10 +71,11 @@ eval-status [--mutation-left-changes]
     (re-spawn the verifier).
 
 security-reviewer
-    Prints the security reviewer to spawn: `auto-dev:security-reviewer-sensitive`
-    when PLAN.md's Security/Compliance criteria section lists any criterion (the
-    planner writes it only for a sensitive path), else
-    `auto-dev:security-reviewer`.
+    Prints the security reviewer to spawn, `auto-dev:security-reviewer`, and
+    `criteria:`, the number of criteria PLAN.md's Security/Compliance criteria
+    section lists (the planner writes it only for a sensitive path). With any,
+    the reviewer's brief tells it, in `sensitive_weight`, to weight the
+    sensitive paths PLAN.md names hardest.
     Exit: 0 printed; 1 PLAN.md is malformed (no `## Conditions` section or no
     numbered condition); 2 PLAN.md is missing or unreadable.
 
@@ -375,16 +376,21 @@ def security_criteria(ad):
     return [c for c in art.spec_conditions(Path(ad) / "PLAN.md") if art.is_security(c["id"])]
 
 
-def security_agent(ad):
-    """The security reviewer to spawn: the sensitive one when PLAN.md lists any
-    Security/Compliance criterion. `next` and `security-reviewer` both use it."""
-    return ("auto-dev:security-reviewer-sensitive" if security_criteria(ad)
-            else "auto-dev:security-reviewer")
+SECURITY_AGENT = "auto-dev:security-reviewer"
+# The security reviewer's `sensitive_weight` slot when PLAN.md lists any
+# Security/Compliance criterion.
+SENSITIVE_WEIGHT = "Weight the sensitive paths `PLAN.md` names hardest."
+
+
+def sensitive_weight(ad):
+    """The `sensitive_weight` slot: SENSITIVE_WEIGHT when PLAN.md lists any
+    Security/Compliance criterion, else `none`."""
+    return SENSITIVE_WEIGHT if security_criteria(ad) else "none"
 
 
 @wrap
 def security_reviewer(args):
-    emit(args.json, "AGENT", security_agent(args.dir),
+    emit(args.json, "AGENT", SECURITY_AGENT,
          criteria=len(security_criteria(args.dir)))
     return 0
 
