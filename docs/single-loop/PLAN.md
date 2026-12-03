@@ -195,7 +195,7 @@ held to CLAUDE.md's measured-set rule. There are no as-tool items: every
 worker already is one.
 
 - [x] 1. ~~`merge: triager (CI mode) into the coder's correction`~~ · dropped by the maintainer, 2026-12-03 (open question 3): the saving is one Sonnet spawn on red CI, and the cost is untrusted log text reaching the worker that writes code · variant: none · result: not built
-- [ ] 2. `merge: code-review panel + review-judge into one reviewer with three lenses (high risk)` · expected verdict: `as-tool` (the `reviewer` shape) · try when, over at least 20 high-risk runs, fewer than 1 run in 10 has a finding only one slot raised that the judge kept · variant: · compared with: · result:
+- [ ] 2. `merge: code-review panel + review-judge into one reviewer with three lenses (high risk)` · expected verdict: `as-tool` (the `reviewer` shape) · tested on the fixture's seeded tasks (Evals, above) rather than by the 20-run threshold; includes open question 4 (the skill runs once), with "skill once per pass" as the fallback if the panel stays · variant: · compared with: · result:
 - [ ] 3. `merge: security-reviewer (and the judge's security-verify mode) into that reviewer (high risk)` · expected verdict: `as-tool` · only after item 2 holds; no number decides it yet: `metrics.json` would first need the high-risk security findings kept per run · variant: · compared with: · result:
 - [ ] 4. `fold: the lookup's saved-profile question into a script` · expected: a script step in `next --repo`, no worker · try when that question is most of the lookups and a script can answer it from the profile and the repo's files · variant: · compared with: · result:
 
@@ -237,7 +237,12 @@ to the estimate.
 4. **Could the panel's `/code-review` return less?** Its nested subagents were
    12% of subagent time in 4.21 (a correction's re-review already skips the
    skill, `agents/code-reviewer.md:88`). The kit asks this before accepting a
-   context as earned.
+   context as earned. Answered 2026-12-03: folded into item 2. One reviewer
+   runs the skill once; if item 2 fails and the panel stays, the fallback is
+   to run the skill once per pass and give all three panelists its findings.
+   Also found here: 6.0.0's token hook (`spawn-tokens.py`) counts only an
+   `auto-dev:` worker's own transcript, so the agents these skills spawn are in
+   no `metrics.json` (about a quarter of the panel's input tokens in 4.21).
 5. **Could a plugin hook carry the command-form rule** (prompt notes), so 11
    agent files don't?
 6. **Is the orchestrator's own lookup used?** None ran in the six 4.21 runs.
