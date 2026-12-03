@@ -61,6 +61,9 @@ class CheckRepoTest(unittest.TestCase):
         errors = self.check_hooks(command, "Exit codes:\n    0  written\n    2  failed\n")
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("0  always", errors[0])
+        # The words in prose are not the exit-codes line.
+        prose = "It exits 0  always, they say.\nExit codes:\n    2  failed\n"
+        self.assertEqual(len(self.check_hooks(command, prose)), 1)
 
     def test_eval_path_in_setup_that_exists_passes(self):
         evals = {"evals": [{"setup": "Copy evals/files/resume-build/state.json over it.",

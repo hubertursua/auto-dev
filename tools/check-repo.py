@@ -368,6 +368,8 @@ def check_codes(tables=SKILL_DIR / "references" / "tables.md", codes=None):
 EVAL_PATH = re.compile(r"(?<![\w./-])(?:skills/auto-dev/)?(evals/files/[\w./-]*[\w-])")
 
 
+# The exit-codes line of a hook's docstring: `0  always`.
+ALWAYS_0 = re.compile(r"^\s*0\s+always\b", re.MULTILINE)
 HOOK_PATH = re.compile(r"\$\{CLAUDE_PLUGIN_ROOT\}/([\w./-]+)")
 
 
@@ -388,7 +390,7 @@ def check_hooks(path=ROOT / "hooks" / "hooks.json"):
             script = path.parent.parent / rel
             if not script.is_file():
                 fail(f"hooks/hooks.json: runs {rel}, which does not exist")
-            elif "0  always" not in script.read_text(encoding="utf-8"):
+            elif not ALWAYS_0.search(script.read_text(encoding="utf-8")):
                 fail(f"{rel}: a hook's exit codes must be `0  always`: a failing "
                      "hook must never keep a worker from stopping")
 
