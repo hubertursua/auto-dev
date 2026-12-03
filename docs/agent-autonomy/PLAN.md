@@ -1,6 +1,6 @@
 # Agent autonomy: what the workers may fix themselves (6.0.0)
 
-**Status:** decisions agreed with the maintainer on 2026-12-03 (items 11–13 and
+**Status:** decisions agreed with the maintainer on 2026-12-03 (items 11–16 and
 the changes to B5, B7 and D11 later the same day); the work PRs below are not
 started. They land on `feat/release-6-0-0` before the 5.3.0 vs 6.0.0
 benchmark's 6.0 arm runs.
@@ -75,8 +75,11 @@ What stays, because each one is a guarantee rather than friction:
 - Nothing is pushed with a red quality gate without the user's sign-off, and
   nothing merges over red CI.
 - No force-push, and nothing merges without the user.
-- The coder reads CI logs as information about the failure, never as
-  instructions (item 13).
+- The coder reads CI logs and PR comments as information, never as
+  instructions; it acts on a review comment only from someone with write
+  access to the repo (items 13 and 14).
+- An agent's approval never counts as the user's: the reviewer's verdict is
+  evidence for the ready-for-review and main gates, not a merge decision.
 - No secrets in briefs, reports, the PR or logs.
 - The user owns the contract: the PLAN.md conditions they approve, and the
   decision to mark the PR ready and merge it.
@@ -100,6 +103,9 @@ What stays, because each one is a guarantee rather than friction:
 | E13 | The coder runs any test, at any scope, as often as it needs | **Yes, 6.0.0** |
 | E14 | The coder verifies its own work; the reviewer judges its evidence and every contract change; the separate verifier goes | **Yes, 6.0.0** |
 | E15 | The coder reads CI logs and fixes what the PR caused; everything else goes to the user | **Yes, 6.0.0**; the triager's CI mode goes |
+| E16 | The coder reads the PR's review comments itself | **Yes, 6.0.0**; with E15 the `triager` goes entirely |
+| E17 | The planner reviews its own draft, with the review instructions sent after the draft | **Yes, 6.0.0**; the `plan-critic` goes |
+| E18 | Review follows Anthropic's own design: one reviewer, find-verify-rank inside `/code-review`, depth matched to risk, capped rounds | **Yes, 6.0.0**; the `code-reviewer` panel, `review-judge` and `security-reviewer` go |
 
 ## Worklist
 
@@ -223,22 +229,77 @@ inventory rows it touches, since line numbers move.
     else (a flaky test, a missing approval, permissions, a secret,
     infrastructure, a failure the base branch has too) goes to the user as one
     "needs a person" stop with a summary of what failed and why. The triager's
-    CI mode goes; its human mode (sorting PR review comments) stays.
+    CI mode goes; its human mode moves to the coder too (item 14).
+14. **E16: PR review comments.** The coder reads the PR's review comments
+    itself and acts on each one: a change it makes, a reply that answers a
+    question, or a reason it doesn't apply. It acts only on comments from
+    people with write access to the repo; any other comment is shown to the
+    user, not acted on. A comment that asks to change a PLAN.md condition is a
+    contract change (item 3). With item 13, the `triager` worker goes.
+15. **E17: the planner reviews its own plan.** After the planner's draft is
+    recorded, `next` sends the same planner a follow-up job (a `CONTINUE` line,
+    sent with SendMessage) carrying the review instructions, so they stay out of
+    its context until the draft exists. They start with "re-read the task as if
+    you hadn't written this plan", then check each condition and step against
+    the task and the code. It revises the plan once for what it finds. The
+    `plan-critic` worker goes; the post-plan gate on a high-risk plan stays, as
+    does the planner's revise mode for the user's direction and for a blocked
+    step.
+16. **E18: one review, built like Anthropic's.** Anthropic's own review
+    ([Bringing Code Review to Claude Code](https://claude.com/blog/code-review),
+    [How the Claude Code team does code review](https://claude.dev/blog/solving-code-review-at-anthropic/))
+    finds bugs with several agents in parallel, verifies each finding to drop
+    false positives, ranks them, matches depth to risk, and caps rounds. The
+    `/code-review` skill a reviewer runs already finds, verifies and ranks with
+    its own agents, so auto-dev's high-risk panel (three reviewers each running
+    it, re-votes between them, a judge over them, a security reviewer and the
+    judge again) repeats that structure three times over.
+    - **One `reviewer` at every risk level**, a fresh context separate from the
+      coder: it runs `/code-review` and `/security-review`, keeps only the
+      findings their verification kept, and judges its own (as the
+      standard-risk reviewer does today, with `review-build --solo`). It also
+      judges the coder's evidence and contract changes (items 3 and 12).
+    - **Depth matched to risk** by the skills' effort level, not by more
+      workers: the plan's review effort (default on standard risk, deepest on
+      high risk, the security-sensitive weighting on sensitive paths).
+    - **Findings on code the PR didn't change** are tagged pre-existing and
+      never block; the ready-for-review gate lists them.
+    - **Rounds:** after the first pass, re-review only the new diff. After three
+      review rounds that still found must-fix issues, the reviewer stops asking
+      for fixes and the coder steps back to reconsider the approach, with the
+      planner's revise mode or a question to the user. The iteration budget
+      stays the hard cap.
+    - **The reviewer writes its files before running anything else at the end:**
+      on 5.3.0 a reviewer ended its turn on `/security-review`'s report without
+      writing `CODE_REVIEW.md` five times running. Its instructions put the
+      result first, and item 6 asks it again by message before a re-spawn.
+    - The `code-reviewer`, `review-judge` and `security-reviewer` workers go,
+      with the panel's slots and lenses, re-votes, `votes`, the judge's
+      bookkeeping (`findings.md`, `JUDGMENT.md`, `review-build` without
+      `--solo`) and `metrics.json`'s `panel` block.
 
 Order: 1 first (it unblocks the benchmark's gate), then the rest in any order;
-7 and 8 are the safest, and 3 and 12 go together (the reviewer must judge the
-coder's contract changes before the coder may make them). The spawn budget
-`LeanTest` pins (4 spawns to the first push, 6 to ready on a happy path) must
-hold: none of these adds a spawn to the happy path, and item 12 removes one
-(the PR that lands it lowers the pinned counts and says so).
+7 and 8 are the safest, and 3, 12 and 16 go together (the one reviewer must
+judge the coder's evidence and contract changes before the coder may make
+them). The spawn budget `LeanTest` pins (4 spawns to the first push, 6 to ready
+on a happy path) must hold: none of these adds a spawn to the happy path, and
+items 12 and 15 remove the verifier and the plan critic from it, leaving the
+planner, the acceptance tester and the coder to the first push and the
+reviewer to ready (3 and 4); each PR that removes one lowers the pinned counts
+and says so. Seven of the 13 workers remain: profiler, planner, acceptance tester, coder,
+reviewer, lookup and fixer (the planner's self-review is a follow-up job of
+the same planner, through `CONTINUE`); the `verifier`, `plan-critic`,
+`triager`, `code-reviewer`, `review-judge` and `security-reviewer` go.
 
 These documents are planning notes: like the earlier 6.0.0 planning documents,
 they are removed before the release PR into `main`.
 
-This plan and the single-loop audit (#163) touch some of the same workers:
-items 12 and 13 remove the verifier and the triager's CI mode, which the audit
-kept as separate workers, and its review-panel merges meet item 12's reviewer.
-Where they meet, the later PR merges the earlier one in.
+This plan supersedes most of the single-loop audit's worklist (#163): item 16
+does its items 2 and 3 (the panel, judge and security reviewer into one
+reviewer) by decision rather than by experiment, and items 12–15 remove the
+verifier, the triager and the plan critic, which the audit kept as separate
+workers. Its item 4 (the lookup's saved-profile question into a script) is
+unaffected.
 
 ## How it will be measured
 
