@@ -372,11 +372,16 @@ inventory rows it touches, since line numbers move.
       returns the new token `UNCHANGED` (only on a correction with no
       required-changes file that carries `failing` or `comments`; `record`
       checks the summary is written and SPEC_EVAL.md still matches the tree).
-      The correction then closes on the verified commit, and `ci_step` (or
-      `ci_fold`), seeing a closed correction for this watch with CI still red
-      on the same commit, stops once: #15, "needs a person", quoting the
-      coder's lines (`next` reads the file; at most 20 lines), no sign-off,
-      lifted by a retry or resume, which watches CI again. A correction for
+      The correction then closes on the verified commit, and `ci_step` (in
+      `ship_step`, after the commit and push; never `ci_fold`, where a closed
+      correction's change may not be committed yet), seeing a closed
+      correction for this watch with CI still red on that commit, a clean
+      worktree and HEAD at it, stops once: #15, "needs a person". Its report
+      names each red check (the watch's own data) with the coder's mark
+      (`needs a person`, `caused by the change` or `not said`, parsed from
+      the summary of the coder briefed with `failing`) and the summary's path
+      for the user; the coder's words never reach the orchestrator. No
+      sign-off; lifted by a retry or resume, which watches CI again. A correction for
       red CI alone gives its round back there (`cmd_state.refund_round`), so a
       flaky or infrastructure failure costs no round, as with the triager.
       The old classes (CODE, INFRA, FLAKY, SECRET, UNKNOWN), the "CI correction

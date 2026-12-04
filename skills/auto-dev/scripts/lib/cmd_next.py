@@ -119,8 +119,9 @@ one is due): the coder reads the failing checks' logs, fixes what the change
 caused, and writes ci/coder-<n>.md, one line per red check. When none of it
 was the change's (a flaky test, the runner, a secret, permissions, an
 approval, a failure the base has too) it changes nothing and returns
-UNCHANGED: `next` gives the round back and stops (#15, "needs a person") with
-the coder's lines; `auto-dev continue` watches CI again. Nothing re-runs CI.
+UNCHANGED: `next` gives the round back and stops (#15, "needs a person"),
+naming each red check with the coder's mark and the file for the user to
+read; `auto-dev continue` watches CI again. Nothing re-runs CI.
 Before the main gate, `next` reads the PR's comments itself (lib/pr_comments.py,
 again after each publish and each resume) and asks GitHub who may write to
 the repository: only those people's comments go to the coder, in a correction
@@ -4399,7 +4400,27 @@ def ci_step(c, sha):
     return needs_person(c, ci, done, red)
 
 
-CI_LINES = 20  # lines of the coder's CI summary a stop's report quotes
+# The mark a line of the coder's CI summary ends on (templates/instructions/
+# coder/ci.md): `- <check>: <what failed> — <mark>: <why or what changed>`.
+CI_MARK_RE = re.compile(r"[—-]\s*(needs a person|caused by the change)\s*:")
+
+
+def ci_marks(path, checks):
+    """{check: "needs a person" | "caused by the change" | "not said"} from
+    the coder's CI summary at `path`, for each red check name in `checks`
+    (the script's own CI data): only the mark its `- <check>: … — <mark>:`
+    line ends on, never the coder's words, which stay in the file."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines() if path else []
+    except (OSError, UnicodeDecodeError):
+        lines = []
+    marks = {}
+    for check in checks:
+        said = [ln.lower() for ln in lines
+                if ln.strip().startswith(f"- {check}:")]
+        found = {m.group(1) for ln in said for m in CI_MARK_RE.finditer(ln)}
+        marks[check] = found.pop() if len(found) == 1 else "not said"
+    return marks
 
 
 def ci_coder(c, corr):
@@ -4414,29 +4435,29 @@ def ci_coder(c, corr):
 
 def needs_person(c, ci, corr, red):
     """Stop #15: CI is red and the coder's correction for it changed nothing,
-    so a person is needed. The report quotes the coder's own summary
-    (ci/coder-<n>.md, one line per red check). A correction for red CI alone
-    gives its round back: it fixed nothing."""
+    so a person is needed. The report names the red checks (the script's own
+    CI data), each with the mark the coder gave it, and the coder's summary
+    (ci/coder-<n>.md, one line per red check) for the user to read: what the
+    coder wrote from the logs never reaches the orchestrator. A correction
+    for red CI alone gives its round back: it fixed nothing."""
     if corr.get("spend_id") == ci_spend(ci) and refund_round(c.state, ci_spend(ci)):
         st.add_note(c.state, f"round `{ci_spend(ci)}` given back: the CI correction "
                     "changed nothing")
         c.dirty = True
     coder = ci_coder(c, corr)
     path = c.ad / "ci" / f"coder-{coder}.md" if coder else None
-    try:
-        said = [ln.strip()[:300] for ln in path.read_text(encoding="utf-8").splitlines()
-                if ln.strip() and not ln.startswith("#")] if path else []
-    except (OSError, UnicodeDecodeError):
-        said = []
-    shown = said[:CI_LINES] + ([f"(… {len(said) - CI_LINES} more lines in {path})"]
-                               if len(said) > CI_LINES else [])
+    written = bool(path and path.is_file())
+    names = [str(f).split(" — ")[0].strip() for f in ci.get("failing") or []]
+    marks = ci_marks(path, names)
+    listed = "; ".join(f"{n} ({marks[n]})" for n in names) or red
     pr = c.p6.get("pr")
-    return stop([(f"CI is red on PR #{pr} ({red}), and the coder found nothing in the "
-                  "change to fix: a person is needed. Tell the user what failed and why, "
-                  "as the coder judged it from the logs"
-                  + (f" ({path}):" if said else " (it wrote no summary; `gh pr checks` "
-                     "lists the red checks):")),
-                 *shown,
+    return stop([(f"CI is red on PR #{pr}, and the coder found nothing in the change to "
+                  f"fix: a person is needed. The red checks, as the coder marked them: "
+                  f"{listed}. "
+                  + (f"Tell the user the coder's summary of what failed and why is in "
+                     f"{path}, for them to read (you never read it)."
+                     if written else "The coder wrote no summary; `gh pr checks` lists "
+                     "the red checks, for the user to read.")),
                  ("Once the cause is fixed (or CI re-run on GitHub), `auto-dev continue` "
                   "watches CI again; nothing re-runs CI by itself." + base_ci_note(c))],
                 "CI is red and needs a person", retry={"lift": True},

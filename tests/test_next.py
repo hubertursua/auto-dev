@@ -8264,11 +8264,17 @@ class CiTest(NextCase):
         self.answer(*jobs[0], "UNCHANGED", blocked="0", test_changes="none")
         out = self.next(4)  # one stop: a person is needed
         report = "\n".join(out["REPORT"])
-        self.assertIn("CI is red on PR #12 (test — https://ci/1)", report)
+        self.assertIn("CI is red on PR #12", report)
         self.assertIn("the coder found nothing in the change to fix: a person is needed",
                       report)
-        self.assertIn("- test: the runner lost its network while installing", report)
-        self.assertNotIn("# CI", report)
+        # The check's name and the coder's mark, and the file for the user:
+        # never what the coder wrote from the logs.
+        self.assertIn("The red checks, as the coder marked them: test (needs a person)",
+                      report)
+        self.assertIn(f"ci/coder-{jobs[0][1]}.md, for them to read (you never read it)",
+                      report)
+        self.assertNotIn("runner lost its network", report)
+        self.assertNotIn("DNS", report)
         self.assertIn("nothing re-runs CI by itself", report)
         self.assertNotIn("Sign off and go on", out.get("QUESTION", ""))
         self.assertEqual(self.state()["budget"]["remaining"], left)  # its round given back
@@ -8645,7 +8651,8 @@ class CiTest(NextCase):
         report = " ".join(self.next(4)["REPORT"])
         self.assertIn("a person is needed", report)
         self.assertIn(f"ci/coder-{job[1]}.md", report)
-        self.assertIn("the token is empty", report)
+        self.assertIn("test (needs a person)", report)
+        self.assertNotIn("the token is empty", report)
         self.assert_counted(15, "CI is red and needs a person", 6)
         self.assertNotIn("pr-ready", self.state().get("marks") or {})
 
@@ -15038,7 +15045,9 @@ class MetricsStopsTest(OverrideCase):
         out = self.next(4)
         report = " ".join(out["REPORT"])
         self.assertIn("a person is needed", report)
-        self.assertIn("it wrote no summary; `gh pr checks` lists the red checks", report)
+        self.assertIn("The coder wrote no summary; `gh pr checks` lists the red checks",
+                      report)
+        self.assertIn("test (not said)", report)
         self.assert_counted(15, "CI is red and needs a person", 6)
 
     def test_a_merge_github_refused_is_stop_18(self):

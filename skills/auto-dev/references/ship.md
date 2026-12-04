@@ -317,7 +317,8 @@ Every stop is exit 4 with its reason in `REPORT`
 - **CI red and a person is needed (#15):** the coder read the logs and found
   nothing in the change to fix (a flaky test, the runner, a secret,
   permissions, an approval, a failure the base has too). Tell the user the
-  red checks and the coder's lines the `REPORT` quotes. Once the cause is
+  red checks and the marks the `REPORT` names, and that the coder's summary
+  is in the file it names, for them to read (you never read it). Once the cause is
   fixed and CI re-run on GitHub, _I fixed it myself_ (or `auto-dev
   continue`) watches it again; the run never re-runs CI.
 - **The mutation step of the coder's verification may have left a change in the

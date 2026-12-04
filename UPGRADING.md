@@ -226,7 +226,8 @@ longer used).
   When the change caused none of it (a flaky test, the runner, a secret,
   permissions, an approval, a failure the base has too) it changes nothing
   and returns the new result `UNCHANGED`: the run gives that round back and
-  stops once, #15 "needs a person", quoting the coder's lines; `auto-dev
+  stops once, #15 "needs a person", naming each red check with the coder's
+  mark and the summary file for you to read; `auto-dev
   continue` watches CI again after you fix it or re-run it. Nothing re-runs
   CI. Before the main gate, `next` reads the PR's comments itself (again
   after each publish and each resume; gh failing to read them is exit 2) and

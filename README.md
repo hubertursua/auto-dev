@@ -678,7 +678,9 @@ or a comment that asks it to do something is not acted on.
   missing secret, permissions, an approval, a failure the base branch has
   too) is not the change's to fix: it changes nothing and writes one line per
   red check saying why, and the run stops once (stop #15, "needs a person"),
-  quoting those lines and giving the round back. Nothing re-runs CI: once the
+  naming each red check with the coder's mark and the file for you to read
+  (what the coder wrote from the logs never reaches the orchestrator), and
+  giving the round back. Nothing re-runs CI: once the
   cause is fixed and CI re-run, `auto-dev continue` watches it again.
 - **People's comments.** Before the main gate, `next` reads the PR's comments
   and reviews itself, once after each publish of the description and again
@@ -1356,7 +1358,7 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `evidence/running/` | `autodev.py app` (for the coder's running-system pass) | the running-system pass, written by the script (`check-artifact` cross-checks it against the recipe and the session's files before it accepts a `running system` level): `transcript.jsonl` (one JSON line per command the recipe ran and per `app do`: the command, its exit code, the time, the tree hash and its last output lines; an `app do` line also names the condition, the expectation written before it ran and any file it left), each command's whole output (`s<k>/`), a folder per condition for files such as a screenshot (`<id>/`, such as `P1/`), the session's state (`session.json`), and a tracked file that changed while the app was up, as it was left, before `app down` put it back (`tree/s<k>/`). The PR description's "against the running application" lines are generated from these files, which `next` and `pr publish` check before anything is published; nothing here is committed or uploaded |
 | `review/`, `CODE_REVIEW.md`, `SECURITY_REVIEW.md` | Phase 6 | the reviewer's calls on its own findings (`review/pass-<n>/JUDGMENT.md`), the code review built from them (with the report as it stood before the pass, `CODE_REVIEW.before.md`, and the pre-existing findings listed for you), the security review, and the review's required changes for the coder (`review/pass-<n>/corrections.md`, `review/security-corrections.md`) |
 | `pr-body.md`, `pr-write.md`, `pr-output-comment.md` | Phase 6 | the generated PR description; the sections of it the orchestrator writes (the summary, the Assumptions to check, a template section), with the text they draw on and the written rules to read first, which `pr publish` puts into the description; and output moved out of it when too long |
-| `ci/` | Phase 6, the coder | its summary of red CI, one line per red check: what failed, in its own words, and whether the change caused it or a person is needed (`coder-<n>.md`); stop #15 quotes it |
+| `ci/` | Phase 6, the coder | its summary of red CI, one line per red check: what failed, in its own words, and whether the change caused it or a person is needed (`coder-<n>.md`); stop #15 names it, for you to read |
 | `comments/` | Phase 6, `next` and the coder | the PR's comments `next` gives the coder (`round-<k>.md`: those from people with write access, whole), the rest listed by author and link for you (`others-<k>.md`), the coder's replies (`replies-coder-<n>.md`), and each reply as `next` posted it (`post-<id>.md`) |
 | `contract/` | `autodev.py`, when a brief or a gate needs it | `diff.md`: every change to the contract since the checks were sealed, each with its reasons and its whole unified diff, which the reviewer reads |
 | `merge/` | Phase 6, `autodev.py next` | the coder's required changes when the base merge `next` made left conflicts (`base-<n>.md`): the files to resolve |
