@@ -3230,6 +3230,37 @@ class ShipTest(NextCase):
         self.after(out)
         self.assertEqual(self.state()["phase6"]["pr"], 12)
 
+    def test_a_description_from_before_the_digest_is_generated_again_before_publish(self):
+        # A run in flight whose description was generated before pr-body.md
+        # had a digest: `next` generates it again rather than publish it.
+        self.to_body()
+        state = self.state()
+        del state["phase6"]["generated"]
+        self.write_state(state)
+        r = self.autodev("pr", "publish", "--dir", self.dir)  # never on trust
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("EDITED", r.stdout + r.stderr)
+        out = self.next(0)
+        self.assertIn("generated", self.state()["phase6"])
+        self.assertNotIn("edited", self.state()["phase6"])  # not counted as an edit
+        self.fill_write()
+        self.after(out)
+        self.assertEqual(self.state()["phase6"]["pr"], 12)
+
+    def test_an_unreadable_pr_body_is_could_not_run_and_generated_again(self):
+        self.to_body()
+        body = self.dir / "pr-body.md"
+        body.write_bytes(b"\xff\xfe not text")
+        r = self.autodev("pr", "publish", "--dir", self.dir)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("could not read the generated PR description", r.stdout + r.stderr)
+        self.assertNotIn("publish_attempt", self.state()["phase6"])
+        out = self.next(0)
+        self.assertIn("Checked at commit", body.read_text())
+        self.fill_write()
+        self.after(out)
+        self.assertEqual(self.state()["phase6"]["pr"], 12)
+
     def edit_body(self):
         """Edit pr-body.md, the script's text, and have `pr publish` refuse it."""
         body = self.dir / "pr-body.md"
