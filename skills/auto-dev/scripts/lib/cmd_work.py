@@ -57,11 +57,15 @@ record <worker> <n>
     with no result file yet, when a worker that does change the repo was
     briefed while it was out, or when init's setup commands were still
     running at its brief.
-    Reads returns/<worker>-<n>.json leniently: one JSON object, or the
-    result block's `key: value` lines (fenced or not); the worker is the
+    Reads returns/<worker>-<n>.json leniently: one JSON object; else its
+    fenced block alone (an `auto-dev-result` block first, else the first
+    that holds a JSON object or `key: value` lines with a status), so prose
+    around it never counts; else its own `key: value` lines, where a key
+    given twice with different values is refused; the worker is the
     job's; `status` and `next` are read by their first word in any case; a
     key of the block that is missing reads `none`. Refused as MALFORMED only
-    when nothing reads as a result, the status isn't ok, blocked or failed,
+    when nothing reads as a result, a key is given twice with different
+    values, the status isn't ok, blocked or failed,
     `next` is one the worker may not return (in its mode), or the planner's
     `reading` or `entry_points_changed` is none of its values. Those two are
     decisions and never default: left out, they read `none`, which is refused
@@ -994,7 +998,9 @@ def load_return(ad, worker, n):
     except (OSError, UnicodeDecodeError) as exc:
         raise Refused("MALFORMED", f"{path} can't be read",
                       [f"{path} can't be read: {exc}"]) from None
-    data = parse_return(text)
+    data, problems = parse_return(text)
+    if problems:
+        raise Refused("MALFORMED", f"{path} is malformed", problems)
     if data is None:
         raise Refused("MALFORMED", f"{path} holds no result",
                       [(f"{path} holds no result: write the keys of your result block "
@@ -1006,27 +1012,71 @@ def load_return(ad, worker, n):
     return data
 
 
-FENCE_RE = re.compile(r"^\s*(```|~~~)")
+FENCE_RE = re.compile(r"^\s*(```|~~~)\s*([\w-]*)")
 KEY_LINE_RE = re.compile(r"^\s*[-*]?\s*([A-Za-z_]+)\s*:\s*(.*?)\s*$")
 
 
-def parse_return(text):
-    """A result file's keys, read leniently: one JSON object, the same inside a
-    code fence, or the result block's own `key: value` lines (fenced or not).
-    None when nothing in it reads as a result (no `status` key)."""
-    body = "\n".join(ln for ln in text.splitlines() if not FENCE_RE.match(ln))
-    for candidate in (text, body):
-        try:
-            data = json.loads(candidate)
-        except ValueError:
-            continue
-        return data if isinstance(data, dict) else None
-    data = {}
-    for line in body.splitlines():
+def fenced_blocks(text):
+    """[(info string, body)] of each fenced code block in `text`."""
+    blocks, info, body, fence = [], None, [], None
+    for line in text.splitlines():
+        match = FENCE_RE.match(line)
+        if fence is None and match:
+            fence, info, body = match.group(1), match.group(2).lower(), []
+        elif fence is not None and line.strip().startswith(fence):
+            blocks.append((info, "\n".join(body)))
+            fence = None
+        elif fence is not None:
+            body.append(line)
+    return blocks
+
+
+def key_lines(text):
+    """({key: value}, problems) from `key: value` lines; a key given twice
+    with different values is a problem (which is meant can't be told)."""
+    data, problems = {}, []
+    for line in text.splitlines():
         match = KEY_LINE_RE.match(line)
-        if match:
-            data.setdefault(match.group(1).lower(), match.group(2).strip())
-    return data if "status" in data else None
+        if not match:
+            continue
+        key, value = match.group(1).lower(), match.group(2).strip()
+        if key in data and data[key].lower() != value.lower():
+            problems.append(f"`{key}` is given twice, as {data[key]!r} and {value!r}: "
+                            "write it once")
+        data.setdefault(key, value)
+    return data, problems
+
+
+def read_block(body):
+    """(data or None, problems) of one candidate: a JSON object, or key lines
+    with a `status`."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        data, problems = key_lines(body)
+        return (data, problems) if "status" in data else (None, [])
+    return (data, []) if isinstance(data, dict) else (None, [])
+
+
+def parse_return(text):
+    """A result file's keys, read leniently: one JSON object; else the
+    fenced block it holds (an `auto-dev-result` block first, else the first
+    fenced block that holds a JSON object or key lines with a `status`),
+    read alone, so prose around it never counts; else the file's own `key:
+    value` lines. Returns (data, problems): data None when nothing reads as a
+    result; a problem for a key given twice with different values."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        pass
+    else:
+        return (data, []) if isinstance(data, dict) else (None, [])
+    blocks = fenced_blocks(text)
+    for _, body in sorted(blocks, key=lambda b: b[0] != "auto-dev-result"):
+        data, problems = read_block(body)
+        if data is not None:
+            return data, problems
+    return read_block(text)
 
 
 def mode_of(ad, worker, n):

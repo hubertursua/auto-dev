@@ -1790,6 +1790,30 @@ class RecordTest(WorkCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("holds no result", r.stdout)
 
+    def test_only_the_result_block_is_read_never_the_prose_around_it(self):
+        # Prose above the block names a key too: the block alone counts.
+        self.write("returns/coder-1.json",
+                   "Status: ok so far, but step 3 is blocked.\n\n"
+                   "```yaml\nnote: a block that is no result\n```\n"
+                   "```auto-dev-result\nworker: coder\nstatus: blocked\nnext: none\n```\n")
+        r = self.cmd("record", "coder", "1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("status: blocked", r.stdout)
+        # Unfenced, a key given twice with different values can't be read.
+        self.write("returns/coder-2.json",
+                   "Status: ok so far, but step 3 is blocked.\n"
+                   "worker: coder\nstatus: blocked\nnext: none\n")
+        r = self.cmd("record", "coder", "2")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("MALFORMED", r.stdout)
+        self.assertIn("`status` is given twice", r.stdout)
+        # A fenced JSON object after a fenced block of something else.
+        self.write("returns/coder-3.json", "```text\nI stopped.\n```\n"
+                   '```json\n{"status": "blocked", "next": "none"}\n```\n')
+        r = self.cmd("record", "coder", "3")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("status: blocked", r.stdout)
+
     def test_the_coder_s_blocked_is_read_from_its_blocked_file(self):
         for blocked in ("none", "0", 0, "", "2"):  # a count is never compared
             self.returned("coder", 1, next="BUILT", blocked=blocked, test_changes="none")
