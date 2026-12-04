@@ -234,11 +234,18 @@ CONTRACT_WORKERS = ("coder", "planner", "acceptance-tester", "fixer")
 PLANNER_VALUES = {"reading": {"none", "tester", "other"},
                   "entry_points_changed": {"none", "yes", "no"}}
 # A spec problem's line: `- condition <id>: <why>`, `- condition <id>
-# (blocking): <why>` (no change can meet the conditions together: the run
-# stops), or `- missing: <why>`.
-SPEC_PROBLEM_RE = re.compile(r"^\s*[-*]\s*(?:condition\s+(" + art.CONDITION_ID_PATTERN
-                             + r")(\s*[(\[]?\s*[*_]*blocking[*_]*\s*[)\]]?)?|missing)"
-                             r"\s*:\s*(.*)$", re.IGNORECASE)
+# (blocking, contradicts <other id>): <why>` (no change can meet the
+# conditions together: the run stops), or `- missing: <why>`. Emphasis around
+# the head is ignored, and `blocking` anywhere in the head or a parenthetical
+# right after the colon marks it (`non-blocking` doesn't). A line that starts
+# `- condition` or `- missing` and reads as none of these is refused, never
+# dropped (spec_problem_parse).
+SPEC_LINE_RE = re.compile(r"^\s*[-*]\s+[*_`]*(condition|missing)\b(.*)$", re.IGNORECASE)
+SPEC_ID_RE = re.compile(r"^[*_`\s]*(" + art.CONDITION_ID_PATTERN + r")\b(.*)$",
+                        re.IGNORECASE)
+SPEC_PAREN_RE = re.compile(r"^\s*[*_`]*\s*[(\[]([^)\]]*)[)\]][*_`]*(.*)$")
+NON_BLOCKING_RE = re.compile(r"\bnon[-\s]?blocking\b", re.IGNORECASE)
+BLOCKING_RE = re.compile(r"\bblocking\b", re.IGNORECASE)
 DEVIATION_RE = re.compile(r"^\s*[-*]\s+\S")
 # A blocked step's line: `- step <n>: <why>` (in any case, its words bold or not).
 STEP_LINE_RE = re.compile(r"^\s*[-*]\s+[*_`]*step\s+\d+[*_`]*\s*:", re.IGNORECASE)
@@ -1271,23 +1278,62 @@ def spec_problem_items(path):
 def spec_problem_entries(path):
     """[(condition id, or `missing`, why, whether it is marked blocking)] of a
     spec-problems file."""
+    return spec_problem_parse(path)[0]
+
+
+def spec_problem_parse(path):
+    """(the entries, as spec_problem_entries gives them; the lines that start
+    `- condition` or `- missing` but read as no item, each with why)."""
     try:
         text = Path(path).read_text(encoding="utf-8")
-    except OSError:
-        return []
-    items = []
+    except (OSError, UnicodeDecodeError):
+        return [], []
+    items, bad = [], []
     for line in text.splitlines():
-        match = SPEC_PROBLEM_RE.match(line)
-        if match:
-            cid = art.condition_id(match.group(1)) if match.group(1) else "missing"
-            items.append((cid, match.group(3).strip(), bool(match.group(2))))
-    return items
+        match = SPEC_LINE_RE.match(line)
+        if not match:
+            continue
+        kind, rest = match.group(1).lower(), match.group(2)
+        cid = "missing"
+        if kind == "condition":
+            found = SPEC_ID_RE.match(rest)
+            if not found:
+                bad.append(f"{line.strip()!r}: name the condition's id "
+                           "(`- condition <id>: <why>`)")
+                continue
+            cid, rest = art.condition_id(found.group(1)), found.group(2)
+        head, colon, why = rest.partition(":")
+        if not colon:
+            bad.append(f"{line.strip()!r}: put a colon before the why "
+                       "(`- condition <id>: <why>`)")
+            continue
+        paren = SPEC_PAREN_RE.match(why)
+        if paren and BLOCKING_RE.search(paren.group(1)):  # `: (blocking) why`
+            head, why = head + f" ({paren.group(1)})", paren.group(2)
+        bare = re.sub(r"[(\[][^)\]]*[)\]]", " ", head)
+        bare = re.sub(r"\bnon[-\s]?blocking\b|\bblocking\b|[*_`—–,;\-\s]", "", bare,
+                      flags=re.IGNORECASE)
+        if bare:
+            bad.append(f"{line.strip()!r}: write `- condition <id>: <why>`, `- condition "
+                       "<id> (blocking, contradicts <other id>): <why>` or `- missing: "
+                       "<why>`")
+            continue
+        blocking = bool(BLOCKING_RE.search(head)) and not NON_BLOCKING_RE.search(head)
+        if blocking and cid == "missing":
+            bad.append(f"{line.strip()!r}: a missing criterion never blocks: write "
+                       "`- missing: <why>`")
+            continue
+        items.append((cid, why.strip(" *_"), blocking))
+    return items, bad
 
 
 def spec_problem_lines(path, spec):
     """Problems with a spec-problems file: no item, an item with no why, or a
     condition the run's PLAN.md does not have."""
-    items = spec_problem_items(path)
+    entries, bad = spec_problem_parse(path)
+    items = [(cid, why) for cid, why, _ in entries]
+    if bad:
+        return [f"a line that can't be read: {why}" for why in bad]
     if not items:
         try:
             if says_none(Path(path).read_text(encoding="utf-8")):
