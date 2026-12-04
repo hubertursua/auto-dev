@@ -165,12 +165,18 @@ completion notification as for a parallel spawn. If you don't have it, or the
 send is refused, spawn the `AGENT` with the same `PROMPT` as usual; the
 `PROMPT` works for both. Either way, run `next` once it has returned. `next`
 never offers a judge's later look (only a retry of the same job it refused or
-cut off), or a worker from an earlier session.
+cut off), or a worker from an earlier session. The same line asks a worker
+that ended without its result file to write it (its own job, with its agent
+ID; it comes on the `next` right after the worker returns), and sends a job
+blocked twice running back to the worker that returned it: handle both the
+same way, before `next` re-spawns it or stops.
 
-**A stop** is not final. Some stops are the user's call by design: a worker
-found a PLAN.md condition wrong or missing, or the acceptance tester ruled a
-check right that another worker called wrong. Workers never settle the
-contract between themselves. When a stop prints a `QUESTION`, show the
+**A stop** is not final. Some stops are the user's call by design: the
+reviewer or a PR comment found a PLAN.md condition wrong or missing. The coder
+changes a check or a condition the build shows wrong itself, with its reason,
+and never stops for it: the reviewer judges each change, and the
+ready-for-review gate lists each one first, for the user to accept or reverse
+(_Fix these first_, naming it). When a stop prints a `QUESTION`, show the
 `SUMMARY` lines and ask it with AskUserQuestion. A typed answer (Other) is the user's
 instruction for the fixer: run the `"<a typed answer>"` `AFTER` line with
 their words, then `next`, which spawns the fixer to do exactly that. For a
@@ -209,7 +215,7 @@ worker's model and tools are fixed by its agent file:
 | ------ | ---------- | -------------- | -------- |
 | Profiler (Phase 1, only with no saved profile, or a gate command that can't run) | `auto-dev:profiler` | `sonnet` · high | — |
 | Planner (Phase 2; settles a step the coder stopped; reconsiders the approach after three review passes with must-fix findings) | `auto-dev:planner` | `opus` · high | — |
-| Acceptance tester (Phase 3; repairs a check in Phases 4–6) | `auto-dev:acceptance-tester` | `sonnet` · high | 120 |
+| Acceptance tester (Phase 3; re-points checks after a plan revision changes an entry point) | `auto-dev:acceptance-tester` | `sonnet` · high | 120 |
 | Coder: the build and every correction, each verified by the coder itself | `auto-dev:coder` | `opus` · medium | 250 |
 | Reviewer (Phase 6, every risk level: code, security and the coder's evidence) | `auto-dev:reviewer` | `opus` · high | — |
 | Triager: red CI, human PR comments (Phase 6) | `auto-dev:triager` | `sonnet` · high | — |
@@ -217,10 +223,11 @@ worker's model and tools are fixed by its agent file:
 | Fixer: the user's instruction at a stop or the ready-for-review gate | `auto-dev:fixer` | `opus` · high | — |
 
 A worker with a turn cap (`maxTurns` in its frontmatter) that ends with no
-result file is sent out once more, told to keep its edits and finish; a
-second miss stops the run. To change a worker's model, effort or turn cap, edit
-its `agents/<name>.md` frontmatter, this table and README.md's _Models and
-effort_ table together. The one per-run
+result file is first asked to write it (a `CONTINUE` line), then sent out
+once more, told to keep its edits and finish; a second miss stops the run.
+To change a worker's model, effort or turn cap, edit its `agents/<name>.md`
+frontmatter, this table and README.md's _Models and effort_ table together.
+The one per-run
 override is the reviewer's effort: the plan's `Review effort:`, and at least
 xhigh on a high-risk run (the `EFFORT` line of rule 3).
 

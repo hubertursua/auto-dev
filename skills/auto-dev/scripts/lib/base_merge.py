@@ -16,6 +16,7 @@ import re
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import contract
 from .proc import git
 
 # A conflict marker git writes: `<<<<<<< ours`, `>>>>>>> theirs`, and the
@@ -97,3 +98,35 @@ def set_aside(wt):
     finally:
         for aside, path in moved:
             aside.replace(path)
+
+
+def contract_digests(state, ad):
+    """{item: digest} of the contract's diff before a merge, or None (no seal,
+    or a diff that can't be read)."""
+    if not state.get("contract"):
+        return None
+    return contract.digests(state, ad)
+
+
+def log_contract(state, ad, bm):
+    """Give each contract item the base merge moved (its digest now differs
+    from the one before the merge) the reason "merged from the base", in
+    state's contract_log, as a planner's or tester's job is credited: the
+    gates and the reviewer then show it with that reason, not "no reason
+    given". A conflict the coder resolved in a check file is credited too,
+    at the digest it left."""
+    before = bm.get("contract_before")
+    if before is None or not state.get("contract"):
+        return
+    after = contract.digests(state, ad)
+    if after is None:
+        return
+    moved = contract.touched(before, after)
+    base = (state.get("repo") or {}).get("base") or "the base"
+    why = f"merged from the base ({base} at {bm['base'][:12]})"
+    log = state.setdefault("contract_log", [])
+    for key in moved:
+        entry = {"key": key, "digest": after.get(key), "by": "the base merge",
+                 "reason": why}
+        if entry not in log:
+            log.append(entry)

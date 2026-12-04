@@ -59,9 +59,11 @@ file exists and isn't recorded yet is recorded as `autodev.py record` would
 (one it can't accept is refused, its issues saved for the retry), so spawned
 workers need no `record` call. A brief with no result file is waited for
 while its worker may still be running: the ACTION starts with `wait`, names
-it, and spawns nothing. Run `next` only once every agent of the last spawn
-returned; `next --reissue` sends such a brief out again, and is for when
-every agent the wait names returned without writing its result file. In a
+it, and spawns nothing. Once the plugin's hook has recorded its agent
+stopping, it is no longer waited for: `next` acts on it at once. Run `next`
+only once every agent of the last spawn returned; `next --reissue` sends
+such a brief out again, and is for when every agent the wait names returned
+without writing its result file. In a
 run it re-sends the same brief; before the run exists (--repo) it writes the
 brief again under a new number.
 
@@ -97,16 +99,18 @@ found must-fix issues, the next correction goes to the planner's revise mode
 first, to reconsider the approach with the open findings, and then to the
 coder against the revised plan, in the same round.
 
-Workers never negotiate the contract between themselves. A coder that finds
-a plan step wrong builds it the way that works and lists the deviation
-(deviations/coder-<n>.md); the ready-for-review gate summary names each one. A later worker
-that finds a PLAN.md criterion wrong or missing (the reviewer, the triager
-from a PR comment) lists it in
-spec-problems/<worker>-<n>.md, and `next` stops and asks the user before it
-acts on that result. A check the code review or a PR comment questions goes
-to the acceptance tester's repair mode; if it rules the check right as
-written (STANDS), `next` stops and asks the user. What the user keeps at
-either stop is told to every later worker that judges it.
+The coder owns the contract changes the build reveals, never silently. A
+coder that finds a plan step wrong builds it the way that works and lists the
+deviation (deviations/coder-<n>.md). One that finds an acceptance check wrong
+changes it, and one that finds a condition wrong or missing changes or adds
+it in PLAN.md, each with its reason in the same file (lib/contract.py); the
+reviewer judges every change, and the ready-for-review gate lists each one
+first, for the user to accept or reverse. A finding of the review, or a PR
+comment, that calls a check wrong goes to the coder too. A later worker that
+finds a PLAN.md criterion wrong or missing (the reviewer, the triager from a
+PR comment) lists it in spec-problems/<worker>-<n>.md, and `next` stops and
+asks the user before it acts on that result. What the user keeps at that stop
+is told to every later worker that judges it.
 
 Before the PR description is generated, and again when `pr publish` lints it,
 the evidence it shows from the running application is checked against
@@ -134,6 +138,20 @@ so the same step works whether the job goes to that worker or to a fresh
 spawn. Either way it is one spawn: a brief in state.json, counted like any
 other.
 
+The same CONTINUE line heals a worker before a re-spawn or a stop
+(`continue_workers` on). A brief sent out in this session whose agent the
+plugin's hook saw stop with no result file (or that `record` refused as
+MISSING) is sent out again, the same brief, as an ask to that agent to write
+its result file from the work it did: a PROMPT that a fresh spawn reads as the
+whole job. It counts as an attempt in metrics.json, not toward the three
+spawns; once per send, so a second miss is re-spawned as below. Setup's
+workers (the profiler before the run exists) are never asked. A worker that
+returned `blocked` twice running on the same job (never a lookup, the fixer
+or the reviewer) is sent it back once, as a new brief whose previous_issues
+says to find another way past what blocked it, offered to the worker that
+returned the second when it is of this session, else to a fresh spawn (after
+a checkpoint); a third `blocked` stops (stop 6).
+
 One iteration budget of rounds covers the run: each fix loop (the correction
 after a review pass, red CI folded into it, a PR comment's, or red CI's alone)
 spends one.
@@ -154,8 +172,8 @@ merge with no conflicts is committed at once; one with conflicts is left in
 progress for the coder to resolve in a correction, and `commit` commits it
 with both parents. Either way the coder verifies the merged code, the quality
 gate runs and a review pass covers this PR's change as merged before the push.
-A merge that changes an acceptance check's lines stops for the user first
-(sign off to keep them, a fix, or the PR's lines put back by hand). When someone else
+What the merge changes in the sealed contract shows at the gates like any
+contract change, its reason "merged from the base". When someone else
 pushed to the PR branch and the worktree is clean and behind it, `next`
 fast-forwards the worktree and re-checks what came in; a diverged branch or
 an uncommitted correction still stops. A CI watch that reported on another
@@ -176,7 +194,8 @@ Output lines (only the ones that apply):
               message, in parallel); its BRIEF, PROMPT and (for the
               reviewer) EFFORT follow it
     CONTINUE: after an AGENT whose job is a follow-up the worker that did an
-              earlier job of this session may take, that job,
+              earlier job of this session may take (or the same job, to
+              ask its agent for the result file it didn't write), that job,
               `<worker>-<n>`, with ` (agent <id>)` when the plugin's hook
               recorded its agent id: send the PROMPT to that worker; when it
               can't be reached, spawn the AGENT with the same PROMPT. In
@@ -278,7 +297,9 @@ fixer's FIXED), once 3 hours have passed, or with `--reissue`; while any
 brief is waited for, nothing is re-issued. One `next` refused is re-issued
 as a new brief that carries the refused issues (as `brief --retry <n>`
 writes). Spawned three times with no usable result, it stops; a brief that
-stop ended is no longer waited for, so the stop is asked again. A worker whose
+stop ended is no longer waited for, so the stop is asked again. Before each
+re-issue, a worker of this session that the hook saw stop with no result file
+is asked once to write it (above). A worker whose
 agent file caps its turns (`maxTurns`: the coder, the acceptance tester) and
 that ended with no result file is instead re-issued once as a new brief whose
 previous_issues keeps the issues its last brief carried and tells it to keep
@@ -306,6 +327,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -320,6 +342,7 @@ from . import (
     cmd_ship,
     cmd_tests,
     cmd_work,
+    contract,
     judgment,
     metrics,
     mutation_run,
@@ -369,7 +392,6 @@ NONE = ("none", "", None)
 ONLY_RE = art.ONLY_RE
 ENTRY_POINT_SCOPE = "ALL CONDITIONS whose checks call an entry point the revised plan changed"
 GAP_NOTE = "the gaps check-manifest found:"
-HUMAN_SCOPE = "ONLY the conditions whose checks the PR comments in the report question"
 # The stop's number and whether it counts (metrics.json): main() reads it,
 # show() drops it.
 TALLY = "TALLY"
@@ -448,6 +470,7 @@ class Ctx:
         self.probing = False
         self.peeked = {}
         self.prev_stopped = None  # the budget stop the last `next` saved, if any
+        self.token_cache = None  # the plugin hook's tokens lines, read once (stopped_agent)
         if not self.readonly:  # a run started before 5.3: its files under their codes
             for name in art.rename_legacy_files(self.ad):
                 st.add_note(self.state, f"renamed {name} (conditions are named by code "
@@ -598,6 +621,12 @@ def spawn_many(c, jobs, rule, budget=None):
         entry = {"worker": worker, "n": n} if c.readonly else c.state["briefs"][-1]
         earlier = earlier_job(c, worker) if (worker, mode) in FOLLOW_UPS and \
             not reconsidering(c, worker, mode, sets) else None
+        back = sent_back_to(c, worker, mode)
+        if back is not None:
+            # Blocked twice running: the job goes back once, offered to the
+            # worker that returned the second one (write_brief marks the
+            # brief sent_back), before stop 6 (not_ok).
+            earlier = back
         token, prompt = follow_up(c, entry, earlier, path)
         agents.append(job_agent or f"auto-dev:{worker}")
         briefs_.append(str(path))
@@ -646,6 +675,46 @@ def may_continue(c, earlier):
     if earlier is None or c.state["settings"].get("continue_workers", True) is False:
         return False
     return issued(earlier)[1] >= session_start(c)
+
+
+def was_sent_back(c, rec):
+    """Whether result `rec`'s job was the one send-back of a job blocked twice
+    (cmd_work.write_brief marks it), or a retry of it (`record` refused it, or
+    it was a capped worker's re-spawn)."""
+    seen, at = set(), brief_entry(c, rec["worker"], rec["n"])
+    while at is not None and at["n"] not in seen:
+        if at.get("sent_back"):
+            return True
+        seen.add(at["n"])
+        at = brief_entry(c, rec["worker"], at["retry"]) if at.get("retry") is not None \
+            else None
+    return False
+
+
+def send_back(c, rec):
+    """The brief entry of result `rec`, the second `blocked` running on its
+    job (cmd_work.blocked_twice: never a lookup, the fixer or the reviewer),
+    when the job goes back once more before stop 6: `continue_workers` is on
+    and `rec`'s job was not itself the one sent back. Otherwise None. The step
+    spawns the job again, with BLOCKED_AGAIN; spawn_many offers it to `rec`'s
+    worker when that worker was sent out in this session (follow_up), and
+    otherwise it goes to a fresh spawn (after a checkpoint, say)."""
+    if c.state["settings"].get("continue_workers", True) is False:
+        return None
+    if not cmd_work.blocked_twice(c.state, rec["worker"], rec.get("mode")):
+        return None
+    if was_sent_back(c, rec):
+        return None
+    return brief_entry(c, rec["worker"], rec["n"])
+
+
+def sent_back_to(c, worker, mode):
+    """The brief entry of the job a spawn of `worker` in `mode` goes back to
+    (send_back), when its two newest results are blocked; otherwise None."""
+    if not cmd_work.blocked_twice(c.state, worker, mode):
+        return None
+    latest = c.last(worker, mode=mode, ok=False, after=c.resumed())
+    return send_back(c, latest) if latest is not None else None
 
 
 def agent_of(c, job_):
@@ -777,8 +846,8 @@ def exhausted(c, what, extra=""):
 
 # ---------------------------------------------------------------- overriding a stop
 #
-# A stop on a result (a red quality gate, an impossible spec, a disputed check,
-# a commit that failed, …) or on a worker that failed twice is not final: the
+# A stop on a result (a red quality gate, an impossible spec, a criterion a
+# worker found wrong, a commit that failed, …) or on a worker that failed twice is not final: the
 # user says how to go on. `next` saves the stop as state["stop"] and asks: a
 # typed answer is an instruction for the fixer, the one worker that acts only
 # on the user's words; or the user fixed it themselves (retry), signs it off
@@ -1400,11 +1469,14 @@ def in_flight(c, b):
     """Whether open brief `b`'s worker may still be running: sent out in this
     session, after the latest retry that lifted a stop, less than
     IN_FLIGHT_HOURS ago, with no result file, not refused, and not ended by the
-    "spawned 3 times" stop."""
+    "spawned 3 times" stop, and the plugin's hook has not seen its agent stop
+    since the send (stopped_agent)."""
     if (c.ad / "returns" / f"{b['worker']}-{b['n']}.json").exists():
         return False
     if cmd_work.job(b["worker"], b["n"]) in c.state.get("refused", {}):
         return False
+    if stopped_agent(c, b):
+        return False  # it ended with no result file: no need to wait or --reissue
     at, seq = issued(b)
     if b.get("stopped_seq", 0) > seq:
         return False
@@ -1449,8 +1521,8 @@ def wait_for(c, out):
         "may still be running. Spawn "
         "nothing; once every agent you spawned has returned, run `next`. Run "
         f"`{c.cmd('next', '--reissue')}` only once every agent this wait names has "
-        "returned and `next` still names it (it wrote no result file): it sends that "
-        "brief out again",
+        "returned and `next` still names it (it wrote no result file, and the "
+        "plugin's hook did not record it stopping): it sends that brief out again",
         "a brief sent out in this session has no result yet: its worker may still "
         "be running")
 
@@ -1529,7 +1601,14 @@ def pending_briefs(c):
     with no result file may have run out of turns mid-job: it is sent out once
     as a new brief whose previous_issues tells it to keep its earlier edits and
     finish (cmd_work.NO_RESULT_RETRY); a second miss since the last resume or
-    lifting retry stops the run (stop 7)."""
+    lifting retry stops the run (stop 7).
+
+    Before any of that, a worker sent out in this session whose agent the
+    plugin's hook saw stop with no result file is asked once, by a CONTINUE
+    line to that agent, to write it from the work it already did (nudge_agent,
+    cmd_work.nudge_prompt): the same brief, sent out again without a new
+    spawn's count toward the three. Only when that also ends with no result
+    file is it re-spawned as above."""
     done = {(e["worker"], e["n"]) for e in c.state.get("log", [])}
     issued_ = c.state.get("briefs", [])
     open_ = [b for b in issued_ if (b["worker"], b["n"]) not in done
@@ -1541,8 +1620,11 @@ def pending_briefs(c):
         if out:
             return wait_for(c, out)
     refused = c.state.get("refused", {})
+    nudges = [nudge_agent(c, b) for b in open_]
     replaced = list(open_)  # the brief each one sent out now replaces, or itself
     for i, b in enumerate(open_):
+        if nudges[i]:
+            continue  # asked to write its result first: stamped below
         tries = b.get("emitted", 1) + 1
         cap = None if cmd_work.job(b["worker"], b["n"]) in refused else \
             briefs.max_turns(b["worker"])
@@ -1580,6 +1662,7 @@ def pending_briefs(c):
             b["emitted"] = tries
             b["resent"] = b.get("resent", 0) + 1  # a spawn of its own (metrics.json)
             b["issued_at"], b["issued_seq"] = st.now(), c.seq()
+            b["issued_t"] = time.time()  # to the fraction: nudge_agent's lines
             # When each send went out: one attempt each in metrics.json.
             b.setdefault("resends", []).append(b["issued_at"])
             c.state.pop("asked", None)  # a gate asked before is timed anew
@@ -1587,29 +1670,94 @@ def pending_briefs(c):
             # brief file, the start of this spawn (`run gate`'s attempt count).
             cmd_work.fresh_tree(c.state, b)
         c.dirty = True
+    for b, agent in zip(open_, nudges):
+        if agent and not c.readonly:
+            nudged(c, b)
     agents = [f"auto-dev:{b['worker']}" for b in open_]
     paths = [c.ad / "briefs" / f"{b['worker']}-{b['n']}.md" for b in open_]
     # A refused job's and a capped worker's new brief may go to the worker
-    # that did the job it replaces; a brief sent out again as it is, never.
-    offers = [follow_up(c, b, old if b is not old else None, p)
-              for b, old, p in zip(open_, replaced, paths)]
-    return spawn_lines(agents, [str(p) for p in paths], [p for _, p in offers],
-                       "a brief was issued and its result is not recorded yet: "
-                       "spawn it again",
+    # that did the job it replaces; a brief sent out again as it is, never,
+    # except to ask the agent that ended without a result file to write it.
+    offers = [(f"{cmd_work.job(b['worker'], b['n'])} (agent {agent})",
+               cmd_work.nudge_prompt(p, b["worker"], b["n"],
+                                     c.ad / "returns" / f"{b['worker']}-{b['n']}.json"))
+              if agent else follow_up(c, b, old if b is not old else None, p)
+              for b, old, p, agent in zip(open_, replaced, paths, nudges)]
+    rule = ("a worker sent out in this session ended with no result file: its agent "
+            "is asked once to write it before it is spawned again" if any(nudges) else
+            "a brief was issued and its result is not recorded yet: spawn it again")
+    return spawn_lines(agents, [str(p) for p in paths], [p for _, p in offers], rule,
                        efforts=[effort_for(c, b["worker"]) for b in open_],
                        continues=[t for t, _ in offers])
+
+
+def nudge_agent(c, b):
+    """The agent id to ask to write open brief `b`'s missing result file before
+    it is spawned again, or "". Only when `continue_workers` is on and `b` was
+    last sent out in this session (may_continue), that send was not itself
+    the ask (one per send), the plugin's hook saw that send's agent stop
+    (a tokens line for its job since the send, naming the agent), and `record`
+    refused it, if at all, only for the missing file (MISSING)."""
+    job_ = cmd_work.job(b["worker"], b["n"])
+    issues = c.state.get("refused", {}).get(job_)
+    if issues is not None and not all(str(i).startswith(cmd_work.NO_RESULT)
+                                      for i in issues):
+        return ""  # refused for what it wrote: its retry carries the issues
+    if b.get("nudged_seq") == issued(b)[1] or not may_continue(c, b):
+        return ""
+    if (c.ad / "returns" / f"{job_}.json").exists():
+        return ""
+    return stopped_agent(c, b)
+
+
+def stopped_agent(c, b):
+    """The agent id of brief `b`'s latest send that the plugin's hook saw stop
+    (a tokens line for its job since the send, naming the agent), or "". A
+    send again stamps its time to the fraction (`issued_t`): a line the agent
+    before it wrote in the same second is not this send's."""
+    at = issued(b)[0]
+    since = b.get("issued_t") or metrics.epoch(at)
+    if not isinstance(since, (int, float)):
+        return ""
+    if c.token_cache is None:
+        c.token_cache = metrics.token_lines(c.state)
+    job_ = cmd_work.job(b["worker"], b["n"])
+    found = [line["agent"] for line in c.token_cache
+             if line["job"] == job_ and line["t"] >= since
+             and isinstance(line.get("agent"), str) and line["agent"]]
+    return found[-1] if found else ""
+
+
+def nudged(c, b):
+    """Stamp open brief `b` as sent out again to ask its agent for the result
+    file (nudge_agent): waited for as any send, the ask kept in `nudges` for
+    metrics.json (an attempt of its own, offered to the agent it asked), and a
+    MISSING refusal cleared, so the file it writes is recorded."""
+    at = st.now()
+    b.setdefault("nudges", []).append({"at": at, "after": len(b.get("resends") or [])})
+    b["issued_at"], b["issued_seq"], b["issued_t"] = at, c.seq(), time.time()
+    b["nudged_seq"] = b["issued_seq"]
+    if c.state.get("refused", {}).pop(cmd_work.job(b["worker"], b["n"]), None) is not None \
+            and (b.get("ended") or {}).get("token") == "MISSING":
+        b.pop("ended")  # the send before it ends at this ask, with no result
+    c.state.pop("asked", None)  # a gate asked before is timed anew
+    c.dirty = True
 
 
 def not_ok(c):
     """A worker that stopped on purpose twice running, or failed twice running,
     stops the run; the first time, the step spawns it again (a blocked one is
-    told why in its brief's previous_issues).
+    told why in its brief's previous_issues). A second `blocked` running is
+    first sent back once (send_back: the step spawns the job again, told to
+    find another way, offered with a CONTINUE line to the worker that returned
+    it when that worker is of this session); a third stops. With
+    `continue_workers` off, or for a lookup, the second stops.
 
     Only results since the last `resume` count: once the user has fixed the
     cause and resumed, the step spawns the worker again."""
     # A pass's reviewer is re-spawned by review_step.
     log = [e for e in c.log if e.get("seq", 0) > c.resumed()
-           and e["worker"] not in ("fixer", "reviewer")]
+           and e["worker"] not in cmd_work.OWN_STOPS]
     if not log:
         return None
     latest = log[-1]
@@ -1620,7 +1768,14 @@ def not_ok(c):
     twice = len(same) >= 2 and same[-2].get("status") != "ok"
     if twice:
         statuses = {latest["status"], same[-2].get("status")}
-        why = ("stopped on purpose twice running" if statuses == {"blocked"} else
+        if statuses == {"blocked"} and send_back(c, latest) is not None:
+            # Sent back once to the worker that returned it, told to find
+            # another way (cmd_work.BLOCKED_AGAIN): the step spawns it again.
+            return None
+        why = ("stopped on purpose three times running, the last after the job was "
+               "sent back to find another way" if statuses == {"blocked"} and
+               was_sent_back(c, latest) else
+               "stopped on purpose twice running" if statuses == {"blocked"} else
                "failed twice running" if statuses == {"failed"} else
                "did not return ok twice running")
         return stop([(f"{latest['worker']} #{latest['n']} {why}. Tell the user what it "
@@ -2343,6 +2498,14 @@ def gate_question(c, gate, answers, rule):
     if not c.readonly and c.state.get("gate_codes") != saved:
         c.state["gate_codes"] = saved
         c.quiet = True
+    if gate == "ready" and not c.readonly:
+        # The contract changes this gate shows: the main gate names any since.
+        items = cmd_review.contract_items(c.state, c.ad)
+        contract.write_full_diff(c.ad, items)  # what the gate lists, every line of it
+        seen = {i["key"]: i["digest"] for i in items}
+        if c.state.get("contract_seen") != seen:
+            c.state["contract_seen"] = seen
+            c.quiet = True
     options = cmd_review.gate_options(c.state, gate)
     questions = [cmd_review.question("Gate", f"{gate} gate: how do you want to proceed?",
                                      options)] + extra
@@ -2584,8 +2747,9 @@ def build_diff(c):
 # ---------------------------------------------------------------- the change loop
 #
 # A change (the build, a correction, a fix at a stop, code changed outside the
-# pipeline) runs its workers (the acceptance tester first when a check is
-# questioned, then the coder; the planner when the coder stops a step), then
+# pipeline) runs its workers (the coder; the planner when the coder stops a
+# step, then the acceptance tester when the plan's revision changed an entry
+# point a check calls), then
 # the quality gate, which `next` has the orchestrator run as a script
 # (`autodev.py quality-gate`), never a worker. A red gate gets up to two coder
 # corrections (no round), the second only when the first changed what fails;
@@ -2612,7 +2776,7 @@ def change_step(c, start, first):
             return reconsidered_step(c)
         coder = c.last("coder", after=start, before=latest["seq"])
         return blocked_step(c, coder, start)
-    # the acceptance tester
+    # the acceptance tester, after a plan revision changed an entry point
     trigger = next((r for r in reversed(recs[:-1])
                     if r["worker"] != "acceptance-tester"), None)
     if trigger and trigger["worker"] == "planner":
@@ -2620,12 +2784,6 @@ def change_step(c, start, first):
             return reconsidered_step(c)
         coder = c.last("coder", after=start, before=trigger["seq"])
         return blocked_step(c, coder, start)
-    if nxt == "STANDS" and questioned(latest) and not latest.get("signed_off"):
-        corr = (c.p6.get("corrections") or [None])[-1]
-        who = ("a PR comment" if (corr or {}).get("entry") == "human" else
-               "the code review")
-        return disputed_stop(c, latest, who, str(((corr or {}).get("checks") or {})
-                                                 .get("report") or c.ad))
     return DONE_MARK
 
 
@@ -2819,13 +2977,6 @@ def settle_change(c, start, first):
     return gate_step(c, start)
 
 
-def questioned(tester):
-    """Whether a tester repair answered a worker that questioned its checks
-    (not the entry-point repair after a plan revision)."""
-    scope = tester.get("sets", {}).get("scope", "")
-    return tester.get("mode") == "repair" and scope != ENTRY_POINT_SCOPE
-
-
 def decisions_since(c, start, rule):
     """Where the planner's decisions in a row start counting (PLAN_DECISIONS):
     `start`, or the user's last retry, or a fix the fixer carried out, at the
@@ -2885,16 +3036,15 @@ def blocked_step(c, coder, start):
 
 # ---------------------------------------------------------------- what the user decides
 #
-# Workers never negotiate the contract between themselves. A criterion a later
-# worker finds wrong or missing (its `spec_problems`), and a questioned check
-# the acceptance tester rules right as written (STANDS), are stops: the user
-# decides through the stop's question (a fix, a retry, or a sign-off that keeps
-# the spec or the check as written). What the user kept is told to every later
-# worker that judges it (KEPT_SLOTS), so it is not raised again.
+# The coder changes the contract itself when the build shows it wrong
+# (lib/contract.py), and the ready-for-review gate shows each change. A
+# criterion a later worker finds wrong or missing (its `spec_problems`) is a
+# stop: the user decides through the stop's question (a fix, a retry, or a
+# sign-off that keeps the spec as written). What the user kept is told to
+# every later worker that judges it (KEPT_SLOTS), so it is not raised again.
 
 # The workers told what the user kept, by the slot each is told it in.
-KEPT_SLOTS = {"reviewer": ("spec_kept", "checks_kept"),
-              "triager": ("spec_kept", "checks_kept")}
+KEPT_SLOTS = {"reviewer": ("spec_kept",), "triager": ("spec_kept",)}
 
 
 def brief_entry(c, worker, n):
@@ -2953,32 +3103,9 @@ def spec_stop(c, recs, where):
                 kind="spec-problem", number=20)
 
 
-def disputed_stop(c, tester, who, where):
-    """The acceptance tester ruled checks `who` questioned right as written
-    (STANDS): the user decides. Signing off keeps the checks as written."""
-    scope = tester.get("sets", {}).get("scope", "")
-    ids = only_ids(scope)
-    which = (f"the checks of condition(s) {', '.join(ids)}" if ids else
-             f"the checks {where} questions")
-    return stop([(f"The acceptance tester ruled {which} right as written (against "
-                  f"PLAN.md), and {who} judges them wrong. Workers never settle it "
-                  f"between themselves. Tell the user both sides: {where}, and the "
-                  f"reason acceptance-tester #{tester['n']} gave above its result "
-                  "block. Signing off keeps the checks as written.")],
-                "the acceptance tester and the worker that questioned a check disagree",
-                retry={"aside": [job_of(tester)]},
-                signoff={"rewrite": [tester["worker"], tester["n"], "STANDS"],
-                         "kept": ids or [where]},
-                kind="disputed-check", number=21)
-
-
-def only_ids(scope):
-    return art.only_ids(scope)
-
-
 def kept_texts(c):
     """{slot: text} of what the user kept at a stop, for a later worker's brief."""
-    spec, checks = [], []
+    spec = []
     for o in c.state.get("overrides") or []:
         if o["choice"] != "signoff":
             continue
@@ -2989,17 +3116,11 @@ def kept_texts(c):
         named = ", ".join("a missing criterion" if k == "missing" else k for k in kept)
         if kind == "spec-problem" and kept:
             spec.append(f"{named} (the user's words: {words})")
-        elif kind == "disputed-check" and kept:
-            checks.append(f"{named} (the user's words: {words})")
     out = {}
     if spec:
         out["spec_kept"] = ("the user kept PLAN.md as written for: " + "; ".join(spec)
                             + ". Judge these as worded; never report them as spec "
                               "problems again")
-    if checks:
-        out["checks_kept"] = ("the user kept these acceptance checks as written: "
-                              + "; ".join(checks) + ". Judge them as written, never as "
-                              "defective")
     return out
 
 
@@ -3092,11 +3213,6 @@ def open_correction(c):
     passes = c.p6["passes"]
     if corr.get("closed") or (passes and passes[-1]["seq"] > corr["seq"]):
         return None
-    if corr.get("file") and corr.get("checks"):
-        # The tester went first; the coder's part runs in the same round.
-        step = after_tester(c, corr)
-        if step is not None:
-            return step
     result = settle_change(c, corr["seq"], first=lambda: first_of(c, corr))
     if result is not DONE_MARK:
         return result
@@ -3171,16 +3287,10 @@ def open_correction(c):
 
 
 def first_of(c, corr):
-    """The first step of correction `corr`: the tester for questioned checks,
-    else the coder; DONE_MARK when there is nothing for a worker (code changed
-    outside the pipeline, or by the fixer at a stop): the coder verifies it
-    (verify_step), then the gate runs on it."""
-    if corr.get("checks"):  # acceptance checks first: the tester's repair mode
-        checks = corr["checks"]
-        rule = ("a finding questions an acceptance check: the tester decides first"
-                + (", then the coder" if corr.get("file") else ""))
-        return spawn(c, "acceptance-tester", "repair", dict(checks), rule=rule,
-                     budget=corr.get("budget"))
+    """The first step of correction `corr`: the coder (a check or condition a
+    finding calls wrong is the coder's too); DONE_MARK when there is nothing
+    for a worker (code changed outside the pipeline, or by the fixer at a
+    stop): the coder verifies it (verify_step), then the gate runs on it."""
     if corr["entry"] == "verify":
         return spawn(c, "coder", "verify", {"what_changed": corr.get("why") or REVERIFY_WHY},
                      rule=corr["rule"])
@@ -3253,21 +3363,6 @@ def corr_coder(c, corr, budget, rule):
     return coder_correction(c, corr["file"], budget, rule)
 
 
-def after_tester(c, corr):
-    """The step after the tester of a correction that has a code part too, or
-    None while its tester is still to start (first_of) or its ruling is
-    disputed (change_step stops). A questioned check is settled first (repair
-    mode); then the coder. Both in the correction's one round."""
-    if c.last("coder", after=corr["seq"]) is not None:
-        return None
-    if corr.get("checks"):
-        repair = c.last("acceptance-tester", after=corr["seq"], mode="repair")
-        if not (repair and (repair["next"] != "STANDS" or repair.get("signed_off"))):
-            return None
-    return corr_coder(c, corr, None, "the checks are settled; now the code's part of "
-                      "the correction (the same round)")
-
-
 def closed_correction(c, spend_id):
     """The closed correction paid for as `spend_id`, or None."""
     return next((k for k in c.p6.get("corrections", [])
@@ -3314,10 +3409,9 @@ def marked_ready(c):
     return c.mark("pr-ready")
 
 
-def start_correction(c, entry, file, spend_id, rule, checks=None, why="", since=None,
+def start_correction(c, entry, file, spend_id, rule, why="", since=None,
                      also=None, red=None, found=False, reconsider=None, evidence=False):
-    """A Phase 6 correction: the coder gets `file` (when given); `checks` (scope,
-    report) sends acceptance checks to the tester's repair mode first. `why`
+    """A Phase 6 correction: the coder gets `file` (when given). `why`
     goes into the report when no round is left (the red checks, for CI).
     `since` (an outside correction only): the outside changes are the commits
     after it, so the review pass that follows reviews `git diff <since>`.
@@ -3332,7 +3426,7 @@ def start_correction(c, entry, file, spend_id, rule, checks=None, why="", since=
     budget = None
     if spend_id:
         budget = c.spend(spend_id, f"{entry} correction")
-        what = file or (checks or {}).get("report")
+        what = file
         if budget is None and entry == "review" and not marked_ready(c):
             c.p6["exhausted"] = {"seq": c.seq(), "open": [what]}
             c.dirty = True
@@ -3342,9 +3436,8 @@ def start_correction(c, entry, file, spend_id, rule, checks=None, why="", since=
                              (f"{why} " if why else "") + f"Tell the user what is open: {what}")
     # After the budget check (in memory only under --explain or a probe), so a
     # budget-exhausted stop is never hidden behind the step that would follow.
-    c.would(f"start a {entry} correction ("
-            f"{file or (checks or {}).get('report') or 'the fixer'})", rule)
-    corr = {"entry": entry, "file": file, "checks": checks, "seq": c.seq(),
+    c.would(f"start a {entry} correction ({file or 'the fixer'})", rule)
+    corr = {"entry": entry, "file": file, "seq": c.seq(),
             "after_commit": after_commit, "rule": rule, "budget": budget,
             "spend_id": spend_id, "report": cmd_work.digest(c.ad / "SPEC_EVAL.md")}
     if entry == "verify" and why:
@@ -3530,37 +3623,16 @@ def ci_fold(c):
     return None, triage
 
 
-def review_carry(c, p, rows, sec):
-    """What pass p's correction hands out: `files` for the coder (the pass's
-    corrections.md when a must-fix row other than a check's is open, and the
-    security corrections), and `checks` (scope, report) for the tester's
-    repair mode: the review's acceptance-check findings."""
-    checks = [r for r in rows if _category(r) == "acceptance-check"]
-    spec = None
-    if checks:  # a finding about a check goes to the tester, never the coder
-        ids = check_ids(c, checks)
-        names = ", ".join(r["ID"].strip() for r in checks)
-        report = (f"{c.ad}/CODE_REVIEW.md, must-fix finding(s) {names}: each one's "
-                  "`### <id>` block says what is wrong with the check")
-        scope = (f"ONLY conditions {', '.join(ids)}: the code review found their checks "
-                 "wrong" if ids else
-                 "ONLY the conditions whose checks the findings in the report name")
-        spec = {"scope": scope, "report": report}
-    files = []
-    if len(checks) < len(rows):
-        files.append(f"{c.ad}/review/pass-{p['n']}/corrections.md")
-    if sec:
-        files.append(f"{c.ad}/review/security-corrections.md")
-    return {"files": files, "checks": spec}
-
-
 def review_correction(c, p, rows, sec, triage=None):
     """One correction, one round, for what pass p left open: the open must-fix
     rows (the coder's evidence among them), the security review's confirmed
     must-fix findings (when `sec` is given), and red CI the triager put on the
     code (when `triage` is given)."""
-    carry = review_carry(c, p, rows, sec)
-    files, why = carry["files"], []
+    files, why = [], []
+    if rows:  # every open must-fix row, a `contract` one on a check or condition too
+        files.append(f"{c.ad}/review/pass-{p['n']}/corrections.md")
+    if sec:
+        files.append(f"{c.ad}/review/security-corrections.md")
     if triage is not None:
         files.append(triage_file(c, triage))
     if rows:
@@ -3570,7 +3642,7 @@ def review_correction(c, p, rows, sec, triage=None):
     if triage is not None:
         why.append("CI is red because of the code")
     return must_fix(c, " and ".join(files) or f"{c.ad}/CODE_REVIEW.md", f"pass-{p['n']}",
-                    " and ".join(why), checks=carry["checks"], coder=bool(files),
+                    " and ".join(why), coder=bool(files),
                     security=bool(sec),
                     also=[f"ci-{triage['n']}"] if triage is not None else None,
                     found=bool(sec) or any(_category(r) != "evidence" for r in rows),
@@ -3619,7 +3691,7 @@ def confirmed_security(c):
                and r.get("Verified", "").strip().lower() != "refuted")
 
 
-def must_fix(c, file, tag, rule, checks=None, coder=True, security=False, also=None,
+def must_fix(c, file, tag, rule, coder=True, security=False, also=None,
              found=False, evidence=False):
     """The correction for review pass `tag`'s open items, or the stop when the
     one before it changed nothing. `found`: the review found must-fix issues
@@ -3631,8 +3703,6 @@ def must_fix(c, file, tag, rule, checks=None, coder=True, security=False, also=N
     if overrides.signed_off(c.state, spend_id):
         return None  # the user signed the open findings off: the gate names them
     closed = closed_correction(c, spend_id)
-    if closed and kept_checks(c, closed):
-        return None  # the user kept the questioned checks: the gate names the rest
     if closed:
         # It ran and changed nothing (a change starts a new pass): never again,
         # unless the user retries it.
@@ -3650,18 +3720,8 @@ def must_fix(c, file, tag, rule, checks=None, coder=True, security=False, also=N
         rule += (f"; {REVIEW_PASSES} review passes in a row found must-fix issues, so the "
                  "planner reconsiders the approach first")
     return start_correction(c, "review", file if coder else None, spend_id,
-                            rule, checks=checks, also=also, found=found, evidence=evidence,
+                            rule, also=also, found=found, evidence=evidence,
                             reconsider=reconsider)
-
-
-def kept_checks(c, corr):
-    """Whether correction `corr` was the tester's alone (no code part) and the
-    user kept the checks it questioned, at the stop the tester's STANDS made:
-    nothing was left for it to change."""
-    if corr.get("file") or not corr.get("checks"):
-        return False
-    tester = c.last("acceptance-tester", after=corr["seq"])
-    return bool(tester and tester["next"] == "STANDS" and tester.get("signed_off"))
 
 
 def open_must_fix(text):
@@ -3674,20 +3734,6 @@ def open_must_fix(text):
 
 def _category(row):
     return row.get("Category", "").strip().strip("`").lower()
-
-
-def check_ids(c, rows):
-    """The conditions whose checks are in the files the findings' Locations name."""
-    try:
-        manifest, _ = art.manifest(c.ad / "acceptance" / "MANIFEST.md")
-    except art.ArtifactError:
-        manifest = []
-    ids = set()
-    for row in rows:
-        where = re.sub(r":\d+$", "", row.get("Location", "").strip().strip("`"))
-        ids |= {m["#"].strip() for m in manifest
-                if art.check_path(m["Check (path :: test name)"]) == where}
-    return sorted(ids, key=cmd_checks.sort_key)
 
 
 # ---------------------------------------------------------------- Phase 6: shipping
@@ -4411,6 +4457,7 @@ def base_merge_step(c, sha):
         return None
     c.would(f"merge origin/{base} ({tip[:12]}) into the branch in the worktree",
             MERGE_RULE)
+    before = base_merge.contract_digests(c.state, c.ad)  # to tell what the merge moved
     code, out, err = git(c.wt, "merge", "--no-ff", "--no-commit", "--no-edit", tip,
                          check=False)
     if not base_merge.merge_head(c.wt):
@@ -4426,7 +4473,7 @@ def base_merge_step(c, sha):
                     number=24)
     conflicts = base_merge.unmerged(c.wt)
     c.p6["base_merge"] = {"seq": c.seq(), "base": tip, "head": head, "from": sha,
-                          "conflicts": conflicts}
+                          "conflicts": conflicts, "contract_before": before}
     st.add_note(c.state, f"the PR conflicts with its base: merged origin/{base} "
                 f"({tip[:12]}) into the branch"
                 + (f", conflicts in {', '.join(conflicts)}" if conflicts else
@@ -4438,9 +4485,11 @@ def base_merge_step(c, sha):
 def merge_pending_step(c):
     """The base merge `next` made (phase6.base_merge) while nothing settles it
     yet: the step that does, or None once a correction re-checks it (or there
-    is none). A merge that changed an acceptance check's lines stops first;
-    one with conflicts left goes to the coder (a correction at no round); a
-    clean one is committed here. Then the coder verifies the merged code, the
+    is none). A merge with conflicts left goes to the coder (a correction at
+    no round), a conflict in an acceptance check file like any other; a clean
+    one is committed here. What it changed in the sealed contract is shown at
+    the gates like any contract change, its reason "merged from the base"
+    (base_merge.log_contract). Then the coder verifies the merged code, the
     quality gate runs and a review pass covers this PR's change as merged
     (against the base's head: the conflicts' resolution with it), before
     `commit` (which commits a merge still in progress with both parents) and
@@ -4456,6 +4505,7 @@ def merge_pending_step(c):
             # Committed outside the run (by hand at a stop): re-checked as is.
             c.would("re-check the base merge committed in the worktree", MERGE_RULE)
             bm["committed"] = head
+            base_merge.log_contract(c.state, c.ad, bm)
             return recheck_merge(c, bm, head)
         c.would("forget the base merge given up in the worktree", MERGE_RULE)
         c.p6.pop("base_merge")
@@ -4463,25 +4513,6 @@ def merge_pending_step(c):
                     "progress, nothing committed): a later conflict merges it again")
         c.dirty = True
         return None
-    broken = merge_touched_checks(c)
-    if broken and merge_checks_signed(c, bm):
-        c.would("commit the acceptance checks as the base merge left them",
-                "the user signed off the base merge's change to the checks")
-        files = sorted({p.split(":", 1)[0] for p in broken})
-        try:
-            cmd_tests.commit_tests(c.state, c.ad, files)
-        except Fail as exc:
-            if exc.code == CANNOT_RUN:
-                raise
-            return stop([(f"The acceptance checks the base merge changed could not be "
-                          f"committed: {exc}"), "Tell the user; nothing was committed."],
-                        "commit-tests refused", retry={},
-                        no_signoff="the checks must be committed as the merge left them",
-                        number=None)
-        st.save(c.dir, c.state, count_event=False)  # the commit is in git now
-        broken = merge_touched_checks(c)
-    if broken:
-        return merge_checks_stop(c, bm, broken)
     left = sorted(set(base_merge.unmerged(c.wt))
                   | set(base_merge.with_markers(c.wt, bm.get("conflicts") or [])))
     if left:
@@ -4506,6 +4537,7 @@ def merge_pending_step(c):
                     no_signoff="nothing was committed to go on with", number=14)
     new = head_of(c)
     bm["committed"] = new
+    base_merge.log_contract(c.state, c.ad, bm)
     st.add_note(c.state, f"committed the merge of the base as {new}")
     return recheck_merge(c, bm, new)
 
@@ -4524,61 +4556,6 @@ def recheck_merge(c, bm, head):
                             "as merged onto the base (no round)", since=bm["base"])
 
 
-def merge_touched_checks(c):
-    """What a base merge in progress did to the committed acceptance checks:
-    each guarded line it changed or removed (`path:line`, as `commit` checks
-    them), and each check file it left in conflict (unmerged, or holding a
-    conflict marker), whose resolution decides what the check says."""
-    broken = cmd_ship.changed_checks(c.state)
-    checks = sorted({p for t in c.state.get("tests_commits") or [] for p in t["paths"]})
-    conflicted = set(base_merge.unmerged(c.wt)) & set(checks)
-    conflicted |= set(base_merge.with_markers(c.wt, checks))
-    named = {p.split(":", 1)[0] for p in broken}
-    return broken + sorted(p for p in conflicted if p not in named)
-
-
-def merge_checks_signed(c, bm):
-    """Whether the user signed off the base merge's change to the checks."""
-    return any(o["choice"] == "signoff" and o["stop"].get("kind") == "merge-checks"
-               and o["seq"] > bm["seq"] for o in c.state.get("overrides") or [])
-
-
-def merge_checks_stop(c, bm, broken):
-    """The stop for a base merge that changed an acceptance check's lines, or
-    left a check file in conflict: whose change it is, the scripts can't
-    tell. A sign-off keeps the checks as the merge left them (a tests
-    commit, guarded from then on), unless a conflict marker is still in
-    one; a fix settles them as the user says (tests_step commits the fixer's
-    edits to the checks); and _I fixed it myself_ goes on once the user put
-    the PR's check lines back (any other settling asks again, for the
-    sign-off)."""
-    base = c.state["repo"]["base"]
-    files = sorted({p.split(":", 1)[0] for p in broken})
-    marked = base_merge.with_markers(c.wt, files)
-    keep = ("sign off to keep the checks as the merge left them (they are committed as "
-            "a new tests commit and guarded from then on); " if not marked else
-            f"{', '.join(marked)} still holds conflict markers, so the checks can't be "
-            "kept as they are: ")
-    return stop([(f"The PR conflicts with its base {base}, and the merge of origin/{base} "
-                  f"({bm['base'][:12]}) that `next` made changes the acceptance checks "
-                  f"(a changed line, or a conflict in a check file): {', '.join(broken)}. "
-                  "The scripts can't tell whose change that "
-                  "is, so the user decides. The merge is left in progress in the worktree "
-                  f"{c.wt}; nothing was committed or pushed. Tell the user they can "
-                  f"{keep}say how to settle them (keep this PR's version, take the "
-                  "base's, or combine them), which the fixer does; or put this PR's "
-                  "check lines back in the worktree themselves, without committing or "
-                  "aborting the merge, and choose _I fixed it myself_ (any other "
-                  "settling by hand asks again, for the sign-off). The run then resolves "
-                  "any other conflict, "
-                  "and re-checks the merge before it is pushed.")],
-                "the base merge changes the acceptance checks", retry={},
-                signoff=None if marked else {"merge_checks": bm["base"]},
-                no_signoff=(f"{', '.join(marked)} still holds conflict markers"
-                            if marked else None),
-                kind="merge-checks", number=24)
-
-
 def conflicts_file(c, bm, paths):
     """The coder's corrections for the base merge's conflicts."""
     base = c.state["repo"]["base"]
@@ -4592,7 +4569,10 @@ def conflicts_file(c, bm, paths):
         "in progress, with git's conflict markers in: " + ", ".join(paths) + ". "
         "Resolve each conflict: keep what this PR's change needs and what the base's "
         "change needs, combining them where they touch the same code, and remove "
-        "every marker line (`<<<<<<<`, `=======`, `>>>>>>>`). Then run the quality "
+        "every marker line (`<<<<<<<`, `=======`, `>>>>>>>`). A conflict in an "
+        "acceptance check file is resolved the same way: it is a change to the "
+        "check, so record it in your deviations file as such a change, its reason "
+        "that it was merged from the base. Then run the quality "
         "gate to green on the merged code and verify your work, as for any correction. "
         "Leave the merge itself to the run: never commit, `git merge --abort`, "
         "`git reset` or stash; the run commits the merge with both parents once it is "
@@ -4625,15 +4605,18 @@ def human_step(c):
     spec = spec_stop(c, [triage], "from a comment on the PR")
     if spec is not None:
         return spec
-    blockers = _int(triage["data"].get("blockers"))
-    checks = None
+    files = []
+    if _int(triage["data"].get("blockers")):
+        files.append(triage_file(c, triage))
     if _int(triage["data"].get("acceptance_checks")):
-        checks = {"scope": HUMAN_SCOPE, "report": triage_file(c, triage, "checks_file")}
-    if blockers or checks:
-        return start_correction(c, "human", triage_file(c, triage) if blockers else None,
-                                spend_id, "people's comments on the PR need a correction "
-                                "(a round): checks to the tester, blockers to the coder",
-                                checks=checks)
+        # A comment that calls a check wrong is the coder's: it changes the
+        # check with its reason, or says why it stands (agents/coder.md).
+        files.append(triage_file(c, triage, "checks_file"))
+    if files:
+        return start_correction(c, "human", " and ".join(files), spend_id,
+                                "people's comments on the PR need a correction (a "
+                                "round): the coder takes the blockers and the comments "
+                                "on acceptance checks")
     return None
 
 
@@ -4647,15 +4630,7 @@ def earlier_triage(c):
             continue
         done = []
         if corr.get("file"):
-            done.append(f"the coder worked on the blockers in {corr['file']}")
-        if corr.get("checks"):
-            tester = next(iter(c.recs("acceptance-tester", after=corr["seq"],
-                                      mode="repair")), None)
-            ruling = {"STANDS": "ruled them right as written, and the user kept them",
-                      "REPAIRED": "repaired them"}.get((tester or {}).get("next"),
-                                                       "answered")
-            done.append(f"the acceptance tester {ruling} for the comments in "
-                        f"{corr['checks']['report']}")
+            done.append(f"the coder worked on the comments in {corr['file']}")
         at = next((b.get("at") for b in c.state.get("briefs", [])
                    if b["worker"] == "triager" and b["n"] == t["n"]), None)
         rounds.append(f"human-{t['n']}" + (f" (triaged {at})" if at else "") + ": "

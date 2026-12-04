@@ -198,6 +198,49 @@ class ConditionIdTest(unittest.TestCase):
                          ["P1", "PS2", "P3"])
 
 
+class ContractLineTest(unittest.TestCase):
+    """The reasons the coder gives for its contract changes, as lines of its
+    deviations file (lib/contract.py): what changed comes from the diff, the
+    line gives the reason, matched by the file's path or the condition's id."""
+
+    def setUp(self):
+        from lib import contract
+        self.contract = contract
+
+    def test_each_kind_reads_its_target_and_its_reason(self):
+        check = self.contract.parse_line(
+            '- check changed: `src/due.test.ts` :: "rejects — an invalid date" — it expected '
+            'a 200: the condition says 400')
+        self.assertEqual((check["kind"], check["path"], check["name"]),
+                         ("check changed", "src/due.test.ts", "rejects — an invalid date"))
+        self.assertEqual(check["reason"], "it expected a 200: the condition says 400")
+        unnamed = self.contract.parse_line("- check added: `src/edge.test.ts` — the Edge")
+        self.assertEqual((unnamed["path"], unnamed["name"], unnamed["reason"]),
+                         ("src/edge.test.ts", "", "the Edge"))
+        added = self.contract.parse_line("- condition added: 3 -- the ticket asks for it")
+        self.assertEqual((added["kind"], added["id"], added["reason"]),
+                         ("condition added", "P3", "the ticket asks for it"))
+        changed = self.contract.parse_line("- condition changed: PS1 – owner or admin")
+        self.assertEqual((changed["id"], changed["reason"]), ("PS1", "owner or admin"))
+        self.assertIsNone(self.contract.parse_line("- step 2: the field goes on Todo"))
+        bare = self.contract.parse_line("- check changed: `src/due.test.ts`")
+        self.assertEqual((bare["path"], bare["reason"]), ("src/due.test.ts", ""))
+        self.assertIn("gives no reason", self.contract.problems([bare])[0])
+
+    def test_a_check_file_s_change_shows_as_its_lines(self):
+        old = "a\nb\nc\n"
+        self.assertEqual(self.contract.hunks(old, "a\nB\nc\n"), (["-b", "+B"], 0))
+        # What is left out is counted from every changed line, not the shown.
+        many = self.contract.hunks("", "\n".join(str(i) for i in range(20)), limit=3)
+        self.assertEqual(many, (["+0", "+1", "+2"], 17))
+        self.assertEqual(self.contract.lines_note(*many), "`+0` · `+1` · `+2`, 17 more")
+
+
+def art_module():
+    from lib import artifacts
+    return artifacts
+
+
 class CheckManifestTest(ArtifactCase):
     def test_not_re_run_for_a_repair_needs_a_check_a_tests_commit_holds(self):
         (self.dir / "acceptance" / "base-run" / "P2.txt").write_text(
@@ -210,6 +253,42 @@ class CheckManifestTest(ArtifactCase):
             "tests_commits": [{"sha": "abc", "paths": ["src/sort.acceptance.test.ts"]}]}))
         r = self.cmd("check-manifest")  # repaired: committed before, so it ran then
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_condition_added_during_the_build_has_no_run_on_the_old_code(self):
+        # The coder added it once the code existed (agents/coder.md, _Changing
+        # the contract_): one the approved contract in state.json lacks. Its
+        # checks never ran on the old code, and say so.
+        condition = ("3. A todo past its due date is marked overdue\n"
+                     "   - Example: Given a todo due yesterday, when listed, then it is "
+                     "marked.\n   - Edge: a todo due today → not marked\n"
+                     "   - Verify by: unit\n\n")
+        rows = ('| 3 | overdue | `src/sort.acceptance.test.ts` :: "marks it" | Example, Edge '
+                '| unit | fail-to-pass | {base} |\n')
+        approved = {c["id"]: {} for c in art_module().spec_conditions(self.dir / "PLAN.md")}
+
+        def setup(base, sealed=True, approve=False):
+            self.write("PLAN.md", PLAN.replace("## Assumptions", condition + "## Assumptions",
+                                               1))
+            self.write("acceptance/MANIFEST.md", MANIFEST.replace(
+                "\n\n## Not automatable", "\n" + rows.format(base=base).rstrip("\n")
+                + "\n\n## Not automatable"))
+            copy = {**approved, **({"P3": {}} if approve else {})}
+            self.write("state.json", json.dumps(
+                {"schema": 6, "worktree": str(self.tmp),
+                 **({"contract": {"conditions": copy}} if sealed else {})}))
+            return self.cmd("check-manifest")
+        r = setup("not run (added during the build)")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("OK: 4 condition(s)", r.stdout)
+        r = setup("failed: no mark")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("gap: P3: it was added during the build", r.stdout)
+        # Approved since (the fixer, at the user's word): its added check stands.
+        r = setup("not run (added during the build)", approve=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = setup("not run (added during the build)", sealed=False, approve=True)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)  # the tester's: it must run
+        self.assertIn("but the checks are not committed yet", r.stdout)
 
     def test_complete_manifest_passes(self):
         r = self.cmd("check-manifest")

@@ -72,9 +72,15 @@ record <worker> <n>
     against its triage files (blockers in `triage_file`, acceptance check
     comments in `checks_file`); the lookup's answer at lookups/<n>.md; for
     the acceptance tester, that each file MANIFEST.md names is in the
-    worktree (it leaves its checks there; `next` commits them). A coder's
-    return is refused when it changed or removed a line of the committed
-    acceptance checks (lib/protected.py) that was whole at its brief.
+    worktree (it leaves its checks there; `next` commits them). A coder may
+    change the contract: its changes are shown and judged, never refused
+    here (lib/contract.py). Its return is refused only when an approved
+    condition is left with no check, or a condition it added leaves a gap in
+    MANIFEST.md (check-manifest's rules: its checks' Base run reads `not run
+    (added during the build)`); whatever its status. Each contract worker's
+    result (the coder's too) notes each contract change it moved, with its
+    new digest, who and why (state's contract_log, the coder's reasons from
+    its deviations lines; the fixer's as kept): shown, never enforced here.
     A required-changes file that reaches the coder unedited (the reviewer's,
     the triager's) must follow its template.
     The planner's result must agree with PLAN.md (its size check and its
@@ -90,7 +96,7 @@ record <worker> <n>
     Such a worker's return is refused, whatever its status, when PLAN.md
     changed since its brief. The coder's deviations from the plan
     (deviations/coder-<n>.md, counted by `deviations`): the count must match
-    the file's list lines.
+    the file's list lines (its contract lines among them).
     A fixer's return is refused when its status is not ok but its `next` is
     FIXED; for FIXED, its report names every path it changed, the run's
     settings in state.json as `.auto-dev/state.json`.
@@ -130,7 +136,9 @@ check-artifact <file>
     running system), CODE_REVIEW.md, SECURITY_REVIEW.md, lint/<CHECK>.md, a
     required-changes file (corrections.md, triage/*.md), a spec-problems file
     (spec-problems/<worker>-<n>.md, held to the run's PLAN.md), the coder's
-    deviations (deviations/coder-<n>.md), or a returns/*.json file.
+    deviations (deviations/coder-<n>.md: a contract line is noted when it
+    gives no reason, or names a condition the run's PLAN.md lacks), or a
+    returns/*.json file.
     Exit: 0 it follows the template; 1 problems (each printed).
 
 All exit 2 when they could not run — never a pass.
@@ -151,9 +159,9 @@ from . import (
     base_merge,
     briefs,
     cmd_run,
+    contract,
     instructions,
     overrides,
-    protected,
     tree_guard,
 )
 from . import artifacts as art
@@ -175,6 +183,12 @@ VERDICTS = {"met", "partial", "unmet", "manual"}
 # The workers that judge against PLAN.md and may report a criterion wrong or
 # missing (spec-problems/<worker>-<n>.md); they never edit PLAN.md.
 SPEC_JUDGES = ("reviewer", "triager")
+# The workers that may change the contract after the seal: the coder, the
+# planner and the tester (a plan revision), and the fixer (the user's words).
+# Their brief notes the diff, so each change they make is shown with who made
+# it and why, bound to that change (lib/contract.py): the coder's reasons are
+# its deviations lines, the others' come from their brief.
+CONTRACT_WORKERS = ("coder", "planner", "acceptance-tester", "fixer")
 # The planner's keys `next` acts on, compared word for word.
 PLANNER_VALUES = {"reading": {"none", "tester", "other"},
                   "entry_points_changed": {"none", "yes", "no"}}
@@ -228,28 +242,31 @@ def tester_issues(state, ad):
 
 
 def tester_tree_issues(state, ad, nxt, n):
-    """The tester changes only the check files MANIFEST.md names, and in write
-    mode only adds to a file the repo had: a line it changed or removed there
-    is the repo's own test, not its to touch."""
+    """The tester changes only the files MANIFEST.md names (its check files
+    and its Other files), and in write mode writes the check files as files
+    of their own: never into a file the repo has (a test file or a source
+    file), since a sealed check file is compared whole from then on
+    (lib/contract.py). An Other file may be one the repo has: a build or
+    manifest file that registers a test file, say."""
     wt = state["worktree"]
     checks = check_files(ad)
     issues = []
     issued = next((b for b in state.get("briefs", [])
                    if b["worker"] == "acceptance-tester" and b["n"] == n), {})
     if nxt == "WRITTEN":
-        for rel in checks:
+        base = base_commit(wt, state["repo"]["base"]) or "HEAD"
+        try:
+            rows, _ = art.manifest(Path(ad) / "acceptance" / "MANIFEST.md")
+        except art.ArtifactError:
+            rows = []
+        for rel in sorted(test_names(rows)):  # a file it registers a check in may exist
             try:
-                tree_guard.git(wt, "cat-file", "-e", f"HEAD:{rel}")
+                tree_guard.git(wt, "cat-file", "-e", f"{base}:{rel}")
             except Fail:
                 continue  # a new file: all of it is the tester's
-            try:
-                hit = sorted(protected.changed_lines(wt, "HEAD", rel))
-            except protected.GuardError as exc:
-                raise Fail(f"cannot read {rel} at HEAD: {exc}", CANNOT_RUN, "ERROR") from None
-            if hit:
-                issues.append(f"{rel}: you changed or removed line(s) "
-                              + ", ".join(map(str, hit)) + " the repo already had; add your "
-                              "checks to the file, and leave its own lines as they were")
+            issues.append(f"{rel} is a file the repo already has: write your checks in a "
+                          "test file of their own, where the repo's layout puts tests for "
+                          "that code, and put this file back as it was")
     before = issued.get("tester_tree")
     if before:
         after = tree_guard.snapshot(wt, ad)
@@ -280,14 +297,28 @@ def tester_untouched_issues(state, ad, n):
             "worktree as it was. Put each back"]
 
 
+def seal_text(state):
+    """The reviewer's contract_seal slot: the commit that sealed the checks,
+    and how to see a sealed file's change against it; for a run whose checks
+    were committed before the seal existed, that it has none."""
+    sha = contract.seal_commit(state)
+    if not sha:
+        return ("no commit: this run's checks were committed before auto-dev sealed the "
+                "contract")
+    return (f"commit {sha}; `git -C {state['worktree']} diff {sha} -- <path>` shows a "
+            "sealed file's change since")
+
+
 def check_files(ad):
-    """The files MANIFEST.md says hold acceptance checks, sorted; [] when it
-    can't be read."""
+    """The files MANIFEST.md names, sorted: those that hold acceptance checks,
+    and the other files the tester wrote or edited for them (its `## Other
+    files`: a fixture, a helper, a build file that registers a test file);
+    [] when it can't be read. The tests commit holds exactly these."""
     try:
         rows, _ = art.manifest(Path(ad) / "acceptance" / "MANIFEST.md")
     except art.ArtifactError:
         return []
-    return sorted(test_names(rows))
+    return sorted(set(test_names(rows)) | set(contract.other_files(ad)))
 
 
 def check_snapshot(state, ad):
@@ -303,19 +334,6 @@ def check_snapshot(state, ad):
 
 def tests_shas(state):
     return [c["sha"] for c in state.get("tests_commits") or []]
-
-
-def guard_locations(state):
-    """Every committed acceptance check line changed or removed now, as
-    `path:line` (`path` for a file that is gone)."""
-    shas = tests_shas(state)
-    if not shas:
-        return []
-    try:
-        return protected.locations(state["worktree"], shas)
-    except protected.GuardError as exc:
-        raise Fail(f"cannot check the committed acceptance checks: {exc}", CANNOT_RUN,
-                   "ERROR") from None
 
 
 def test_names(rows_):
@@ -479,9 +497,27 @@ def auto_values(worker, n, state, ad, mode):
         "deviations_file": str(ad / "deviations" / f"coder-{n}.md"),
         "spec_problem_file": str(ad / "spec-problems" / f"{worker}-{n}.md"),
         "fix_report": str(ad / overrides.FIX_DIR / f"fixer-{n}.md"),
+        # Only the reviewer's brief names it: the diff reads every check file.
+        "contract_changes": changes_text(state, ad) if worker == "reviewer" else "none",
+        "contract_diff": str(ad / contract.DIFF_FILE),
+        "contract_seal": seal_text(state),
+        "contract_files": ", ".join(f"`{p}`" for p in sorted(
+            (state.get("contract") or {}).get("files") or {})) or "none",
+        "contract_kept": contract.kept_text(state),
         "base_red": base_red(state, ad),
     }
     return values
+
+
+def changes_text(state, ad):
+    """The reviewer's contract_changes slot (lib/contract.py). A diff that
+    can't be read is never shown as no change: the brief can't be written."""
+    try:
+        items = contract.with_reasons(state, ad)
+        return contract.brief_text(items, contract.write_full_diff(ad, items))
+    except contract.ContractError as exc:
+        raise Fail(f"cannot compare the contract with the sealed copy: {exc}", CANNOT_RUN,
+                   "ERROR") from None
 
 
 def base_red(state, ad):
@@ -553,15 +589,59 @@ BLOCKED_ONCE = ("Your last spawn for this job returned `blocked`, and the run sp
                 "for a reason a new attempt can't fix, and say what it is.")
 
 
+# A worker blocked twice running on the same job is sent back once, to the
+# worker that returned the second one (cmd_next.not_ok), before stop 6.
+BLOCKED_AGAIN = ("The last two spawns for this job returned `blocked`. The run sends "
+                 "it back once more before it stops and asks the user. If you returned "
+                 "the last one, the reason you gave above its result block still "
+                 "stands, so don't try the same thing again: find another way to do "
+                 "the step. For a command "
+                 "that was refused, use the form your instructions give for it "
+                 "(`autodev.py run` where they name it), write it out in full (literal "
+                 "paths, `git -C <path>`, no shell variable or `$(…)`), or use another "
+                 "tool (Read, Grep or Glob rather than a shell command); then do the "
+                 "job. If a person denied the call, return `blocked` at once. Return "
+                 "`blocked` again only when no other way exists, and say what you "
+                 "tried.")
+# Workers whose own step handles a second blocked or failed return: not_ok
+# leaves them out, and so does reading a blocked streak (blocked_last).
+OWN_STOPS = ("fixer", "reviewer")
+# Never sent back: OWN_STOPS, and the lookup, which no step spawns again (the
+# orchestrator briefs each one itself), so a second blocked stops (stop 6).
+NEVER_SENT_BACK = OWN_STOPS + ("lookup",)
+
+
+def streak_log(state, worker):
+    """The log since the last resume or lifting retry that a blocked streak of
+    `worker` reads: without OWN_STOPS' results (their own steps handle them),
+    unless `worker` is one."""
+    lifted = max(state.get("resumed_seq", 0), state.get("lifted_seq", 0))
+    return [e for e in sorted((e for e in state.get("log") or [] if not e.get("aside")),
+                              key=lambda e: e.get("seq", 0))
+            if e.get("seq", 0) > lifted
+            and (e.get("worker") == worker or e.get("worker") not in OWN_STOPS)]
+
+
 def blocked_last(state, worker, mode=None):
     """Whether the newest result since the last resume is this worker's (in
-    `mode`), blocked. The same worker's results in another mode are skipped."""
-    lifted = max(state.get("resumed_seq", 0), state.get("lifted_seq", 0))
-    log = [e for e in state.get("log") or []
-           if e.get("seq", 0) > lifted
-           and not (e.get("worker") == worker and e.get("mode") != mode)]
+    `mode`), blocked. The same worker's results in another mode are skipped,
+    and so are OWN_STOPS' (streak_log)."""
+    log = [e for e in streak_log(state, worker)
+           if not (e.get("worker") == worker and e.get("mode") != mode)]
     return bool(log) and log[-1].get("worker") == worker and \
         log[-1].get("status") == "blocked"
+
+
+def blocked_twice(state, worker, mode=None):
+    """Whether this worker's two newest results in `mode` since the last
+    resume are both blocked, the newest being the newest result (blocked_last):
+    the job then goes back once more (BLOCKED_AGAIN), to the worker that
+    returned it when it can be reached. Never for NEVER_SENT_BACK."""
+    if worker in NEVER_SENT_BACK or not blocked_last(state, worker, mode):
+        return False
+    same = [e for e in streak_log(state, worker)
+            if e.get("worker") == worker and e.get("mode") == mode]
+    return len(same) >= 2 and same[-2].get("status") == "blocked"
 
 
 REFUSED_RETRY = ("`record` refused your last return for this job, and the files you wrote "
@@ -651,6 +731,18 @@ def prompt_for(path, since=None, earlier=None):
             "changed since that job's brief. Otherwise read the brief first.")
 
 
+def nudge_prompt(path, worker, n, result):
+    """The prompt that asks the worker of job <worker>-<n>, which ended without
+    writing its result file `result`, to write it now (cmd_next.pending_briefs).
+    It names the job's brief, so the plugin's hook counts its tokens to that
+    job, and a fresh spawn that gets it instead does the job from the brief."""
+    return (f"Your brief is at {path}. If you did {worker} #{n} earlier in this "
+            f"conversation, you ended without writing your result file {result}: write "
+            "it now, with any other file your instructions say to write with it that "
+            "is missing, from the work you already did. Don't redo the job. Otherwise "
+            "read the brief first.")
+
+
 def since_path(ad, worker, n):
     """Where write_since puts the short brief of job <worker>-<n>: beside its
     brief, under a name next_number never counts."""
@@ -731,7 +823,8 @@ def write_brief(state, where, worker, mode, given, retry=None, note=None):
         else:
             carried = previous = saved_issues(state, worker, retry)
             if previous is None and blocked_last(state, worker, mode):
-                carried = previous = BLOCKED_ONCE
+                carried = previous = BLOCKED_AGAIN if blocked_twice(state, worker, mode) \
+                    else BLOCKED_ONCE
     needed = briefs.slots(worker, mode)
     values, missing = {}, []
     for slot in sorted(needed):
@@ -773,9 +866,13 @@ def write_brief(state, where, worker, mode, given, retry=None, note=None):
             # A capped re-spawn of this brief carries them on (`note`).
             entry["carried"] = carried
         watch_spec(state, ad, worker, retry, entry)
-        if retry is None and worker == "coder":
-            # A check line broken already is not this worker's doing.
-            entry["broken"] = guard_locations(state)
+        if previous == BLOCKED_AGAIN:
+            # The one send-back of a job blocked twice: a third blocked stops.
+            entry["sent_back"] = True
+        if retry is None and worker in CONTRACT_WORKERS:
+            # How the contract differs from the sealed copy now: its result
+            # is credited with what it moves from here (lib/contract.py).
+            entry["contract_before"] = contract.digests(state, ad)
         if worker in tree_guard.GUARDED:
             entry["tree"] = tree_guard.snapshot(auto["worktree"], ad)
         if worker == "acceptance-tester" and retry is None:
@@ -808,8 +905,8 @@ def watch_spec(state, ad, worker, retry, entry):
     if retry is not None:
         old = next((b for b in state.get("briefs", [])
                     if b["worker"] == worker and b["n"] == retry), {})
-        for key in ("spec", "broken", "tester_tree", "check_blobs", "fix_tree",
-                    "artifacts", "artifacts_n", "settings"):
+        for key in ("spec", "contract_before", "tester_tree", "check_blobs",
+                    "fix_tree", "artifacts", "artifacts_n", "settings"):
             if key in old:
                 entry[key] = old[key]
         return
@@ -950,11 +1047,12 @@ def derive(worker, data, ad, state, n):
                           "FIXED only with status ok, once you carried out the whole "
                           "instruction; stopped part way, return blocked with next "
                           "none (what you changed is put back) and say why")
-    # Whatever the status: a coder never leaves a committed check's line
-    # changed (the next coder's brief would count it as broken already), and a
-    # tester that wrote nothing it returns leaves the tree as it found it.
+    # Whatever the status: a coder never leaves an approved condition with no
+    # check, nor a condition it added with a gap (its contract changes are
+    # shown, not refused), and a tester that wrote nothing it returns leaves
+    # the tree as it found it.
     if worker == "coder":
-        issues += edited_check_issues(state, issued.get("broken", []))
+        issues += contract_issues(state, ad, n, issued)
     if worker == "acceptance-tester" and (data.get("status") != "ok" or
                                           data.get("next") == "STANDS"):
         issues += tester_untouched_issues(state, ad, n)
@@ -968,25 +1066,34 @@ def derive(worker, data, ad, state, n):
     return issues
 
 
-def edited_check_issues(state, broken):
-    """The committed acceptance checks' lines the coder changed or
-    removed (those `broken` already at its brief aside), one issue per file."""
-    new = [loc for loc in guard_locations(state) if loc not in set(broken)]
-    by_file = {}
-    for loc in new:
-        path, _, line = loc.rpartition(":") if ":" in loc else (loc, "", "")
-        by_file.setdefault(path or loc, []).append(line)
+def contract_issues(state, ad, n, issued):
+    """The contract's changes are never refused here: the gates and the
+    reviewer judge them (lib/contract.py). What `record` refuses is substance:
+    an approved condition the coder's change left with no check, and a
+    condition it added whose checks leave a gap in MANIFEST.md (a condition
+    with no check can't be verified)."""
+    approved = contract.sealed_conditions(state)
+    if approved is None:
+        return []
+    from .cmd_checks import manifest_gaps
+    try:
+        gaps = manifest_gaps(ad, state["worktree"])
+        plan = {c["id"] for c in art.spec_conditions(ad / "PLAN.md")}
+    except art.ArtifactError as exc:
+        return [f"PLAN.md or MANIFEST.md can't be read: {exc}"]
     issues = []
-    for path, lines in sorted(by_file.items()):
-        what = (f"{path} was removed or moved: put it back at that path" if lines == [""]
-                else f"you changed the committed acceptance checks in {path} at line(s) "
-                     + ", ".join(lines))
-        issues.append(
-            f"{what}. The acceptance checks are committed and never yours to edit: "
-            "put each line back exactly as the tests commit has it (`git diff "
-            "<tests commit> -- <path>` shows what changed), and make your code fit "
-            "them; add your own tests and imports around them")
+    for cid, whys in sorted(gaps.items()):
+        for why in whys:
+            if cid in plan and cid not in approved:
+                issues.append(f"acceptance/MANIFEST.md: condition {cid} you added: {why}")
+            elif why == LEFT_WITHOUT:
+                issues.append(f"acceptance/MANIFEST.md: condition {cid}, which the user "
+                              f"approved, has {why}: never take away its last check")
     return issues
+
+
+# The check-manifest gap that means an approved condition lost its last check.
+LEFT_WITHOUT = "no check and no Not automatable row"
 
 
 def spec_problem_items(path):
@@ -1060,9 +1167,10 @@ def deviation_issues(data, ad, n):
     if not path.is_file():
         return [f"deviations is {count} but {path} does not exist"]
     if found != count:
-        return [(f"deviations is {count} but {path.name} lists {found} `- step <n>: …` "
-                 "line(s)")]
-    return []
+        return [(f"deviations is {count} but {path.name} lists {found} deviation line(s) "
+                 "(`- step <n>: …`, `- new step: …` and the contract's reason lines "
+                 "all count)")]
+    return []  # the contract lines give reasons only: shown, never enforced here
 
 
 def written_files(worker, data, ad, state, n):
@@ -1669,6 +1777,9 @@ def record_ok(state, ad, worker, n, data):
     if ok and worker == "coder" and data.get("next") == "BUILT":
         # The contract its evidence was written against (cmd_next.verify_step).
         state["evidence_spec"] = digest(ad / "PLAN.md")
+    if worker in CONTRACT_WORKERS:
+        # Who moved which contract change, and why: shown beside it.
+        contract.note_job(state, ad, worker, issued, data)
     if worker in ("coder", "fixer"):
         # A file the running app left that this worker took into its change
         # is part of the change from now on (lib/appeared.py).
@@ -1692,8 +1803,9 @@ def check_file(path):
         if parent == "spec-problems":
             return spec_problem_lines(path, run_spec(path))
         if parent == "deviations":
-            return [] if deviation_lines(path) else [
-                "no `- step <n>: <what you built instead, and why>` line"]
+            if not deviation_lines(path):
+                return ["no `- step <n>: <what you built instead, and why>` line"]
+            return contract.problems(contract.parse(path), run_spec(path))
         if name == "PLAN.md":
             return check_plan(path, text)
         if name == "MANIFEST.md":

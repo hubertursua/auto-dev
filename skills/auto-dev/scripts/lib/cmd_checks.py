@@ -16,7 +16,11 @@ check-manifest
     condition's Verify by (unless the Level cell says why); every condition with
     checks has base-run/<id>.txt with a Result for each check that fits its
     kind (pass-to-pass passed, fail-to-pass failed, `not re-run (repair)`
-    only for a check a tests commit already holds); and every check's
+    only for a check a tests commit already holds), except a check added
+    during the build, once the contract is sealed (lib/contract.py): its Base
+    run reads `not run (added during the build)` and it needs no Result
+    (every check of a condition the approved contract in state.json lacks
+    reads so); and every check's
     file is
     in the worktree (the tester leaves its checks there, and `next` commits
     them). A check's Result is the
@@ -38,8 +42,9 @@ eval-status [--mutation-left-changes]
       STOP                    mutation left changes: stop and report the paths
       CORRECT                 open items for the code: each open condition and
                               Unjustified finding is a `correct:` line
-      REPAIR                  only defective acceptance checks are open: repair
-                              mode for the `repair:` conditions
+      REPAIR                  only defective acceptance checks are open: the
+                              coder changes the `repair:` conditions' checks,
+                              with its reason (agents/coder.md)
       ALL_MET                 nothing open; manual conditions go to the ready gate
     A condition with a check listed under `## Defective acceptance checks` (as
     MANIFEST.md names it, `path` :: "test name", matched exactly; or by path
@@ -47,7 +52,7 @@ eval-status [--mutation-left-changes]
     A `partial` one is settled by the repair alone; an `unmet` one (a check
     failed, maybe on a real bug) is also corrected. A listed check whose
     condition is met changes nothing. CORRECT with a `repair:` line means
-    repair those first, then correct. Also printed:
+    change those checks first, then correct. Also printed:
     `manual:` (the manual conditions) and a `survivor:` line per Mutation
     row, which the coder's next mutation pass reads.
     Exit: 0 a decision; 1 SPEC_EVAL.md is malformed or misses a condition
@@ -62,6 +67,7 @@ import tempfile
 from pathlib import Path
 
 from . import artifacts as art
+from . import contract
 from . import state as st
 from .output import CANNOT_RUN, FAILED, Fail, emit
 
@@ -99,9 +105,31 @@ def edge_is_real(edge):
 def check_manifest(args):
     ad = Path(args.dir)
     conditions = art.spec_conditions(ad / "PLAN.md")
+    gaps = manifest_gaps(ad, worktree_of(args))
+    if gaps:
+        ids = sorted(gaps, key=sort_key)
+        emit(args.json, "GAPS", f"{len(ids)} condition(s) with gaps",
+             gap=[f"{cid}: {why}" for cid in ids for why in gaps[cid]],
+             respawn=", ".join(ids))
+        return FAILED
+    emit(args.json, "OK", f"{len(conditions)} condition(s) covered")
+    return 0
+
+
+def manifest_gaps(ad, worktree):
+    """{condition id: [why, …]} for each condition MANIFEST.md leaves a gap in
+    (check_manifest's checks); {} when there is none. A condition the coder
+    added during the build (lib/contract.py) has no run on the old code:
+    each of its checks' Base run reads `not run (added during the build)`,
+    as may a check added later for an approved condition; neither needs a
+    base-run Result. Which conditions were added is read from the approved
+    copy in state.json, never from PLAN.md; before the seal no check may say
+    so."""
+    ad, worktree = Path(ad), Path(worktree)
+    conditions = art.spec_conditions(ad / "PLAN.md")
     rows, na_rows = art.manifest(ad / "acceptance" / "MANIFEST.md")
-    worktree = worktree_of(args)
     gaps = {}
+    added, sealed = added_conditions(ad)
 
     def gap(cid, why):
         if why not in gaps.setdefault(cid, []):
@@ -142,8 +170,21 @@ def check_manifest(args):
             if want and have and art.LEVELS.index(have) < art.LEVELS.index(want) \
                     and not explained:
                 gap(cid, f"a check is {have}, below Verify by {want}, with no reason")
-        if checks:
-            gap_base_run(ad, cid, checks, gap, committed_checks(ad))
+        if checks and cid in added:
+            for row in checks:
+                if not (contract.is_added(row) or row.get("Base run", "").strip()
+                        .startswith("not re-run (repair)")):
+                    gap(cid, "it was added during the build, so its checks never ran on "
+                             f"the old code: a check's Base run reads `{contract.ADDED_BASE}`")
+        elif checks:
+            for row in checks:
+                if contract.is_added(row) and not sealed:
+                    gap(cid, f"a check says `{contract.ADDED_BASE}`, but the checks are not "
+                             "committed yet: a check written before the code runs on the old "
+                             "code")
+            ran = [r for r in checks if not (sealed and contract.is_added(r))]
+            if ran:  # a check added during the build never ran on the old code
+                gap_base_run(ad, cid, ran, gap, committed_checks(ad))
         for row in checks:
             path = art.check_path(row["Check (path :: test name)"])
             if not path:
@@ -151,14 +192,26 @@ def check_manifest(args):
                 continue
             if not (worktree / path).is_file():
                 gap(cid, f"{path} is not in the worktree: write the check there")
-    if gaps:
-        ids = sorted(gaps, key=sort_key)
-        emit(args.json, "GAPS", f"{len(ids)} condition(s) with gaps",
-             gap=[f"{cid}: {why}" for cid in ids for why in gaps[cid]],
-             respawn=", ".join(ids))
-        return FAILED
-    emit(args.json, "OK", f"{len(conditions)} condition(s) covered")
-    return 0
+    return gaps
+
+
+def added_conditions(ad):
+    """(the conditions PLAN.md has that the approved contract in state.json
+    lacks: the ones added during the build, lib/contract.py; whether the
+    contract is sealed). After the seal a check added during the build may
+    belong to an approved condition too, or to one the user approved since."""
+    try:
+        state = st.load(ad)
+    except st.StateError:
+        return set(), False
+    approved = (state.get("contract") or {}).get("conditions")
+    if approved is None:
+        return set(), False
+    try:
+        now = {c["id"] for c in art.spec_conditions(Path(ad) / "PLAN.md")}
+    except art.ArtifactError:
+        now = set()
+    return {cid for cid in now if cid not in approved}, True
 
 
 def committed_checks(ad):
@@ -214,8 +267,8 @@ def eval_status(args):
                 "report the paths the coder gave; build nothing more on this tree",
         "CORRECT": f"{len(fields.get('correct', []))} open item(s) for the code" + (
                        "; repair the listed checks first" if fields.get("repair") else ""),
-        "REPAIR": "only defective acceptance checks are open: repair mode for these "
-                  "conditions",
+        "REPAIR": "only defective acceptance checks are open: the coder changes these "
+                  "conditions' checks, with its reason",
         "ALL_MET": "nothing open" + ("; the manual conditions go to the ready-for-review gate"
                                      if fields.get("manual") else ""),
     }[token]

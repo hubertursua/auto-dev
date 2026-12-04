@@ -184,6 +184,29 @@ inventory rows it touches, since line numbers move.
    - Today the coder can't touch a check or a condition, has no channel to
      report one, and the run stops (stop 9 at the gate, or stop 20 when a later
      worker finds a spec problem).
+   - As built (visibility first): the first tests commit seals a copy of
+     the contract in state.json's `contract` that never changes afterwards:
+     each condition's whole block and the rest of those sections, Context
+     and Assumptions, `Risk:` and `Review effort:`, every MANIFEST.md row,
+     and the bytes of the files that commit brought (the check files, in
+     files of their own, and the new Other files the tester wrote:
+     fixtures, helpers). The build-plan sections and a file the repo
+     already had (a helper a check imports, a build file the tester edited
+     to register a check) are not sealed. Every difference from the
+     copy is a contract change, shown with the reasons bound to it (each
+     worker's result logs the items it moved with their new digest: the
+     coder's deviations lines, a planner's or tester's brief, the user's
+     words to the fixer; a later change with none shows "no reason given
+     for the latest change") at the gates (the ready-for-review gate first,
+     the main gate those made since), in the PR description (every kind)
+     and in the reviewer's brief, which names the whole unbounded diff
+     (contract/diff.md) and the sealing commit. No script refuses a
+     contract change: the reviewer raises a `contract` must-fix for one with
+     no reason given or one that weakens the ask, and the user accepts it or
+     has it put back. `record` refuses only an approved condition left with
+     no check, or an added condition with a check-manifest gap. A file the
+     diff can't read, or a lost seal, stops the reader that needs it (exit
+     2); the stamp catches an accidental edit to the sealed copy.
 4. **B6: the fixer's consent.** `NEEDS_CONSENT` only for PLAN.md conditions,
    acceptance checks, dependencies and CI. Changes to the repo's tooling or
    another module it makes and lists in its report, where the ready-for-review
@@ -209,12 +232,13 @@ inventory rows it touches, since line numbers move.
      both parents, refusing while a conflicted file holds a marker (a stop,
      #14, before it). A tests commit made meanwhile sets MERGE_HEAD aside, so
      it is an ordinary commit and the merge's first parent; the cut
-     (`cut_commit`) is MERGE_HEAD while the merge is in progress. A merge
-     that changes a guarded check line or leaves a check file in conflict
-     stops (#24) before the coder: sign-off (a tests commit of the checks as
-     merged; not while a marker is in one), a fix (the fixer's check edits
-     are committed as usual), or _I fixed it myself_ once the PR's check
-     lines are back. A merge whose tree is HEAD's (every conflict resolved to
+     (`cut_commit`) is MERGE_HEAD while the merge is in progress. With
+     item 3's seal, a merge that changes the sealed contract doesn't stop:
+     a conflict in a check file goes to the coder like any other, and
+     `base_merge.log_contract` credits each item the merge moved in
+     `contract_log` ("merged from the base (<base> at <sha>)"), so the gates
+     and the reviewer show it with that reason. #24 is only git refusing to
+     start the merge (a retry merges again). A merge whose tree is HEAD's (every conflict resolved to
      this branch's side) is still committed. The review pass keeps the
      `outside` scope (a `merge` scope of its own would need the reviewer's
      agent file). A worktree with uncommitted changes, or a branch that holds the
@@ -234,6 +258,37 @@ inventory rows it touches, since line numbers move.
      was refused and asking for another way.
    - The coder's BLOCKED step after the planner has settled it once (stop 22)
      gets one more planner decision before the user.
+   - As built: a missing result goes through `pending_briefs`, since `next`
+     never records a job with no result file. Once the plugin's hook has seen
+     a send's agent stop (a tokens line for its job since the send,
+     `stopped_agent`), `in_flight` no longer waits for it, so the `next` right
+     after the Agent tool returns acts on it, with no `--reissue`. The same
+     brief then goes out again on a `CONTINUE` line to that agent, asking it
+     to write the result file from the work it did (`cmd_work.nudge_prompt`,
+     which a fresh spawn reads as the whole job). One ask per send, in this
+     session only, with `continue_workers` on, and only when `record` refused
+     it, if at all, as MISSING; it doesn't count toward stop 7's three
+     spawns, and `metrics.json` lists it as an attempt of the same brief
+     offered to its own job. Without the hook (no plugin install) `next`
+     can't tell the agent stopped or name it, so nothing changes there;
+     setup's workers (the profiler before the run exists) are never asked.
+     The second `blocked` goes back through the step that spawns the worker:
+     `not_ok` lets it through once (`send_back`: `continue_workers` on,
+     `cmd_work.blocked_twice`, and not already sent back along the job's
+     retries), `write_brief` gives the new brief `cmd_work.BLOCKED_AGAIN` and
+     marks it `sent_back`, and `spawn_many` offers it to the worker that
+     returned the second `blocked` when that worker is of this session; after
+     a checkpoint it goes to a fresh spawn, so a checkpoint can't turn the
+     send-back into a stop. A third `blocked` is stop 6, reported as three
+     times running. The lookup is never sent back (no step re-spawns it, the
+     orchestrator briefs each one), and the streak skips the fixer's and the
+     reviewer's results (`cmd_work.OWN_STOPS`, shared with `not_ok`). The why
+     lines are in the worker's reply, which no script sees, so the text points
+     that worker at the reason it gave; a fresh spawn gets the same text
+     without it. The reviewer's own stop for two non-ok returns (13) and the
+     fixer are left as they were. The third bullet was done by the budget and
+     decisions PR (#170: up to three planner decisions), so this item doesn't
+     repeat it.
 7. **C9: `record` checks substance, not form.** It refuses a result only when
    the artifact is missing or invalid, reads the counts from the files the
    worker wrote instead of cross-checking the numbers it returned, and parses

@@ -15,9 +15,9 @@ Must-fix: <open> open · <fixed> fixed   ·   Advisory: <n>   ·   Noise: <n>   
 ### C1 — <title>
 Trigger path: <entry point `file:line` → … → failure, as the reviewer confirmed it>
 Judge: <why it holds>
-Where: `<path:line>` — <the code, or the acceptance check, that has to change>
+Where: `<path:line>` — <the code, the acceptance check or the PLAN.md condition that has to change>
 Test: <the test to add or restore, and what it asserts; for a tests finding, the kind of case and a few examples>
-Required change: <what must change and where: for the coder, or for the acceptance tester when the category is acceptance-check>
+Required change: <what must change and where, for the coder>
 In plain words: <one sentence for the PR's reader>
 
 ## Advisory
