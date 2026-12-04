@@ -5377,6 +5377,26 @@ class LeanTest(NextCase):
         self.assertEqual(self.mode(*jobs[0]), "correction")
         self.assertNotIn("ci-watch", out["ACTION"])
 
+    def test_red_ci_folded_into_a_correction_whose_pass_finds_more_is_not_folded_again(self):
+        # The folded correction fixed the code; its pass finds one more
+        # must-fix before it is committed. The next correction is the
+        # review's alone: CI is not folded again, and nothing stops.
+        self.test_red_ci_on_the_draft_joins_the_review_s_correction()
+        job = self.spawned_coder()
+        (self.worktree / "sort.ts").write_text("export const sort = 1;\n")
+        self.answer(*job, "BUILT", blocked="0", test_changes="none")
+        self.quality_gate()
+        self.solo(finding=True)
+        out, jobs = self.expect("coder")
+        sets = self.sets(*jobs[0])
+        self.assertEqual(sets.get("failing", "none"), "none")
+        self.assertNotIn("also", self.state()["phase6"]["corrections"][-1])
+        self.assertNotIn("REPORT", out)
+
+    def spawned_coder(self):
+        coders = [b for b in self.state()["briefs"] if b["worker"] == "coder"]
+        return ("coder", coders[-1]["n"])
+
     def test_red_ci_on_the_pushed_commit_under_a_tests_commit_goes_to_the_coder(self):
         pushed, _ = self.pushed_commit_under_a_tests_commit(self.RED_CHECKS)
         out = self.next(0)
@@ -8194,6 +8214,20 @@ class CiTest(NextCase):
         self.assertEqual(self.sets(*rev)["scope"], "after-commit")
         # Nothing re-runs CI: no gh call but the watch's reads.
         self.assertFalse([c for c in self.gh_calls() if c["args"][:2] == ["run", "rerun"]])
+
+    def test_a_ci_fix_whose_pass_finds_more_is_corrected_and_keeps_its_round(self):
+        self.red_ci()
+        out, jobs = self.expect("coder")
+        ci = self.ci_id()
+        (self.worktree / "sort.ts").write_text("export const sort = 1;\n")
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
+        self.quality_gate()
+        _, rev = self.pass_jobs()
+        self.reviewer_returns(rev, OPEN_REVIEW)
+        out, jobs = self.expect("coder")  # the review's correction, not stop #15
+        self.assertEqual(self.sets(*jobs[0]).get("failing", "none"), "none")
+        self.assertIn(ci, [x["id"] for x in self.state()["budget"]["spends"]])
+        self.assertNotIn("needs a person", json.dumps(self.state().get("notes", [])))
 
     def test_red_ci_the_change_did_not_cause_stops_with_the_coder_s_summary(self):
         sha = self.red_ci()

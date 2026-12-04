@@ -3649,9 +3649,11 @@ def ci_fold(c):
     if ci.get("status") != "red":
         return None, None
     if closed_correction(c, ci_spend(ci)):
-        # A correction took this red CI and the code is still the commit CI
-        # ran on: it changed nothing, so CI needs a person (ci_step's stop).
-        return ci_step(c, sha), None
+        # A correction took this red CI already. Its change may not be
+        # committed yet (a pass on it found more): never fold it again, and
+        # never judge here that it changed nothing. CI is watched again once
+        # its commit is pushed; only ci_step, after that, may stop.
+        return None, None
     return None, ci
 
 
@@ -4389,7 +4391,11 @@ def ci_step(c, sha):
                                 what=f"the red CI checks ({red})")
     # A correction took this red CI and the code is still the commit CI ran on
     # (a change would have been pushed and watched again): it found nothing in
-    # the change to fix. Stop here, before Jira moves on a red build.
+    # the change to fix. Stop here, before Jira moves on a red build. Only
+    # with the worktree clean at that very commit: anything else is a change
+    # not yet pushed, which a later watch judges.
+    if not unchanged(c) or head_of(c) != ci.get("sha"):
+        return None
     return needs_person(c, ci, done, red)
 
 
