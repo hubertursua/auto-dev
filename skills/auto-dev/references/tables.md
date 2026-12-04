@@ -58,7 +58,12 @@ correction, paid as usual.
 A follow-up job sent to the worker that did the job before it (`next`'s
 `CONTINUE` line; `continue_workers: false` in `.auto-dev.yml` turns this off)
 costs what the same job sent to a fresh spawn costs: the same round, or none,
-and one spawn.
+and one spawn. So do the two asks `next` sends the same way, in the same
+session only, before a re-spawn or a stop: a worker whose agent ended with no
+result file is asked to write it from the work it did (the same brief, which
+doesn't count toward stop #7's three spawns), and a job blocked twice running
+goes back once to the worker that returned the second `blocked`, told to find
+another way (stop #6 comes at the third).
 
 ## Stop conditions
 
@@ -75,8 +80,8 @@ it (_Overriding a stop_, below).
 | 3 | a seeded file not gitignored, a setup command missing or failing (the run is kept: once the file the `REPORT` names is fixed, `auto-dev continue` runs setup again); in a worktree the user made, uncommitted changes, another task's run or a stray `.auto-dev/` there, or no `origin/<base>` it shares history with; a base origin doesn't have (the `REPORT` says whether it came from `--base`, `branches.base` or the default branch), before anything is made; a `--base` other than the base of the task's run that exists, which is fixed for that run | `next` (setup) exit 4 |
 | 4 | the run was started on auto-dev 3.x, 4.x or 5.x | `resume` prints `OLD-VERSION` |
 | 5 | the task is too big for one PR | the planner returns `OVERSIZED` |
-| 6 | a worker did not return ok twice running: it stopped on purpose, failed, or one of each (lifted by `auto-dev continue`) | `next` records a second result that is not ok |
-| 7 | a worker was spawned three times and never left a result `next` accepts; or a worker with a turn cap (`maxTurns`: the coder 250 turns, the acceptance tester 120) ended without writing its result file twice: after the first miss `next` sends it out once more, as a new brief that tells it to keep its edits and finish (lifted by `auto-dev continue`, which gives it that one more go again) | `next` |
+| 6 | a worker did not return ok twice running: it stopped on purpose, failed, or one of each; `blocked` twice running in this session is first sent back once to that worker, and stops at the third (lifted by `auto-dev continue`) | `next` records a second result that is not ok (a third `blocked`) |
+| 7 | a worker was spawned three times and never left a result `next` accepts; or a worker with a turn cap (`maxTurns`: the coder 250 turns, the acceptance tester 120) ended without writing its result file twice: after the first miss (and an ask to write it that brought none) `next` sends it out once more, as a new brief that tells it to keep its edits and finish (lifted by `auto-dev continue`, which gives it that one more go again) | `next` |
 | 8 | the planner judged the conditions impossible to meet | planner returns `SPEC_IMPOSSIBLE` |
 | 9 | the quality gate is still red after the coder's corrections for it (up to two; the second only when the first changed what fails), on the Build stage's gate or on the gate run whole after CI can't be watched, or a check rewrites the code on every run, or `next` asked for the gate 3 times on the same code and no run was recorded (it never finished: run it in the background), the gate on the untouched code before the plan included. _I fixed it myself_ runs the gate again; a sign-off (not for a gate that never finished) counts the failing checks green for the rest of the run | `autodev.py quality-gate` exit 1, then `next` |
 | 10 | the mutation step of the coder's verification may have left a planted change in the source (in the Build stage or any correction) | coder returns `MUTATION_LEFT_CHANGES` |

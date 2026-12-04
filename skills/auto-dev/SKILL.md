@@ -162,7 +162,10 @@ completion notification as for a parallel spawn. If you don't have it, or the
 send is refused, spawn the `AGENT` with the same `PROMPT` as usual; the
 `PROMPT` works for both. Either way, run `next` once it has returned. `next`
 never offers a judge's later look (only a retry of the same job it refused or
-cut off), or a worker from an earlier session.
+cut off), or a worker from an earlier session. The same line asks a worker
+that ended without its result file to write it (its own job, with its agent
+ID), and sends a job blocked twice running back to the worker that returned
+it: handle both the same way, before `next` re-spawns it or stops.
 
 **A stop** is not final. Some stops are the user's call by design: a worker
 found a PLAN.md condition wrong or missing, or the acceptance tester ruled a
@@ -210,10 +213,11 @@ worker's model and tools are fixed by its agent file:
 | Fixer: the user's instruction at a stop or the ready-for-review gate | `auto-dev:fixer` | `opus` · high | — |
 
 A worker with a turn cap (`maxTurns` in its frontmatter) that ends with no
-result file is sent out once more, told to keep its edits and finish; a
-second miss stops the run. To change a worker's model, effort or turn cap, edit
-its `agents/<name>.md` frontmatter, this table and README.md's _Models and
-effort_ table together. The one per-run
+result file is first asked to write it (a `CONTINUE` line), then sent out
+once more, told to keep its edits and finish; a second miss stops the run.
+To change a worker's model, effort or turn cap, edit its `agents/<name>.md`
+frontmatter, this table and README.md's _Models and effort_ table together.
+The one per-run
 override is the reviewer's effort: the plan's `Review effort:`, and at least
 xhigh on a high-risk run (the `EFFORT` line of rule 3).
 

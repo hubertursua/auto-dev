@@ -204,6 +204,27 @@ inventory rows it touches, since line numbers move.
      was refused and asking for another way.
    - The coder's BLOCKED step after the planner has settled it once (stop 22)
      gets one more planner decision before the user.
+   - As built: a missing result goes through `pending_briefs`, since `next`
+     never records a job with no result file: once a send of the brief is
+     neither waited for nor answered (`--reissue`, three hours, or a MISSING
+     refusal from `record`), and the plugin's hook saw that send's agent stop
+     (a tokens line for its job since the send, `nudge_agent`), the same brief
+     goes out again on a `CONTINUE` line to that agent, asking it to write the
+     result file from the work it did (`cmd_work.nudge_prompt`, which a fresh
+     spawn reads as the whole job). One ask per send, in this session only,
+     with `continue_workers` on; it doesn't count toward stop 7's three
+     spawns, and `metrics.json` lists it as an attempt of the same brief
+     offered to its own job. Without the hook (no plugin install) `next`
+     can't tell the agent stopped or name it, so nothing changes there. The
+     second `blocked` goes back through the step that spawns the worker:
+     `not_ok` lets it through once when the job may be continued, and
+     `spawn_many` offers the new brief to the worker that returned it, whose
+     `previous_issues` is `cmd_work.BLOCKED_AGAIN`. The why lines are in the
+     worker's reply, which no script sees, so the text points that worker at
+     the reason it gave; a fresh spawn gets the same text without it. The
+     reviewer's own stop for two non-ok returns (13) and the fixer are left
+     as they were. The third bullet was done by the budget and decisions PR
+     (#170: up to three planner decisions), so this item doesn't repeat it.
 7. **C9: `record` checks substance, not form.** It refuses a result only when
    the artifact is missing or invalid, reads the counts from the files the
    worker wrote instead of cross-checking the numbers it returned, and parses

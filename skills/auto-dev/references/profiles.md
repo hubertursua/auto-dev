@@ -665,5 +665,7 @@ that sizes them are four scoped runs), and its mutants go only on lines a
 condition's outcome turns on. Turn mutation off only for a repo whose suite
 cannot run a scoped subset in seconds. `continue_workers` (default `true`)
 lets `next` send a follow-up job to the worker that did the job before it, in
-the same session (its `CONTINUE` line, `SKILL.md`'s _The loop_); `false`
-sends every job to a fresh spawn.
+the same session (its `CONTINUE` line, `SKILL.md`'s _The loop_), and the same
+way ask a worker that ended with no result file to write it, or send a job
+blocked twice running back to its worker once; `false` sends every job to a
+fresh spawn, and a second `blocked` stops.

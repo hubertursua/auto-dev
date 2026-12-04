@@ -35,7 +35,10 @@ A follow-up job `next` offered to the worker that did the job before it (a
 CONTINUE line) is a spawn like any other. Its first attempt names that job
 (`continues`), and `continued` says whether it went there: true when its
 tokens line names the same agent as that job's, false when another, null when
-it wasn't offered or no line tells. `spawns.continued` counts them.
+it wasn't offered or no line tells. `spawns.continued` counts them. A brief's
+`nudges` (cmd_next.pending_briefs: its agent, which ended with no result file,
+asked to write it) are attempts of the same brief too, each offered to its own
+job, and `continued` compares its line with the send's before it.
 
 Tokens come from the plugin's SubagentStop hook (scripts/spawn-tokens.py),
 which appends one line per stopped auto-dev worker to the run's tokens file,
@@ -164,7 +167,8 @@ def build(state, ad):
     written = st.now()
     spawns = {}
     for b in state.get("briefs") or []:
-        spawns[b["worker"]] = spawns.get(b["worker"], 0) + 1 + int(b.get("resent", 0) or 0)
+        spawns[b["worker"]] = spawns.get(b["worker"], 0) + 1 + \
+            int(b.get("resent", 0) or 0) + len(b.get("nudges") or [])
     attempts_ = attempts(state, token_lines(state))
     gates_ = gate_waits(state)
     budget = state.get("budget") or {}
@@ -217,6 +221,13 @@ def attempts(state, lines=()):
         sends = [b.get("at")] + list(b.get("resends") or [])
         # Sent out again with no times kept (a run from before format 2).
         sends += [None] * max(0, int(b.get("resent", 0) or 0) - len(b.get("resends") or []))
+        # Each ask to write a missing result file, after the sends before it.
+        asks, base = set(), len(sends)
+        for k, nudge in enumerate(sorted(b.get("nudges") or [],
+                                         key=lambda x: int(x.get("after", 0) or 0))):
+            at = 1 + min(int(nudge.get("after", 0) or 0), base - 1) + k
+            sends.insert(at, nudge.get("at"))
+            asks.add(at)
         attempt = last_attempt.get((b["worker"], b.get("retry")), 0) \
             if b.get("retry") is not None else 0
         replaced = by_job.get((b["worker"], b.get("retried_as")))
@@ -244,29 +255,36 @@ def attempts(state, lines=()):
         for i, start in enumerate(sends):
             attempt += 1
             end, outcome = ends[i]
-            # Only a brief's first send is offered to an earlier worker: one sent
-            # out again goes to a fresh spawn (cmd_next pending_briefs).
-            offered = b.get("continues") if i == 0 else None
+            # Only a brief's first send is offered to an earlier worker, and an
+            # ask for a missing result file to the agent of the send before it;
+            # one sent out again goes to a fresh spawn (cmd_next pending_briefs).
+            offered = b.get("continues") if i == 0 else \
+                f"{b['worker']}-{b['n']}" if i in asks else None
             out.append({"worker": b["worker"], "mode": b.get("mode"), "brief": b["n"],
                         "attempt": attempt, "started": start,
                         "seconds": seconds_between(start, end), "outcome": outcome,
                         "tokens": summed(owned[i]), "continues": offered,
-                        "continued": continued(lines, offered, owned[i])})
+                        "continued": continued(lines, offered, owned[i],
+                                               owned[i - 1] if i in asks else None)})
         last_attempt[(b["worker"], b["n"])] = attempt
     return out
 
 
-def continued(lines, offered, owned):
+def continued(lines, offered, owned, before=None):
     """Whether an attempt offered to the worker that did job `offered` went to
-    it: its tokens line names the same agent as a line of that job. None when
-    it wasn't offered, or no line with an agent id on each side tells."""
+    it: its tokens line names the same agent as a line of that job (with
+    `before`, an ask for a missing result file: as a line of the send before
+    it). None when it wasn't offered, or no line with an agent id on each side
+    tells."""
     def ids(found):
         return {(x.get("session"), x["agent"]) for x in found
                 if isinstance(x.get("agent"), str) and x["agent"]}
 
     if not offered:
         return None
-    earlier, mine = ids(x for x in lines if x["job"] == offered), ids(owned)
+    earlier = ids(before if before is not None else
+                  (x for x in lines if x["job"] == offered))
+    mine = ids(owned)
     if not earlier or not mine:
         return None
     return bool(earlier & mine)

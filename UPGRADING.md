@@ -55,6 +55,19 @@ longer used).
   worker's turn count starts again. **New `.auto-dev.yml` key:**
   `continue_workers`, default `true`; `false` sends every job to a fresh
   spawn. A saved profile can't set it.
+- **A worker is asked again before it is replaced or the run stops.** In the
+  same session, a worker whose agent ended without writing its result file is
+  first asked, by a `CONTINUE` line naming its own job and agent, to write it
+  from the work it already did (the same brief; it needs the plugin's hook,
+  which tells `next` the agent stopped and which one it was). Only when that
+  brings no result file is it re-spawned as before; the ask doesn't count
+  toward the three spawns of stop #7, and `metrics.json` lists it as an
+  attempt of the same brief, offered to its own job. A worker that returns
+  `blocked` twice running on the same job is sent it back once, as a new
+  brief offered to that worker, told to find another way (a refused command
+  through `autodev.py run`, or another tool); stop #6 comes at the third
+  `blocked`. With `continue_workers: false`, or a job from an earlier
+  session, both keep the old behavior.
 - **The coder verifies its own work; the verifier is gone.** Before it returns
   a build or a correction, the coder does what the verifier did: `autodev.py
   verify prep`, every acceptance check, its own probes, the mutation check
