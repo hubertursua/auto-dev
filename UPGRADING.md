@@ -149,6 +149,23 @@ longer used).
   AskUserQuestion's limit of four): when a pass left findings open for want
   of a round, its SUMMARY names the `budget raise` command, which the
   orchestrator runs when you ask for rounds in your own words.
+- **The scripts do the safe git chores.** When `ci-watch` prints `CONFLICT`
+  (the PR conflicts with its base), `next` merges the base into the branch
+  itself, a merge and never a rebase: one with no conflict is committed at
+  once, and one with conflicts goes to the coder (a correction at no round,
+  its required changes in `.auto-dev/merge/base-<n>.md`), after which `commit`
+  makes the merge commit with both parents. Either way the coder verifies the
+  merged code, the quality gate runs and a review pass covers this PR's
+  change as merged before the push. A merge that changes the acceptance checks (a
+  guarded line, or a conflict in a check file) stops (#24): a sign-off keeps
+  the checks as merged (a new tests commit), a fix settles them, or you put
+  this PR's check lines back yourself. When someone pushed to the PR branch and the worktree is clean and
+  behind it, `next` fast-forwards the worktree and re-checks what came in,
+  with no stop; #16 now comes only when the branches diverged or a correction
+  is uncommitted. A CI watch that reported on another commit is asked for
+  again on the pushed commit; only a second one stops (#23). Still no
+  force-push, and no automatic CI re-run. `phase6` gains `base_merge` and
+  `ci_rewatch`.
 - **Instructions on demand.** The coder's and the acceptance tester's
   instructions for one mode, or for a step a setting turns off (the running-app
   pass, the runs on the old code, mutation), are in

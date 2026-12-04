@@ -21,6 +21,10 @@ commit --message "<subject>" [--body TEXT]
     again on the clean tree and it checks that commit instead of committing.
     `next` uses the same path for commits pushed to the PR branch outside the
     pipeline, once they are brought into the worktree and re-checked.
+    While the base merge `next` made is in progress (the PR conflicted with
+    its base; MERGE_HEAD is set), the commit is that merge, with both
+    parents; it refuses while a file the merge conflicted in still holds a
+    conflict marker.
     Refuses first, before anything is staged, while a file the running app
     left in the worktree is still there (`app down` lists it under
     appeared: and records it in <artifact-dir>/app-appeared.json): it names
@@ -28,7 +32,8 @@ commit --message "<subject>" [--body TEXT]
     (unstaging it first when it is in the index), and fix the run recipe.
     Exit: 0 committed and verified (push it); 1 refused: stale results (run
     `next`: it re-runs them), nothing to commit, an acceptance check changed,
-    staged-set check or the commit failed; 2 could not run, as below, or a
+    a conflict marker left in a base merge, staged-set check or the commit
+    failed; 2 could not run, as below, or a
     file the running app left is there (`next` stops and asks the user
     before it would ask for a commit); 3 committed but NOT verified: do
     not push, stop and report.
@@ -65,11 +70,13 @@ ci-watch [--pr N] [--sha COMMIT] [--max-wait SECONDS] [--interval SECONDS]
     (TIMEOUT: CI still running at the profile's CI timeout); 4 the watcher is
     unavailable (no checks after the grace period, or a provider gh cannot
     see), or the PR conflicts with its base and no check reported (CONFLICT:
-    tell the user, who brings the base in, resolves and pushes; you only run
-    `next`); 2 could not run, as below, or --sha names no
+    `next` merges the base into the branch itself, a merge and never a
+    rebase, and re-checks the merge before it is pushed); 2 could not run, as
+    below, or --sha names no
     commit. Whatever it exits, run `next`: it asks for `ci-watch` again only
     while CI is PENDING, after TIMEOUT or UNAVAILABLE the gates show CI as not
-    monitored, and after CONFLICT as not run. Never assume green.
+    monitored, and after CONFLICT it merges the base in (when it can't, the
+    gates show CI as not run). Never assume green.
 
 merge-pr --pr N --sha <checked commit>
     `gh pr merge` with the repo's allowed method (squash first), locked with
@@ -119,7 +126,7 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
-from . import appeared, codes
+from . import appeared, base_merge, codes
 from . import artifacts as art
 from . import state as st
 from .output import CANNOT_RUN, FAILED, Fail, emit
@@ -429,16 +436,37 @@ def make_commit(args, state):
     if code != 0:
         raise Fail(f"results are stale; run `next`, which re-runs them:\n{detail}",
                    FAILED, "STALE")
-    if not add and not remove:
+    base_merge.recover(wt)
+    merging = base_merge.merge_head(wt)
+    if not add and not remove and not merging:
+        # A merge in progress is committed even when its tree is HEAD's (every
+        # conflict resolved to this branch's side): the base is in it then.
         raise Fail("nothing to commit", FAILED, "NOTHING")
+    if merging:
+        # The base merge `next` left in progress: committed with both parents,
+        # never with a conflict marker left in a file it conflicted in.
+        recorded = (phase6.get("base_merge") or {}).get("conflicts") or []
+        left = base_merge.with_markers(wt, sorted(set(recorded) | set(base_merge.unmerged(wt))))
+        if left:
+            raise Fail("the base merge in progress still has conflict markers in: "
+                       + ", ".join(left) + " (resolve them, then run `next`)", FAILED,
+                       "CONFLICT-MARKERS")
     staged = add + remove
     try:
         if add:
             git(wt, "add", "--", *add)
         if remove:
             git(wt, "rm", "-q", "--cached", "--ignore-unmatch", "--", *remove)
+        expect = staged
+        if merging:
+            # A conflict resolved to HEAD's side is staged with nothing to
+            # record: only the paths that still differ from HEAD are expected.
+            now = set(git(wt, "diff", "--cached", "--name-only", "--no-renames", "-z",
+                          errors="surrogateescape").split("\0"))
+            expect = [p for p in staged if p in now]
+        expect = ["--expect", *expect] if expect else []
         code, out, err = run([sys.executable, str(SCRIPTS / "check-staged.py"), wt,
-                              "--expect", *staged], check=False)
+                              *expect], check=False)
         if code != 0:
             raise Fail(f"check-staged.py exited {code}:\n{(err or out).strip()}",
                        CANNOT_RUN if code == 2 else FAILED, "NOT-CLEAN")
@@ -453,6 +481,9 @@ def make_commit(args, state):
     # Record the commit before checking it, so a check that cannot run (or a
     # killed process) leaves state describing the commit; a re-run verifies it.
     phase6["unverified_commit"] = sha
+    if merging and phase6.get("base_merge") and not phase6["base_merge"].get("committed"):
+        phase6["base_merge"]["committed"] = sha
+        st.add_note(state, f"committed the merge of {merging[:12]} from the base as {sha}")
     st.add_note(state, f"committed {sha}; checking it carries the checked code")
     st.save(args.dir, state)
     return verify_commit(args, state, sha, len(staged))
@@ -595,11 +626,10 @@ def ci_watch(args):
         base, ref = name or "its base", name or "<base>"
         emit(args.json, "CONFLICT", f"PR #{pr} conflicts with its base {base}, so GitHub "
              f"runs no pull_request checks on it and CI can't report on {sha[:12]}. "
-             "Tell the user: the PR conflicts with its base, and they bring the base in "
-             f"themselves in the worktree (fetch it first with `git fetch origin {ref}`: "
-             "the worktree's copy can predate the commit that conflicts; then `git merge "
-             f"origin/{ref}`, resolve, push). You only run `next`; the gates show CI as "
-             "not run — never assume green", detail=detail)
+             f"Run `next`: it merges origin/{ref} into the branch itself (a merge commit, "
+             "never a rebase or a force-push), the coder resolves any conflict, and the "
+             "merge is re-checked before it is pushed. You merge and edit nothing "
+             "yourself — never assume green", detail=detail)
         return EXIT_UNAVAILABLE
     if status == "timeout":
         emit(args.json, "TIMEOUT", f"CI still running for {sha[:12]} after "

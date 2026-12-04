@@ -731,11 +731,14 @@ run on the change, and the gate is asked again. What each option does is in
   disallows squash, `--rebase` only when it is the one method allowed. It is
   locked to the checked commit with `--match-head-commit`. The squash commit's
   body is the section the summary was written in only (the Summary, or the
-  template's own, such as Description), never the whole description. If someone pushed to the PR branch, the run stops before it
-  watches CI, pushes or asks a gate, and tells you how to bring those commits
-  in to be checked; a commit you pushed
-  from the run's worktree (a base merged in by hand, say) is checked again with
-  no stop. If you rebase or amend the branch in the worktree and don't push it,
+  template's own, such as Description), never the whole description. If someone pushed to the PR branch, the run notices before it
+  watches CI, pushes or asks a gate: when the worktree is clean and behind
+  those commits, it fast-forwards to them and checks them again (the coder's
+  verification, the quality gate, a review pass on what they changed), with no
+  stop; when they diverged from a commit the run hasn't pushed yet, or a
+  correction is uncommitted, it stops and tells you how to bring them in. A
+  commit you pushed from the run's worktree (a base merged in by hand, say) is
+  checked again with no stop. If you rebase or amend the branch in the worktree and don't push it,
   the run stops before its push and asks you to force-push it yourself: auto-dev
   never force-pushes. auto-dev has no staging step; the PR targets the base
   branch.
@@ -749,8 +752,16 @@ run on the change, and the gate is asked again. What each option does is in
   check after a grace period doesn't hold the run up. CI that timed out, never
   ran or couldn't be watched is shown as not monitored, never as green. A PR
   that conflicts with its base gets no checks from GitHub: the watch says so at
-  once, you're told to fetch the base and merge it in yourself (the run never
-  merges it), and the gates show CI as not run because of the conflict. With
+  once, and the run merges the base into the branch itself, a merge commit,
+  never a rebase or a force-push. A merge with no conflict is committed at
+  once; conflicts go to the coder to resolve, at no round. Either way the coder
+  verifies the merged code, the quality gate runs and a review pass covers this PR's
+  change as merged before it is pushed. A merge that changes the
+  acceptance checks stops and asks you (keep the checks as merged, say how to
+  settle them, or put back this PR's lines yourself). When the run can't merge
+  (your uncommitted edits in the worktree), the gates show CI as not run
+  because of the conflict: commit or remove the edits and say
+  `auto-dev continue`, and the run merges it. With
   CI that can't be watched (none, GitLab, or a watch that timed out or found
   no checks), the quality gate runs the whole test suite before the push; when
   that is only learned after the push, `next` runs the gate again, every check
@@ -759,8 +770,9 @@ the Build stage's gate, and stops when it is still red after that. When
   a review pass leaves findings open, CI settles first, and red CI that the
   code caused is fixed in the same correction, on the same round. CI is
   watched on the pushed commit, even when an unpushed tests commit sits on top
-  of it; a watch that reported on another commit stops the run rather than
-  waiting forever.
+  of it; a watch that reported on another commit is asked for again on the
+  pushed commit, and a second such watch stops the run rather than waiting
+  forever. A failure CI reports is never re-run automatically.
 - **Deviations from the plan** the coder recorded are listed in the
   ready-for-review and main gate summaries and the final report, each with its
   reason.
@@ -1258,6 +1270,7 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `review/`, `CODE_REVIEW.md`, `SECURITY_REVIEW.md` | Phase 6 | the reviewer's calls on its own findings (`review/pass-<n>/JUDGMENT.md`), the code review built from them (with the report as it stood before the pass, `CODE_REVIEW.before.md`, and the pre-existing findings listed for you), the security review, and the review's required changes for the coder (`review/pass-<n>/corrections.md`, `review/security-corrections.md`) |
 | `pr-body.md`, `pr-write.md`, `pr-output-comment.md` | Phase 6 | the generated PR description; the sections of it the orchestrator writes (the summary, the Assumptions to check, a template section), with the text they draw on and the written rules to read first, which `pr publish` puts into the description; and output moved out of it when too long |
 | `triage/` | Phase 6 | the triager's required changes for red CI and human comments, and the comments about an acceptance check, for the tester (`human-<n>-checks.md`) |
+| `merge/` | Phase 6, `autodev.py next` | the coder's required changes when the base merge `next` made left conflicts (`base-<n>.md`): the files to resolve |
 | `deviations/` | Phases 4–6, coder | each plan step the coder built differently, and why (`coder-<n>.md`), for the ready-for-review gate |
 | `spec-problems/` | Phase 6, the reviewer or the triager | a condition a later worker found wrong or missing in `PLAN.md` (`<worker>-<n>.md`), for you to decide |
 | `lookups/` | any phase | lookup answers |
@@ -1305,8 +1318,14 @@ Autonomous but bounded:
   `record`, whatever it returns.
 - **It stops and reports** rather than commit a red build, weaken a security
   control, or carry on when a planted bug may be left in the tree, the build
-  edited a submodule, a commit holds code no result checked, or CI reported on
-  a commit other than the one it waits for.
+  edited a submodule, a commit holds code no result checked, or CI reported
+  twice on a commit other than the one it waits for.
+- **It does the safe git chores itself, and checks them.** A base the PR
+  conflicts with is merged in (never rebased), and pushed commits it can
+  fast-forward to are brought in; either way the code is verified, gated and
+  reviewed again before anything is pushed, and none of it spends a round. It
+  never force-pushes, never re-runs a CI failure for you, and never merges a
+  change to the acceptance checks without asking you.
 - **It stops what it starts.** The repo's app runs only when the profile you
   confirmed has a run recipe, only through `autodev.py app`, and only that
   recipe's commands. The script refuses to start when something already
@@ -1342,9 +1361,11 @@ Autonomous but bounded:
 No stop is a dead end. Each one asks how to go on, in the session that hit it
 or a new one: your instruction to the fixer, a retry once you fixed the cause
 yourself, or, where it is safe, a sign-off (above). Only the step that stopped
-runs again, not the run. A push to the PR branch from elsewhere stops the run
-until you bring those commits into the worktree, where they are checked again;
-one pushed from the worktree is checked again with no stop. A correction the
+runs again, not the run. A push to the PR branch from elsewhere is brought into
+a clean worktree and checked again with no stop; it stops the run only when it
+diverged from the run's own unpushed commit or a correction is uncommitted,
+until you bring those commits in. One pushed from the worktree is checked
+again with no stop. A correction the
 run checked that you commit (and push) yourself once its review pass is done
 is recorded as the verified commit, not asked for again; one you commit while
 that pass is still out is reviewed again. The budget stop offers 1, 2 or 3

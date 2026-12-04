@@ -196,6 +196,36 @@ inventory rows it touches, since line numbers move.
      lines stops for the user, since `check-tests` can't tell whose change it is.
    - Fast-forward when someone else pushed to the branch.
    - Watch CI again when it reported on another commit than the one pushed.
+   - As built: on `ci-watch`'s CONFLICT, `ci_step` hands over to
+     `base_merge_step` (`cmd_next.py`, helpers in `lib/base_merge.py`): it
+     fetches the base and runs `git merge --no-ff --no-commit <base tip>` in a
+     clean worktree, recording `phase6.base_merge`. No conflict left: `next`
+     commits the merge itself and re-checks it as an outside commit (the
+     coder's verify mode, the gate, a review pass `outside` against the base
+     tip it merged, so it reviews this PR's change as merged and not the
+     base's own commits; `commit` verifying it). Conflicts: a `merge`
+     correction at no round sends `merge/base-<n>.md` to the coder; the merge
+     stays in progress (MERGE_HEAD), and `commit` makes the merge commit with
+     both parents, refusing while a conflicted file holds a marker (a stop,
+     #14, before it). A tests commit made meanwhile sets MERGE_HEAD aside, so
+     it is an ordinary commit and the merge's first parent; the cut
+     (`cut_commit`) is MERGE_HEAD while the merge is in progress. A merge
+     that changes a guarded check line or leaves a check file in conflict
+     stops (#24) before the coder: sign-off (a tests commit of the checks as
+     merged; not while a marker is in one), a fix (the fixer's check edits
+     are committed as usual), or _I fixed it myself_ once the PR's check
+     lines are back. A merge whose tree is HEAD's (every conflict resolved to
+     this branch's side) is still committed. The review pass keeps the
+     `outside` scope (a `merge` scope of its own would need the reviewer's
+     agent file). A worktree with uncommitted changes, or a branch that holds the
+     base already, is not merged: the gates show CI as not run, as before.
+     An outside push is fast-forwarded (`git merge --ff-only`) when the
+     worktree is clean and behind it and it builds on the commit the run
+     pushed, then re-checked as before; a diverged branch or an uncommitted
+     correction still stops (#16), saying why. A CI watch on another commit is
+     asked for again on the pushed commit once (`phase6.ci_rewatch`); a second
+     one stops (#23). No round is spent on any of it, no force-push, no
+     automatic CI re-run.
 6. **B8: self-heal before stopping.**
    - A worker that returned no result is first asked, with SendMessage, to
      write it, before a re-spawn.

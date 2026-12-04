@@ -5241,16 +5241,56 @@ class LeanTest(NextCase):
         _, jobs = self.expect("triager")
         self.assertEqual(self.mode(*jobs[0]), "ci")
 
-    def test_a_watch_on_another_commit_stops_and_a_resume_watches_again(self):
+    def test_a_watch_on_another_commit_is_asked_for_again_on_the_pushed_one(self):
         pushed, head = self.pushed_commit_under_a_tests_commit(self.GREEN_CHECKS)
+        budget = self.state()["budget"]
         r = self.autodev("ci-watch", "--dir", self.dir, "--max-wait", "0")
         self.assertNotIn(r.returncode, (0, 2), r.stdout + r.stderr)  # it watched the local HEAD
-        out = self.next(4)
+        self.assertEqual(self.state()["phase6"]["ci"]["sha"], head)
+        out = self.next(0)  # no stop: the pushed commit is watched again
+        self.assert_watches(out, pushed)
+        self.assertEqual(self.next(0)["ACTION"], out["ACTION"])  # asked again, not a stop
+        r = self.watch_as_asked(out)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(pushed[:12], r.stdout)
+        _, jobs = self.expect("coder")  # CI settled on the pushed commit: the correction
+        self.assertEqual(self.mode(*jobs[0]), "correction")
+        self.assertFalse((self.dir / "metrics.json").exists() and json.loads(
+            (self.dir / "metrics.json").read_text())["stops"]["list"])
+        self.assertEqual(self.state()["budget"]["total"], budget["total"])
+
+    def watched_on_another_commit_twice(self):
+        """A watch of the local HEAD, the re-watch `next` asks for, then the
+        local HEAD watched again: the stop. Returns (pushed commit, HEAD, out)."""
+        pushed, head = self.pushed_commit_under_a_tests_commit(self.GREEN_CHECKS)
+        r = self.autodev("ci-watch", "--dir", self.dir, "--max-wait", "0")
+        self.assertNotIn(r.returncode, (0, 2), r.stdout + r.stderr)
+        self.assert_watches(self.next(0), pushed)
+        r = self.autodev("ci-watch", "--dir", self.dir, "--max-wait", "0")  # not as asked
+        self.assertNotIn(r.returncode, (0, 2), r.stdout + r.stderr)
+        return pushed, head, self.next(4)
+
+    def test_a_second_watch_on_another_commit_stops_and_a_resume_watches_again(self):
+        pushed, head, out = self.watched_on_another_commit_twice()
         report = " ".join(out["REPORT"])
         self.assertIn(pushed[:12], report)
         self.assertIn(head[:12], report)
         self.assertIn("never", report)
+        self.assert_counted(23, "CI reported on another commit", 6)
         self.resume()
+        self.assert_watches(self.next(0), pushed)
+
+    def test_a_watch_on_another_commit_offers_a_retry_and_no_sign_off(self):
+        pushed, _, out = self.watched_on_another_commit_twice()
+        labels = self.stop_labels(out)
+        self.assertIn("I fixed it myself", labels)
+        self.assertNotIn("Sign off and go on", labels)
+        self.assertIn("It can't be signed off: CI never reported on the commit that ships.",
+                      out["SUMMARY"], json.dumps(out, indent=2))
+        self.assertEqual(self.state()["stop"]["no_signoff"],
+                         "CI never reported on the commit that ships")
+        r = self.autodev("override", "retry", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assert_watches(self.next(0), pushed)
 
     def test_a_ci_result_from_an_earlier_commit_asks_for_a_watch(self):
@@ -5269,23 +5309,7 @@ class LeanTest(NextCase):
         self.assertIn("QUESTION", out, shown)
         return [o["label"] for o in json.loads(out["QUESTION"])["questions"][0]["options"]]
 
-    def test_a_watch_on_another_commit_offers_a_retry_and_no_sign_off(self):
-        pushed, _ = self.pushed_commit_under_a_tests_commit(self.GREEN_CHECKS)
-        r = self.autodev("ci-watch", "--dir", self.dir, "--max-wait", "0")
-        self.assertNotIn(r.returncode, (0, 2), r.stdout + r.stderr)  # it watched the local HEAD
-        out = self.next(4)
-        labels = self.stop_labels(out)
-        self.assertIn("I fixed it myself", labels)
-        self.assertNotIn("Sign off and go on", labels)
-        self.assertIn("It can't be signed off: CI never reported on the commit that ships.",
-                      out["SUMMARY"], json.dumps(out, indent=2))
-        self.assertEqual(self.state()["stop"]["no_signoff"],
-                         "CI never reported on the commit that ships")
-        r = self.autodev("override", "retry", "--dir", self.dir)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assert_watches(self.next(0), pushed)
-
-    def test_a_final_ci_record_of_another_commit_stops_too(self):
+    def test_a_final_ci_record_of_another_commit_is_watched_again_too(self):
         pushed, head = self.pushed_commit_under_a_tests_commit(self.GREEN_CHECKS)
         for status in ("unavailable", "green"):
             with self.subTest(status=status):
@@ -5293,10 +5317,11 @@ class LeanTest(NextCase):
                 self.assertGreater(state["events"], state["phase6"]["commit_seq"])
                 state["phase6"]["ci"] = {"sha": head, "status": status, "failing": [],
                                          "seq": state["events"]}
+                state["phase6"].pop("ci_rewatch", None)
                 self.write_state(state)
-                report = " ".join(self.next(4)["REPORT"])
-                self.assertIn(pushed[:12], report)
-                self.assertIn(head[:12], report)
+                out = self.next(0)
+                self.assert_watches(out, pushed)
+                self.assertIn(head[:12], out["RULE"])
 
     def test_red_ci_watched_again_after_a_resume_names_the_pushed_commit(self):
         pushed, _ = self.pushed_commit_under_a_tests_commit(self.RED_CHECKS)
@@ -8402,7 +8427,8 @@ class HumanAndMainGateTest(NextCase):
         return branch
 
     def held_then_pushed(self):
-        """Eval 16 up to its stop; returns (old verified sha, PR url, branch)."""
+        """Eval 16 up to the outside push and the resume; returns (old verified
+        sha, PR url, branch)."""
         old, url = self.open_pr()
         self.expect("triager", "TRIAGED", blockers="0", acceptance_checks="0",
                     triage_file="none", checks_file="none")
@@ -8412,26 +8438,22 @@ class HumanAndMainGateTest(NextCase):
         self.next(4)
         branch = self.push_outside("export const one = 1; // reworded\n")
         self.resume()  # un-holds the main gate
-        out = self.next(4)
-        report = " ".join(out["REPORT"])
-        self.assertIn("someone pushed", report)
-        self.assertIn("app.ts", report)
-        # The main gate is not asked: only how to go on from the stop.
-        self.assertNotIn("main gate", out.get("QUESTION", ""))
-        self.assertNotIn("Sign off", out.get("QUESTION", ""))
-        self.assertNotIn("merge-pr", json.dumps(out))
-        self.assertIn(f"merge --ff-only origin/{branch}", report)
-        self.assert_counted(16, "the PR head moved", 6)
         return old, url, branch
 
     def recheck(self, old, branch, edit=None):
-        """The user brings the commits in; the re-check runs up to the commit
-        action. `edit` is a file written during it, before the gate runs.
-        Returns the new HEAD and the review pass."""
-        self.sh("git", "merge", "-q", "--ff-only", f"origin/{branch}", cwd=self.worktree)
-        head = self.sh("git", "rev-parse", "HEAD", cwd=self.worktree).strip()
+        """`next` fast-forwards the worktree to the pushed commits itself, with
+        no stop, and re-checks them up to the commit action. `edit` is a file
+        written during it, before the gate runs. Returns the new HEAD and the
+        review pass."""
+        outside = self.sh("git", "rev-parse", f"refs/heads/{branch}",
+                          cwd=self.tmp / "origin.git").strip()
         before = getattr(self, "verified_again", 0)
-        out = self.verified_if_asked(self.next(0))  # the coder verifies what came in
+        out = self.next(0)  # no stop: the worktree is clean and behind the push
+        self.assertNotIn("REPORT", out)
+        self.assertNotIn("merge-pr", json.dumps(out))
+        head = self.sh("git", "rev-parse", "HEAD", cwd=self.worktree).strip()
+        self.assertEqual(head, outside)  # fast-forwarded, no merge commit
+        out = self.verified_if_asked(out)  # the coder verifies what came in
         self.assertEqual(self.verified_again, before + 1)  # once, for the pushed code
         self.assertIn("quality-gate", out["ACTION"])  # then the gate
         self.assertEqual(self.state()["phase6"]["unverified_commit"], head)
@@ -8493,11 +8515,10 @@ class HumanAndMainGateTest(NextCase):
         old, url, branch = self.held_then_pushed()
         self.sh("git", "fetch", "-q", "origin", cwd=self.worktree)
         before = self.state()
-        self.sh("git", "merge", "-q", "--ff-only", f"origin/{branch}", cwd=self.worktree)
         r = self.autodev("next", "--explain", "--dir", self.dir)
-        self.assertIn("re-check the PR branch's commits", r.stdout)
+        self.assertIn("fast-forward the worktree", r.stdout)
         self.assertEqual(self.state(), before)  # --explain writes nothing
-        self.resume()
+        self.assertEqual(self.sh("git", "rev-parse", "HEAD", cwd=self.worktree).strip(), old)
         head, p = self.recheck(old, branch)
         self.assertEqual(p["files"], ["app.ts"])
         self.verify_only(head)
@@ -8520,9 +8541,7 @@ class HumanAndMainGateTest(NextCase):
         self.to_main_gate(url, head)
         self.push_outside("export const one = 1; // reworded again\n")
         self.sh("git", "fetch", "-q", "origin", cwd=self.worktree)
-        report = " ".join(self.next(4)["REPORT"])  # no resume: the same session
-        self.assertIn("someone pushed", report)
-        second, p = self.recheck(head, branch)  # not "stale twice running"
+        second, p = self.recheck(head, branch)  # no resume, and not "stale twice running"
         self.assertEqual(p["files"], ["app.ts"])
         self.verify_only(second)
 
@@ -8753,26 +8772,30 @@ class OutsidePushTest(NextCase):
         self.reviewed_pr()
         self.assertIn("ready gate", self.next(5)["QUESTION"])
 
-    def test_a_push_from_another_clone_stops_before_any_ci_watch(self):
+    def test_a_push_from_another_clone_is_fast_forwarded_and_re_checked_before_any_watch(
+            self):
         verified = self.reviewed_with_ci()
-        branch = self.push_outside("export const one = 1; // reworded\n")
-        out = self.next(4)
-        report = " ".join(out["REPORT"])
-        self.assertIn("someone pushed", report)
-        self.assertIn("app.ts", report)
-        self.assertRegex(report, rf"git -C '?{re.escape(str(self.worktree))}'? merge "
-                                 rf"--ff-only '?origin/{re.escape(branch)}")
-        self.assertNotIn("ci-watch", json.dumps(out))
-        self.assert_counted(16, "the PR head moved", 6)
+        budget = self.state()["budget"]
+        self.push_outside("export const one = 1; // reworded\n")
+        pushed = self.sh("git", "rev-parse", "HEAD", cwd=self.tmp / "other").strip()
+        out = self.next(0)
+        self.assertNotIn("REPORT", out)
+        self.assertEqual(self.head(), pushed)  # fast-forwarded: no merge commit
+        self.asks_for_the_re_check(out)
+        sets = self.re_check()
+        self.assertEqual((sets["scope"], sets["files"]), ("outside", "app.ts"))
+        self.assertIn("commit: run", self.next(0)["ACTION"])
+        self.verify_only(pushed)
         self.assert_never_watched(verified)
+        self.assertEqual(self.state()["budget"], budget)  # no round spent
+        self.assertFalse([o for o in self.seen if o.get("exit") == 4])
 
-    def test_an_outside_push_brought_in_as_the_stop_says_is_re_checked(self):
+    def test_an_outside_push_brought_in_by_hand_is_re_checked(self):
         verified = self.reviewed_with_ci()
         branch = self.push_outside("export const one = 1; // reworded\n")
-        self.next(4)
+        self.sh("git", "fetch", "-q", "origin", cwd=self.worktree)
         self.sh("git", "-C", str(self.worktree), "merge", "-q", "--ff-only",
                 f"origin/{branch}")
-        self.resume()  # auto-dev continue
         out = self.next(0)
         self.asks_for_the_re_check(out)
         self.assertNotIn("REPORT", out)
@@ -8830,19 +8853,18 @@ class MovedHeadTest(NextCase):
         self.assertFalse([o for o in self.seen if self.asked_push_of(o, verified)],
                          f"the push of {verified[:12]} was asked for again")
 
-    def test_a_push_from_another_clone_stops_the_ci_fold_before_its_watch(self):
+    def test_a_push_from_another_clone_is_re_checked_before_the_ci_fold_s_watch(self):
         self.github_ci()
-        self.draft_pr(extra=self.GREEN)
+        verified, _ = self.draft_pr(extra=self.GREEN)
         _, rev = self.pass_jobs()
         self.reviewer_returns(rev, OPEN_REVIEW, corrections=self.FIX)
-        branch = self.push_outside("export const one = 1; // reworded\n")
-        out = self.next(4)
-        report = " ".join(out["REPORT"])
-        self.assertIn("someone pushed", report)
-        self.assertIn("app.ts", report)
-        self.assertIn(f"origin/{branch}", report)
-        self.assertNotIn("ci-watch", json.dumps(out))
-        self.assert_counted(16, "the PR head moved", 6)
+        self.push_outside("export const one = 1; // reworded\n")
+        out = self.next(0)
+        self.assertNotIn("REPORT", out)
+        self.assertEqual(self.head(), self.sh("git", "rev-parse", "HEAD",
+                                              cwd=self.tmp / "other").strip())
+        self.asks_for_the_re_check(out)
+        self.assert_never_watched(verified)
 
     def pass_must_fix(self):
         """The pass the panel is spawned for leaves C1 (in sort.ts) open."""
@@ -8974,13 +8996,12 @@ class MovedHeadTest(NextCase):
         self.assertIn("sort.ts", self.re_check()["files"])
         self.committed_on_top_of(pushed)
 
-    def test_a_push_over_a_clean_tree_asks_for_no_stash(self):
+    def test_a_push_over_a_clean_tree_needs_no_stop(self):
         self.reviewed_with_ci()
         self.push_outside("export const one = 1; // reworded\n")
-        report = " ".join(self.next(4)["REPORT"])
-        self.assertIn("merge --ff-only", report)
-        self.assertNotIn("stash", report)
-        self.assertNotIn("uncommitted", report)
+        out = self.next(0)
+        self.assertNotIn("REPORT", out)
+        self.asks_for_the_re_check(out)
 
     def test_a_push_that_diverged_from_the_run_s_unpushed_commit_is_merged_and_pushed(self):
         self.corrected_and_committed()
@@ -8990,6 +9011,8 @@ class MovedHeadTest(NextCase):
         self.assertIn("app.ts", report)
         self.assertNotIn("sort.ts", report)  # the run's own commit is no outside change
         self.assertNotIn("--ff-only", report)  # git can't fast-forward diverged commits
+        self.assertIn("diverged", report)
+        self.assertIn("never merges them itself", report)
         wt = re.escape(str(self.worktree))
         self.assertRegex(report, rf"git -C '?{wt}'? merge '?origin/{re.escape(branch)}")
         self.assertRegex(report, rf"git -C '?{wt}'? push origin HEAD")
@@ -9447,19 +9470,20 @@ class MovedHeadTest(NextCase):
             return self.head()
         self.asks_the_user_to_force_push(*self.rewritten_during_the_correction(amend))
 
-    def test_an_outside_head_marked_pushed_but_never_verified_still_stops_as_a_push(self):
+    def test_an_outside_head_marked_pushed_but_never_verified_is_fast_forwarded(self):
         # `mark pushed` names a head someone else pushed, which the run never
         # verified and the worktree doesn't hold: that is no rewrite of the
-        # run's own commit, so no force-push is asked for.
+        # run's own commit, so no force-push is asked for: the worktree is
+        # fast-forwarded to it and it is re-checked.
         self.reviewed_with_ci()
         self.push_outside("export const one = 1; // reworded\n")
         outside = self.sh("git", "rev-parse", "HEAD", cwd=self.tmp / "other").strip()
         r = self.autodev("mark", "pushed", "--value", outside, "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        report = " ".join(self.next(4)["REPORT"])
-        self.assertIn("someone pushed", report)
-        self.assertNotIn("force", report)
-        self.assert_counted(16, "the PR head moved", 6)
+        out = self.next(0)
+        self.assertNotIn("force", json.dumps(out))
+        self.assertEqual(self.head(), outside)
+        self.asks_for_the_re_check(out)
 
     def test_a_non_utf8_uncommitted_path_is_shown_escaped_in_the_report(self):
         # As correction_left_uncommitted, with a path whose name isn't UTF-8
@@ -9545,8 +9569,22 @@ class MovedHeadTest(NextCase):
         self.asks_for_the_re_check(self.next(0))
         self.assert_never_watched(verified)
 
-    def test_a_checkpoint_probe_fetches_and_sees_a_push_first(self):
-        self.reviewed_with_ci()
+    def test_a_checkpoint_probe_fetches_and_leaves_the_fast_forward_to_the_next_session(
+            self):
+        verified = self.reviewed_with_ci()
+        branch = self.push_outside("export const one = 1; // reworded\n")  # not fetched here
+        pushed = self.sh("git", "rev-parse", "HEAD", cwd=self.tmp / "other").strip()
+        state = self.state()
+        state["settings"]["checkpoint_events"] = 1  # a checkpoint is due
+        self.write_state(state)
+        out = self.next(6)  # the fast-forward is an action: the checkpoint comes first
+        self.assertIn("checkpoint", out["ACTION"])
+        self.assertEqual(self.sh("git", "rev-parse", f"origin/{branch}",
+                                 cwd=self.worktree).strip(), pushed)  # the probe fetched
+        self.assertEqual(self.head(), verified)  # the probe changed nothing
+
+    def test_a_checkpoint_probe_sees_a_push_over_a_correction_first(self):
+        self.correction_left_uncommitted()
         self.push_outside("export const one = 1; // reworded\n")  # not fetched here
         state = self.state()
         state["settings"]["checkpoint_events"] = 1  # a checkpoint is due
@@ -9554,6 +9592,331 @@ class MovedHeadTest(NextCase):
         out = self.next(4)
         self.assertIn("someone pushed", " ".join(out["REPORT"]))
         self.assert_counted(16, "the PR head moved", 6)
+
+
+class BaseMergeTest(NextCase):
+    """The PR conflicts with its base: `next` merges the base into the branch
+    itself (a merge commit, never a rebase or a force-push); the coder resolves
+    any conflict at no round, and the merge is verified, gated and reviewed
+    before it is pushed."""
+    ship_ready = ShipTest.ship_ready
+    to_body = ShipTest.to_body
+    draft_pr = ShipTest.draft_pr
+    refresh_body = ShipTest.refresh_body
+    reviewed_pr = ShipTest.reviewed_pr
+    published = ShipTest.published
+    github_ci = CiTest.github_ci
+    GREEN = CiTest.GREEN
+    verify_only = HumanAndMainGateTest.verify_only
+    URL = OutsidePushTest.URL
+    head = OutsidePushTest.head
+    asks_for_the_re_check = OutsidePushTest.asks_for_the_re_check
+    re_check = OutsidePushTest.re_check
+    watched = OutsidePushTest.watched
+
+    def land_on_base(self, path, text):
+        """`path` holding `text` lands on the base branch, pushed from another
+        clone; the worktree has not fetched it. Returns the base's new tip."""
+        base = self.tmp / "base-clone"
+        if not base.exists():
+            self.sh("git", "clone", "-q", "-b", "main", str(self.tmp / "origin.git"),
+                    str(base))
+        (base / path).parent.mkdir(parents=True, exist_ok=True)
+        (base / path).write_text(text)
+        self.sh("git", "add", path, cwd=base)
+        self.sh("git", "commit", "-q", "-m", f"add {path}", cwd=base)
+        self.sh("git", "push", "-q", "origin", "main", cwd=base)
+        return self.sh("git", "rev-parse", "HEAD", cwd=base).strip()
+
+    def conflict_reported(self, path="due.ts", text="export const due = 2;\n"):
+        """The reviewed draft (CI on GitHub); `path` lands on the base, and the
+        watch of the pushed commit reports CONFLICT. Returns (the pushed
+        commit, the base's tip)."""
+        self.github_ci()
+        sha, _ = self.reviewed_pr(extra=self.GREEN)
+        tip = self.land_on_base(path, text)
+        responses = json.loads((self.tmp / "gh.json").read_text())
+        self.script_gh([
+            {"args": ["pr", "view", "12", "--json"], "times": 1,
+             "stdout": json.dumps({"headRefOid": sha, "mergeable": "CONFLICTING"})},
+            {"args": ["pr", "checks"], "times": 1, "exit": 1,
+             "stderr": "no checks reported on the 'feat/due-dates' branch"},
+            *responses])
+        self.assertTrue(self.watched(self.next(0), sha))
+        r = self.autodev("ci-watch", "--sha", sha, "--max-wait", "0", "--dir", self.dir)
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        self.assertIn("CONFLICT:", r.stdout)
+        self.budget = self.state()["budget"]
+        return sha, tip
+
+    def merging(self):
+        return subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"],
+                              cwd=self.worktree, env=self.env, capture_output=True,
+                              text=True, check=False).stdout.strip()
+
+    def parents(self, rev="HEAD"):
+        return self.sh("git", "rev-list", "--parents", "-n", "1", rev,
+                       cwd=self.worktree).split()[1:]
+
+    def assert_no_round_spent(self):
+        budget = self.state()["budget"]
+        self.assertEqual((budget["remaining"], budget["spends"]),
+                         (self.budget["remaining"], self.budget["spends"]))
+
+    def pushed_without_force(self, out, sha):
+        """`out` asks for a plain push of `sha`; the push goes through as a
+        fast-forward of the PR branch."""
+        shown = json.dumps(out, indent=2)
+        self.assertIn("push -u origin HEAD", out.get("ACTION", ""), shown)
+        self.assertNotRegex(out["ACTION"], r"`[^`]*--force[^`]*`", shown)
+        self.assertRegex(" ".join(out.get("AFTER", [])), rf"pushed'?\s+'?--value'?\s+'?{sha}")
+        self.sh("git", "push", "-q", "-u", "origin", "HEAD", cwd=self.worktree)
+        branch = self.state()["branch"]
+        self.assertEqual(self.sh("git", "rev-parse", f"refs/heads/{branch}",
+                                 cwd=self.tmp / "origin.git").strip(), sha)
+
+    def test_a_conflicting_base_is_merged_resolved_by_the_coder_and_pushed(self):
+        verified, tip = self.conflict_reported()
+        out, jobs = self.expect("coder")
+        self.assertEqual(self.mode(*jobs[0]), "correction")
+        self.assertNotIn("BUDGET", out)
+        corrections = Path(self.sets(*jobs[0])["corrections_file"])
+        self.assertEqual(corrections, self.dir / "merge" / "base-1.md")
+        text = corrections.read_text()
+        self.assertIn("due.ts", text)
+        self.assertIn("never commit", text)
+        # The merge is in progress in the worktree, the markers in due.ts.
+        self.assertEqual(self.merging(), tip)
+        self.assertEqual(self.head(), verified)
+        self.assertIn("<<<<<<<", (self.worktree / "due.ts").read_text())
+        corr = self.state()["phase6"]["corrections"][-1]
+        self.assertEqual((corr["entry"], corr["spend_id"], corr["since"]),
+                         ("merge", None, tip))  # the pass reviews the change as merged
+        (self.worktree / "due.ts").write_text("export const due = 3;\n")  # resolved
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
+        self.quality_gate()
+        self.review_pass()
+        sets = self.sets(*self.reviewer_job)
+        p = self.state()["phase6"]["passes"][-1]
+        self.assertEqual((p["scope"], p["since"]), ("outside", tip))
+        self.assertIn("due.ts", sets["files"])
+        out = self.next(0)
+        self.assertIn("commit the base merge", out["ACTION"])
+        self.assertIn("Merge main into", out["ACTION"])
+        self.assertNotIn("<type>", out["ACTION"])
+        r = self.autodev("commit", "--message", f"Merge main into {self.state()['branch']}",
+                         "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        merged = self.head()
+        self.assertEqual(self.parents(merged), [verified, tip])
+        self.assertEqual(self.merging(), "")
+        self.assertEqual(self.state()["phase6"]["verified_sha"], merged)
+        self.assertEqual(self.state()["phase6"]["base_merge"]["committed"], merged)
+        self.pushed_without_force(self.next(0), merged)
+        self.assert_no_round_spent()
+
+    def test_markers_left_by_the_coder_stop_before_the_commit(self):
+        verified, _ = self.conflict_reported()
+        _, jobs = self.expect("coder")
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")  # left as it was
+        self.quality_gate()
+        self.review_pass()
+        out = self.next(4)
+        report = " ".join(out["REPORT"])
+        self.assertIn("conflict markers", report)
+        self.assertIn("due.ts", report)
+        self.assert_counted(14, "conflict markers left in the base merge", 6)
+        self.assertNotIn("Sign off and go on", out["QUESTION"])
+        r = self.autodev("commit", "--message", "Merge main", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)  # `commit` refuses them too
+        self.assertIn("CONFLICT-MARKERS", r.stdout + r.stderr)
+        self.assertEqual(self.head(), verified)
+        self.assertTrue(self.merging())
+
+    def test_a_clean_base_merge_is_committed_by_the_script_and_re_checked(self):
+        verified, tip = self.conflict_reported(path="base.ts", text="export const b = 1;\n")
+        self.asks_for_the_re_check(self.next(0))  # no coder correction: nothing conflicts
+        merged = self.head()
+        self.assertEqual(self.parents(merged), [verified, tip])
+        self.assertEqual(self.sh("git", "log", "-1", "--format=%s", cwd=self.worktree).strip(),
+                         f"Merge main into {self.state()['branch']}")
+        self.assertEqual(self.merging(), "")
+        self.assertFalse([b for b in self.state()["briefs"]
+                          if b["worker"] == "coder" and b.get("mode") == "correction"])
+        sets = self.re_check()
+        self.assertEqual(sets["since"], tip)  # this PR's change as merged, not the base's
+        self.assertNotIn("base.ts", sets["files"])
+        self.assertIn("due.ts", sets["files"])
+        self.assertIn("commit: run", self.next(0)["ACTION"])
+        self.verify_only(merged)  # the merge commit, no new commit
+        self.pushed_without_force(self.next(0), merged)
+        self.assert_no_round_spent()
+
+    def test_explain_shows_the_merge_and_changes_nothing(self):
+        verified, _ = self.conflict_reported()
+        self.sh("git", "fetch", "-q", "origin", cwd=self.worktree)  # --explain fetches nothing
+        before = self.state()
+        r = self.autodev("next", "--explain", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("merge origin/main", r.stdout)
+        self.assertEqual(self.state(), before)
+        self.assertEqual((self.head(), self.merging()), (verified, ""))
+
+    def test_a_dirty_worktree_is_not_merged_and_the_gate_shows_the_conflict(self):
+        verified, _ = self.conflict_reported()
+        (self.worktree / "scratch.ts").write_text("export const s = 1;\n")
+        out = self.next()
+        self.assertEqual((self.head(), self.merging()), (verified, ""))
+        self.assertNotIn("base_merge", self.state()["phase6"])
+        self.assertFalse([b for b in self.state()["briefs"] if b["worker"] == "coder"
+                          and b.get("mode") == "correction"], json.dumps(out, indent=2))
+
+    def test_conflicts_resolved_to_this_branch_s_side_are_still_committed(self):
+        # Every conflict resolved to the PR's own side: the merged tree is
+        # HEAD's, yet the merge commit is what clears the conflict on GitHub.
+        verified, tip = self.conflict_reported()
+        _, jobs = self.expect("coder")
+        self.sh("git", "checkout", "--ours", "--", "due.ts", cwd=self.worktree)
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
+        self.review_pass()  # the tree is the gated one: no gate again
+        out = self.next(0)
+        self.assertIn("commit the base merge", out["ACTION"], json.dumps(out, indent=2))
+        r = self.autodev("commit", "--message", "Merge main", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.parents(), [verified, tip])
+        self.assertEqual(self.merging(), "")
+        self.pushed_without_force(self.next(0), self.head())
+
+    def test_the_cut_is_the_merged_base_while_the_merge_is_in_progress(self):
+        verified, tip = self.conflict_reported()
+        before = self.sh("git", "merge-base", "origin/main", "HEAD",
+                         cwd=self.worktree).strip()
+        self.expect("coder")  # the merge is in progress now
+        sys.path.insert(0, str(SCRIPTS))
+        cut = import_module("lib.cmd_work").cut_commit(str(self.worktree), "main")
+        self.assertEqual(cut, tip)
+        self.assertNotEqual(before, tip)
+        self.assertEqual(self.head(), verified)
+
+    def test_a_tests_commit_killed_mid_way_leaves_the_merge_recoverable(self):
+        _, tip = self.conflict_reported()
+        self.expect("coder")
+        sys.path.insert(0, str(SCRIPTS))
+        base_merge = import_module("lib.base_merge")
+        head = base_merge.git_path(str(self.worktree), "MERGE_HEAD")
+        head.replace(head.with_name(head.name + base_merge.ASIDE))  # as set_aside leaves it
+        self.assertEqual(base_merge.merge_head(str(self.worktree)), tip)  # read only
+        self.assertFalse(head.exists())
+        r = self.autodev("next", "--explain", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(head.exists())  # --explain puts nothing back
+        base_merge.recover(str(self.worktree))
+        self.assertEqual(self.merging(), tip)
+
+    def test_a_merge_given_up_at_its_stop_is_merged_again(self):
+        verified, tip, check = self.checks_conflict()
+        self.sh("git", "merge", "--abort", cwd=self.worktree)
+        r = self.autodev("override", "retry", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = self.next(4)  # forgotten, then merged again: the same stop
+        self.assertIn(check, " ".join(out["REPORT"]))
+        self.assertEqual((self.head(), self.merging()), (verified, tip))
+        self.assertTrue([n for n in self.state()["notes"] if "given up" in n["text"]])
+
+    def test_a_merge_committed_by_hand_at_its_stop_is_re_checked(self):
+        verified, tip, check = self.checks_conflict()
+        self.sh("git", "checkout", "--ours", "--", check, cwd=self.worktree)
+        self.sh("git", "add", check, cwd=self.worktree)
+        self.sh("git", "commit", "-q", "--no-edit", cwd=self.worktree)
+        merged = self.head()
+        r = self.autodev("override", "retry", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = self.next(0)
+        self.assertNotIn("REPORT", out)
+        bm = self.state()["phase6"]["base_merge"]
+        self.assertEqual(bm["committed"], merged)
+        self.assertEqual(self.state()["phase6"]["unverified_commit"], merged)
+        self.assertEqual(self.parents(merged), [verified, tip])
+
+    def checks_conflict(self):
+        """The base adds its own version of an acceptance check file, so the
+        merge conflicts in it: the stop, with no sign-off while the markers
+        are there. Returns (the pushed commit, the base's tip, the check)."""
+        check = "src/due.acceptance.test.ts"
+        verified, tip = self.conflict_reported(path=check, text="test from the base\n")
+        out = self.next(4)
+        report = " ".join(out["REPORT"])
+        self.assertIn("acceptance checks", report)
+        self.assertIn(check, report)
+        self.assertIn("in progress", report)
+        self.assert_counted(24, "the base merge changes the acceptance checks", 6)
+        self.assertNotIn("Sign off and go on", out["QUESTION"])
+        self.assertIn("I fixed it myself", out["QUESTION"])
+        self.assertEqual((self.head(), self.merging()), (verified, tip))
+        self.assertFalse([b for b in self.state()["briefs"] if b["worker"] == "coder"
+                          and b.get("mode") == "correction"])
+        return verified, tip, check
+
+    def test_a_merge_that_changes_a_check_stops_and_a_sign_off_keeps_it(self):
+        verified, tip, check = self.checks_conflict()
+        # The user combines both sides by hand, and retries: the lines still
+        # differ from the committed check, so the stop asks again, now with a
+        # sign-off.
+        (self.worktree / check).write_text("test\ntest from the base\n")
+        r = self.autodev("override", "retry", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = self.next(4)
+        self.assertIn(check, " ".join(out["REPORT"]))
+        self.sign_off(out, "keep both tests")
+        self.asks_for_the_re_check(self.next(0))  # no conflict left: merged, re-checked
+        merged = self.head()
+        tests = self.state()["tests_commits"][-1]
+        self.assertEqual(tests["paths"], [check])
+        self.assertEqual(self.parents(merged), [tests["sha"], tip])
+        self.assertEqual(self.parents(tests["sha"]), [verified])
+        self.assertEqual((self.worktree / check).read_text(), "test\ntest from the base\n")
+        self.re_check()
+        self.assertIn("commit: run", self.next(0)["ACTION"])
+        self.verify_only(merged)
+        self.pushed_without_force(self.next(0), merged)
+        self.assert_no_round_spent()
+
+    def test_a_check_put_back_by_hand_lets_the_merge_go_on_with_no_sign_off(self):
+        verified, tip, check = self.checks_conflict()
+        self.sh("git", "checkout", "--ours", "--", check, cwd=self.worktree)
+        self.sh("git", "add", check, cwd=self.worktree)
+        r = self.autodev("override", "retry", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = self.next(0)  # the merged tree is the checked one: its review pass
+        self.assertNotIn("REPORT", out)
+        self.assertEqual(self.parents(self.head()), [verified, tip])
+        self.assertEqual(len(self.state()["tests_commits"]), 1)  # the checks as written
+        p = self.state()["phase6"]["passes"][-1]
+        self.assertEqual((p["scope"], p["since"]), ("outside", tip))
+
+    def test_a_fix_settles_the_checks_and_the_merge_goes_on(self):
+        _, tip, check = self.checks_conflict()
+        out = self.next(4)
+        line = next(ln.split(" → ", 1)[1] for ln in out["AFTER"]
+                    if ln.startswith('"<a typed answer>"'))
+        r = subprocess.run(re.sub(r"'<[^']*>'", "'keep both tests'", line), shell=True,
+                           capture_output=True, text=True, env=self.env, cwd=self.tmp,
+                           check=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, jobs = self.expect("fixer")
+        n = jobs[0][1]
+        (self.worktree / check).write_text("test\ntest from the base\n")
+        (self.dir / "override" / f"fixer-{n}.md").write_text(
+            f"# Fix report\n\n## Instruction\nx\n\n## Changed\n- `{check}` — both tests "
+            "kept\n\n"
+            "## Proposal\nnone\n\n## Why not\nnone\n")
+        self.answer("fixer", n, "FIXED", fix_report="x", changed="1")
+        self.asks_for_the_re_check(self.next(0))
+        merged = self.head()
+        tests = self.state()["tests_commits"][-1]
+        self.assertEqual(tests["paths"], [check])
+        self.assertEqual(self.parents(merged), [tests["sha"], tip])
+        self.assert_no_round_spent()
 
 
 class ReviewRoundsTest(NextCase):

@@ -89,6 +89,9 @@ repo. Below, `autodev.py` means `python3 <skill-dir>/scripts/autodev.py`.
 4. **Only `autodev.py` writes `state.json`.** Never edit it or `WORK_LOG.md`.
 5. **Never commit `.auto-dev/`, never push with `--force`, never merge with
    `--admin`.** The scripts already enforce this; don't work around a refusal.
+   When the PR conflicts with its base or someone pushed to its branch, `next`
+   merges the base in or fast-forwards the worktree itself, and re-checks it:
+   you never merge, rebase or resolve a conflict yourself.
 6. **Never weaken security to finish**: no disabled checks, no secrets in code
    or tests. The repo's rules override "finish the task".
 

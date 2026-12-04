@@ -608,7 +608,10 @@ def ci_text(state):
     if ci == "conflict":
         base = (state.get("repo") or {}).get("base") or "branch"
         return (f"not run — the PR conflicts with its base {base}, so GitHub ran no "
-                "pull_request checks; bring the base in — never assume green")
+                "pull_request checks, and the run could not merge the base in itself "
+                "(uncommitted changes in the worktree: commit or remove them and say "
+                "`auto-dev continue`, which merges it; or the branch holds the base "
+                "already: check the PR on GitHub) — never assume green")
     return ci
 
 

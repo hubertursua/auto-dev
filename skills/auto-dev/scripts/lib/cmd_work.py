@@ -148,6 +148,7 @@ from pathlib import Path
 
 from . import (
     appeared,
+    base_merge,
     briefs,
     cmd_run,
     instructions,
@@ -387,13 +388,24 @@ def print_tree(worktree):
 
 def cut_commit(worktree, base):
     """The commit the worktree was cut from, as a literal sha, so a worker's
-    git commands need no `$(...)` and stay put when origin/<base> moves."""
+    git commands need no `$(...)` and stay put when origin/<base> moves.
+    While a merge of the base is in progress (lib/base_merge.py), the base
+    commit it brings in: the cut the merge commit will have, so a diff from
+    it holds the change and the conflicts' resolution, not the base's own
+    commits."""
     out = subprocess.run(["git", "-C", worktree, "merge-base", f"origin/{base}", "HEAD"],
                          capture_output=True, text=True, check=False)
     cut = out.stdout.strip()
     if out.returncode != 0 or not cut:
         raise Fail(f"git merge-base origin/{base} HEAD exited {out.returncode}: "
                    f"{(out.stderr or out.stdout).strip()}", CANNOT_RUN, "ERROR")
+    merging = base_merge.merge_head(worktree)
+    if merging and merging != cut and subprocess.run(
+            ["git", "-C", worktree, "merge-base", "--is-ancestor", merging,
+             f"origin/{base}"], capture_output=True, check=False).returncode == 0 and \
+            subprocess.run(["git", "-C", worktree, "merge-base", "--is-ancestor", cut,
+                            merging], capture_output=True, check=False).returncode == 0:
+        return merging
     return cut
 
 
