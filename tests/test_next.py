@@ -10459,7 +10459,11 @@ class BaseMergeTest(NextCase):
         self.assertIn("merged from the base", text)
         self.assertIn("<<<<<<<", (self.worktree / check).read_text())
         (self.worktree / check).write_text("test\ntest from the base\n")  # both kept
-        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
+        why = "merged from the base: both tests kept"
+        (self.dir / "deviations").mkdir(exist_ok=True)
+        (self.dir / "deviations" / f"coder-{jobs[0][1]}.md").write_text(
+            f"- check changed: `{check}` — {why}\n")
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none", deviations="1")
         self.quality_gate()
         self.review_pass()
         out = self.next(0)
@@ -10473,14 +10477,40 @@ class BaseMergeTest(NextCase):
         items = [i for i in contract.with_reasons(state, self.dir)
                  if check in i["key"]]
         self.assertTrue(items, contract.diff(state, self.dir))
-        for i in items:
-            self.assertIn({"by": "the base merge",
-                           "reason": f"merged from the base (main at {tip[:12]})"},
-                          i["reasons"], i)
+        for i in items:  # the coder's resolution, explained by its own line
+            self.assertIn({"by": f"coder #{jobs[0][1]}", "reason": why}, i["reasons"], i)
+            self.assertNotIn("the base merge", [r["by"] for r in i["reasons"]], i)
         self.assert_no_round_spent()
         self.assertFalse((self.dir / "metrics.json").exists() and [
             s for s in json.loads((self.dir / "metrics.json").read_text())["stops"]["list"]
             if s.get("number") == 24])
+
+
+    def contract_items(self, path):
+        sys.path.insert(0, str(SCRIPTS))
+        contract = import_module("lib.contract")
+        return [i for i in contract.with_reasons(self.state(), self.dir) if path in i["key"]]
+
+    def test_a_check_the_coder_edits_during_the_merge_is_not_credited_to_the_base(self):
+        # The base conflicts only in due.ts; the coder also rewrites a check it
+        # had no conflict in: that edit is the coder's, with no reason given.
+        check = "src/due.acceptance.test.ts"
+        _, tip = self.conflict_reported()
+        _, jobs = self.expect("coder")
+        (self.worktree / "due.ts").write_text("export const due = 3;\n")
+        (self.worktree / check).write_text("weakened\n")
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
+        self.quality_gate()
+        self.review_pass()
+        r = self.autodev("commit", "--message", "Merge main", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        items = self.contract_items(check)
+        self.assertTrue(items)
+        for i in items:
+            self.assertEqual(i["reasons"], [], i)  # "no reason given" at the gate
+        merged = {"by": "the base merge", "reason": f"merged from the base (main at {tip[:12]})"}
+        self.assertFalse([e for e in self.state().get("contract_log") or []
+                          if e["by"] == merged["by"]])
 
 
 class ReviewRoundsTest(NextCase):

@@ -4472,13 +4472,16 @@ def base_merge_step(c, sha):
                     no_signoff="the PR can't be merged while it conflicts with its base",
                     number=24)
     conflicts = base_merge.unmerged(c.wt)
-    c.p6["base_merge"] = {"seq": c.seq(), "base": tip, "head": head, "from": sha,
-                          "conflicts": conflicts, "contract_before": before}
+    c.p6["base_merge"] = {"seq": c.seq(), "base": tip, "head": head,
+                          "conflicts": conflicts}
+    base_merge.log_contract(c.state, c.ad, before, tip, conflicts)
     st.add_note(c.state, f"the PR conflicts with its base: merged origin/{base} "
                 f"({tip[:12]}) into the branch"
                 + (f", conflicts in {', '.join(conflicts)}" if conflicts else
                    ", with no conflict"))
-    c.dirty = True
+    # Saved at once: git holds a merge now, and a `next` that fails after this
+    # must still find the record of it.
+    st.save(c.dir, c.state)
     return merge_pending_step(c)
 
 
@@ -4487,9 +4490,10 @@ def merge_pending_step(c):
     yet: the step that does, or None once a correction re-checks it (or there
     is none). A merge with conflicts left goes to the coder (a correction at
     no round), a conflict in an acceptance check file like any other; a clean
-    one is committed here. What it changed in the sealed contract is shown at
-    the gates like any contract change, its reason "merged from the base"
-    (base_merge.log_contract). Then the coder verifies the merged code, the
+    one is committed here. What it changed in the sealed contract, outside the
+    files it left in conflict, is shown at the gates like any contract
+    change, its reason "merged from the base" (base_merge.log_contract, at
+    the merge). Then the coder verifies the merged code, the
     quality gate runs and a review pass covers this PR's change as merged
     (against the base's head: the conflicts' resolution with it), before
     `commit` (which commits a merge still in progress with both parents) and
@@ -4505,7 +4509,6 @@ def merge_pending_step(c):
             # Committed outside the run (by hand at a stop): re-checked as is.
             c.would("re-check the base merge committed in the worktree", MERGE_RULE)
             bm["committed"] = head
-            base_merge.log_contract(c.state, c.ad, bm)
             return recheck_merge(c, bm, head)
         c.would("forget the base merge given up in the worktree", MERGE_RULE)
         c.p6.pop("base_merge")
@@ -4537,7 +4540,6 @@ def merge_pending_step(c):
                     no_signoff="nothing was committed to go on with", number=14)
     new = head_of(c)
     bm["committed"] = new
-    base_merge.log_contract(c.state, c.ad, bm)
     st.add_note(c.state, f"committed the merge of the base as {new}")
     return recheck_merge(c, bm, new)
 

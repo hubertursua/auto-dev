@@ -108,25 +108,28 @@ def contract_digests(state, ad):
     return contract.digests(state, ad)
 
 
-def log_contract(state, ad, bm):
-    """Give each contract item the base merge moved (its digest now differs
-    from the one before the merge) the reason "merged from the base", in
-    state's contract_log, as a planner's or tester's job is credited: the
-    gates and the reviewer then show it with that reason, not "no reason
-    given". A conflict the coder resolved in a check file is credited too,
-    at the digest it left."""
-    before = bm.get("contract_before")
+def log_contract(state, ad, before, tip, conflicts):
+    """Right after `git merge --no-commit`, give each contract item the merge
+    moved (its digest differs from `before`, the digests just before it) the
+    reason "merged from the base", in state's contract_log, as a planner's or
+    tester's job is credited: the gates and the reviewer then show it with
+    that reason, not "no reason given". Credited at the digest the merge left,
+    so a later edit (the coder's) shows as a change of its own. An item in a
+    file the merge left in conflict (`conflicts`) is not: what the check says
+    is then the coder's resolution, which its deviation line explains."""
     if before is None or not state.get("contract"):
         return
-    after = contract.digests(state, ad)
-    if after is None:
+    try:
+        items = contract.diff(state, ad)
+    except contract.ContractError:
         return
-    moved = contract.touched(before, after)
+    after = {i["key"]: i["digest"] for i in items}
+    mine = {i["key"] for i in items if i.get("path") in conflicts or i.get("to") in conflicts}
+    moved = [k for k in contract.touched(before, after) if k in after and k not in mine]
     base = (state.get("repo") or {}).get("base") or "the base"
-    why = f"merged from the base ({base} at {bm['base'][:12]})"
+    why = f"merged from the base ({base} at {tip[:12]})"
     log = state.setdefault("contract_log", [])
     for key in moved:
-        entry = {"key": key, "digest": after.get(key), "by": "the base merge",
-                 "reason": why}
+        entry = {"key": key, "digest": after[key], "by": "the base merge", "reason": why}
         if entry not in log:
             log.append(entry)

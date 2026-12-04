@@ -484,7 +484,6 @@ def make_commit(args, state):
     phase6["unverified_commit"] = sha
     if merging and phase6.get("base_merge") and not phase6["base_merge"].get("committed"):
         phase6["base_merge"]["committed"] = sha
-        base_merge.log_contract(state, Path(ad), phase6["base_merge"])
         st.add_note(state, f"committed the merge of {merging[:12]} from the base as {sha}")
     st.add_note(state, f"committed {sha}; checking it carries the checked code")
     st.save(args.dir, state)
