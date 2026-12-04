@@ -1,16 +1,15 @@
-"""autodev.py mutants select / record / run / wait — which mutants a verifier
-re-check runs again, the mutation run itself, and the record of each finished
-mutation pass.
+"""autodev.py mutants select / record / run / wait — which mutants the coder's
+next verification runs again, the mutation run itself, and the record of each
+finished mutation pass.
 
 Usage:
     autodev.py mutants select [--dir <artifact-dir>] [--json]
     autodev.py mutants record --tree <hash> [--dir <artifact-dir>] [--json]
     autodev.py mutants run --dir <artifact-dir> [--files <path> ...]
-                           [--new-set | --extended] [--wait <seconds>]
-                           [--reviewer-wait <seconds>] [--json]
+                           [--new-set | --extended] [--wait <seconds>] [--json]
     autodev.py mutants wait --dir <artifact-dir> [--wait <seconds>] [--json]
 
-The verifier keeps one fixed set of mutants across its passes
+The coder keeps one fixed set of mutants across its verifications
 (`<artifact-dir>/evidence/mutation-set.json`). `record` saves, after each
 finished pass, the tree that pass tested and every mutant's result there
 (`evidence/mutation-record.json`). On a re-check, `select` compares the code
@@ -67,7 +66,7 @@ record --tree <hash>
                  results can't be read
 
 run
-    Runs evidence/mutants.json (the mutants the verifier chose to run; `[]`
+    Runs evidence/mutants.json (the mutants the coder chose to run; `[]`
     for none) in a runner of its own, in the background, and waits for it up
     to --wait seconds (default 170). The runner (lib/mutation_run.py):
     deletes the last run's mutate.exit, mutate.log and results; with
@@ -75,10 +74,7 @@ run
     saves `git diff <cut>` as evidence/mutation-base.diff; takes the scoped
     command from the profile's test check (its `files` form on --files, else
     the check whole) and saves it to evidence/mutation-cmd.txt; refuses a
-    mutants.json over the run's cap (MALFORMED); on a standard-risk pass,
-    where the reviewer reads the same tree, waits until the reviewer briefed
-    last has written its result file, up to --reviewer-wait seconds (default
-    1200), so no mutant is planted under its eyes; sizes the run
+    mutants.json over the run's cap (MALFORMED); sizes the run
     by one cold run of it (a pass with --new-set always measures; otherwise a
     number above 0 in evidence/mutation-cold-run.txt is reused), with a
     per-mutant timeout of 3 x that; runs mutate.py once on mutants.json,
@@ -104,8 +100,7 @@ run
       NOT_RUN: <why> — mutation off (`mutation.max: 0`, or
                  `mutation.standard_max: 0` on a standard-risk run),
                  interrupted twice, an I/O error, the baseline timing out
-                 after a re-time, the cold run too slow, the reviewer still
-                 out after --reviewer-wait seconds
+                 after a re-time, the cold run too slow
       KEPT: the run finished but `record` kept the earlier record
       LEFT_CHANGES: a file may still hold a mutant, or the tree changed
                  during the run — the paths
@@ -127,8 +122,7 @@ Exit codes:
        record without --tree, `run` while the run recipe's app is up: run
        `autodev.py app down` first; `run` while a run on the old code
        (`autodev.py run … --old-code`) is going: `autodev.py run wait`
-       first; on a run that holds checks back, `held_back_checks: true` (an
-       experiment), a --files path under the held-back folder) — `ERROR: …`;
+       first) — `ERROR: …`;
        carry nothing forward
     3  record: KEPT — nothing recorded; run/wait: RUNNING
     run/wait also: 1 INCOMPLETE, 4 LEFT_CHANGES, 5 FAILING, 6 NOT_RUN,
@@ -143,7 +137,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import cmd_run, cmd_work, held_back, mutation_run, proc, testfiles
+from . import cmd_run, cmd_work, mutation_run, proc, testfiles
 from . import state as st
 from .cmd_checks import worktree_of
 from .cmd_work import print_tree
@@ -175,10 +169,6 @@ def add_arguments(parser):
                         help="run: this pass chose the set (measure the cold run anew)")
     chosen.add_argument("--extended", action="store_true",
                         help="run: this pass added mutants to the set")
-    parser.add_argument("--reviewer-wait", type=int, default=mutation_run.REVIEWER_WAIT,
-                        help="run: seconds the runner waits for a standard-risk run's "
-                             "reviewer to return before it plants a mutant "
-                             "(default %(default)s)")
     parser.add_argument("--wait", type=int, default=mutation_run.WAIT,
                         help="run/wait: seconds to wait for the runner (default %(default)s)")
 
@@ -220,20 +210,12 @@ def run(args):
         raise Fail("a run on the old code is going (`autodev.py run … --old-code`): wait "
                    "for it with `autodev.py run wait`; no mutation run starts until every "
                    "old-code run has ended", CANNOT_RUN, "ERROR")
-    held = held_back.held_files(state, ad, args.files)
-    if held:
-        # A held-back check stays out of the mutation run: its result there
-        # would be shown in the record (templates/held-back/verifier.md).
-        raise Fail(f"{', '.join(held)} is a held-back file: it is never given to the "
-                   "mutation run. Give --files the change's tests and the committed "
-                   "acceptance checks", CANNOT_RUN, "ERROR")
     # The scoped command, resolved now: a bad --files path is a usage error.
     wt = Path(state["worktree"])
     n, check = cmd_run.pick(state["settings"].get("gate", []), "test", None)
     scoped = bool(args.files) and cmd_run.PLACEHOLDER in str(check.get("files") or "")
     command = cmd_run.command_for(n, check, wt, args.files if scoped else None)
-    opts = {"command": command, "new_set": args.new_set, "extended": args.extended,
-            "reviewer_wait": max(args.reviewer_wait, 0)}
+    opts = {"command": command, "new_set": args.new_set, "extended": args.extended}
     deadline = time.monotonic() + max(args.wait, 0)
     if not mutation_run.start(ad, opts):
         while mutation_run.runner_alive(ad) and time.monotonic() < deadline:

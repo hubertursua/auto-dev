@@ -1,4 +1,4 @@
-"""Tests for `autodev.py app`, run as a subprocess the way the verifier runs it.
+"""Tests for `autodev.py app`, run as a subprocess the way the coder runs it.
 
 Run: python3 -m unittest tests.test_app -v   (from the repo root)
 
@@ -151,7 +151,7 @@ class AppCase(unittest.TestCase):
         if recipe is not None:
             settings["run_recipe"] = recipe
         (self.ad / "state.json").write_text(json.dumps({
-            "schema": 5, "worktree": str(self.wt), "repo": {"base": "main"},
+            "schema": 6, "worktree": str(self.wt), "repo": {"base": "main"},
             "settings": settings}))
         origin_file = self.ad / "profile-origin.json"
         if origin:

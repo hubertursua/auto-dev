@@ -3,11 +3,13 @@
 deleted, skipped, focused, weakened or tampered with, and new tests that assert
 nothing.
 
-Run by the verifier (Phase 6) on every pass (agents/verifier.md). Read-only: it
-never stages, edits or restores anything. Each
-finding is a claim for the verifier to judge against PLAN.md — a deleted test
-can be right when the spec removes that behavior — except ACCEPTANCE_*, which
-is never justified.
+Run by `autodev.py verify prep`, in the coder's verification (agents/coder.md).
+Read-only: it never stages, edits or restores anything. Each finding is a claim
+for the coder to judge against PLAN.md, and for the reviewer to check — a
+deleted test can be right when the spec removes that behavior. ACCEPTANCE_* is
+justified only by the reason given for that contract change (lib/contract.py
+lists every change to a check file against the sealed copy, with its reasons,
+for the reviewer and the user).
 
 Usage:
     python3 <skill-dir>/scripts/check-tests.py <worktree> --base <ref> [--tests-commit <sha>]...
@@ -22,10 +24,10 @@ files, read straight from disk. Paths under `.auto-dev/` are ignored.
 --tests-commit (repeatable, oldest first) names a commit that holds the
 acceptance checks: Phase 3 commits them before the build, and a repair or a fix
 the user asked for is a later tests commit. Every line a tests commit added
-stays protected (lib/protected.py): for each file, the last tests commit that
+is guarded (lib/protected.py): for each file, the last tests commit that
 touched it is the reference, and `git blame` there says which lines a tests
-commit wrote. The working tree may add lines around them, never change or
-remove one. A new file a tests commit added and nothing changed since is left
+commit wrote. A line the working tree changed or removed there is reported,
+whoever changed it. A new file a tests commit added and nothing changed since is left
 out of the rest of the audit.
 
 Findings (one per line on stdout, tab-separated: KIND, location, detail):
@@ -43,7 +45,7 @@ Findings (one per line on stdout, tab-separated: KIND, location, detail):
                          (runner configs, test helpers, and manifests such as
                          pyproject.toml, package.json, mix.exs, Cargo.toml): it
                          can exclude or skip tests without touching a test file;
-                         the verifier judges whether this change does
+                         the coder judges whether this change does
 
 Test files are recognized by name (`*_test.*`, `test_*.py`, `*.test.*`,
 `*.spec.*`, `*_spec.rb`, `*Test.java` …) or by a code file sitting under a
@@ -62,8 +64,8 @@ Exit codes:
     1  findings — each needs a justification tied to PLAN.md, or a correction
     2  usage error, not a git worktree, the base ref or a tests commit does
        not resolve
-    3  an acceptance test is missing or modified — never justified (takes
-       precedence over 1)
+    3  an acceptance test is missing or modified — justified only by the
+       reason given for that contract change (takes precedence over 1)
 """
 
 import argparse

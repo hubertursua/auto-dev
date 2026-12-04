@@ -5,8 +5,8 @@ folder, used for one command and removed, however the command ends.
 The copy is made with an index of its own (`git read-tree` and `git
 checkout-index` under GIT_INDEX_FILE), so the run's worktree, its index and
 its branches do not change: no checkout, no stash, no worktree entry, no git
-hook. The reviewer and the mutation run share the run's worktree while the
-verifier probes, and never see the copy. A content filter the repository
+hook. The mutation run shares the run's worktree while the coder probes, and
+never sees the copy. A content filter the repository
 configures does run as the files are written (one that fetches large files
 downloads them, into the repository's own object store), within EXPORT_TIMEOUT.
 
@@ -16,7 +16,8 @@ seeded env files as the worktree, so whatever they do outside the copy (create,
 migrate or reset a database, start a container, install something globally)
 happens again, from the old code, to the same resource the worktree uses. A
 repo where that matters turns these runs off (`old_code_runs: false`), and
-agents/verifier.md tells the verifier when to leave one out.
+templates/instructions/coder/old-code.md (step 7 of agents/coder.md's
+verification) tells the coder when to leave one out.
 
 What the copy cannot do is a result, never an error: `NotRun` carries the
 reason, and `run` saves it as `old code: could not run: <reason>`.
@@ -180,7 +181,7 @@ def export(worktree, cut, root):
 
 
 def copy_probes(ad, worktree, target):
-    """The verifier's probe files (<artifact-dir>/tmp/probes/), at the same
+    """The coder's probe files (<artifact-dir>/tmp/probes/), at the same
     path in the copy, so a command that names one finds it beside the old
     code. Nothing else of the artifact dir is copied."""
     try:

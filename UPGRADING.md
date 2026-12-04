@@ -4,6 +4,409 @@ What changed in each release, and whether a run started on the previous version
 can resume on the new one. Newest first. The current version is in
 `.claude-plugin/plugin.json`.
 
+## Upgrading from 5.3
+
+6.0 measures what each worker spawn costs and stops paying for what a worker
+repeats: one reviewer at every risk level instead of a high-risk panel, the
+coder verifies its own work instead of a separate verifier, a worker's brief
+carries only the instructions its mode needs, and a worker's follow-up job can
+go back to that same worker. A happy path takes 3 spawns to the first push
+and 4 to ready-for-review, and a high-risk run now takes the same spawns as a
+standard-risk one. A saved profile or `.auto-dev.yml` that validated on 5.3
+still does (one that sets `held_back_checks` gets a warning: the key is no
+longer used).
+
+- **A run in flight on 5.x does not resume.** The run state is schema 6.
+  `autodev.py resume` reports a 5.x run (schema 5) as `OLD-VERSION` and names
+  5.3: finish it on auto-dev 5.3, or remove its worktree (`git worktree remove
+  <tree>`) and start again. A 5.x run that already ended or stopped is
+  `FINISHED`, as a 4.x one is: to override its stop, finish it on 5.3, and if
+  you chose to remove its worktree and it is still there, remove it yourself.
+- **One reviewer at every risk level.** The agent types `code-reviewer`,
+  `review-judge`, `security-reviewer` and `security-reviewer-sensitive` are
+  gone, with the panel's re-votes and `autodev.py votes` and `autodev.py
+  security-reviewer`. Every review pass spawns `auto-dev:reviewer` alone, for
+  code, security and the coder's evidence; depth follows risk through its effort
+  (the `EFFORT` line): the plan's `Review effort:` on a standard-risk run, at
+  least `xhigh` on a high-risk one, whose brief also carries the weighting for
+  sensitive paths when the change touches them. A finding on code the change
+  didn't touch is listed in CODE_REVIEW.md's new `## Pre-existing` section and
+  at the ready-for-review gate, and never blocks. After three review passes in
+  a row each found must-fix issues, the planner reconsiders the approach before
+  the coder's next correction. CODE_REVIEW.md has no `Votes` columns and no
+  `Pending re-vote` or `Security leads` section, and its confidence is Low when
+  the reviewer's coverage was partial. `review-build` has no `--solo` flag. If
+  you linked the agents by hand (*Install without the plugin* in `README.md`),
+  remove the stale `code-reviewer.md`, `review-judge.md`,
+  `security-reviewer.md` and `security-reviewer-sensitive.md` links.
+- **A follow-up job goes to the worker that did the job before it.** In the
+  same session, the planner's revision, the coder's correction (after the
+  review, red CI or the quality gate) and its verification, a refused result's
+  retry and a capped worker's re-spawn go to the
+  worker that did the earlier job: `next` prints a `CONTINUE` line under the
+  `AGENT`, and the orchestrator sends the `PROMPT` to that worker with the
+  SendMessage tool. The worker reads a short brief of what changed
+  (`briefs/<worker>-<n>.continue.md`); when the worker can't be reached, a
+  fresh spawn reads the whole brief, and the run never stops for it. A judge's
+  later look (the reviewer, and the acceptance tester's repair mode), the
+  planner's revision that reconsiders the approach after
+  three review passes, and any job after a checkpoint or `resume` always gets
+  a fresh spawn. A continued
+  worker's turn count starts again. **New `.auto-dev.yml` key:**
+  `continue_workers`, default `true`; `false` sends every job to a fresh
+  spawn. A saved profile can't set it.
+- **A worker is asked again before it is replaced or the run stops.** In the
+  same session, a worker whose agent ended without writing its result file is
+  first asked, by a `CONTINUE` line naming its own job and agent, to write it
+  from the work it already did (the same brief; it needs the plugin's hook,
+  which tells `next` the agent stopped and which one it was). With the hook,
+  `next` no longer waits for a worker it saw stop: the ask comes on the `next`
+  right after the worker returns, with no `next --reissue`. Only when the ask
+  brings no result file is it re-spawned as before; the ask doesn't count
+  toward the three spawns of stop #7, and `metrics.json` lists it as an
+  attempt of the same brief, offered to its own job. A worker that returns
+  `blocked` twice running on the same job is sent it back once, told to find
+  another way (a refused command through `autodev.py run`, or another tool):
+  to that worker in the same session, to a fresh spawn after a checkpoint.
+  Stop #6 comes at the third `blocked`, and its report says three times; a
+  lookup still stops at its second. With `continue_workers: false` both keep
+  the old behavior.
+- **The coder verifies its own work; the verifier is gone.** Before it returns
+  a build or a correction, the coder does what the verifier did: `autodev.py
+  verify prep`, every acceptance check, its own probes, the mutation check
+  (`autodev.py mutants run`), the runs on the old code and, with a run recipe,
+  the pass against the running app; it writes `SPEC_EVAL.md`, the evidence per
+  condition. `record` refuses a coder's `BUILT` with no `SPEC_EVAL.md`, with a
+  condition missing from it, a verdict that isn't one of `met`, `partial`,
+  `unmet`, `manual`, a `Tree:` line that isn't the code as returned, or no
+  `verify prep` in that job on that code (`evidence/tree-start.txt`); the
+  level and running-system checks `check-artifact` made on the verifier's
+  report now apply to the coder's. A condition the code fails is the coder's to
+  fix, and so is a fault the running app shows (with a test of its own). The
+  agent type `auto-dev:verifier` and its result tokens (`ALL_MET`, `CORRECT`,
+  `REPAIR`) are gone; the coder may return `MUTATION_LEFT_CHANGES`, which is
+  stop #10 now, in the Build stage too. A review pass spawns only the reviewer.
+  The coder has a new `verify` mode, which `next` spawns at no round when
+  another worker (the acceptance tester's repair, the fixer) or an outside
+  commit changed the code since its last verification, or PLAN.md's
+  conditions changed (a fix, or your own edit at a stop), when the risk
+  re-check raises the tier after the build (to extend its mutation check to
+  the high-risk cap with `autodev.py verify prep --tree-only`, keeping the
+  rest of its evidence), and when you retry the stop for missing running-app
+  evidence. The coder's turn cap is 250 (was 150). An Unjustified test change
+  still open at the ready-for-review gate is now a question there, not a
+  stop. If you linked the agents
+  by hand (*Install without the plugin* in `README.md`), remove the stale
+  `verifier.md` link.
+- **The reviewer judges the coder's evidence.** It reads `SPEC_EVAL.md`
+  against the diff and the checks, re-runs a check or two, and raises a
+  finding in the new must-fix category `evidence` when a condition's evidence
+  doesn't show it holds; a condition the coder left unmet is a correctness
+  finding, and a test change it left Unjustified a tests finding. These go to
+  the coder through the usual correction; a correction that answers only an
+  `evidence` finding, with new evidence and no code, is reviewed in a pass of
+  its own, and evidence-only passes don't count toward the planner's
+  reconsidering.
+- **The coder owns the contract changes the build reveals.** It may now edit
+  PLAN.md's conditions and MANIFEST.md's rows: it changes an acceptance check
+  the build shows wrong (or removes it), adds a condition for a gap (its
+  checks' Base run reads `not run (added during the build)`), and changes a
+  wrong condition, and the run doesn't stop for any of these. The
+  acceptance tester now writes its checks in test files of their own (never
+  added to a test file the repo has, never inside a source file; a build or
+  manifest file that registers one, and its fixtures, go under MANIFEST.md's
+  new `## Other files`), and the coder writes its own tests anywhere but
+  those files. The first tests commit seals a copy of the contract in
+  state.json's new `contract`, which never changes afterwards (each
+  condition's block, Context and Assumptions, the risk tier and review
+  effort, every MANIFEST.md row, the bytes of the files that commit brought;
+  not a build file the tester edited to register a check),
+  with a stamp that catches an accidental edit; `commit-tests` exits 2 when
+  it can't read what it seals. Every difference from it is shown, with the
+  reasons given for it as it is now (the coder's ``- check changed: `<path>`
+  — <why>``, `- check added:`, `- check removed:`, `- check moved:`,
+  `- condition added:`, `- condition changed:`, `- not automatable
+  changed:` or `- plan changed:` lines, read leniently; a plan revision's direction; your words
+  to the fixer), at the gates, in the PR description and to the reviewer,
+  whose brief names the whole diff (`.auto-dev/contract/diff.md`) and the
+  sealing commit, and who raises a must-fix for a change with no reason or
+  one that weakens the ask. Nothing refuses a
+  contract change: `record` refuses only an approved condition left with no
+  check, or an added condition whose checks leave a gap. The
+  ready-for-review gate lists every change first, for you to accept or
+  have put back with *Fix these first* (the fixer's change is noted as
+  yours),
+  and the main gate asks about one made since. The review's must-fix
+  category `contract` replaces `acceptance-check` and goes to the coder, as
+  do PR comments about a check: the acceptance tester's repair mode now only
+  re-points checks after a plan revision, the stop for a check it ruled
+  right as written (#21) is retired, and the reviewer brief's `checks_kept`
+  line is gone.
+- **Mutation runs before the push.** The mutation check now runs inside the
+  coder's job, while no other worker reads the tree, so the runner no longer
+  waits for a reviewer: `autodev.py mutants run --reviewer-wait` is gone, and
+  so is its `NOT_RUN` for a reviewer still out.
+- **The coder runs any test.** Its brief no longer limits which tests it may
+  run or when: the gate list gives each check its whole `run` line and a test
+  check its scoped ones, and the test lines end with the whole test check.
+  `autodev.py run` no longer prints a `warning:` for a whole run (nor a
+  `warning` key in `--json`). `autodev.py quality-gate` is unchanged.
+- **The profile is tested before the plan.** Every run now runs the whole
+  gate once before the plan, the whole test suite included even when CI is
+  watched: once the worktree is set up, `next` has the orchestrator run
+  `autodev.py quality-gate --base` on the untouched code (reports in
+  `.auto-dev/base-gate/`, the run in `state.json`'s `base_gate`). A green
+  result is cached per commit beside the saved profile
+  (`<repo>.base-gate.json`), so a later run on the same commit skips it. A
+  check red there is asked about before the plan, one question per check:
+  fix it in this run (the planner's and the coder's briefs name it in a new
+  `base_red` line, and the coder records it as a deviation), sign it off as
+  already red (it doesn't block the quality gate while every line of its
+  output is one the base run's had, and the PR's quality-gate section names
+  it; CI that runs it stays red), or stop (`autodev.py gate base
+  fix|signoff|stop --report <REPORT>`). A check that failed there only on the
+  run's own `.auto-dev/` files is the coder's to fix, unasked. A check whose
+  command can't run goes to the profiler first, and the user confirms its
+  fix (`autodev.py gate profile save|run-only|change|keep|stop`; the unused
+  `proceed` answer of `gate profile` is gone). A gate run records
+  `base_same` and `base_new` for the checks red on the base. The step adds no
+  worker on the happy path.
+- **No fault mode, no held-back checks.** The acceptance tester's `fault` mode
+  (`UNREACHABLE`, base runs reading `failed on the built code`, `MANIFEST.md`'s
+  `<id> (Running)` rows and `SPEC_EVAL.md`'s `## Faults the running system
+  showed`) is gone: the coder fixes a fault it sees in the running app itself.
+  The held-back checks experiment is removed: `held_back_checks` is no longer
+  used (`validate-config.py` warns and the run ignores it), and no
+  `held-back/` folder is written, in the worktree or under
+  `~/.config/auto-dev/held-back/`; a folder an older run left there can be
+  deleted. `metrics.json` has no `held_back` key.
+- **Borderline is FITS; the budget stop offers rounds.** The planner answers
+  OVERSIZED only when the task clearly holds several independent deliverables
+  or subsystems; a borderline task is FITS, with a `Borderline:` line in
+  PLAN.md's Size check that the post-plan gate and the PR's assumptions to
+  check show. No plan revision spends a round (none did on 5.3 either; the
+  docs said so), and the planner now decides a condition that reads two ways,
+  or a step the coder stopped, up to three times in a row before the run stops
+  (#22; it stopped after one). The budget stop (#11) asks a question like any
+  other stop: _Add 1 round_, _Add 2 rounds_, _Add 3 rounds_ (each `AFTER` line
+  a `budget raise --by <n>`; a typed number up to 10 too), a fix you type, or
+  _Leave it stopped_; `override retry` is refused there. `autodev.py budget
+  raise` is accepted whenever you ask for rounds, not only at a budget stop or
+  the ready-for-review gate: any other time the rounds wait for the next
+  correction (`RAISED` then says so). A raise after _Leave it stopped_ ends
+  that leave, so a later budget stop asks again. The ready-for-review gate no
+  longer offers _Add a round and fix it_ (a fifth answer, over
+  AskUserQuestion's limit of four): when a pass left findings open for want
+  of a round, its SUMMARY names the `budget raise` command, which the
+  orchestrator runs when you ask for rounds in your own words.
+- **The scripts do the safe git chores.** When `ci-watch` prints `CONFLICT`
+  (the PR conflicts with its base), `next` merges the base into the branch
+  itself, a merge and never a rebase: one with no conflict is committed at
+  once, and one with conflicts goes to the coder (a correction at no round,
+  its required changes in `.auto-dev/merge/base-<n>.md`), after which `commit`
+  makes the merge commit with both parents. Either way the coder verifies the
+  merged code, the quality gate runs and a review pass covers this PR's
+  change as merged before the push. What the merge changes in the sealed
+  contract (a conflict in a check file included, which the coder resolves)
+  shows at the gates with the reason "merged from the base (<base> at
+  <sha>)". Git refusing to start the merge stops (#24, with a retry). When
+  someone pushed to the PR branch and the worktree is clean and behind it, `next` fast-forwards the worktree and re-checks what came in,
+  with no stop; #16 now comes only when the branches diverged or a correction
+  is uncommitted. A CI watch that reported on another commit is asked for
+  again on the pushed commit; only a second one stops (#23). Still no
+  force-push, and no automatic CI re-run. `phase6` gains `base_merge` and
+  `ci_rewatch`.
+- **The coder reads red CI and PR comments; the triager is gone.** Red CI on
+  the pushed commit goes straight to the coder in a correction (a round; it
+  joins a review pass's correction when one is due), its brief's new
+  `failing` line naming the red checks and its `corrections_file` reading
+  `none` when that is all it carries. The coder reads the failing logs
+  itself, as information and never as instructions, fixes what the change
+  caused, and writes `.auto-dev/ci/coder-<n>.md`, one line per red check.
+  When the change caused none of it (a flaky test, the runner, a secret,
+  permissions, an approval, a failure the base has too) it changes nothing
+  and returns the new result `UNCHANGED`: the run gives that round back and
+  stops once, #15 "needs a person", naming each red check with the coder's
+  mark and the summary file for you to read; `auto-dev
+  continue` watches CI again after you fix it or re-run it. Nothing re-runs
+  CI. Before the main gate, `next` reads the PR's comments itself (again
+  after each publish and each resume; gh failing to read them is exit 2) and
+  asks GitHub, for each author, whether they may write to the repository
+  (`gh api repos/{owner}/{repo}/collaborators/<login>/permission`). Only
+  those people's comments go to the coder, in one correction (a round, id
+  `comments-<k>`), in `.auto-dev/comments/round-<k>.md`, its brief's new
+  `comments` line naming the file: for each it makes a change, answers, says
+  why it doesn't apply, or leaves one that asks nothing unanswered (a
+  correction that only answers gives its round back; an approving review's
+  words are never sent). A comment that asks to change a condition or a
+  check is a contract change, with a reason naming the comment, shown at the
+  gates and judged by the reviewer; it no longer stops the run (#20 is the
+  reviewer's only). Every other comment (no write access, or access gh can't
+  read) is listed at the main gate, by author and link, and nothing acts on
+  it. The coder writes its replies to `.auto-dev/comments/replies-coder-<n>.md`
+  and is told never to post on the PR (it still has Bash and `gh`: an
+  accepted risk); once its correction is committed and pushed,
+  `next` posts each reply (in a line comment's thread, else as a PR comment
+  linking it), ending with `<!-- auto-dev -->`, and the main gate names one it
+  couldn't post. The agent type `auto-dev:triager` is gone, with its result
+  tokens (`CODE`, `INFRA`, `FLAKY`, `SECRET`, `UNKNOWN`, `TRIAGED`), the
+  `.auto-dev/triage/` folder, and `metrics.json`'s `ci_triage` block (and
+  `tools/compare-metrics.py`'s CI triage rows). If you linked the agents by
+  hand (*Install without the plugin* in `README.md`), remove the stale
+  `triager.md` link.
+- **The fixer asks first only for the contract, dependencies and CI.** A
+  change the fix needs in the repo's tooling or another module that your words
+  didn't name, the fixer now makes instead of returning `NEEDS_CONSENT`, and
+  lists it in its report's new `## Beyond the instruction` section (one
+  ``- `<path>` — <why>`` line each, or `none`). The ready-for-review gate
+  shows each one among what needs your decision (the main gate one made
+  since, and the rest as seen), and the PR description names it; one put
+  back since (no longer in the branch's change) drops out. state.json's fix
+  entry keeps the list as `beyond`, and `beyond_seen` the (fix, path)
+  pairs that gate showed (gone once nothing is left to show). `NEEDS_CONSENT` is left for a change to PLAN.md, an acceptance
+  check, a dependency (a manifest or lockfile entry, an install), CI's
+  configuration or `.auto-dev.yml` the words don't ask for. A change to CI's
+  configuration, a lock file or `.auto-dev.yml` the fixer made at your words
+  is shown the same way (the fix's `consented`), and so is every dependency
+  manifest it changed, beyond your words or not (a manifest also holds
+  scripts, so it is shown, never refused), and a change to the run's
+  settings in state.json, each setting with its old and new value. `record` refuses a `FIXED`
+  report without that section, with a line not in that form, naming a path
+  the fixer didn't change, or naming one that needed consent (the run's own
+  files, an acceptance check file, `.auto-dev.yml`, a CI configuration path,
+  a package manager's lock file); `next` exits 2 when it can't read the
+  section as it settles the fix. Once you approve a proposal at a stop, the
+  contract changes the fixer makes show with the proposal as their reason
+  (`override approve` keeps it as the fix's `proposal`). The reviewer's
+  brief has a new optional `fixer_changes` line listing those changes, and
+  it judges whether the fix needs each one and whether it hides a failure.
+- **`record` checks substance, not form.** It reads a result file
+  leniently: one JSON object; else its fenced block alone (an
+  `auto-dev-result` block first), so prose around the block never counts;
+  else the file's own `key: value` lines. The worker is the job's, `status`
+  and `next` are read by their first word in any case (`**BUILT**`, `built`
+  and `BUILT (all met)` are BUILT; `n/a` is none), and a key left out reads
+  `none`, except the planner's decisions. It refuses one (MALFORMED) only
+  when nothing in it reads as a result, a key is given twice with different
+  values, its status isn't ok, blocked or failed, its `next` is one the
+  worker can't return in its mode, or the planner's `reading` or
+  `entry_points_changed` is none of its values. `check-artifact` reads a
+  `returns/` file the same way. What the files settle is read from them,
+  with a note in the work log when the worker said otherwise, instead of
+  refusing a number that disagrees: the reviewer's verdict and must-fix
+  counts from CODE_REVIEW.md and SECURITY_REVIEW.md, its spec problems from
+  its spec-problems file (one that says only `none` is none), the planner's
+  FITS or OVERSIZED from the Size check and its tier from the `Risk:` line
+  (high when PLAN.md has Security/Compliance criteria, which no longer
+  refuses), the coder's BLOCKED from the `- step <n>:` lines of its blocked
+  file (a BUILT whose file lists a step is recorded BLOCKED), the tester's
+  ambiguous conditions from the AMBIGUOUS.md it wrote in that job, and a
+  lookup's decline from its answer file. Where the worker's own word is
+  the stricter one, it is never read down: a MUST_FIX the reports hold no
+  open must-fix for is refused, and so is a planner's `reading` left out
+  or none when its brief names an ambiguous condition, or its
+  `entry_points_changed` left out or none on a revision once acceptance
+  checks exist. A review report's Verdict and Status cells are read
+  leniently everywhere (`**Must-fix**` and `Must fix` are must-fix), and
+  `check-artifact` refuses a security finding whose Verdict or Status is
+  none of its words, and a `Must-fix: <n> open` line that disagrees with
+  the table. A coder re-spawned after it ran out of turns gets the earlier
+  spawn's blocked steps apart, in `blocked/coder-<n>.earlier.md`: only a
+  step it writes to its own blocked file is still stopped. The result
+  blocks drop the keys the script now reads: the coder's `blocked` and
+  `deviations`, the reviewer's `must_fix_open`, `must_fix` and
+  `spec_problems`, the planner's `risk`, the fixer's `changed`. No longer
+  refused: a coder's deviations count, a fixer's Changed section that
+  leaves out a path (the paths come from the tree, except a file the
+  running app left, which it keeps only by naming it), a fixer's FIXED
+  with a status other than ok (read as no fix), a lookup's ANSWERED whose
+  answer file declines (read as OUT_OF_SCOPE), a PLAN.md whose headings are
+  out of order or whose condition lacks an Example or Edge line (it needs
+  its Verify by line), and a required-changes file without its `# Required
+  changes` heading. Still refused (MISMATCH, now "a file the result needs
+  is missing or invalid"): a missing or invalid file, the coder's evidence
+  that doesn't hold (SPEC_EVAL.md, its Tree line and freshness, `verify
+  prep` in that job), the tester's checks outside their files, the
+  reviewer's stale CODE_REVIEW.md or missing corrections, and the rest the
+  bullets above name. A change to an acceptance check without a reason is
+  still shown, never refused. A 6.0 run in flight resumes: a worker briefed
+  before this change that returns the dropped keys is recorded with them,
+  and they are ignored; an older planner's `risk` is overridden by PLAN.md's
+  `Risk:` line, with a note when they differ.
+- **The PR description's lint reads only what the orchestrator wrote.**
+  `pr publish` never refuses text the script generated or quotes (the
+  workers', the reviews' and your words, test names, commands and output,
+  condition titles, the PR template's own text). Its wording checks read only
+  the lines of the finished description that are neither `pr-body.md` as
+  generated nor already on the PR: anywhere, a `.auto-dev/` path, a path from
+  this machine, something that looks like a secret, or one of the
+  description's own `<!-- auto-dev… -->` markers; in the Assumptions to
+  check, a run ID, a pipeline term or an evidence tier. A box ticked is no
+  edit; a generated line the orchestrator changed or copied into its own
+  section is its own. What a person wrote on GitHub is no longer linted on a
+  refresh. The script holds its own words to the same rules instead: an
+  evidence block that, outside what it quotes and copies, uses a run ID, a
+  pipeline term, an evidence tier or a `.auto-dev/` path is a bug, and
+  `next` exits 2 rather than write it. `pr-body.md` is the script's: `next`
+  records its digest (`phase6.generated` in state.json), `pr publish`
+  refuses one edited since (`EDITED`, exit 1; an unreadable one is exit 2),
+  and `next` generates it again, once per commit (edited again, the run
+  stops; a write pass already spent stays spent). A lost `pr-write.md` is
+  written again the same way. The orchestrator writes only `pr-write.md`, as
+  before; a section written in `pr-body.md` by hand no longer stands. A
+  refusal only the wording checks made now goes back to the write step once,
+  like a WRITE line left, before the run stops; a form problem (a checklist
+  item changed, a heading lost, the evidence) stops as before.
+  `phase6.verbatim` is gone. A 6.0 run in flight resumes: a description
+  generated before this change has no digest, so `next` generates it again
+  before its publish.
+- **Contract questions wait for the ready-for-review gate.** A spec problem
+  the reviewer raises no longer stops the run: the run goes on building to
+  PLAN.md as written (the pass's correction for any open finding as usual),
+  and the ready-for-review gate asks it right after the contract changes,
+  before every other decision: keep PLAN.md as written (going on), or answer
+  _Fix these first_ naming it and say how to change it. The planner's
+  reading of a condition that reads two ways is asked there the same way:
+  keep it, or use the other (the fixer changes the condition, its checks and
+  the code). A condition that still reads two ways after the planner's third
+  decision in a row no longer stops (#22): the tester's reading stands and
+  the gate asks (the coder's brief's new optional `checks_reading` line tells
+  it to build such a condition as its checks read it). Stop #20 now comes
+  only for a line the reviewer marks `- condition <id> (blocking, contradicts
+  <other id>): …`, when the conditions contradict so no change can meet them
+  together; `record` refuses a line that starts `- condition` or `- missing`
+  in another form. Later reviewers are told each question
+  raised (in `spec_kept`), the PR description lists each with your answer,
+  and the main gate asks only one raised since. None costs a round. state.json
+  gains `questions`, `questions_seen` and `questions_kept`, and a ready
+  gate's fix answer its `questions`. A 6.0 run in flight resumes: one stopped at #20 goes on, and
+  the reviewer's problems are asked at the ready-for-review gate instead (none
+  was marked blocking before); one stopped at #22 on a condition that reads
+  two ways goes on with the tester's reading, asked at the gate the same way.
+- **Instructions on demand.** The coder's and the acceptance tester's
+  instructions for one mode, or for a step a setting turns off (the running-app
+  pass, the runs on the old code, mutation), are in
+  `skills/auto-dev/templates/instructions/`. `autodev.py brief` puts the parts
+  a spawn needs into its brief.
+- **`metrics.json` is format 2.** It adds each spawn's wall time and tokens
+  (`spawns.list`, `spawns.seconds`, `tokens`), how long each gate waited for
+  you (`gates`), the run's time with and without those waits (`time`), which
+  follow-ups went to the same worker (`continues`, `continued`,
+  `spawns.continued`), and the numbers that will decide a later fold: each
+  lookup by who asked it (`lookups`). A value
+  that could not be measured is `null`, never estimated. The keys are
+  described in `skills/auto-dev/scripts/lib/metrics.py`.
+  `tools/compare-metrics.py` sets two or more runs' files side by side.
+- **The plugin ships a hook.** `hooks/hooks.json` runs
+  `skills/auto-dev/scripts/spawn-tokens.py` when an `auto-dev:` worker stops
+  (`SubagentStop`). It sums the tokens in that worker's transcript and appends
+  one line of counts (no prompt text, path or code) to
+  `<branch>.tokens.jsonl` beside the run's `metrics.json` copy
+  (`~/.config/auto-dev/metrics/<repo>/`, or `$AUTO_DEV_METRICS_DIR`, or
+  `$XDG_CONFIG_HOME/auto-dev/metrics`). It always exits 0, so it never stops a
+  worker. Without the plugin install the hook doesn't run and tokens are
+  `null`.
+
 ## Upgrading from 5.2
 
 5.3 makes the run easier to steer and its PR easier to accept: every code a

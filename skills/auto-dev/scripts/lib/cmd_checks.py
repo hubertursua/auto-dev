@@ -1,4 +1,4 @@
-"""autodev.py check-manifest / eval-status / security-reviewer.
+"""autodev.py check-manifest / eval-status.
 
 Mechanical reads of the workers' artifacts, so the orchestrator acts on a
 printed decision instead of judging the files itself. Each takes `--dir
@@ -16,26 +16,16 @@ check-manifest
     condition's Verify by (unless the Level cell says why); every condition with
     checks has base-run/<id>.txt with a Result for each check that fits its
     kind (pass-to-pass passed, fail-to-pass failed, `not re-run (repair)`
-    only for a check a tests commit already holds, and `failed on the built
-    code` only for a check the tester's fault mode wrote after the build, in
-    MANIFEST.md's Base run and in the base-run file alike); and every check's
+    only for a check a tests commit already holds), except a check added
+    during the build, once the contract is sealed (lib/contract.py): its Base
+    run reads `not run (added during the build)` and it needs no Result
+    (every check of a condition the approved contract in state.json lacks
+    reads so); and every check's
     file is
     in the worktree (the tester leaves its checks there, and `next` commits
     them). A check's Result is the
     base-run line for its exact test name, else the one line whose name
     contains it.
-    On a run that holds checks back (`held_back_checks: true`, an experiment;
-    lib/held_back.py) it also reads held-back/HELD_BACK.md, where the folder
-    is now (the artifact dir, or where the pipeline keeps it out of the
-    worktree): each condition with a fail-to-pass check has exactly one
-    held-back check or a `Not written` row, and a condition with none has
-    neither; a held-back check's file is under held-back/checks/, never in
-    the repo's test files, and MANIFEST.md lists none of them; its file's
-    name is no committed check file's, and its test name has three words or
-    more and neither is, holds, nor is part of a committed check's (case and
-    spacing aside); and held-back/base-run/<id>.txt has its Result,
-    a failure (`not re-run (repair)` only for one written before). On any
-    other run nothing of this is read.
     Prints `OK: <n> condition(s) covered`, or `GAPS: <n> condition(s) with
     gaps` with a `gap: <condition>: <why>` line for each gap and `respawn:
     <conditions>` naming what to re-spawn the tester for (Scope "ONLY
@@ -43,40 +33,30 @@ check-manifest
     Exit: 0 no gaps; 1 gaps.
 
 eval-status [--mutation-left-changes]
-    Turns SPEC_EVAL.md into one decision, printed as one token (pass the
-    verifier's MUTATION LEFT CHANGES report as a flag):
+    Turns SPEC_EVAL.md, the coder's evidence, into one decision, printed as
+    one token (pass the coder's MUTATION LEFT CHANGES report as a flag). It
+    is a summary for a person or a worker reading the report: `next` routes
+    nothing on it (the reviewer's findings carry what is open to the coder),
+    and `record` uses its reading to check that every condition has a row
+    with a valid verdict:
       STOP                    mutation left changes: stop and report the paths
-      CORRECT                 correct the coder (spend a round):
-                              each open condition and Unjustified finding is a
-                              `correct:` line
-      REPAIR                  only defective acceptance checks are open: repair
-                              mode for the `repair:` conditions
+      CORRECT                 open items for the code: each open condition and
+                              Unjustified finding is a `correct:` line
+      REPAIR                  only defective acceptance checks are open: the
+                              coder changes the `repair:` conditions' checks,
+                              with its reason (agents/coder.md)
       ALL_MET                 nothing open; manual conditions go to the ready gate
     A condition with a check listed under `## Defective acceptance checks` (as
     MANIFEST.md names it, `path` :: "test name", matched exactly; or by path
-    alone when only that condition has checks in that file) goes to `repair:`,
-    and so does a condition the section names as `held-back check for
-    condition <id>` (a held-back check is named by its condition alone).
+    alone when only that condition has checks in that file) goes to `repair:`.
     A `partial` one is settled by the repair alone; an `unmet` one (a check
     failed, maybe on a real bug) is also corrected. A listed check whose
     condition is met changes nothing. CORRECT with a `repair:` line means
-    repair those first, then correct. Also printed:
-    `manual:` (the manual conditions), a `survivor:` line per Mutation row,
-    to pass to the next verifier spawn, and `fault:` (the open conditions
-    listed under `## Faults the running system showed` whose Level is
-    `running system`: the running app contradicted them and no committed
-    check caught it, so the acceptance tester writes a check for each before
-    the coder's correction).
+    change those checks first, then correct. Also printed:
+    `manual:` (the manual conditions) and a `survivor:` line per Mutation
+    row, which the coder's next mutation pass reads.
     Exit: 0 a decision; 1 SPEC_EVAL.md is malformed or misses a condition
-    (re-spawn the verifier).
-
-security-reviewer
-    Prints the security reviewer to spawn: `auto-dev:security-reviewer-sensitive`
-    when PLAN.md's Security/Compliance criteria section lists any criterion (the
-    planner writes it only for a sensitive path), else
-    `auto-dev:security-reviewer`.
-    Exit: 0 printed; 1 PLAN.md is malformed (no `## Conditions` section or no
-    numbered condition); 2 PLAN.md is missing or unreadable.
+    (the coder writes it again).
 
 All exit 2 when they could not run (a file missing, unreadable) — never a pass.
 """
@@ -87,7 +67,7 @@ import tempfile
 from pathlib import Path
 
 from . import artifacts as art
-from . import held_back
+from . import contract
 from . import state as st
 from .output import CANNOT_RUN, FAILED, Fail, emit
 
@@ -125,9 +105,31 @@ def edge_is_real(edge):
 def check_manifest(args):
     ad = Path(args.dir)
     conditions = art.spec_conditions(ad / "PLAN.md")
+    gaps = manifest_gaps(ad, worktree_of(args))
+    if gaps:
+        ids = sorted(gaps, key=sort_key)
+        emit(args.json, "GAPS", f"{len(ids)} condition(s) with gaps",
+             gap=[f"{cid}: {why}" for cid in ids for why in gaps[cid]],
+             respawn=", ".join(ids))
+        return FAILED
+    emit(args.json, "OK", f"{len(conditions)} condition(s) covered")
+    return 0
+
+
+def manifest_gaps(ad, worktree):
+    """{condition id: [why, …]} for each condition MANIFEST.md leaves a gap in
+    (check_manifest's checks); {} when there is none. A condition the coder
+    added during the build (lib/contract.py) has no run on the old code:
+    each of its checks' Base run reads `not run (added during the build)`,
+    as may a check added later for an approved condition; neither needs a
+    base-run Result. Which conditions were added is read from the approved
+    copy in state.json, never from PLAN.md; before the seal no check may say
+    so."""
+    ad, worktree = Path(ad), Path(worktree)
+    conditions = art.spec_conditions(ad / "PLAN.md")
     rows, na_rows = art.manifest(ad / "acceptance" / "MANIFEST.md")
-    worktree = worktree_of(args)
     gaps = {}
+    added, sealed = added_conditions(ad)
 
     def gap(cid, why):
         if why not in gaps.setdefault(cid, []):
@@ -168,8 +170,21 @@ def check_manifest(args):
             if want and have and art.LEVELS.index(have) < art.LEVELS.index(want) \
                     and not explained:
                 gap(cid, f"a check is {have}, below Verify by {want}, with no reason")
-        if checks:
-            gap_base_run(ad, cid, checks, gap, committed_checks(ad))
+        if checks and cid in added:
+            for row in checks:
+                if not (contract.is_added(row) or row.get("Base run", "").strip()
+                        .startswith("not re-run (repair)")):
+                    gap(cid, "it was added during the build, so its checks never ran on "
+                             f"the old code: a check's Base run reads `{contract.ADDED_BASE}`")
+        elif checks:
+            for row in checks:
+                if contract.is_added(row) and not sealed:
+                    gap(cid, f"a check says `{contract.ADDED_BASE}`, but the checks are not "
+                             "committed yet: a check written before the code runs on the old "
+                             "code")
+            ran = [r for r in checks if not (sealed and contract.is_added(r))]
+            if ran:  # a check added during the build never ran on the old code
+                gap_base_run(ad, cid, ran, gap, committed_checks(ad))
         for row in checks:
             path = art.check_path(row["Check (path :: test name)"])
             if not path:
@@ -177,42 +192,26 @@ def check_manifest(args):
                 continue
             if not (worktree / path).is_file():
                 gap(cid, f"{path} is not in the worktree: write the check there")
-    held_back_gaps(ad, conditions, rows, gap)
-    if gaps:
-        ids = sorted(gaps, key=sort_key)
-        emit(args.json, "GAPS", f"{len(ids)} condition(s) with gaps",
-             gap=[f"{cid}: {why}" for cid in ids for why in gaps[cid]],
-             respawn=", ".join(ids))
-        return FAILED
-    emit(args.json, "OK", f"{len(conditions)} condition(s) covered")
-    return 0
+    return gaps
 
 
-def fault_briefed(ad):
-    """Whether an acceptance tester was briefed in fault mode in this run:
-    only then can a check have been written after the build."""
+def added_conditions(ad):
+    """(the conditions PLAN.md has that the approved contract in state.json
+    lacks: the ones added during the build, lib/contract.py; whether the
+    contract is sealed). After the seal a check added during the build may
+    belong to an approved condition too, or to one the user approved since."""
     try:
         state = st.load(ad)
     except st.StateError:
-        return False
-    return any(b.get("worker") == "acceptance-tester" and b.get("mode") == "fault"
-               for b in state.get("briefs") or [])
-
-
-def held_back_gaps(ad, conditions, rows, gap):
-    """The held-back checks' gaps, on a run that holds checks back (an
-    experiment: lib/held_back.py); nothing on any other run."""
+        return set(), False
+    approved = (state.get("contract") or {}).get("conditions")
+    if approved is None:
+        return set(), False
     try:
-        state = st.load(ad)
-    except st.StateError:
-        return
-    if not held_back.enabled(state):
-        return
-
-    def base_result(path, name):
-        return result_for(art.base_run_results(path), name)
-
-    held_back.manifest_gaps(ad, state, conditions, rows, gap, base_result)
+        now = {c["id"] for c in art.spec_conditions(Path(ad) / "PLAN.md")}
+    except art.ArtifactError:
+        now = set()
+    return {cid for cid in now if cid not in approved}, True
 
 
 def committed_checks(ad):
@@ -231,23 +230,13 @@ def gap_base_run(ad, cid, checks, gap, committed=frozenset()):
         gap(cid, f"no base-run/{path.name}")
         return
     results = art.base_run_results(path)
-    after_build = fault_briefed(ad)
     for row in checks:
         cell = row["Check (path :: test name)"]
         name = cell.split("::", 1)[-1].strip().strip('"').strip()
         result = result_for(results, name)
         kind = row.get("Kind", "").strip().lower()
-        built = result is not None and result.lower().startswith(art.BUILT_FAIL)
         if result is None:
             gap(cid, f"base-run/{path.name} has no Result for `{name}`")
-        elif (built or art.after_build(row)) and not after_build:
-            gap(cid, f"`{name}` says `{art.BUILT_FAIL}`, but no acceptance tester ran in "
-                     "fault mode: a check written before the code runs on the untouched "
-                     "tree")
-        elif built != art.after_build(row):
-            gap(cid, f"`{name}`: MANIFEST.md's Base run and base-run/{path.name} disagree "
-                     f"on whether it `{art.BUILT_FAIL}` (a check written after the build "
-                     "says so in both)")
         elif result.startswith("not re-run (repair)"):
             if art.check_path(cell) not in committed:
                 gap(cid, f"`{name}` says `not re-run (repair)`, but no tests commit holds "
@@ -275,12 +264,11 @@ def eval_status(args):
     token, fields = eval_decision(Path(args.dir), args.mutation_left_changes)
     message = {
         "STOP": "the mutation step may have left changes in the source: stop and "
-                "report the paths the verifier gave; build nothing more on this tree",
-        "CORRECT": f"{len(fields.get('correct', []))} open item(s): spend a round, "
-                   "then brief the coder" + (
+                "report the paths the coder gave; build nothing more on this tree",
+        "CORRECT": f"{len(fields.get('correct', []))} open item(s) for the code" + (
                        "; repair the listed checks first" if fields.get("repair") else ""),
-        "REPAIR": "only defective acceptance checks are open: repair mode for these "
-                  "conditions, then a verifier re-check",
+        "REPAIR": "only defective acceptance checks are open: the coder changes these "
+                  "conditions' checks, with its reason",
         "ALL_MET": "nothing open" + ("; the manual conditions go to the ready-for-review gate"
                                      if fields.get("manual") else ""),
     }[token]
@@ -298,7 +286,7 @@ def eval_decision(ad, mutation_left_changes=False):
     missing = [c["id"] for c in conditions if c["id"] not in verdicts]
     if missing:
         raise art.ArtifactError(f"SPEC_EVAL.md has no row for condition(s) "
-                                f"{', '.join(missing)}: re-spawn the verifier")
+                                f"{', '.join(missing)}: write a row for each")
     correct, repair, manual, open_ = [], [], [], []
     for cond in conditions:
         row = verdicts[cond["id"]]
@@ -311,13 +299,6 @@ def eval_decision(ad, mutation_left_changes=False):
             raise art.ArtifactError(f"SPEC_EVAL.md: condition {cond['id']} has verdict "
                                     f"`{row['Verdict']}`, not met/partial/unmet/manual")
     defective = defective_conditions(ad, ev["defective"]) if open_ else set()
-    # A fault the running-system pass showed that no committed check caught:
-    # only for an open condition the report says was exercised in the app.
-    exercised = {cid for cid, _, _ in open_
-                 if (lv := art.verified_level(verdicts[cid].get("Level", "")))["level"]
-                 == art.RUNNING_LEVEL and not lv["not_verified"]}
-    fault = [cid for cid in dict.fromkeys(f[0] for f in ev["running_faults"])
-             if cid in exercised and cid not in defective]
     for cid, verdict, evidence in open_:
         if cid in defective:
             repair.append(cid)
@@ -333,7 +314,7 @@ def eval_decision(ad, mutation_left_changes=False):
                                                     "Condition", "Judgment"))
                  for r in ev["survivors"]]
     fields = {"correct": correct, "repair": ", ".join(repair), "manual": ", ".join(manual),
-              "survivor": survivors, "fault": ", ".join(fault)}
+              "survivor": survivors}
     if correct:
         return "CORRECT", fields
     if repair:
@@ -353,8 +334,6 @@ def defective_conditions(ad, section):
     that condition has checks in that file."""
     if not section:
         return set()
-    # A held-back check is named by its condition alone, never by path or name.
-    held = {art.condition_id(c) for c in held_back.DEFECTIVE_RE.findall(section)}
     rows, _ = art.manifest(ad / "acceptance" / "MANIFEST.md")
     named = {(p.strip(), n.strip()) for p, n in CHECK_REF_RE.findall(section)}
     paths = {p.strip() for p in PATH_REF_RE.findall(section)}
@@ -366,27 +345,13 @@ def defective_conditions(ad, section):
             path, name = match.group(1).strip(), match.group(2).strip()
             checks.append((cid, path, name))
             owners.setdefault(path, set()).add(cid)
-    return held | {cid for cid, path, name in checks
+    return {cid for cid, path, name in checks
                    if (path, name) in named or (path in paths and owners[path] == {cid})}
 
 
 def security_criteria(ad):
     """PLAN.md's Security/Compliance criteria (`PS<n>.` conditions)."""
     return [c for c in art.spec_conditions(Path(ad) / "PLAN.md") if art.is_security(c["id"])]
-
-
-def security_agent(ad):
-    """The security reviewer to spawn: the sensitive one when PLAN.md lists any
-    Security/Compliance criterion. `next` and `security-reviewer` both use it."""
-    return ("auto-dev:security-reviewer-sensitive" if security_criteria(ad)
-            else "auto-dev:security-reviewer")
-
-
-@wrap
-def security_reviewer(args):
-    emit(args.json, "AGENT", security_agent(args.dir),
-         criteria=len(security_criteria(args.dir)))
-    return 0
 
 
 def git_add_intent(worktree, ad=None):

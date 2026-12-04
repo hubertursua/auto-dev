@@ -11,7 +11,10 @@ Usage:
     lib_cli.py add-intent --dir <artifact-dir> [--json]
 
 Prints and exits as autodev.py would: `WRITTEN`, `CLEAN` or `PROBLEMS` (exit
-1) for pr-body; the summary and the question for gate-summary, exit 1 when a
+1) for pr-body (`--check FILE` lints FILE as `pr publish` lints a finished
+description: once a description is generated, only what FILE adds to
+pr-body.md is held to the wording checks, and an edited pr-body.md is
+`EDITED`, exit 1); the summary and the question for gate-summary, exit 1 when a
 precondition fails; `WRITTEN <metrics.json>` and `COPIED <its copy>` for
 metrics (what `next` writes at exits 3 and 4); `MARKED <worktree>` for
 add-intent (the quality gate's and a review pass's intent-to-add);
@@ -49,7 +52,15 @@ def pr_body(args):
                   "`autodev.py pr publish`")
         return 0
     text = Path(args.check).read_text(encoding="utf-8")
-    problems = cmd_ship.lint_body(text, state)
+    # As `pr publish` lints a finished description (no live one): only the
+    # lines that are not pr-body.md's, as generated, are held to the wording
+    # checks. With no description generated, the whole file is.
+    own = None
+    body = state.get("phase6", {}).get("body")
+    if body and state["phase6"].get("generated"):
+        from lib import cmd_pr
+        own = cmd_pr.by_hand(text, cmd_pr.read_generated(state, body["path"]))
+    problems = cmd_ship.lint_body(text, state, own=own)
     if problems:
         emit(args.json, "PROBLEMS", f"{len(problems)} problem(s) in {args.check}",
              problem=problems)

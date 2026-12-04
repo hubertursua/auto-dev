@@ -87,48 +87,46 @@ worktree, so a default would find no run, or an old one.
 
 --old-code
     Runs the same command on the old code instead: in a throwaway copy of the
-    commit the worktree was cut from (the merge base of origin/<base> and
-    HEAD, as `verify prep` finds it), never in the worktree. The verifier
-    uses it to run a probe on the code as it was before the change. The copy
-    is made in the system's temporary folder with an index of its own, so the
-    run's worktree, its index and its branches are not changed (no checkout,
-    no stash, no worktree entry, no git hook; a content filter the repository
+    commit the worktree was cut from (the merge base of origin/<base> and HEAD,
+    as `verify prep` finds it), never in the worktree. The coder uses it to
+    run a probe on the code as it was before the change. The copy is made in
+    the system's temporary folder with an index of its own, so the run's
+    worktree, its index and its branches are not changed (no checkout, no
+    stash, no worktree entry, no git hook; a content filter the repository
     configures does run as the files are written, and one that fetches large
-    files downloads them), and it is removed when
-    the command ends, passes its timeout or `run` is stopped; a copy a killed
-    run left is removed by the next `--old-code` run for the same --dir (a
-    command that run had started may go on until its own end). Only the files
-    are isolated, never the environment: setup and the command run as you,
-    with the same seeded env files, so whatever they do outside the copy
-    (create, migrate or reset a database, start a container, a global
-    install) happens again from the old code, to the same resource the
-    worktree uses. `old_code_runs: false` in the profile or .auto-dev.yml
-    turns these runs off: `--old-code` then prints OLD_CODE_NOT_RUN and runs
-    nothing. Git commands run in the copy see no repository (the copy is not
-    a checkout, and GIT_CEILING_DIRECTORIES stops them at its root). The
-    copy holds the commit's files, the verifier's probe files
-    (<artifact-dir>/tmp/probes/, at the same path, so --files can name one)
-    and the untracked files setup seeded into the worktree (profile.md's
+    files downloads them), and it is removed when the command ends, passes its
+    timeout or `run` is stopped; a copy a killed run left is removed by the
+    next `--old-code` run for the same --dir (a command that run had started
+    may go on until its own end). Only the files are isolated, never the
+    environment: setup and the command run as you, with the same seeded env
+    files, so whatever they do outside the copy (create, migrate or reset a
+    database, start a container, a global install) happens again from the old
+    code, to the same resource the worktree uses. `old_code_runs: false` in the
+    profile or .auto-dev.yml turns these runs off: `--old-code` then prints
+    OLD_CODE_NOT_RUN and runs nothing. Git commands run in the copy see no
+    repository (the copy is not a checkout, and GIT_CEILING_DIRECTORIES stops
+    them at its root). The copy holds the commit's files, the coder's probe
+    files (<artifact-dir>/tmp/probes/, at the same path, so --files can name
+    one) and the untracked files setup seeded into the worktree (profile.md's
     `Worktree files seeded` line). The profile's `setup` commands run in it
-    first, in order, within 120 seconds in all. The command is resolved
-    against the worktree as without the flag (so a mistake in the arguments
-    is still exit 2), and then runs in the copy with a default timeout of 120
-    seconds. When it cannot run there (these runs are turned off, the cut
-    commit is not found, the copy can't be made or takes git more than 120
-    seconds, the commit has a submodule, which the copy would leave empty, a
-    --files path does not exist in the old code, a setup
-    command fails or setup takes too long), that is a result and not an
-    error: the output file holds `old code: could not run: <reason>` (then
-    the last lines a failed setup command printed), and `run` prints
-    `OLD_CODE_NOT_RUN` (exit 5). A command that ran prints PASSED, FAILED or
-    TIMED_OUT as usual, with `  tree: the old code: a copy of commit <sha>,
-    removed` after the scope line; its output goes to --out, or else to
-    <artifact-dir>/tmp/run/old-<gate-<n>|test>-<k>.txt. It prints no
-    whole-run warning, and a failed run is never counted as an attempt at
-    the check. It refuses (exit 2, nothing copied) while the run recipe's app
-    is up, and while a mutation run (`autodev.py mutants run`) is going or
-    left files to put back: their setup and tests would reach the same
-    services. `app up` and `mutants run` refuse in turn while it goes.
+    first, in order, within 120 seconds in all. The command is resolved against
+    the worktree as without the flag (so a mistake in the arguments is still
+    exit 2), and then runs in the copy with a default timeout of 120 seconds.
+    When it cannot run there (these runs are turned off, the cut commit is not
+    found, the copy can't be made or takes git more than 120 seconds, the
+    commit has a submodule, which the copy would leave empty, a --files path
+    does not exist in the old code, a setup command fails or setup takes too
+    long), that is a result and not an error: the output file holds `old code:
+    could not run: <reason>` (then the last lines a failed setup command
+    printed), and `run` prints `OLD_CODE_NOT_RUN` (exit 5). A command that ran
+    prints PASSED, FAILED or TIMED_OUT as usual, with `  tree: the old code: a
+    copy of commit <sha>, removed` after the scope line; its output goes to
+    --out, or else to <artifact-dir>/tmp/run/old-<gate-<n>|test>-<k>.txt. A
+    failed run is never counted as an attempt at the check. It refuses (exit 2,
+    nothing copied) while the run recipe's app is up, and while a mutation run
+    (`autodev.py mutants run`) is going or left files to put back: their setup
+    and tests would reach the same services. `app up` and `mutants run` refuse
+    in turn while it goes.
 
 --timeout <seconds>
     Stops the command after that many seconds (exit 3). With no --timeout,
@@ -138,21 +136,17 @@ worktree, so a default would find no run, or an old one.
     never less than 600 seconds (600 when none was measured). A check
     expected to run longer is given its own --timeout.
 
-Each run prints its scope on the line after the token:
-`  scope: tests|files|whole`, with ` — <why>` when --tests fell back or the
-check has no scoped form. When `run test` (or a `run gate` given --files or
---tests) ran the check whole and it has a scoped form that wasn't used, a
-`  warning:` follows: a whole run is for the quality gate only, then the
-filled-in scoped `run` lines to use instead and the profile's example test
-ID. The quality gate's own `run gate <n>`, with neither flag, never warns.
-Then `  timeout: <s>s — <why>` (the timeout it used: `--timeout`, the floor, or
-twice a measured whole run). A `run gate <n>` that fails or times out, whole or
-scoped, counts as an attempt at check <n>: it prints
-`  attempt: <k> of 3 failed for check <n>`, with ` — the third has failed: stop
-fixing it; it stays failing` once <k> is 3 or more. The count runs back over the
-`run gate <n>` runs since the newest file under <artifact-dir>/briefs/ was
-written (the current worker's spawn) and stops at one that passed; `run test`
-runs are never counted.
+Each run prints its scope on the line after the token: `  scope:
+tests|files|whole`, with ` — <why>` when --tests fell back or the check has no
+scoped form. A worker runs any check at any scope: whole, or scoped with
+--files or --tests. Then `  timeout: <s>s — <why>` (the timeout it used:
+`--timeout`, the floor, or twice a measured whole run). A `run gate <n>` that
+fails or times out, whole or scoped, counts as an attempt at check <n>: it
+prints `  attempt: <k> of 3 failed for check <n>`, with ` — the third has
+failed: stop fixing it; it stays failing` once <k> is 3 or more. The count runs
+back over the `run gate <n>` runs since the newest file under
+<artifact-dir>/briefs/ was written (the current worker's spawn) and stops at
+one that passed; `run test` runs are never counted.
 
 --show prints `COMMAND: <the command>` and runs nothing (exit 0), so a caller
 that passes the command on uses the one `run` would run.
@@ -170,8 +164,7 @@ time taken, and the output's last --tail lines (default 40):
     TIMED_OUT: `<command>` ran past <s>s and was stopped
     OLD_CODE_NOT_RUN: `<command>` could not run on the old code: <reason>
 With --json, `command`, `exit_code`, `seconds`, `output`, `lines`, `tail`,
-`scope` (`tests`, `files` or `whole`), `warning` (the whole warning text,
-its lines joined by newlines, or null), `timeout` (the seconds it used) and
+`scope` (`tests`, `files` or `whole`), `timeout` (the seconds it used) and
 `attempt` (the failed attempt's number, or null) and `tree` (--old-code's
 `tree:` line, else null).
 
@@ -195,9 +188,7 @@ Exit codes:
     4  RUNNING: wait only: the run is still going; run `run wait` again
     2  also: --old-code while the run recipe's app is up (`autodev.py app
        down` first), or while a mutation run is going or left files to put
-       back (`autodev.py mutants wait` first), or, on a run that holds checks
-       back (`held_back_checks: true`, an experiment), with a --files path
-       under the held-back folder; nothing is copied
+       back (`autodev.py mutants wait` first); nothing is copied
     5  OLD_CODE_NOT_RUN: --old-code only: the command could not run on the old
        code; the output file holds the reason. Never a pass, and not a failure
        of the command
@@ -577,24 +568,6 @@ def scoped_runs(ad, check, invocation="run test", forms=("files", "tests")):
     return runs
 
 
-def warning_text(ad, n, check, what, files, tests, scope):
-    """The warning for a whole run a worker made where a scoped form would do,
-    as one string (lines joined by newlines), or None."""
-    if scope != "whole" or (what != "test" and not files and not tests):
-        return None
-    unused = [f for f in ("files", "tests")
-              if has_form(check, f) and not (files if f == "files" else tests)]
-    runs = scoped_runs(ad, check, "run test" if what == "test" else f"run gate {n}",
-                       unused)
-    if not runs:
-        return None
-    ran = "the whole test check" if what == "test" else f"check {n} whole"
-    head = (f"this ran {ran}; a whole run is for the quality gate only. "
-            "Run only the tests you need with:")
-    return "\n".join([head] + [f"{line}  ({note})" if note else line
-                               for line, note in runs])
-
-
 def may_save(root, path):
     """Whether `path` (resolved) is a file under one of OUT_DIRS of the
     resolved artifact dir `root`: where `run` may save its output."""
@@ -898,12 +871,12 @@ def report(args, rec, tail, source=None):
     else:
         lines = read_output(source).splitlines()
     shown = lines[-tail:] if tail else []
-    token, message, warning = rec["token"], rec["message"], rec.get("warning")
+    token, message = rec["token"], rec["message"]
     if args.json:
         print(json.dumps({"result": token, "message": message, "command": rec["command"],
                           "exit_code": rec.get("exit_code"), "seconds": rec.get("seconds"),
                           "output": str(path), "lines": len(lines), "tail": shown,
-                          "scope": rec["scope"], "warning": warning,
+                          "scope": rec["scope"],
                           "timeout": rec.get("timeout"), "attempt": rec.get("attempt"),
                           "tree": rec.get("tree")},
                          indent=2, sort_keys=True))
@@ -915,11 +888,6 @@ def report(args, rec, tail, source=None):
     print(f"  scope: {rec['scope']}" + (f" — {why}" if why else ""))
     if rec.get("tree"):
         print(f"  tree: {rec['tree']}")
-    if warning:
-        first, *more = warning.split("\n")
-        print(f"  warning: {first}")
-        for line in more:
-            print(f"    {line}")
     if rec.get("timeout") is not None:
         why = rec.get("timeout_why")
         print(f"  timeout: {rec['timeout']:g}s" + (f" — {why}" if why else ""))
@@ -1055,13 +1023,7 @@ def main(args):
         return OK
     old = bool(args.old_code)
     if old:
-        from . import app_run, held_back, mutation_run
-        held = held_back.held_files(state, ad, args.files)
-        if held:
-            # The old code never sees a held-back check: it stays with the
-            # verifier and its own runs (templates/held-back/verifier.md).
-            raise Fail(f"{', '.join(held)} is a held-back file: it is never run on the old "
-                       "code. Run the probe's own files there", CANNOT_RUN, "ERROR")
+        from . import app_run, mutation_run
         if app_run.holder_alive(ad):
             # The old code's setup and the app would reach the same services.
             raise Fail("the run recipe's app is up (`autodev.py app up`): run `autodev.py "
@@ -1076,9 +1038,6 @@ def main(args):
                        "goes", CANNOT_RUN, "ERROR")
     label = "test" if args.what == "test" else f"gate-{n}"
     path = output_file(ad, args.out, f"old-{label}" if old else label)
-    # A probe on the old code is scoped by its caller: no whole-run warning.
-    warning = None if old else warning_text(Path(os.path.abspath(ad)), n, check,
-                                            args.what, args.files, args.tests, scope)
     if args.timeout is not None:
         timeout, timeout_why = args.timeout, "given with --timeout"
     elif old:
@@ -1086,7 +1045,7 @@ def main(args):
     else:
         timeout, timeout_why = default_timeout(ad, check)
     rec = {"pid": os.getpid(), "what": args.what, "check": n, "command": command,
-           "output": str(path), "scope": scope, "why": why, "warning": warning,
+           "output": str(path), "scope": scope, "why": why,
            "tail": tail, "timeout": timeout, "timeout_why": timeout_why,
            "flagged": bool(args.files or args.tests), "attempt": None,
            "old_code": old, "tree": None, "started": time.time()}

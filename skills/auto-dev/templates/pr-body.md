@@ -32,9 +32,9 @@ names, else `## Verification`, added after the template's sections.>
 - **Test strength:** <the tests caught <n> of <n deliberate bugs> | not run>
 <only when SPEC_EVAL.md lists one: - **Behavior changes to confirm:** <n>>
 
-<On the draft, before the verifier runs, the list is one line:
-"- **Requirements:** <n requirements>, not verified yet; the details list the
-tests written for each". Everything from here to the closing </details> before
+<When SPEC_EVAL.md, the coder's evidence, is not written yet, the list is one
+line: "- **Requirements:** <n requirements>, not verified yet; the details list
+the tests written for each". Everything from here to the closing </details> before
 _Quality gate_ is folded; only the list above shows until a reader opens it.>
 <details><summary>Details: how each requirement was checked, with the tests and their output</summary>
 
@@ -45,10 +45,6 @@ failed. They were committed on their own before the code. The agent writing the
 code could not change them and had to make them pass as written.
 <only when a test below reads "it was wrong and was corrected": A test later
 found wrong was corrected by a separate step and is marked as corrected below.>
-<only when a test below reads "Test written after the build": A test marked as
-written after the build was added when the running application showed a fault
-the earlier tests missed: it was run on the code as built, where it failed, and
-committed on its own before the fix.>
 <only when a fix the user asked for at a stop changed a file that holds these
 tests: A file holding these tests was changed at the user's instruction: see
 _Overrides by the user_.>
@@ -117,12 +113,6 @@ under _Not verified against the running system_ below.>
   Checked by running <what, in a few words>: expected <the expectation>, saw
   <the result>. <when no test could drive it: why>
   <details>…the same block…</details>
-- [x] **<condition a fault in the running application was fixed for>**
-  Test written after the build, for a fault seen in the running application:
-  [`<path>` › <test name>](<link>) — failed on the built code: <the one-line
-  reason> · now: passes
-  <details>…the same block, with: On the code as built, ran `<command>` before
-  the fix: and its output…</details>
 - [ ] **<condition>** — <partly met | not met>:
   <what holds, what doesn't, and why it is being shipped anyway>
   <when there is one: Test written before the code: [`<path>` › <test name>](<link>) —
@@ -146,7 +136,7 @@ system": one item per such requirement, from SPEC_EVAL.md's Level column>
 Nobody started the built application and used it for these requirements: what is
 said about them above rests on tests, or on nothing where it says so. Each says why:
 - **<condition, in the plan's own words>** <!-- auto-dev:quoted -->
-  <the verifier's reason: the profile has no run recipe, what kept the app from
+  <the coder's reason: the profile has no run recipe, what kept the app from
   starting, the way or step the recipe lacks, …>.
   <!-- /auto-dev:quoted -->
 
@@ -168,12 +158,6 @@ They caught <n>. <"Every one was caught." — or, per bug they missed:>
   the two apart, because <reason> | not caught: no test checks <the behavior>,
   so <the requirement above is partly met | it affects no requirement above>>
 <or: "Not run: <reason>." when the check was off or could not run>
-<only when the run held checks back (`held_back_checks: true`, an experiment):
-Experiment: <n> extra checks, one for a requirement each, written before the
-code and kept from the agent writing it. They are not in this PR. When the
-change was first verified, <n> of them failed although every test committed
-for its requirement passed; a separate check by the verifier caught <n> of
-those too. On this code <they all pass | <n> pass and <n> fail>.>
 
 <only when SPEC_EVAL.md lists a behavior change no condition asked for:>
 #### Behavior changes to confirm
@@ -215,7 +199,8 @@ The run stopped at these steps, and the user chose how it went on:
   <!-- /auto-dev:quoted -->
 
 ### Assumptions to check
-<the unresolved assumptions from PLAN.md a reviewer should sanity-check>
+<the unresolved assumptions from PLAN.md a reviewer should sanity-check, and its
+Size check's Borderline line when it has one>
 
 <!-- /auto-dev:evidence -->
 

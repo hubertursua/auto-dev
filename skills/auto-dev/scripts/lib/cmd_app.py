@@ -13,8 +13,10 @@ Usage:
                       [--grace <seconds>] [--wait <seconds>] [--tail <lines>]
                       [--json] [-- <arg> ...]
 
-The verifier (agents/verifier.md) uses the running app through this command
-only. It runs the commands of the profile's `run_recipe` (references/profiles.md),
+The coder (agents/coder.md, step 9 of _Verify your work_, whose pass is in
+templates/instructions/coder/running-system.md) uses the running app
+through this command only. It runs the commands of the profile's `run_recipe`
+(references/profiles.md),
 from state.json, exactly as written and in the run's worktree; never a command
 it is given. A caller adds only arguments (after `--`), each passed as one
 quoted word, as `autodev.py run` does. A recipe is run only when the run
@@ -512,7 +514,7 @@ def report_end(ad, wt, session, out, restore):
         session = {**session, "outcome": outcome, "restore": done}
     elif (outcome == "tree_changed" and session.get("restore") is None
           and session.get("recorded") is None):
-        # It stopped with nobody watching (the hold time, a dead verifier):
+        # It stopped with nobody watching (the hold time, a dead coder):
         # nothing is put back, but a new file is recorded all the same.
         session = {**session, "recorded": record_unwatched(ad, wt, session)}
     session = {**session, "reported": True}

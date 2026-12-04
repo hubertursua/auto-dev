@@ -11,7 +11,8 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA = 5  # 5.0: a 4.x run (schema 4) can't resume on it
+SCHEMA = 6  # 6.0: a 5.x run (schema 5) or a 4.x one (schema 4) can't resume on it
+OLD_SCHEMAS = {4: "4.x", 5: "5.x"}  # the release line an older schema belongs to
 STATE_FILE = "state.json"
 LEDGER = "WORK_LOG.md"
 
@@ -52,9 +53,9 @@ def new_state(task, repo, worktree, branch, settings, budget_total):
         "branch": branch,
         "artifact_dir": str(Path(worktree) / ".auto-dev"),
         "size": None,          # FITS | OVERSIZED, from the planner
-        "high_risk": None,     # True | False: the planner's tier, raised by the critic or the diff
+        "high_risk": None,     # True | False: the planner's tier, raised by the diff
         "phases": {str(n): {"status": "pending", "notes": ""} for n, _ in PHASES},
-        "gates": [],           # {gate, choice, reason, at}
+        "gates": [],           # {gate, choice, reason, at, asked: when `next` asked it}
         "notes": [],           # decisions and assumptions, {text, at}
         "budget": {"total": budget_total, "remaining": budget_total, "spends": []},
         "settings": settings,  # ci, ci_timeout, mutation_max, post_plan_gate, ...
@@ -69,7 +70,7 @@ MUTATION_MAX, MUTATION_STANDARD_MAX = 20, 3  # the caps' defaults (.auto-dev.yml
 
 
 def mutation_cap(state):
-    """The most mutants this run's verifier keeps across its passes; 0 is off.
+    """The most mutants this run's coder keeps across its verifications; 0 is off.
     A high-risk run gets `mutation.max`; a standard-risk run gets
     `mutation.standard_max`, never more than `mutation.max`, whose 0 turns
     mutation off on every run. A state written before 5.2 has no standard
@@ -111,8 +112,9 @@ def load(artifact_dir):
                          "state object")
     if state.get("schema") != SCHEMA:
         raise StateError(f"{path} has schema {state.get('schema')!r}, expected {SCHEMA}"
-                         + (": a run started on auto-dev 4.x, which this version "
-                            "can't resume" if state.get("schema") == 4 else ""))
+                         + (f": a run started on auto-dev {OLD_SCHEMAS[state['schema']]}, "
+                            "which this version can't resume"
+                            if state.get("schema") in OLD_SCHEMAS else ""))
     return state
 
 

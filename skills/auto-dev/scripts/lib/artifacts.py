@@ -40,8 +40,7 @@ def condition_id(text):
 
 
 # The folders where a run keeps one file per condition, named by its code.
-CONDITION_FOLDERS = ("acceptance/base-run", "held-back/base-run", "evidence",
-                     "evidence/old-code")
+CONDITION_FOLDERS = ("acceptance/base-run", "evidence", "evidence/old-code")
 LEGACY_FILE_RE = re.compile(r"C(S?)(\d+)(\.txt)")
 
 
@@ -170,8 +169,8 @@ def split_row(line, width=0):
     return cells
 
 
-# The table columns that hold a condition's ID (MANIFEST.md, SPEC_EVAL.md,
-# HELD_BACK.md; SPEC_EVAL.md's mutants and PLAN.md's test plan name it under
+# The table columns that hold a condition's ID (MANIFEST.md, SPEC_EVAL.md;
+# SPEC_EVAL.md's mutants and PLAN.md's test plan name it under
 # Condition, where MANIFEST.md has the condition's words instead).
 ID_COLUMNS = {"#", "Condition"}
 
@@ -254,7 +253,7 @@ def level_of(text):
 
 # SPEC_EVAL.md's Level column: the level a condition was actually verified at,
 # lowest first. `none` is "nothing was run for it". `running system` is the
-# verifier's running-system pass: the app was started by `autodev.py app` and
+# coder's running-system pass: the app was started by `autodev.py app` and
 # the condition exercised through it, which the checker confirms from that
 # script's transcript (cmd_work.level_problems).
 NO_LEVEL = "none"
@@ -377,22 +376,6 @@ def check_path(cell):
     return match.group(1).strip() if match else None
 
 
-# How the Base run of a check written after the build starts: the acceptance
-# tester's fault mode adds it once the running application showed a fault no
-# committed check caught, and proves it on the code as built, where it fails.
-# It never ran on the untouched tree, and never reads as if it had.
-BUILT_FAIL = "failed on the built code"
-# The Not automatable row (`<id> (Running)`) for such a fault that no test the
-# repo can run reaches: its proxy is the `autodev.py app do` call that showed it.
-RUNNING_ROW = "(Running)"
-
-
-def after_build(row):
-    """Whether MANIFEST.md row `row` is a check written after the build, for a
-    fault seen in the running application (its Base run starts BUILT_FAIL)."""
-    return row.get("Base run", "").strip().strip("`*_ ").lower().startswith(BUILT_FAIL)
-
-
 # A tester's scope that names its conditions: `ONLY conditions P1, PS2: <why>`.
 ONLY_RE = re.compile(r"ONLY conditions ([^:]+):")
 
@@ -426,7 +409,8 @@ def base_run_results(path):
 
 
 # SPEC_EVAL.md's section for what a probe showed the change alters without
-# a condition asking for it (agents/verifier.md, step 7): one bullet each.
+# a condition asking for it (templates/instructions/coder/old-code.md, in
+# step 7 of agents/coder.md's verification): one bullet each.
 BEHAVIOR_CHANGES = "Behavior changes no condition asked for"
 
 
@@ -475,61 +459,9 @@ def behavior_changes(body):
     return changes, []
 
 
-# SPEC_EVAL.md's section for a fault the running-system pass showed that no
-# committed check catches (agents/verifier.md, step 9): one bullet each,
-# `- <condition ID>: <what a user or caller gets, and what the condition says>`.
-RUNNING_FAULTS = "Faults the running system showed"
-FAULT_RE = re.compile(r"^[`*_\s]*(?:condition\s+)?(" + CONDITION_ID_PATTERN
-                      + r")[`*_\s]*:\s*(\S.*)$", re.IGNORECASE)
-
-
-def running_faults(body):
-    """([(condition id, what was seen)], problems) from the RUNNING_FAULTS
-    section's body: each `- <condition ID>: <text>` bullet, with the lines that
-    continue it (an earlier run's `2:` or `C2:` reads as `P2:`). A section that
-    says `None…`, as plain text or as its one bullet, lists none, and so does one
-    missing (a report
-    written before the section existed) or holding only the template's note (a
-    paragraph in `<…>`). Any other line is a problem, whether a bullet that
-    names no condition or text that is no bullet (`2: …`, `1. 2: …`): a fault
-    is never dropped for its format."""
-    faults, problems, current = [], [], None
-    head = f"`## {RUNNING_FAULTS}`"
-    for part in re.split(r"\n[ \t]*\n", (body or "").strip()):
-        part = part.strip("\n")
-        if part.strip().startswith("<") and part.strip().endswith(">"):
-            continue  # the template's own note, left in
-        current = None
-        for line in part.splitlines():
-            if not line.strip():
-                continue
-            if line.startswith(("- ", "* ")):
-                current = None
-                item = line[2:].strip()
-                if item.lower().startswith("none"):
-                    continue
-                match = FAULT_RE.match(item)
-                if match:
-                    current = [condition_id(match.group(1)), match.group(2).strip()]
-                    faults.append(current)
-                else:
-                    problems.append(f"{head}: `{item[:60]}` does not start with a "
-                                    "condition's ID and a colon (`- P2: …`)")
-            elif current is not None and line[:1] in " \t":
-                current[1] += " " + line.strip()
-            elif line.strip().lower().startswith("none"):
-                current = None
-            else:
-                current = None
-                problems.append(f"{head}: `{line.strip()[:60]}` is not a `- <condition "
-                                "ID>: …` line, a line that continues one (indented), or "
-                                "`None.`")
-    return [(cid, text) for cid, text in faults], problems
-
-
 def spec_eval(path):
     """SPEC_EVAL.md: {rows, integrity, survivors, defective, unresolved,
-    behavior_changes, running_faults}. A row has no `Level` key (verified_level
+    behavior_changes}. A row has no `Level` key (verified_level
     reads the cell) in a report written before the column existed."""
     text = read(path)
     head = text.split("\n## ")[0]
@@ -555,8 +487,7 @@ def spec_eval(path):
     return {"rows": rows, "integrity": integrity, "survivors": survivors,
             "defective": "" if defective.lower().startswith("none") else defective,
             "unresolved": unresolved, "mutation_line": mutation_line.strip(),
-            "behavior_changes": behavior_changes(find_section(text, BEHAVIOR_CHANGES))[0],
-            "running_faults": running_faults(find_section(text, RUNNING_FAULTS))[0]}
+            "behavior_changes": behavior_changes(find_section(text, BEHAVIOR_CHANGES))[0]}
 
 
 def header_line(text, prefix):
@@ -564,6 +495,63 @@ def header_line(text, prefix):
         if line.strip().startswith(prefix):
             return line.strip()
     return ""
+
+
+def cell_word(cell):
+    """A review table's Verdict or Status cell as a word to compare, read
+    leniently: markdown and case dropped, `Must fix` and `must_fix` read as
+    must-fix, a dash or nothing as "" (`**Must-fix**` is must-fix)."""
+    text = re.sub(r"[*`]", "", cell or "").replace("_", " ")
+    text = re.sub(r"\s+", " ", text).strip().lower()
+    text = re.sub(r"^must[\s-]*fix\b", "must-fix", text)
+    return "" if text in ("", "—", "–", "-", "n/a", "none") else text
+
+
+# SECURITY_REVIEW.md's Verdict words (templates/rubric.md), and the Status
+# words of a review's findings: open, fixed (with its run or pass), or none.
+SECURITY_VERDICTS = ("must-fix", "for the user", "advisory")
+REVIEW_STATUSES = ("open", "fixed")
+
+
+def status_known(cell):
+    """Whether a review row's Status cell reads as open, fixed or none."""
+    word = cell_word(cell)
+    return word == "" or any(word.startswith(s) for s in REVIEW_STATUSES)
+
+
+def is_open(cell):
+    return cell_word(cell).startswith("open")
+
+
+def security_rows(text):
+    """SECURITY_REVIEW.md's Findings rows (an ArtifactError when it has no
+    Findings table)."""
+    _, rows = first_table(find_section(text, "Findings") or "",
+                          ("ID", "Verdict", "Status"), "SECURITY_REVIEW.md")
+    return [r for r in rows if r.get("ID", "").strip()]
+
+
+def security_open(text):
+    """SECURITY_REVIEW.md's open must-fix findings (a refuted one aside),
+    each cell read by cell_word."""
+    return sum(1 for r in security_rows(text) if cell_word(r["Verdict"]) == "must-fix"
+               and is_open(r["Status"]) and cell_word(r.get("Verified", "")) != "refuted")
+
+
+def review_open(text):
+    """CODE_REVIEW.md's open rows in its `## Must-fix` table."""
+    body = find_section(text, "Must-fix") or ""
+    for header, rows in tables(body):
+        if "Status" in header:
+            return sum(1 for r in rows if is_open(r.get("Status", "")))
+    return 0
+
+
+def header_open(text):
+    """The open count a review report's `Must-fix: <n> open` line gives, or
+    None when it gives none."""
+    found = re.search(r"Must-fix:\s*(\d+)\s*open", header_line(text, "Must-fix:"))
+    return int(found.group(1)) if found else None
 
 
 # A quality-gate report's statuses (lint/<REPORT>.md's first line), and the
@@ -591,8 +579,9 @@ def lint_report(path):
 
 
 # PLAN.md's `Review effort:` line: the effort the planner recommends for
-# the Phase 6 code reviewers (`record` requires it on a FITS plan; anything
-# else read there, after a fix at a stop say, means high).
+# the Phase 6 reviewer (`record` requires it on a FITS plan; anything else
+# read there, after a fix at a stop say, means high). A high-risk run's
+# reviewer runs at xhigh whatever it says (cmd_next.review_effort).
 REVIEW_EFFORTS = ("high", "xhigh")
 DEFAULT_REVIEW_EFFORT = "high"
 REVIEW_EFFORT_RE = re.compile(r"^[-*_\s]*review effort[*_\s]*:[*_\s]*([^\s—–]*)",
@@ -609,12 +598,10 @@ def review_effort(text):
     return None
 
 
-# PLAN.md's and a plan review's `Risk:` line: the tier the planner proposes and
-# the critic confirms or raises.
+# PLAN.md's `Risk:` line: the tier the planner proposes, which its own review
+# of the draft may raise.
 RISKS = ("standard", "high")
 RISK_RE = re.compile(r"^[-*_\s]*risk[*_\s]*:[*_\s]*([^\s—–]*)", re.IGNORECASE)
-VERDICT_RE = re.compile(r"^[-*_\s]*verdict[*_\s]*:[*_\s]*([^\s—–]*)", re.IGNORECASE)
-BLOCKER_RE = re.compile(r"^###\s+(B\d+)\.?\s*(.*)$")
 
 
 def first_word(text, pattern):
@@ -630,44 +617,3 @@ def risk(text):
     """The first word of a `Risk:` line, lowercased, or None when there is none.
     The caller checks it is one of RISKS."""
     return first_word(text, RISK_RE)
-
-
-def plan_review(path):
-    """A plan review: {verdict, risk, blockers: [{id, text, evidence, change}],
-    problems}. `problems` lists what doesn't follow the template."""
-    text = read(path)
-    verdict = (first_word(text, VERDICT_RE) or "").upper()
-    tier = risk(text)
-    problems = []
-    if verdict not in ("APPROVE", "REVISE"):
-        problems.append(f"`Verdict:` must be APPROVE or REVISE (found: {verdict or 'nothing'})")
-    if tier not in RISKS:
-        problems.append(f"`Risk:` must be {' or '.join(RISKS)} (found: {tier or 'nothing'})")
-    body = find_section(text, "Blockers")
-    if body is None:
-        problems.append("no `## Blockers` section")
-        body = ""
-    if find_section(text, "Notes") is None:
-        problems.append("no `## Notes` section")
-    blockers, current = [], None
-    for line in body.splitlines():
-        m = BLOCKER_RE.match(line.strip())
-        if m:
-            current = {"id": m.group(1), "text": m.group(2).strip(), "evidence": "",
-                       "change": ""}
-            blockers.append(current)
-            continue
-        sub = re.match(r"^\s*[-*]\s*(Evidence|Change)\s*:\s*(.*)$", line, re.IGNORECASE)
-        if sub and current is not None:
-            current[sub.group(1).lower()] = sub.group(2).strip()
-    for b in blockers:
-        problems += [f"blocker {b['id']} has no `{key.title()}:` line"
-                     for key in ("evidence", "change") if not b[key]]
-    if len(blockers) > 7:
-        problems.append(f"{len(blockers)} blockers: at most 7 (more means the plan should "
-                        "be redone; say so as one blocker)")
-    if verdict == "APPROVE" and blockers:
-        problems.append(f"verdict APPROVE but {len(blockers)} blocker(s) listed")
-    if verdict == "REVISE" and not blockers:
-        problems.append("verdict REVISE but no `### B<n>.` blocker listed")
-    return {"verdict": verdict, "risk": tier, "blockers": blockers, "problems": problems}

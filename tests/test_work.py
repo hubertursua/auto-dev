@@ -3,32 +3,36 @@
 Run: python3 -m unittest discover -s tests -v   (from the repo root)
 """
 
+import hashlib
 import json
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import sys
-import time
 import unittest
 from datetime import datetime
+from importlib import import_module
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_autodev import SCRIPTS, RunCase
+from test_autodev import ROOT, SCRIPTS, RunCase
 from test_autodev import RunCase as InitCase
 from test_parsers import (
-    CODE_REVIEW,
     FIXTURES,
-    HELD_BACK_NAMES,
     MANIFEST,
     PLAN,
     SECURITY_REVIEW,
     SPEC_EVAL,
-    held_back_folder,
-    held_back_section,
 )
+
+
+def print_tree(worktree):
+    """The worktree's tree hash, as check-fresh.py prints it (and `record` reads it)."""
+    return subprocess.run([sys.executable, str(SCRIPTS / "check-fresh.py"), "--print-tree",
+                           str(worktree)], capture_output=True, text=True,
+                          check=True).stdout.strip()
+
 
 # The fixture plan at standard risk: no Security/Compliance criteria.
 PLAN_NO_SECURITY = PLAN.replace("Risk: high", "Risk: standard").split(
@@ -36,26 +40,55 @@ PLAN_NO_SECURITY = PLAN.replace("Risk: high", "Risk: standard").split(
 PLANNED = {"risk": "high", "reading": "none", "entry_points_changed": "no"}
 
 
-def plan_review(verdict="APPROVE", risk="high", blockers=()):
-    """A plan critic's review file; `blockers` are (evidence, change) pairs."""
-    rows = "".join(f"### B{i}. the plan misses case {i}\n- Evidence: {ev}\n- Change: {ch}\n\n"
-                   for i, (ev, ch) in enumerate(blockers, 1)) or "none\n\n"
-    return (f"# Plan review — review\n\nVerdict: {verdict}\nRisk: {risk} — right\n\n"
-            f"## Blockers\n{rows}## Notes\nnone\n")
 # The result keys most tests leave at their default: nothing found.
-DEFAULT_KEYS = {"coder": {"deviations": "0"}, "verifier": {"spec_problems": "0"},
-                "review-judge": {"spec_problems": "0"},
-                "security-reviewer": {"spec_problems": "0"},
-                "security-reviewer-sensitive": {"spec_problems": "0"},
-                "triager": {"spec_problems": "0"}}
+DEFAULT_KEYS = {"coder": {"deviations": "0"}}
 CORRECTION = ("# Required changes\n1. Show the due date next to the title in src/list.ts\n"
               "   Where: `src/list.ts:12` — the row renderer\n")
 
 
-# A MANIFEST.md row for a check written after the build (fault mode).
-FAULT_ROW = ('| 1 | due date shown | `src/due.acceptance.test.ts` :: "lists the due '
-             'date" | Other: the list shows it | integration | fail-to-pass | failed '
-             "on the built code: no due date in the list |\n")
+# The parts of a worker's instructions only some spawns need
+# (lib/instructions.py), and each worker's whole instructions, with every part
+# in its place: the agent files as 5.3.0 shipped them, before the parts moved
+# out. A deliberate change to a rule edits the fixture the same way, in the
+# same PR.
+PARTS_DIR = SCRIPTS.parent / "templates" / "instructions"
+AGENTS_WHOLE = Path(__file__).resolve().parent / "fixtures" / "agents-whole"
+PART_LINE = re.compile(r"^[ \t]*\{\{(part_[a-z_]+)\}\}[ \t]*\n", re.MULTILINE)
+PART_SLOT = re.compile(r"the brief's `(part_[a-z_]+)` line")
+# The one paragraph the move added to each agent file: how a part reaches it.
+PART_NOTE = ("A double-braced `part_…` name on a line of its own stands for more of these "
+             "instructions, which only some spawns need: its line in the brief carries them "
+             "in full when this spawn needs them, and reads `none` when it does not. Follow "
+             "them where the name stands, as if they were written there.")
+
+
+def part_files(worker):
+    """{slot: [the text of each part that slot carries]}, from the part files."""
+    found = {}
+    for path in sorted((PARTS_DIR / worker).glob("*.md")):
+        first, _, body = path.read_text().partition("\n")
+        found.setdefault(PART_SLOT.search(first).group(1), []).append(body)
+    return found
+
+
+def put_together(text, values):
+    """`text` with each part's slot line replaced by its value (a value that
+    reads `none` leaves nothing), and the parts' own slot lines in turn."""
+    def place(match):
+        value = values.get(match.group(1), "none")
+        return "" if value == "none" else put_together(value.rstrip("\n") + "\n", values)
+    return PART_LINE.sub(place, text)
+
+
+def words(text):
+    return text.split()
+
+
+def whole_instructions(worker):
+    """agents/<worker>.md with every part that could go there in its place."""
+    text = (SCRIPTS.parents[2] / "agents" / f"{worker}.md").read_text()
+    return put_together(text, {slot: "\n".join(bodies)
+                               for slot, bodies in part_files(worker).items()})
 
 
 class WorkCase(RunCase):
@@ -83,7 +116,12 @@ class WorkCase(RunCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return int(Path(r.stdout.split("BRIEF:")[1].split()[0]).stem.rsplit("-", 1)[1])
 
-    def returned(self, worker, n, status="ok", **data):
+    def returned(self, worker, n, status="ok", evidence=True, **data):
+        """Write job <worker>-<n>'s result file. A coder's BUILT carries its
+        evidence: SPEC_EVAL.md on the tree as it is now, unless `evidence` is
+        false (the test wrote its own)."""
+        if worker == "coder" and status == "ok" and data.get("next") == "BUILT" and evidence:
+            self.evidence()
         path = self.dir / "returns" / f"{worker}-{n}.json"
         path.parent.mkdir(exist_ok=True)
         path.write_text(json.dumps({"worker": worker, "status": status,
@@ -105,6 +143,15 @@ class WorkCase(RunCase):
             tree="0" * 40, v1=v1, v2="met", e2="x", judgment="Justified",
             defective=defective))
 
+    def evidence(self, v1="met", defective="None.", tree=None):
+        """The coder's SPEC_EVAL.md, on the code as it is now (or `tree`), and
+        the tree `verify prep` noted (evidence/tree-start.txt)."""
+        now = print_tree(self.worktree)
+        self.write("evidence/tree-start.txt", now + "\n")
+        self.write("SPEC_EVAL.md", SPEC_EVAL.format(
+            tree=tree or now, v1=v1, v2="met", e2="x",
+            judgment="Justified", defective=defective))
+
 
 class BriefTest(WorkCase):
     def setUp(self):
@@ -114,6 +161,40 @@ class BriefTest(WorkCase):
         state = self.state()
         state["settings"]["ci"] = "github-actions"
         self.write_state(state)
+
+    def test_a_follow_up_s_short_brief_lists_what_changed_beside_the_whole_one(self):
+        # `next` offers a follow-up to the worker that did the job before it:
+        # the whole brief is written as for any spawn (a fresh one reads it),
+        # and the short one beside it holds only the lines that changed.
+        sys.path.insert(0, str(SCRIPTS))
+        try:
+            from lib import briefs, cmd_work
+        finally:
+            sys.path.remove(str(SCRIPTS))
+        self.job("planner", "write")
+        self.job("planner", "revise", direction="store dates in UTC")
+        whole = self.dir / "briefs" / "planner-2.md"
+        before = whole.read_text()
+        state = self.state()
+        first, second = state["briefs"]
+        since = cmd_work.write_since(self.dir, second, first)
+        self.assertEqual(since, self.dir / "briefs" / "planner-2.continue.md")
+        self.assertEqual(second["continues"], "planner-1")
+        self.assertEqual(whole.read_text(), before)  # the fresh spawn's brief, unchanged
+        # render's inverse: the whole brief reads back as written.
+        self.assertEqual(briefs.parse(before), self.brief_values(whole))
+        short = briefs.parse(since.read_text())
+        self.assertEqual(short, {"mode": "revise", "direction": "store dates in UTC",
+                                 "result_file": str(self.dir / "returns" / "planner-2.json")})
+        self.assertIn(f"The whole brief is {whole}.", since.read_text())
+        prompt = cmd_work.prompt_for(whole, since, first)
+        self.assertTrue(prompt.startswith(f"Your brief is at {whole}. If you did planner "
+                                          "#1 earlier in this conversation, read only "
+                                          f"{since} instead"), prompt)
+        # No brief file to compare with: no short brief, a fresh spawn only.
+        (self.dir / "briefs" / "planner-1.md").unlink()
+        self.assertIsNone(cmd_work.write_since(self.dir, {"worker": "planner", "n": 2},
+                                               first))
 
     def test_planner_brief_fills_its_slots_from_state(self):
         r = self.cmd("brief", "planner", "--mode", "write")
@@ -130,18 +211,51 @@ class BriefTest(WorkCase):
         self.cmd("brief", "planner", "--mode", "write")
         self.assertTrue((self.dir / "briefs" / "planner-2.md").exists())
 
-    def test_the_critic_s_review_file_is_filled_and_the_planner_s_is_optional(self):
-        r = self.cmd("brief", "plan-critic", "--mode", "review")
+    def test_the_planner_reads_its_self_review_once_its_draft_is_written(self):
+        # The checklist is a file the write-mode section names, read once the
+        # draft is written: neither the brief nor any other section carries it.
+        r = self.cmd("brief", "planner", "--mode", "write")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        values = self.brief_values(self.dir / "briefs" / "plan-critic-1.md")
-        self.assertEqual(values["review_file"], str(self.dir / "plan-review" / "1.md"))
-        self.assertEqual(values["task"], "Add due dates to todos")
-        r = self.cmd("brief", "plan-critic", "--mode", "recheck", "--set",
-                     f"earlier={self.dir}/plan-review/1.md")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        values = self.brief_values(self.dir / "briefs" / "plan-critic-2.md")
-        self.assertEqual(values["earlier"], f"{self.dir}/plan-review/1.md")
-        self.assertEqual(values["review_file"], str(self.dir / "plan-review" / "2.md"))
+        path = self.dir / "briefs" / "planner-1.md"
+        values = self.brief_values(path)
+        checklist = Path(values["skill_dir"]) / "templates" / "plan-self-review.md"
+        text = checklist.read_text()
+        self.assertTrue(text.startswith("<!-- auto-dev: "), text[:80])
+        body = text.split("-->", 1)[1]
+        self.assertTrue(body.lstrip().startswith("# Review your plan\n\nRe-read the task as "
+                                                 "if you hadn't written this plan"), body[:200])
+        for check in ("The ask, whole and no more", "Conditions a test can decide",
+                      "Grounded in the code", "Covered both ways",
+                      "Checked where it is seen", "Only what the condition states",
+                      "Risk", "Size and order"):
+            self.assertIn(f"**{check}.**", body)
+        agent = (ROOT / "agents" / "planner.md").read_text()
+        named = "{{skill_dir}}/templates/plan-self-review.md"
+        sections = re.split(r"^## ", agent, flags=re.MULTILINE)
+        holding = [sec.split("\n", 1)[0] for sec in sections if named in sec]
+        self.assertEqual(holding, ["Mode: write", "Mode: revise"])
+        write = next(sec for sec in sections if sec.startswith("Mode: write"))
+        self.assertIn("Once PLAN.md is written, and not before", write)
+        self.assertNotIn("critic", agent.lower())
+        self.assertIn("Edit", agent.split("---")[1].split("tools:")[1].splitlines()[0])
+        # In revise mode the revision that writes a kept OVERSIZED plan's steps
+        # (the one `next` sends with FITS_DIRECTION) reviews the whole plan; the
+        # one that reconsiders the approach after three review passes runs only
+        # the checks on the steps, since the conditions and size stay.
+        revise = next(sec for sec in sections if sec.startswith("Mode: revise"))
+        self.assertIn("When it has you write the plan's steps (an OVERSIZED plan kept as "
+                      "one PR),\nreview the whole plan once they are written", revise)
+        self.assertIn("run only its checks 3 and 4 (grounded in the code, covered both "
+                      "ways) on the steps you changed", " ".join(revise.split()))
+        sys.path.insert(0, str(SCRIPTS))
+        try:
+            from lib import cmd_next
+        finally:
+            sys.path.remove(str(SCRIPTS))
+        self.assertIn("the user kept this as one PR", cmd_next.FITS_DIRECTION)
+        self.assertIn("write the steps", cmd_next.FITS_DIRECTION)
+        self.assertIn("An OVERSIZED plan\nthat stops at its size check has no steps: skip "
+                      "checks 3 and 4", body)
 
     def tester_brief(self):
         r = self.cmd("brief", "acceptance-tester", "--mode", "write", "--set",
@@ -185,12 +299,12 @@ class BriefTest(WorkCase):
                          'src/sort.acceptance.test.ts (tests: "sorts earliest first")')
 
     def test_missing_caller_slots_are_refused(self):
-        r = self.cmd("brief", "code-reviewer", "--mode", "review")
+        r = self.cmd("brief", "reviewer")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("--set reviewer=...", r.stderr)
         self.assertIn("--set scope=...", r.stderr)
+        self.assertIn("--set tree=...", r.stderr)
         self.assertFalse((self.dir / "briefs").exists() and
-                         list((self.dir / "briefs").glob("code-reviewer-*")))
+                         list((self.dir / "briefs").glob("reviewer-*")))
 
     def test_mode_and_unknown_slots_are_checked(self):
         self.assertEqual(self.cmd("brief", "planner").returncode, 1)
@@ -202,13 +316,13 @@ class BriefTest(WorkCase):
         r = self.cmd("brief", "planner", "--mode", "revise", "--set", "direction=use UTC")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         values = self.brief_values(self.dir / "briefs" / "planner-1.md")
-        self.assertEqual(values["review_file"], "none")
+        self.assertEqual(values["ambiguous"], "none")
         self.assertEqual(values["direction"], "use UTC")
 
-    def test_a_standard_risk_verifier_probes_and_gets_the_small_mutation_cap(self):
-        r = self.cmd("brief", "verifier", "--set", "mode=first pass")
+    def test_a_standard_risk_coder_gets_the_small_mutation_cap(self):
+        r = self.cmd("brief", "coder", "--mode", "build")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        values = self.brief_values(self.dir / "briefs" / "verifier-1.md")
+        values = self.brief_values(self.dir / "briefs" / "coder-1.md")
         self.assertEqual(values["mutation_cap"], "3 (a standard-risk run)")
         self.assertNotIn("probes", values)
         # A state from before the setting existed allows runs on the old code.
@@ -216,18 +330,18 @@ class BriefTest(WorkCase):
         state = json.loads((self.dir / "state.json").read_text())
         state["settings"]["old_code_runs"] = False
         (self.dir / "state.json").write_text(json.dumps(state))
-        r = self.cmd("brief", "verifier", "--set", "mode=first pass")
+        r = self.cmd("brief", "coder", "--mode", "build")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        values = self.brief_values(self.dir / "briefs" / "verifier-2.md")
+        values = self.brief_values(self.dir / "briefs" / "coder-2.md")
         self.assertTrue(values["old_code_runs"].startswith(
             "not allowed (`old_code_runs: false`): run none"), values)
 
-    def test_the_verifier_s_brief_carries_the_run_recipe_or_why_there_is_none(self):
+    def test_the_coder_s_brief_carries_the_run_recipe_or_why_there_is_none(self):
         def slot():
-            r = self.cmd("brief", "verifier", "--set", "mode=first pass")
+            r = self.cmd("brief", "coder", "--mode", "build")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             n = Path(r.stdout.split("BRIEF:")[1].split()[0]).stem.rsplit("-", 1)[1]
-            text = (self.dir / "briefs" / f"verifier-{n}.md").read_text()
+            text = (self.dir / "briefs" / f"coder-{n}.md").read_text()
             return text.split("\nrun_recipe: ", 1)[1].split("\nskill_dir:")[0]
         # A run started before the key existed: not run, with the reason.
         self.assertEqual(slot(), "none — the profile has no run recipe (`run_recipe`)")
@@ -251,22 +365,22 @@ class BriefTest(WorkCase):
         self.write_state(state)
         self.assertEqual(slot(), "none — the run recipe is turned off (`run_recipe: none`)")
 
-    def test_verifier_brief_carries_the_last_survivors(self):
+    def test_coder_brief_carries_the_last_survivors(self):
         state = json.loads((self.dir / "state.json").read_text())
         state["high_risk"] = True
         (self.dir / "state.json").write_text(json.dumps(state))
         (self.dir / "SPEC_EVAL.md").write_text(SPEC_EVAL.format(
             tree="0" * 40, v1="met", v2="met", e2="x", judgment="Justified",
             defective="None."))
-        r = self.cmd("brief", "verifier", "--set", "mode=re-check",
+        r = self.cmd("brief", "coder", "--mode", "verify",
                      "--set", "what_changed=a correction")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        text = (self.dir / "briefs" / "verifier-1.md").read_text()
+        text = (self.dir / "briefs" / "coder-1.md").read_text()
         self.assertIn("| M2 | `src/sort.ts:4` |", text)
         self.assertIn("mutation_cap: 20", text)
         self.assertEqual([ln for ln in text.splitlines() if ln.startswith("probes:")], [])
         modes = [ln for ln in text.splitlines() if ln.startswith("mode:")]
-        self.assertEqual(modes, ["mode: re-check"])
+        self.assertEqual(modes, ["mode: verify"])
 
     def test_cut_is_the_literal_merge_base(self):
         # A worker's git commands use the sha itself: a headless run refuses
@@ -276,9 +390,9 @@ class BriefTest(WorkCase):
         (self.worktree / "late.txt").write_text("x\n")
         self.sh("git", "-C", str(self.worktree), "add", "late.txt")
         self.sh("git", "-C", str(self.worktree), "commit", "-q", "-m", "late")
-        r = self.cmd("brief", "verifier", "--set", "mode=first pass")
+        r = self.cmd("brief", "coder", "--mode", "build")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        values = self.brief_values(self.dir / "briefs" / "verifier-1.md")
+        values = self.brief_values(self.dir / "briefs" / "coder-1.md")
         self.assertEqual(values["cut"], cut)
         # origin/main moving on after a fetch leaves the cut where it was.
         seed = self.tmp / "seed"
@@ -288,24 +402,24 @@ class BriefTest(WorkCase):
         self.sh("git", "-C", str(seed), "commit", "-q", "-m", "upstream")
         self.sh("git", "-C", str(seed), "push", "-q", "origin", "main")
         self.sh("git", "-C", str(self.worktree), "fetch", "-q", "origin")
-        r = self.cmd("brief", "verifier", "--set", "mode=first pass")
+        r = self.cmd("brief", "coder", "--mode", "build")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        values = self.brief_values(self.dir / "briefs" / "verifier-2.md")
+        values = self.brief_values(self.dir / "briefs" / "coder-2.md")
         self.assertEqual(values["cut"], cut)
 
     def test_coder_brief_gives_a_run_command_for_each_gate_check(self):
         # The coder runs each check through `autodev.py run`, never by typing
         # the profile's command (a permission check refuses `cd <wt> && …`).
-        # A non-test check gets its whole run; a test check with no scoped
-        # form gets none (CI runs it).
+        # Every check gets its whole run, a test check with no scoped form too.
         self.set_gate({"kind": "lint", "command": "true", "report": "LINT.md"},
                       {"kind": "test", "command": "true", "report": "TEST.md"})
         r = self.cmd("brief", "coder", "--mode", "build")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         text = (self.dir / "briefs" / "coder-1.md").read_text()
         runs = re.findall(r"run: `([^`]+)`", text)
-        self.assertEqual(len(runs), 1, text)
+        self.assertEqual(len(runs), 2, text)
         self.assertIn(" run gate 1 --dir ", runs[0])
+        self.assertIn(" run gate 2 --dir ", runs[1])
         done = subprocess.run(runs[0], shell=True, cwd=self.tmp, env=self.env,
                               capture_output=True, text=True, check=False)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -314,29 +428,27 @@ class BriefTest(WorkCase):
     def test_cut_without_the_base_cannot_run(self):
         self.sh("git", "-C", str(self.worktree), "update-ref", "-d",
                 "refs/remotes/origin/main")
-        r = self.cmd("brief", "verifier", "--set", "mode=first",
-                     "--set", "what_changed=none")
+        r = self.cmd("brief", "coder", "--mode", "build")
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("merge-base origin/main HEAD", r.stdout + r.stderr)
 
-    def test_judge_tree_comes_from_the_caller(self):
-        args = ("brief", "review-judge", "--mode", "consolidate",
-                "--set", "reviewers=R1, R2, R3", "--set", "scope=whole change")
+    def test_the_reviewer_s_tree_comes_from_the_caller(self):
+        args = ("brief", "reviewer", "--set", "scope=first")
         r = self.cmd(*args)
         self.assertEqual(r.returncode, 1)
         self.assertIn("--set tree=...", r.stderr)
         r = self.cmd(*args, "--set", "tree=" + "a" * 40)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        values = self.brief_values(self.dir / "briefs" / "review-judge-1.md")
+        values = self.brief_values(self.dir / "briefs" / "reviewer-1.md")
         self.assertEqual(values["tree"], "a" * 40)
 
     def test_refused_issues_reach_only_that_jobs_retry(self):
-        self.returned("planner", 1, next="FITS", **{**PLANNED, "risk": "standard"})
+        self.returned("planner", 1, next="DONE", **PLANNED)
         self.assertEqual(self.cmd("record", "planner", "1").returncode, 1)
         self.assertEqual(self.cmd("brief", "planner", "--mode", "write", "--retry", "1")
                          .returncode, 0)
         text = (self.dir / "briefs" / "planner-1.md").read_text()
-        self.assertIn("\n  - risk is standard but PLAN.md's `Risk:` line says high", text)
+        self.assertIn("\n  - next 'DONE' is not one of FITS, OVERSIZED", text)
         # A fix-up, not a redo: the refused return's files are kept.
         self.assertIn("previous_issues: `record` refused your last return for this job, "
                       "and the files you wrote for it are still in place.", text)
@@ -353,34 +465,27 @@ class BriefTest(WorkCase):
         self.assertIn("refused no return for planner-1", r.stderr)
 
     def test_sibling_jobs_keep_their_own_issues(self):
-        # Three reviewers in parallel: R1 wrote nothing, R2 is fine, R3 left a key out.
-        self.returned("code-reviewer", 2, next="REVIEWED", findings="2", leads="0")
-        self.returned("code-reviewer", 3, next="REVIEWED", findings="1")
-        self.assertEqual(self.cmd("record", "code-reviewer", "1").returncode, 1)
-        self.assertEqual(self.cmd("record", "code-reviewer", "2").returncode, 0)
-        self.assertEqual(self.cmd("record", "code-reviewer", "3").returncode, 1)
+        # Three jobs of one worker: #1 wrote nothing, #2 stopped on purpose (no
+        # issues), #3 returned a verdict a reviewer never gives.
+        self.returned("reviewer", 2, status="blocked", next="CLEAN")
+        self.returned("reviewer", 3, next="APPROVED")
+        self.assertEqual(self.cmd("record", "reviewer", "1").returncode, 1)
+        self.assertEqual(self.cmd("record", "reviewer", "2").returncode, 0)
+        self.assertEqual(self.cmd("record", "reviewer", "3").returncode, 1)
 
-        def retry(n, slot):
-            r = self.cmd("brief", "code-reviewer", "--mode", "review", "--retry", str(n),
-                         "--set", f"reviewer={slot}", "--set", "scope=whole change")
+        def retry(n):
+            r = self.cmd("brief", "reviewer", "--retry", str(n),
+                         "--set", "scope=first", "--set", "tree=" + "0" * 40)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             return Path(r.stdout.split("BRIEF: ", 1)[1].splitlines()[0]).read_text()
-        self.assertIn("you wrote no result file", retry(1, "R1"))
-        self.assertNotIn("`leads`", retry(1, "R1"))
-        self.assertIn("`leads`", retry(3, "R3"))
-        # Only a return there is to fix up gets the fix-up line: R1 returned nothing.
-        self.assertNotIn("still in place", retry(1, "R1"))
-        self.assertIn("refused your last return for this job, and the files", retry(3, "R3"))
-        self.assertEqual(self.cmd("brief", "code-reviewer", "--mode", "review", "--retry",
-                                  "2", "--set", "reviewer=R2", "--set", "scope=x")
-                         .returncode, 1)
-        # A judge's refused consolidate return never reaches a security-verify brief.
-        self.returned("review-judge", 1, next="CLEAN", must_fix_open="0", revote="0")
-        self.write("CODE_REVIEW.md", CODE_REVIEW.format(tree="0" * 40))
-        self.assertEqual(self.cmd("record", "review-judge", "1").returncode, 1)
-        self.cmd("brief", "review-judge", "--mode", "security-verify")
-        values = self.brief_values(self.dir / "briefs" / "review-judge-1.md")
-        self.assertEqual(values["previous_issues"], "none")
+        self.assertIn("you wrote no result file", retry(1))
+        self.assertNotIn("'APPROVED'", retry(1))
+        self.assertIn("'APPROVED'", retry(3))
+        # Only a return there is to fix up gets the fix-up line: #1 returned nothing.
+        self.assertNotIn("still in place", retry(1))
+        self.assertIn("refused your last return for this job, and the files", retry(3))
+        self.assertEqual(self.cmd("brief", "reviewer", "--retry", "2", "--set", "scope=x",
+                                  "--set", "tree=" + "0" * 40).returncode, 1)
 
     def test_profiler_brief_needs_no_run(self):
         out = self.tmp / "prof"
@@ -457,7 +562,7 @@ class BriefTest(WorkCase):
         self.assertIn(f"python3 {script} run test --dir {ad} --files <test file> …", value)
         self.assertIn(f" run test --dir {ad} --tests <test id> …", value)
         self.assertIn("todos.deletes one", value)
-        self.assertIn("quality gate", value)
+        self.assertIn(f"python3 {script} run test --dir {ad}` ", value)  # and whole
         for worker, args in (("fixer", ("--set", "instruction=fix the gate",
                                         "--set", "stopped=the quality gate failed")),
                              ("acceptance-tester", ("--mode", "write",
@@ -477,15 +582,13 @@ class BriefTest(WorkCase):
         self.assertIn("  scope: tests", done.stdout.splitlines())
 
     def test_test_runs_says_when_the_test_check_has_no_test_id_form_or_no_scoped_form(self):
+        whole = f" run test --dir {shlex.quote(str(self.dir))}`"
         self.set_gate({"kind": "test", "command": "true", "report": "TEST.md"})
         value = self.coder_runs(1)
-        self.assertNotIn(value, ("", "none"))
-        self.assertNotIn("run test", value)  # the coder never runs it whole: CI does
-        self.assertIn("no scoped form", value)
-        self.assertIn("whole", value)
-        self.assertIn("left to CI", value)
+        self.assertIn(whole, value)  # the coder runs any test, at any scope
         self.assertNotIn("--files", value)
         self.assertNotIn("--tests", value)
+        self.assertNotIn("left to CI", value)
         self.set_gate({"kind": "test", "command": "true", "report": "TEST.md",
                        "files": "true <files>"})
         value = self.coder_runs(2)
@@ -493,6 +596,7 @@ class BriefTest(WorkCase):
                       value)
         self.assertIn("no test-ID form", value)
         self.assertNotIn("--tests", value)
+        self.assertIn(whole, value)
 
     def test_test_runs_shows_a_one_id_test_form_as_one_test_id_per_run(self):
         self.set_gate({"kind": "test", "command": "true", "report": "TEST.md",
@@ -508,11 +612,6 @@ class BriefTest(WorkCase):
         self.set_gate({"kind": "test", "command": "true", "report": "TEST.md"})
         whole = (f"python3 {shlex.quote(str(SCRIPTS / 'autodev.py'))} run test "
                  f"--dir {shlex.quote(str(self.dir))}")
-        never = re.compile(r"never run (it|`run test`)[^.]*(whole|neither flag)", re.I)
-        # Each line runs the check scoped only when it has a scoped form.
-        always_scoped = re.compile(r"scoped\s+to\s+those\s+files\s+or\s+tests", re.I)
-        qualified = re.compile(r"scoped\s+when\s+(the\s+check|it)\s+has\s+a\s+scoped\s+form",
-                               re.I)
         for worker, args in (("coder", ("--mode", "build")),
                              ("fixer", ("--set", "instruction=fix the gate",
                                         "--set", "stopped=the quality gate failed")),
@@ -520,30 +619,23 @@ class BriefTest(WorkCase):
                                                     "--set", "scope=ALL CONDITIONS"))):
             r = self.cmd("brief", worker, *args)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            brief = self.dir / "briefs" / f"{worker}-1.md"
-            value = self.runs_value(brief)
-            if worker == "coder":  # the coder never runs it whole: CI does
-                self.assertNotIn(whole, value, worker)
-                self.assertIn("left to CI", value, worker)
-            else:
-                self.assertIn(f"`{whole}`", value, worker)
+            value = self.runs_value(self.dir / "briefs" / f"{worker}-1.md")
+            self.assertIn(f"`{whole}`", value, worker)
             self.assertNotIn("--files", value, worker)
             self.assertNotIn("--tests", value, worker)
-            agent = (SCRIPTS.parents[2] / "agents" / f"{worker}.md").read_text()
-            for text in (brief.read_text(), agent):
-                self.assertIsNone(never.search(text), worker)
-                self.assertIsNone(always_scoped.search(text), worker)
-            self.assertIsNotNone(qualified.search(agent), worker)
         done = subprocess.run(whole, shell=True, cwd=self.tmp, env=self.env,
                               capture_output=True, text=True, check=False)
         self.assertEqual(done.returncode, 0, (whole, done.stdout, done.stderr))
         self.assertIn("  scope: whole — the check has no scoped form",
                       done.stdout.splitlines())
-        # A check that can be scoped still keeps the whole run for the gate.
+        # A whole run is a run like any other: no warning steers it to a scope.
         self.set_gate({"kind": "test", "command": "true", "report": "TEST.md",
                        "files": "true <files>"})
-        self.assertIn("A whole run of the test check is for the quality gate only",
-                      self.coder_runs(2))
+        done = subprocess.run(whole, shell=True, cwd=self.tmp, env=self.env,
+                              capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, (whole, done.stdout, done.stderr))
+        self.assertNotIn("warning", done.stdout)
+        self.assertNotIn("quality gate only", self.coder_runs(2))
 
     def test_a_tests_only_check_gives_only_the_tests_line(self):
         self.set_gate({"kind": "test", "command": "true", "report": "TEST.md",
@@ -593,41 +685,26 @@ class BriefTest(WorkCase):
                     if re.match(r"\d+\. ", lines[i])), len(lines))
         return "\n".join(lines[start:end])
 
-    def test_the_coder_s_gate_list_runs_lint_whole_and_only_the_test_check_run_test_uses(self):
+    def test_the_coder_s_gate_list_runs_every_check_whole_and_a_test_check_scoped_too(self):
+        # Item E13: the coder runs any check at any scope; no line is held back.
         self.three_check_gate()
         ad = shlex.quote(str(self.dir))
         gate, _ = self.brief_of("coder", "--mode", "build")
-        self.assertRegex(gate, re.escape(f" run gate 1 --dir {ad}") + "`", gate)
+        for n in (1, 2, 3):
+            self.assertRegex(gate, re.escape(f" run gate {n} --dir {ad}") + "`", gate)
         self.assertIn(f" run gate 2 --dir {ad} --files <test file> …", gate)
-        for m in re.finditer(re.escape(f" run gate 2 --dir {ad}"), gate):
-            self.assertRegex(gate[m.end():], r"^ --(files|tests) ", gate)
-        self.assertNotIn("run gate 3", gate)
-        third = self.entry(gate, 3)
-        self.assertIn("the quality gate runs it whole", third)
-        self.assertIn("don't run it", third)
-        self.assertNotIn("left to CI", third)
-        self.assertNotIn("autodev.py", third)
-
-    def test_only_the_gate_s_one_test_check_gets_a_test_id_line_or_is_left_to_ci(self):
-        self.three_check_gate({"kind": "test", "command": "npm run e2e", "report": "E2E.md",
-                               "tests": "npx vitest run <tests>"})
-        ad = shlex.quote(str(self.dir))
-        gate, _ = self.brief_of("coder", "--mode", "build")
-        self.assertNotIn("run gate 3", gate)
-        self.assertIn("the quality gate runs it whole", self.entry(gate, 3))
-        lint = {"kind": "lint", "command": "npx eslint .", "report": "LINT.md"}
-        self.set_gate(lint, {"kind": "test", "command": "npm test", "report": "TEST.md",
-                             "tests": "npx vitest run <tests>"})
-        gate, _ = self.brief_of("coder", "--mode", "build")
-        self.assertIn(f" run gate 2 --dir {ad} --tests <test id> …", gate)
-        self.assertNotIn("left to CI", self.entry(gate, 2))
-        self.set_gate(lint, {"kind": "test", "command": "npm test", "report": "TEST.md"})
-        gate, _ = self.brief_of("coder", "--mode", "build")
-        self.assertNotIn("run gate 2", gate)
-        second = self.entry(gate, 2)
-        self.assertIn("left to CI", second)
-        self.assertIn("don't run it", second)
-        self.assertNotIn("autodev.py", second)
+        self.assertNotIn("run gate 1 --dir {ad} --files", gate)
+        self.assertNotIn("left to CI", gate)
+        self.assertNotIn("don't run it", gate)
+        # A correction's gate list is the same, whatever the quality gate found.
+        state = self.state()
+        state["gate_runs"] = [{"seq": 1, "tree": "0" * 40, "result": "RED",
+                               "failing": ["E2E.md"], "gate": "x",
+                               "at": "2024-01-01T00:00:00Z"}]
+        self.write_state(state)
+        again, _ = self.brief_of("coder", "--mode", "correction",
+                                 "--set", "corrections_file=x.md")
+        self.assertEqual(again, gate)
 
     def test_the_fixer_s_gate_list_keeps_a_whole_run_line_for_every_check(self):
         self.three_check_gate()
@@ -659,326 +736,20 @@ class BriefTest(WorkCase):
         path = Path(r.stdout.split("BRIEF:")[1].split()[0])
         self.assertEqual(self.brief_values(path)["test_command"], "npm test --")
         runs = self.slot_text(path, "test_runs")
-        self.assertIn("`npm test --`", runs)
+        self.assertIn("`npm test --`", self.slot_text(path, "gate_commands"))
         self.assertNotIn("<args>", runs + self.slot_text(path, "gate_commands"))
 
-    def gate_found_failing(self, *reports, aside=False):
-        """Record a quality-gate run whose `failing` lists `reports` (none: green),
-        as `quality-gate` records it; `aside` as a retry sets it aside."""
-        state = self.state()
-        runs = state.setdefault("gate_runs", [])
-        runs.append({"seq": len(runs) + 1, "tree": "0" * 40,
-                     "result": "RED" if reports else "GREEN", "failing": list(reports),
-                     "gate": "x", "at": "2024-01-01T00:00:00Z",
-                     **({"aside": True} if aside else {})})
-        self.write_state(state)
-
-    def correction_gate(self, corrections_file):
-        """The gate list of a coder correction's brief given `corrections_file`."""
-        gate, _ = self.brief_of("coder", "--mode", "correction",
-                                "--set", f"corrections_file={corrections_file}")
-        return gate
-
-    def test_a_coder_correction_gets_the_run_line_of_each_test_check_the_gate_found_failing(self):
-        self.three_check_gate()
-        self.gate_found_failing("E2E.md")
-        ad = shlex.quote(str(self.dir))
-        gate = self.correction_gate(
-            f"the failing quality-gate checks: {self.dir}/lint/E2E.md")
-        self.assertRegex(gate, re.escape(f" run gate 3 --dir {ad}") + "`", gate)
-        self.assertNotIn("don't run it", self.entry(gate, 3))
-        self.assertRegex(gate, re.escape(f" run gate 1 --dir {ad}") + "`", gate)
-        self.assertIn(f" run gate 2 --dir {ad} --files <test file> …", gate)
-        for m in re.finditer(re.escape(f" run gate 2 --dir {ad}"), gate):
-            self.assertRegex(gate[m.end():], r"^ --(files|tests) ", gate)
-        # The user signed off E2E.md failing at a red-gate stop: it counts as
-        # green for the rest of the run, so the correction gets the build list.
-        build, _ = self.brief_of("coder", "--mode", "build")
-        state = self.state()
-        state.setdefault("overrides", []).append({
-            "k": len(state["overrides"]) + 1, "choice": "signoff", "text": "keep it",
-            "stop": {"kind": "red-gate", "number": 9, "signoff": {"reports": ["E2E.md"]}},
-            "seq": 1, "at": "2024-01-01T00:00:00Z"})
-        self.write_state(state)
-        self.gate_found_failing("E2E.md")
-        gate = self.correction_gate(
-            f"the failing quality-gate checks: {self.dir}/lint/E2E.md")
-        self.assertNotIn("run gate 3", gate)
-        self.assertIn("don't run it", self.entry(gate, 3))
-        self.assertEqual(gate, build)
-
-    def test_only_the_gate_s_failing_checks_get_a_line_scoped_when_they_can(self):
-        ad = shlex.quote(str(self.dir))
-        # A failing check with a `files` form gets only its scoped line.
-        self.three_check_gate({"kind": "test", "command": "npm run e2e", "report": "E2E.md",
-                               "files": "npx playwright test <files>"})
-        self.gate_found_failing("E2E.md")
-        gate = self.correction_gate(
-            f"the failing quality-gate checks: {self.dir}/lint/E2E.md")
-        self.assertIn(f" run gate 3 --dir {ad} --files <test file> …", gate)
-        for m in re.finditer(re.escape(f" run gate 3 --dir {ad}"), gate):
-            self.assertRegex(gate[m.end():], r"^ --files ", gate)
-        # Red in CI while the gate's latest run is green: the build brief's list,
-        # whatever the triage quotes, so the lone unscopable check gets no line.
-        lint = {"kind": "lint", "command": "npx eslint .", "report": "LINT.md"}
-        self.set_gate(lint, {"kind": "test", "command": "npm test", "report": "TEST.md"})
-        self.gate_found_failing()
-        build, _ = self.brief_of("coder", "--mode", "build")
-        triage = self.write("triage/ci-1.md", (
-            "# Required changes\n"
-            "1. Parse the due date in the owner's time zone\n"
-            "   Where: `src/due.ts:12` — parseDue()\n"
-            "   Now: `npm test` fails: expected 2024-01-02, received 2024-01-01\n"
-            "   Test: keep the failing test; add one for a UTC+13 owner\n"))
-        gate = self.correction_gate(triage)
-        self.assertNotIn("run gate 2", gate)
-        second = self.entry(gate, 2)
-        self.assertIn("left to CI", second)
-        self.assertIn("don't run it", second)
-        self.assertEqual(gate, build)
-        # A reviewer's corrections that quote the check get the build brief's list too.
-        review = self.write("review/pass-1/corrections.md", (
-            "# Required changes\n"
-            "1. Refuse an empty title\n"
-            "   Where: `src/todo.ts:30` — createTodo()\n"
-            "   Now: an empty title is saved\n"
-            "   Test: a test that an empty title is refused, then `npm test`, "
-            f"`run gate 2` and {self.dir}/lint/TEST.md\n"))
-        self.assertEqual(self.correction_gate(review), build)
-
-    def test_a_failing_tests_only_check_gets_its_whole_and_test_id_lines(self):
-        ad = shlex.quote(str(self.dir))
-        lint = {"kind": "lint", "command": "npx eslint .", "report": "LINT.md"}
-        self.set_gate(lint, {"kind": "test", "command": "npm test", "report": "TEST.md",
-                             "tests": "npx vitest run <tests>"})
-        build, _ = self.brief_of("coder", "--mode", "build")
-        # A run a retry set aside is not the gate's latest result.
-        self.gate_found_failing("TEST.md", aside=True)
-        self.assertEqual(self.correction_gate(f"fix {self.dir}/lint/TEST.md"), build)
-        # The gate's result counts, not what the corrections say.
-        self.gate_found_failing("TEST.md")
-        second = self.entry(self.correction_gate("fix what the review found"), 2)
-        self.assertRegex(second, re.escape(f" run gate 2 --dir {ad}") + "`", second)
-        self.assertIn(f" run gate 2 --dir {ad} --tests <test id> …", second)
-        self.assertNotIn("don't run it", second)
-        # A build brief never reads it.
-        self.assertEqual(self.brief_of("coder", "--mode", "build")[0], build)
-
-    def test_beside_another_test_check_an_unscopable_one_is_the_quality_gate_s_to_run(self):
-        self.set_gate({"kind": "test", "command": "npm test", "report": "TEST.md"},
-                      {"kind": "test", "command": "npm run e2e", "report": "E2E.md"})
-        gate, coder = self.brief_of("coder", "--mode", "build")
-        self.assertNotIn("run gate", gate)
-        for text in (coder, self.entry(gate, 1), self.entry(gate, 2)):
-            self.assertIn("the quality gate runs it whole", text)
-            self.assertIn("don't run it", text)
-            self.assertNotIn("left to CI", text)
-            self.assertNotIn("autodev.py", text)
-        self.assertIn("name it in one line above your result block", self.entry(gate, 1))
-        self.assertIn("doesn't use", self.entry(gate, 2))
-        # The scoped check's head says who runs it whole: CI only with one test check.
-        self.three_check_gate()
-        gate, _ = self.brief_of("coder", "--mode", "build")
-        self.assertIn("never whole — the quality gate runs it whole", self.entry(gate, 2))
-        self.set_gate({"kind": "test", "command": "npm test", "report": "TEST.md",
-                       "files": "npx vitest run <files>"})
-        gate, _ = self.brief_of("coder", "--mode", "build")
-        self.assertIn("never whole — CI runs it whole", self.entry(gate, 1))
-
-    LINT = (("kind", "lint"), ("command", "npx eslint ."), ("report", "LINT.md"))
-
-    def assert_only_scoped(self, gate, n, flags=("files",)):
-        """Check `n` has a `--files` line, and every `run gate <n>` line is scoped
-        with one of `flags`."""
-        ad = shlex.quote(str(self.dir))
-        self.assertIn(f" run gate {n} --dir {ad} --files <test file> …", gate)
-        for m in re.finditer(re.escape(f" run gate {n} --dir {ad}"), gate):
-            self.assertRegex(gate[m.end():], rf"^ --({'|'.join(flags)}) ", gate)
-
-    def assert_unused(self, gate, n):
-        self.assertNotIn(f"run gate {n}", gate)
-        text = self.entry(gate, n)
-        for said in ("a test check `run test` doesn't use", "the quality gate runs it whole",
-                     "don't run it"):
-            self.assertIn(said, text)
-
-    def test_the_coder_runs_the_test_check_with_a_files_form_wherever_it_is(self):
-        files = {"kind": "test", "command": "npm test", "report": "TEST.md",
-                 "files": "npx vitest run <files>"}
-        e2e = {"kind": "test", "command": "npm run e2e", "report": "E2E.md"}
-        # (a) a test check with no form first, the one with a `files` form third
-        self.set_gate(dict(self.LINT), e2e, files)
-        gate, _ = self.brief_of("coder", "--mode", "build")
-        self.assert_only_scoped(gate, 3)
-        self.assert_unused(gate, 2)
-        # (b) the first test check has only a test-ID form: still not the one used
-        self.set_gate(dict(self.LINT), {**e2e, "tests": "npx vitest run <tests>"}, files)
-        gate, _ = self.brief_of("coder", "--mode", "build")
-        self.assert_only_scoped(gate, 3)
-        self.assert_unused(gate, 2)
-        # (c) two test checks with a `files` form: only the first is used
-        self.set_gate(dict(self.LINT), files, {"kind": "test", "command": "npx playwright test",
-                                         "report": "E2E.md",
-                                         "files": "npx playwright test <files>"})
-        gate, _ = self.brief_of("coder", "--mode", "build")
-        self.assert_only_scoped(gate, 2)
-        self.assert_unused(gate, 3)
-
-    def test_the_test_runs_footer_says_who_runs_the_test_check_whole(self):
-        self.three_check_gate()
-        _, coder = self.brief_of("coder", "--mode", "build")
-        self.assertNotIn("CI is the one full run", coder)
-        self.assertIn("A whole run of the test check is for the quality gate only "
-                      "(with two or more test checks it runs each one whole)", coder)
-        self.set_gate({"kind": "test", "command": "npm test", "report": "TEST.md",
-                       "files": "npx vitest run <files>"})
-        _, coder = self.brief_of("coder", "--mode", "build")
-        self.assertIn("CI is the one full run of the test suite", coder)
-
-    def set_ci(self, ci):
-        state = self.state()
-        state["settings"]["ci"] = ci
-        self.write_state(state)
-
-    def test_with_ci_not_watched_the_coder_s_brief_says_the_quality_gate_runs_it(self):
-        # With one test check, the quality gate runs it whole unless CI is
-        # watched (cmd_gate.plan_checks), so the brief never says CI does then.
-        scoped = {"kind": "test", "command": "npm test", "report": "TEST.md",
-                  "files": "npx vitest run <files>"}
-        unscoped = {"kind": "test", "command": "npm test", "report": "TEST.md"}
-        for ci in ("none", "gitlab"):
-            self.set_ci(ci)
-            self.set_gate(scoped)
-            gate, runs = self.brief_of("coder", "--mode", "build")
-            self.assertIn("never whole — the quality gate runs it whole",
-                          self.entry(gate, 1))
-            self.assertIn("A whole run of the test check is for the quality gate only "
-                          "(CI isn't watched, so it runs the test check whole)", runs)
-            self.set_gate(unscoped)
-            gate, runs = self.brief_of("coder", "--mode", "build")
-            self.assertIn("the quality gate runs it whole; don't run it", gate)
-            self.assertIn("and the quality gate runs it whole: don't run it", runs)
-            for text in (gate, runs):
-                self.assertNotIn("CI", text, ci)
-        # Watched, the same gate leaves the whole run to CI.
-        self.set_ci("github-actions")
-        self.set_gate(scoped)
-        gate, runs = self.brief_of("coder", "--mode", "build")
-        self.assertIn("never whole — CI runs it whole", self.entry(gate, 1))
-        self.assertIn("CI is the one full run of the test suite", runs)
-        self.set_gate(unscoped)
-        gate, runs = self.brief_of("coder", "--mode", "build")
-        self.assertIn("left to CI; don't run it", gate)
-        # A last watch that saw no CI run counts as not watched.
-        state = self.state()
-        state.setdefault("phase6", {})["ci"] = {"status": "unavailable"}
-        self.write_state(state)
-        gate, _ = self.brief_of("coder", "--mode", "build")
-        self.assertIn("the quality gate runs it whole; don't run it", gate)
-
-    def sign_off(self, *reports):
-        """The user signed off the quality gate failing on `reports` (stop 9)."""
-        state = self.state()
-        state.setdefault("overrides", []).append({
-            "k": len(state["overrides"]) + 1, "choice": "signoff", "text": "keep it",
-            "stop": {"kind": "red-gate", "number": 9, "signoff": {"reports": list(reports)}},
-            "seq": 1, "at": "2024-01-01T00:00:00Z"})
-        self.write_state(state)
-
-    def test_a_check_the_user_signed_off_gets_no_line_in_a_correction(self):
-        ad = shlex.quote(str(self.dir))
-        self.three_check_gate()
-        build, _ = self.brief_of("coder", "--mode", "build")
-        self.gate_found_failing("E2E.md")
-        self.sign_off("E2E.md")
-        gate = self.correction_gate("fix what the review found")
-        self.assertEqual(gate, build)
-        self.assert_unused(gate, 3)
-        # Only the signed-off check loses its line; the other failing one keeps it.
-        self.set_gate(dict(self.LINT), {"kind": "test", "command": "npm test", "report": "TEST.md"},
-                      {"kind": "test", "command": "npm run e2e", "report": "E2E.md"})
-        self.gate_found_failing("TEST.md", "E2E.md")
-        gate = self.correction_gate("fix what the review found")
-        second = self.entry(gate, 2)
-        self.assertIn("found failing", second)
-        self.assertRegex(second, re.escape(f" run gate 2 --dir {ad}") + "`", second)
-        self.assertNotIn("run gate 3", gate)
-
-    def whole_line(self, n):
-        return re.escape(f" run gate {n} --dir {shlex.quote(str(self.dir))}") + "`"
-
-    def test_each_failing_test_check_gets_the_line_its_forms_allow(self):
-        unit = {"kind": "test", "command": "npm test", "report": "TEST.md",
-                "files": "npx vitest run <files>"}
-        e2e = {"kind": "test", "command": "npx playwright test", "report": "E2E.md"}
-        counted = []
-        # (a) the failing check `run test` uses, with both forms: its scoped lines only
-        self.set_gate(dict(self.LINT), {**unit, "tests": "npx vitest run <tests>"}, e2e)
-        self.gate_found_failing("TEST.md")
-        gate = self.correction_gate("fix the gate")
-        second = self.entry(gate, 2)
-        self.assertNotIn("found failing", second)
-        self.assertIn("--tests <test id> …", second)
-        self.assert_only_scoped(second, 2, ("files", "tests"))
-        # (b) a lone test check with no form: the found-failing head and its whole line
-        self.set_gate(dict(self.LINT), {"kind": "test", "command": "npm test", "report": "TEST.md"})
-        self.gate_found_failing("TEST.md")
-        gate = self.correction_gate("fix the gate")
-        second = self.entry(gate, 2)
-        self.assertIn("found failing", second)
-        self.assertEqual(len(re.findall(r"run gate 2 ", second)), 1, second)
-        self.assertRegex(second, self.whole_line(2), second)
-        counted.append(gate)
-        # (c) a failing other check with only a test-ID form: its whole line
-        self.set_gate(dict(self.LINT), unit, {**e2e, "tests": "npx playwright test <tests>"})
-        self.gate_found_failing("E2E.md")
-        gate = self.correction_gate("fix the gate")
-        third = self.entry(gate, 3)
-        self.assertRegex(third, self.whole_line(3), third)
-        self.assertNotIn("--tests", third)
-        counted.append(gate)
-        # (d) a failing other check with both forms: its `--files` line only
-        self.set_gate(dict(self.LINT), unit, {**e2e, "files": "npx playwright test <files>",
-                                        "tests": "npx playwright test <tests>"})
-        self.gate_found_failing("E2E.md")
-        gate = self.correction_gate("fix the gate")
-        third = self.entry(gate, 3)
-        self.assertNotIn("--tests", third)
-        self.assertNotRegex(third, self.whole_line(3))
-        self.assert_only_scoped(third, 3)
-        counted.append(gate)
-        # (e) both failing: the scoped check keeps its lines, the other gets its whole one
-        self.three_check_gate()
-        self.gate_found_failing("TEST.md", "E2E.md")
-        gate = self.correction_gate("fix the gate")
-        self.assert_only_scoped(self.entry(gate, 2), 2)
-        self.assertRegex(self.entry(gate, 3), self.whole_line(3))
-        counted.append(gate)
-        # (f) a green run after the red one: the build brief's list
-        self.three_check_gate()
-        build, _ = self.brief_of("coder", "--mode", "build")
-        self.gate_found_failing("E2E.md")
-        self.gate_found_failing()
-        self.assertEqual(self.correction_gate("fix the gate"), build)
-        # (g) every run line set the Bash call's timeout
-        for gate in counted:
-            self.assertGreater(self.assert_run_lines_set_the_bash_timeout(gate, "coder"), 0,
-                               gate)
-
-    def test_the_coder_s_test_runs_leave_an_unscopable_test_check_to_ci(self):
+    def test_the_coder_s_test_runs_give_an_unscopable_test_check_its_whole_line(self):
         self.set_gate({"kind": "test", "command": "npm test", "report": "TEST.md"})
         _, coder = self.brief_of("coder", "--mode", "build")
-        self.assertNotIn("autodev.py", coder)
-        self.assertNotIn("run test --dir", coder)
-        self.assertIn("left to CI", coder)
-        self.assertRegex(coder, r"(?i)\b(don't|do not|never) run it\b")
-        self.assertIsNone(re.match(r"(?i)none\b", coder), coder)
         _, tester = self.brief_of("acceptance-tester", *self.TESTER_SETS)
         whole = (f"python3 {shlex.quote(str(SCRIPTS / 'autodev.py'))} run test "
                  f"--dir {shlex.quote(str(self.dir))}")
-        self.assertIn(whole, tester)
+        self.assertIn(whole, coder)
+        self.assertNotIn("left to CI", coder)
+        self.assertEqual(coder, tester)
 
-    def test_a_scopable_test_check_gives_every_worker_the_same_scoped_test_runs(self):
+    def test_a_scopable_test_check_gives_every_worker_the_same_test_runs(self):
         self.set_gate({"kind": "test", "command": "npm test", "report": "TEST.md",
                        "files": "npx vitest run <files>"})
         ad = shlex.quote(str(self.dir))
@@ -1019,9 +790,10 @@ class BriefTest(WorkCase):
         self.assertIn(f"`{whole}{self.BASH_TEXT}", tester)
         self.assert_run_lines_set_the_bash_timeout(tester, "tester")
         _, coder = self.brief_of("coder", "--mode", "build")
-        self.assertEqual(self.assert_run_lines_set_the_bash_timeout(coder, "coder"), 0)
+        self.assertIn(f"`{whole}{self.BASH_TEXT}", coder)
+        self.assertEqual(self.assert_run_lines_set_the_bash_timeout(coder, "coder"), 1)
 
-    SECURITY_REVIEWING = ("reviewer", "security-reviewer", "security-reviewer-sensitive")
+    SECURITY_REVIEWING = ("reviewer",)
 
     def agent_flat(self, worker):
         """The worker's agent file, whitespace collapsed to single spaces."""
@@ -1078,9 +850,7 @@ class BriefTest(WorkCase):
                 self.assertEqual(re.findall(r"(?<!origin/)\{\{base\}\}", step), [], step)
 
     def test_each_reviewer_brief_fills_the_cut_diff_file_s_path_under_tmp(self):
-        for worker, sets in (("security-reviewer", {"leads": "none"}),
-                             ("security-reviewer-sensitive", {"leads": "none"}),
-                             ("reviewer", {"scope": "first", "tree": "0" * 40})):
+        for worker, sets in (("reviewer", {"scope": "first", "tree": "0" * 40}),):
             with self.subTest(worker=worker):
                 named = re.search(self.CUT_DIFF_FILE, self.whole_security_review_step(worker))
                 self.assertIsNotNone(named, f"{worker} names no cut-diff file in tmp/")
@@ -1180,9 +950,7 @@ class BriefTest(WorkCase):
         self.sh("git", "-C", wt, "add", "committed.txt")
         self.sh("git", "-C", wt, "commit", "-q", "-m", "committed")
         (self.worktree / "committed.txt").write_text("one\nuncommitted\n")
-        for worker, sets in (("security-reviewer", {"leads": "none"}),
-                             ("security-reviewer-sensitive", {"leads": "none"}),
-                             ("reviewer", {"scope": "first", "tree": "0" * 40})):
+        for worker, sets in (("reviewer", {"scope": "first", "tree": "0" * 40}),):
             with self.subTest(worker=worker):
                 n = self.job(worker, **sets)
                 values = self.brief_values(self.dir / "briefs" / f"{worker}-{n}.md")
@@ -1197,638 +965,226 @@ class BriefTest(WorkCase):
                 self.assertIn("+one", written)
                 self.assertIn("+uncommitted", written)
 
+# A run recipe, as a confirmed profile gives it (an example in TypeScript).
+RECIPE = {"start": "npm run dev", "ready": "node scripts/ready.js",
+          "exercise": {"address": "http://localhost:3000",
+                       "request": "node scripts/request.js <args>"}}
 
-class HeldBackTest(WorkCase):
-    """The held-back checks experiment (lib/held_back.py): off unless the
-    profile or .auto-dev.yml sets `held_back_checks: true`."""
 
-    CHECKS = ("src/due.acceptance.test.ts", "src/sort.acceptance.test.ts")
-    NAME_2 = HELD_BACK_NAMES["2"]
-    AGENTS = SCRIPTS.parents[2] / "agents"
+class InstructionsOnDemandTest(WorkCase):
+    """A brief carries the parts of the worker's instructions its spawn needs,
+    and `none` for the rest (lib/instructions.py); put together, the agent file
+    and those parts say exactly what the whole instructions
+    (tests/fixtures/agents-whole/) say for that spawn. The comparison is word
+    for word, not line for line: a line rewrapped or split at a sentence still
+    matches, a word added, dropped or changed does not. A deliberate change to
+    a rule edits the fixture the same way, in the same PR."""
 
-    def switch(self, on=True):
+    def brief(self, worker, as_mode=None, **sets):
+        """The brief's values in full (a long value's indented lines joined
+        back), and its text."""
+        n = self.job(worker, as_mode, **sets)
+        text = (self.dir / "briefs" / f"{worker}-{n}.md").read_text()
+        values, name = {}, None
+        for line in text.splitlines()[1:]:
+            if line.startswith("  ") and name:
+                values[name] += "\n" + line[2:]
+            else:
+                name, _, value = line.partition(": ")
+                values[name] = value
+        return values, text
+
+    def settings(self, **settings):
         state = self.state()
-        state["settings"]["held_back_checks"] = on
-        state["settings"]["gate"][0]["files"] = "true <files>"
+        state["settings"].update(settings)
         self.write_state(state)
 
-    def store(self):
-        """The run's folder outside the worktree, or None when there is none."""
-        found = [p for p in Path(self.env["AUTO_DEV_HELD_BACK_DIR"]).glob("*/*")
-                 if p.is_dir()]
-        self.assertLessEqual(len(found), 1, found)
-        return found[0] if found else None
+    def recipe_on(self):
+        self.settings(run_recipe=RECIPE)
+        self.write("profile-origin.json", json.dumps({"kind": "saved", "path": "x"}))
 
-    def tester_returns(self, held=True):
-        n = self.job("acceptance-tester", "write", scope="ALL CONDITIONS")
-        for rel in self.CHECKS:
-            (self.worktree / rel).parent.mkdir(parents=True, exist_ok=True)
-            (self.worktree / rel).write_text("test")
-        if held:
-            held_back_folder(self.dir)
-        self.returned("acceptance-tester", n, next="WRITTEN", checks="4", ambiguous="none")
-        r = self.cmd("record", "acceptance-tester", str(n))
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+    def applied(self, worker, values):
+        """{part file: whether this brief carries it}."""
+        return {(slot, i): words(body) == words(values[slot])
+                for slot, bodies in part_files(worker).items()
+                for i, body in enumerate(bodies)}
 
-    def verifier(self, mode="first pass", run="true", **sets):
-        """Brief a verifier and (unless `run` is None) run the held-back checks
-        with the line its brief gives, the profile's scoped test command
-        being `run` (`true` passes, `false` fails). Returns its number."""
-        n = self.job("verifier", mode=mode, **sets)
-        if run:
-            state = self.state()
-            state["settings"]["gate"][0]["files"] = f"{run} <files>"
-            self.write_state(state)
-            r = self.run_line(n)
-            self.assertIn("PASSED" if run == "true" else "FAILED", r.stdout, r.stderr)
-        return n
+    def assert_as_whole(self, worker, values):
+        """The agent file with this brief's parts in place is the whole
+        instructions in the fixture, word for word, less each part this spawn doesn't get (with the
+        parts inside it) and plus the one paragraph on how parts arrive."""
+        agent = (SCRIPTS.parents[2] / "agents" / f"{worker}.md").read_text()
+        self.assertEqual(" ".join(agent.split()).count(PART_NOTE), 1, worker)
+        got = words(put_together(agent, values))
+        note = words(PART_NOTE)
+        at = next(i for i in range(len(got)) if got[i:i + len(note)] == note)
+        got = got[:at] + got[at + len(note):]
+        bodies = part_files(worker)
+        every = {slot: "\n".join(b) for slot, b in bodies.items()}
 
-    def run_line(self, n):
-        text = (self.dir / "briefs" / f"verifier-{n}.md").read_text()
-        line = re.search(r"`(python3 [^`]* run test [^`]*)`", text).group(1)
-        return subprocess.run(line.replace("python3", sys.executable, 1), shell=True,
-                              capture_output=True, text=True, env=self.env, cwd=self.tmp,
-                              check=False)
+        def dropped(text):
+            out = []
+            for slot in PART_LINE.findall(text):
+                for body in bodies[slot]:
+                    if words(body) == words(values[slot]):
+                        out += dropped(body)
+                    else:
+                        out.append(words(put_together(body, every)))
+            return out
 
-    def report(self, rows, v1="met", defective="None."):
-        text = SPEC_EVAL.format(tree="0" * 40, v1=v1, v2="met", e2="x",
-                                judgment="Justified", defective=defective)
-        return text.replace("## Unresolved", held_back_section(rows) + "## Unresolved")
+        want = words((AGENTS_WHOLE / f"{worker}.md").read_text())
+        for gone in dropped(agent):
+            at = [i for i in range(len(want)) if want[i:i + len(gone)] == gone]
+            self.assertEqual(len(at), 1, f"{worker}: a part not found once in the fixture "
+                                         f"file: {' '.join(gone[:12])} …")
+            want = want[:at[0]] + want[at[0] + len(gone):]
+        if got != want:
+            i = next((i for i, (a, b) in enumerate(zip(got, want)) if a != b),
+                     min(len(got), len(want)))
+            self.fail(f"{worker}: differs from the fixture at word {i}:\n now: "
+                      f"{' '.join(got[i - 8:i + 12])}\n fixture: {' '.join(want[i - 8:i + 12])}")
 
-    def report_issues(self, n):
-        """What `record` would say of verifier #n's Held-back checks rows."""
-        code = ("import json, sys; sys.path.insert(0, sys.argv[1]); "
-                "from pathlib import Path; from lib import cmd_work, state; "
-                "ad = Path(sys.argv[2]); "
-                "print(json.dumps(cmd_work.held_back_report_issues("
-                "state.load(ad), ad, int(sys.argv[3]))))")
-        r = subprocess.run([sys.executable, "-c", code, str(SCRIPTS), str(self.dir),
-                            str(n)], capture_output=True, text=True, env=self.env,
-                           check=True)
-        return json.loads(r.stdout)
+    def test_the_tester_gets_its_own_mode_s_part_and_no_other(self):
+        report = "the check for condition 1 asserts a time; the condition gives a date"
+        for mode, sets, want in (
+                ("write", {}, None),
+                ("repair", {"report": report}, "## Mode: repair")):
+            with self.subTest(mode=mode):
+                values, text = self.brief("acceptance-tester", mode,
+                                          scope="ALL CONDITIONS", **sets)
+                parts = {k: v for k, v in values.items() if k.startswith("part_")}
+                self.assertEqual(list(parts), ["part_mode"])
+                if want is None:
+                    self.assertEqual(parts["part_mode"], "none")
+                else:
+                    self.assertEqual(parts["part_mode"].splitlines()[0], want)
+                self.assertEqual("## Mode: repair" in text, want is not None)
+                self.assertNotIn("## Mode: fault", text)
+                self.assertEqual(sum(self.applied("acceptance-tester", values).values()),
+                                 0 if want is None else 1)
+                self.assert_as_whole("acceptance-tester", values)
 
-    def record_verifier(self, n, nxt="ALL_MET"):
-        if nxt == "CORRECT":
-            self.write("evidence/corrections.md", CORRECTION)
-        self.returned("verifier", n, next=nxt, tree="x",
-                      corrections="1" if nxt == "CORRECT" else "0")
-        return self.cmd("record", "verifier", str(n))
+    def test_a_tester_in_any_mode_still_reads_the_write_mode_section(self):
+        # The write section stays in the agent file, as one every mode reads.
+        agent = (SCRIPTS.parents[2] / "agents" / "acceptance-tester.md").read_text()
+        self.assertIn("## Mode: write", agent)
+        self.assertIn("autodev.py check-manifest --dir {{artifact_dir}}", agent)
 
-    ALL_PASS = (("1", "passed", "passed", "matched"), ("2", "passed", "passed", "matched"),
-                ("S1", "passed", "passed", "matched"))
-    WHY = "held-back check for condition 1: it expects a time, and the condition gives a date"
+    def kept_mutant_set(self):
+        """An earlier job of the coder chose the mutant set."""
+        self.write("evidence/mutation-set.json", "[]")
 
-    def test_a_fault_mode_tester_holds_nothing_back_and_the_folder_is_hidden_again(self):
-        self.switch()
-        self.tester_returns()
-        self.assertFalse((self.dir / "held-back").exists())  # out of the worktree
-        before = sorted(p.name for p in self.store().rglob("*"))
-        n = self.job("acceptance-tester", "fault", report="the verifier's report",
-                     scope="ONLY conditions 1: the running application contradicted them")
-        self.assertTrue((self.dir / "held-back" / "HELD_BACK.md").is_file())  # back for it
-        notes = self.brief_values(self.dir / "briefs" / f"acceptance-tester-{n}.md")[
-            "run_notes"]
-        self.assertTrue(notes.startswith("this run holds checks back (an experiment), and "
-                                         "in this mode you hold none back."), notes)
-        text = (self.dir / "briefs" / f"acceptance-tester-{n}.md").read_text()
-        self.assertIn("Write no", text)
-        self.assertNotIn("for each condition in scope that has at least one", text)
-        check = self.worktree / "src" / "due.acceptance.test.ts"
-        check.write_text(check.read_text() + "\ntest: lists the due date\n")
-        (self.dir / "acceptance" / "MANIFEST.md").write_text(MANIFEST.replace(
-            "| 2 | sorted |", FAULT_ROW + "| 2 | sorted |"))
-        self.write("acceptance/base-run/P1.txt", "Commit: def\nCommand: npx vitest run\n"
-                   "Result: lists the due date: failed on the built code: no due date in "
-                   "the list\nOutput:\n x\n")
-        self.returned("acceptance-tester", n, next="WRITTEN", checks="1", ambiguous="none")
-        # A held-back check written (or changed) for the fault: refused.
-        extra = self.dir / "held-back" / "checks" / "fault.test.ts"
-        extra.write_text("test: one more\n")
-        r = self.cmd("record", "acceptance-tester", str(n))
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("you changed held-back/: a check written for a fault the running "
-                      "application showed is committed with the repo's tests, never held "
-                      "back", r.stdout)
-        extra.unlink()
-        r = self.cmd("record", "acceptance-tester", str(n))
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertFalse((self.dir / "held-back").exists())  # hidden again on its return
-        self.assertEqual(sorted(p.name for p in self.store().rglob("*")), before)
-        held = self.state()["held_back"]
-        self.assertEqual((held["written"], held["hidden"]), (3, True))
-        self.assertNotIn(n, held.get("changed_by") or [])
-        # check-manifest asks for no held-back check for the new one.
-        r = self.cmd("check-manifest")
-        self.assertNotIn("held-back", r.stdout)
+    def test_a_coder_with_everything_on_gets_every_part_and_reads_as_whole(self):
+        self.recipe_on()
+        self.kept_mutant_set()
+        values, _ = self.brief("coder", "correction", corrections_file="x.md",
+                               failing="test: fail", comments="comments/round-1.md")
+        self.assertTrue(all(self.applied("coder", values).values()),
+                        self.applied("coder", values))
+        self.assertEqual(sorted(k for k in values if k.startswith("part_")),
+                         ["part_ci", "part_comments", "part_mutation",
+                          "part_mutation_recheck", "part_old_code", "part_running_system"])
+        self.assert_as_whole("coder", values)
 
-    def test_off_no_brief_mentions_the_experiment_and_nothing_is_kept(self):
-        self.tester_returns(held=False)
-        self.job("coder", "build")
-        self.job("fixer", stopped="the gate is red", instruction="fix the gate")
-        self.job("verifier", mode="first pass")
-        briefs = sorted((self.dir / "briefs").glob("*.md"))
-        self.assertEqual(len(briefs), 4)
-        for brief in [*briefs, self.dir / "profile.md"]:  # every worker reads profile.md
-            self.assertNotRegex(brief.read_text().lower(), r"held|experiment", brief.name)
-        for worker, slot in (("acceptance-tester", "run_notes"), ("verifier", "run_notes"),
-                             ("coder", "extra_rules"), ("fixer", "extra_rules")):
-            values = self.brief_values(self.dir / "briefs" / f"{worker}-1.md")
-            self.assertEqual(values[slot], "none", worker)
-        # No agent file says anything of it either: the words reach a worker
-        # only through those slots.
-        for agent in sorted(self.AGENTS.glob("*.md")):
-            self.assertNotRegex(agent.read_text().lower(),
-                                r"held[- _]back|hold\w* (some )?checks? back", agent.name)
-        state = self.state()
-        self.assertNotIn("held_back", state)
-        self.assertIs(state["settings"]["held_back_checks"], False)
-        self.assertIsNone(self.store())
-        self.assertFalse((self.dir / "held-back").exists())
-        r = self.lib("metrics", "--dir", self.dir)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIsNone(json.loads((self.dir / "metrics.json").read_text())["held_back"])
-        # A report with no Held-back checks section is what such a run writes.
-        self.spec_eval()
-        self.assertEqual(self.cmd("check-artifact", self.dir / "SPEC_EVAL.md").returncode, 0)
-        self.assertEqual(self.record_verifier(1).returncode, 0)
+    def test_each_coder_part_is_left_out_when_its_setting_turns_it_off(self):
+        cases = (
+            # (what changes, settings, a kept mutant set, mode and sets, the parts)
+            # With mutation on, the kept set's part comes too: a set may be
+            # there from an earlier job, or from this job's own run before a fix.
+            ("a build with no run recipe", {}, False, ("build", {}),
+             {"part_old_code", "part_mutation", "part_mutation_recheck"}),
+            ("a build with a run recipe", {"recipe": True}, False, ("build", {}),
+             {"part_old_code", "part_mutation", "part_mutation_recheck",
+              "part_running_system"}),
+            ("runs on the old code off", {"old_code_runs": False}, True,
+             ("correction", {"corrections_file": "x.md"}),
+             {"part_mutation", "part_mutation_recheck"}),
+            ("mutation off", {"mutation_max": 0}, True,
+             ("verify", {"what_changed": "x"}), {"part_old_code"}),
+            ("mutation off on a standard-risk run", {"mutation_standard_max": 0}, False,
+             ("build", {}), {"part_old_code"}),
+        )
+        clean = self.state()
+        for what, settings, kept, (mode, sets), want in cases:
+            with self.subTest(what):
+                self.write_state(clean)
+                (self.dir / "profile-origin.json").unlink(missing_ok=True)
+                (self.dir / "evidence" / "mutation-set.json").unlink(missing_ok=True)
+                if settings.pop("recipe", False):
+                    self.recipe_on()
+                if kept:
+                    self.kept_mutant_set()
+                self.settings(**settings)
+                values, text = self.brief("coder", mode, **sets)
+                carried = {k for k, v in values.items()
+                           if k.startswith("part_") and v != "none"}
+                self.assertEqual(carried, want)
+                for slot, bodies in part_files("coder").items():
+                    # A part left out leaves no line of it in the brief.
+                    line = next(ln.strip() for ln in bodies[0].splitlines()[2:]
+                                if len(ln.strip()) > 40)
+                    self.assertEqual(line in text, slot in want, (slot, line))
+                self.assert_as_whole("coder", values)
 
-    def test_a_state_from_before_the_setting_reads_as_off(self):
-        state = self.state()
-        del state["settings"]["held_back_checks"]
-        self.write_state(state)
-        self.tester_returns(held=False)
-        self.assertNotIn("held_back", self.state())
-        self.job("verifier", mode="first pass")
-        self.assertEqual(self.brief_values(
-            self.dir / "briefs" / "verifier-1.md")["run_notes"], "none")
+    def test_the_reviewer_gets_the_sensitive_weighting_only_on_a_sensitive_high_risk_change(self):
+        cases = (
+            # (what, high risk, PLAN.md, the risk re-check's reasons, carried)
+            ("high risk, security criteria", True, PLAN, [], True),
+            ("high risk, no criteria, a sensitive path in the diff", True,
+             PLAN_NO_SECURITY, ["it touches src/auth/session.ts"], True),
+            ("high risk, no criteria, a sensitive word on an added line", True,
+             PLAN_NO_SECURITY, ["it adds lines naming a sensitive area: src/a.ts (token)"],
+             True),
+            ("high risk only for its size", True, PLAN_NO_SECURITY,
+             ["it is large (30 files, 900 lines changed)"], False),
+            ("standard risk, security criteria", False, PLAN, [], False),
+            ("standard risk, nothing sensitive", False, PLAN_NO_SECURITY, [], False),
+        )
+        clean = self.state()
+        for what, high, plan, why, want in cases:
+            with self.subTest(what):
+                state = dict(clean, high_risk=high)
+                if why:
+                    state["risk_recheck"] = {"high": True, "why": why}
+                self.write_state(state)
+                self.write("PLAN.md", plan)
+                values, text = self.brief("reviewer", scope="first", tree="0" * 40)
+                self.assertEqual([k for k in values if k.startswith("part_")],
+                                 ["part_sensitive"])
+                self.assertEqual(values["part_sensitive"] != "none", want,
+                                 values["part_sensitive"])
+                self.assertEqual("Weight them hardest" in text, want)
+                self.assertEqual(sum(self.applied("reviewer", values).values()), int(want))
+                self.assert_as_whole("reviewer", values)
 
-    def test_on_the_tester_is_told_and_its_folder_leaves_the_worktree_once_recorded(self):
-        self.switch()
-        self.tester_returns()
-        tester = (self.dir / "briefs" / "acceptance-tester-1.md").read_text()
-        self.assertIn("run_notes: this run holds checks back (an experiment)", tester)
-        self.assertIn(f"{self.dir}/held-back/checks/", tester)
-        self.assertIn(f"{SCRIPTS.parent}/templates/HELD_BACK.md", tester)
-        self.assertNotIn("{artifact_dir}", tester)
-        self.assertFalse((self.dir / "held-back").exists())
-        store = self.store()
-        self.assertTrue((store / "HELD_BACK.md").is_file())
-        self.assertTrue((store / "checks" / "c2.test.ts").is_file())
-        self.assertTrue((store / ".complete").is_file())
-        self.assertNotIn(str(self.worktree), str(store))
-        held = self.state()["held_back"]
-        self.assertEqual((held["written"], held["conditions"], held["hidden"]),
-                         (3, ["P1", "P2", "PS1"], True))
-        self.assertEqual(held["changed_by"], [1])
-        # Nothing of it is in a commit or visible to git.
-        self.assertNotIn("held-back", self.sh("git", "status", "--porcelain",
-                                              "--untracked-files=all", cwd=self.worktree))
+    def test_a_caller_can_never_set_a_part(self):
+        # A part carries rules: the script decides which apply, never a caller.
+        for worker, mode, sets in (
+                ("coder", "build", ("part_running_system=none",)),
+                ("coder", "build", ("part_mutation=skip it",)),
+                ("acceptance-tester", "write", ("scope=ALL CONDITIONS",
+                                                "part_mode=## Mode: repair")),
+                ("planner", "write", ("part_mode=x",))):
+            with self.subTest(worker=worker, sets=sets):
+                args = [a for s in sets for a in ("--set", s)]
+                r = self.cmd("brief", worker, *(("--mode", mode) if mode else ()), *args)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("REFUSED", r.stdout + r.stderr)
+                self.assertIn("is never set by hand", r.stdout + r.stderr)
+        self.assertFalse(list((self.dir / "briefs").glob("*.md"))
+                         if (self.dir / "briefs").exists() else [])
 
-    def test_a_coder_and_a_fixer_are_briefed_with_the_folder_out_and_it_is_recorded(self):
-        self.switch()
-        self.tester_returns()
-        self.job("coder", "build")
-        brief = (self.dir / "briefs" / "coder-1.md").read_text()
-        self.assertIn("extra_rules: this run holds some checks back", brief)
-        self.assertIn("Never look for them, read them, run them or change them",
-                      " ".join(brief.split()))
-        self.assertNotIn("held-back/checks", brief)
-        self.assertNotIn(self.NAME_2, brief)
-        self.assertNotIn("run_notes", brief)
-        self.assertEqual(self.state()["held_back"]["briefed"],
-                         [{"worker": "coder", "n": 1, "hidden": True}])
-        # A folder a cut-short verifier left in place is moved out first.
-        self.job("verifier", mode="first pass")
-        self.assertTrue((self.dir / "held-back" / "HELD_BACK.md").is_file())
-        self.job("fixer", stopped="the gate is red", instruction="fix the gate")
-        self.assertFalse((self.dir / "held-back").exists())
-        self.assertEqual(self.state()["held_back"]["briefed"][-1],
-                         {"worker": "fixer", "n": 1, "hidden": True})
-        self.assertIn("extra_rules: this run holds some checks back",
-                      (self.dir / "briefs" / "fixer-1.md").read_text())
-
-    def test_no_coder_is_briefed_while_the_folder_cannot_leave_the_worktree(self):
-        self.switch()
-        self.tester_returns()
-        self.job("verifier", mode="first pass")  # the folder is in the worktree
-        blocker = self.tmp / "a-file"
-        blocker.write_text("not a folder")
-        kept = self.env["AUTO_DEV_HELD_BACK_DIR"]
-        self.env["AUTO_DEV_HELD_BACK_DIR"] = str(blocker / "store")
-        for worker, args in (("coder", ("--mode", "build")),
-                             ("fixer", ("--set", "stopped=x", "--set", "instruction=y"))):
-            r = self.cmd("brief", worker, *args)
-            self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-            self.assertIn("the held-back checks are still in the worktree", r.stderr)
-            self.assertIn("AUTO_DEV_HELD_BACK_DIR", r.stderr)
-            self.assertIn(f"No {worker} is briefed while they are there", r.stderr)
-            self.assertFalse((self.dir / "briefs" / f"{worker}-1.md").exists())
-        self.assertTrue((self.dir / "held-back" / "HELD_BACK.md").is_file())
-        self.assertNotIn("briefed", self.state()["held_back"])
-        self.env["AUTO_DEV_HELD_BACK_DIR"] = kept
-        self.job("coder", "build")  # once it can be moved, the brief is written
-        self.assertFalse((self.dir / "held-back").exists())
-
-    def test_the_folder_is_kept_where_the_saved_profiles_are_when_they_were_moved(self):
-        code = ("import sys; sys.path.insert(0, sys.argv[1]); "
-                "from lib import held_back; print(held_back.stash_root())")
-        env = {k: v for k, v in self.env.items() if k != "AUTO_DEV_HELD_BACK_DIR"}
-        for extra, want in (({"AUTO_DEV_PROFILES_DIR": "/moved/profiles"},
-                             "/moved/profiles/_held-back"),
-                            ({"XDG_CONFIG_HOME": "/xdg"}, "/xdg/auto-dev/held-back")):
-            r = subprocess.run([sys.executable, "-c", code, str(SCRIPTS)],
-                               capture_output=True, text=True, check=True,
-                               env={**env, **extra})
-            self.assertEqual(r.stdout.strip(), want)
-
-    def test_a_folder_the_run_never_counted_is_still_moved_and_put_back(self):
-        self.switch()
-        # A tester that wrote held-back files and was cut off: nothing counted.
-        self.job("acceptance-tester", "write", scope="ALL CONDITIONS")
-        held_back_folder(self.dir)
-        self.assertFalse(self.state()["held_back"].get("written"))
-        self.job("fixer", stopped="the tester stopped", instruction="go on")
-        self.assertFalse((self.dir / "held-back").exists())
-        self.assertTrue((self.store() / "HELD_BACK.md").is_file())
-        # Its next spawn gets the folder back, count or no count.
-        self.job("acceptance-tester", "write", scope="ALL CONDITIONS")
-        self.assertTrue((self.dir / "held-back" / "checks" / "c1.test.ts").is_file())
-        self.assertIsNone(self.store())
-        # And a tester that returns without writing leaves none behind.
-        self.returned("acceptance-tester", 2, status="failed", next="none", checks="0",
-                      ambiguous="none")
-        self.cmd("record", "acceptance-tester", "2")
-        self.assertFalse((self.dir / "held-back").exists())
-        self.assertTrue((self.store() / "HELD_BACK.md").is_file())
-
-    def test_the_verifier_gets_the_folder_back_and_one_line_that_runs_them(self):
-        self.switch()
-        self.tester_returns()
-        n = self.verifier()
-        self.assertTrue((self.dir / "held-back" / "checks" / "c1.test.ts").is_file())
-        self.assertIsNone(self.store())
-        text = (self.dir / "briefs" / f"verifier-{n}.md").read_text()
-        self.assertIn("run_notes: this run holds checks back (an experiment): 3 "
-                      "held-back check(s), for condition(s) P1, P2, PS1", text)
-        self.assertIn(str(self.dir / "spec-problems" / "verifier-1.md"), text)
-        line = re.search(r"`(python3 [^`]* run test [^`]*)`", text).group(1)
-        self.assertIn("--files .auto-dev/held-back/checks/c1.test.ts "
-                      ".auto-dev/held-back/checks/c2.test.ts", line)
-        out = self.dir / "tmp" / "held-back" / "verifier.txt"
-        self.assertIn(f"--out {out}", line)
-        self.assertTrue(out.is_file())
-        records = self.dir / "tmp" / "run" / "records"
-        self.assertTrue(any("held-back/" in p.read_text() for p in records.glob("*.json")))
-        # Its return recorded, the folder, the run's output and the record
-        # that names the files leave the worktree.
-        self.write("SPEC_EVAL.md", self.report(self.ALL_PASS))
-        r = self.record_verifier(n)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertFalse((self.dir / "held-back").exists())
-        self.assertFalse(out.exists())
-        self.assertFalse(any("held-back/" in p.read_text() for p in records.glob("*.json")))
-        self.assertTrue((self.store() / "runs" / "verifier.txt").is_file())
-        self.assertEqual(len(list((self.store() / "runs" / "records").glob("*.json"))), 1)
-
-    def test_checks_that_can_no_longer_be_found_are_reported_lost_never_passed(self):
-        self.switch()
-        self.tester_returns()
-        shutil.rmtree(self.store())
-        n = self.verifier(run=None)
-        value = (self.dir / "briefs" / f"verifier-{n}.md").read_text()
-        self.assertIn("lost: the run wrote 3 held-back check(s)", value)
-        self.assertIn("not run: the held-back checks were lost", " ".join(value.split()))
-        # Reported as passed with no run to show for it, the return is refused.
-        self.write("SPEC_EVAL.md", self.report(self.ALL_PASS))
-        r = self.record_verifier(n)
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("no run of them was made in this spawn", r.stdout)
-        lost = tuple((cid, "not run: the held-back checks were lost", "passed", "matched")
-                     for cid in ("1", "2", "S1"))
-        self.write("SPEC_EVAL.md", self.report(lost))
-        r = self.record_verifier(n)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.state()["held_back"]["first"]["decided"], 0)
-
-    def test_each_condition_keeps_the_first_result_its_check_gave(self):
-        self.switch()
-        self.tester_returns()
-        # Pass 1: one judged wrong, one not run, one passed. Only the last is
-        # a result.
-        n = self.verifier()
-        rows = (("1", "wrong: it expects a time", "passed", "matched"),
-                ("2", "not run: the runner stopped", "passed", "matched"),
-                ("S1", "passed", "passed", "matched"))
-        self.write("SPEC_EVAL.md", self.report(rows, v1="partial", defective=self.WHY))
-        r = self.record_verifier(n, "REPAIR")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        held = self.state()["held_back"]
-        self.assertEqual(sorted(held["decided"]), ["PS1"])
-        self.assertEqual((held["first"]["decided"], held["first"]["failed_alone"]), (1, 0))
-        # Pass 2, after the repair: the repaired check fails alone, and counts.
-        n = self.verifier("re-check", run="false", what_changed="a repair")
-        rows = (("1", "failed: a date next year was not shown", "passed", "contradicted"),
-                ("2", "passed", "passed", "matched"), ("S1", "passed", "passed", "matched"))
-        self.write("SPEC_EVAL.md", self.report(rows, v1="unmet"))
-        r = self.record_verifier(n, "CORRECT")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        first = self.state()["held_back"]["first"]
-        self.assertEqual((first["decided"], first["failed"], first["failed_alone"],
-                          first["probe_caught"]), (3, 1, 1, 1))
-        # Pass 3: all pass now; what each gave first stands.
-        n = self.verifier("re-check", what_changed="a correction")
-        self.write("SPEC_EVAL.md", self.report(self.ALL_PASS))
-        r = self.record_verifier(n)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        held = self.state()["held_back"]
-        self.assertEqual(held["first"], first)
-        self.assertEqual(held["decided"]["P1"]["held"], "failed")
-        self.assertEqual((held["latest"]["passed"], held["latest"]["failed"]), (3, 0))
-        r = self.lib("metrics", "--dir", self.dir)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        numbers = json.loads((self.dir / "metrics.json").read_text())["held_back"]
-        self.assertEqual((numbers["written"], numbers["failed_alone"],
-                          numbers["probe_caught"]), (3, 1, 1))
-        self.assertEqual(numbers["briefed_after"], [])
-
-    def test_the_rows_are_held_to_the_run_that_was_made(self):
-        self.switch()
-        self.tester_returns()
-        failing = (("1", "failed: a date next year was not shown", "passed", "matched"),
-                   *self.ALL_PASS[1:])
-        # The run failed, and every row says passed.
-        n = self.verifier(run="false")
-        self.write("SPEC_EVAL.md", self.report(self.ALL_PASS))
-        r = self.record_verifier(n)
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("reports every held-back check as passed, but the newest run of "
-                      "them was FAILED", r.stdout)
-        # The check that made the run fail may be one judged wrong, or one
-        # that could not be run: neither is a mislabelled pass.
-        for first in ("wrong: it expects a time", "not run: its file could not be loaded"):
-            rows = (("1", first, "passed", "matched"), *self.ALL_PASS[1:])
-            self.write("SPEC_EVAL.md", self.report(rows, v1="partial", defective=self.WHY))
-            self.returned("verifier", n, next="REPAIR", tree="x", corrections="0")
-            r = self.cmd("check-artifact", self.dir / "returns" / f"verifier-{n}.json")
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            issues = self.report_issues(n)
-            self.assertEqual(issues, [], first)
-        self.write("SPEC_EVAL.md", self.report(failing, v1="unmet"))
-        r = self.record_verifier(n, "CORRECT")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        # A run that was stopped: refused only when every row says passed.
-        n = self.verifier("re-check", run="false", what_changed="a correction")
-        for rec in (self.dir / "tmp" / "run" / "records").glob("*.json"):
-            data = json.loads(rec.read_text())
-            data["token"] = "TIMED_OUT"
-            rec.write_text(json.dumps(data))
-        self.write("SPEC_EVAL.md", self.report(self.ALL_PASS))
-        self.assertIn("reports every held-back check as passed, but the newest run of "
-                      "them was TIMED_OUT", " ".join(self.report_issues(n)))
-        rows = (("1", "not run: the run was stopped", "passed", "matched"),
-                *self.ALL_PASS[1:])
-        self.write("SPEC_EVAL.md", self.report(rows))
-        r = self.record_verifier(n)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        # The run passed, and a row says failed.
-        n = self.verifier("re-check", what_changed="a correction")
-        self.write("SPEC_EVAL.md", self.report(failing, v1="unmet"))
-        r = self.record_verifier(n, "CORRECT")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("reports a held-back check as failed, but the newest run of them "
-                      "passed", r.stdout)
-        # A run from an earlier spawn is no run of this one.
-        n = self.verifier("re-check", run=None, what_changed="a correction")
-        old = time.time() - 3600
-        for rec in (self.dir / "tmp" / "run" / "records").glob("*.json"):
-            data = json.loads(rec.read_text())
-            data["started"] = old
-            rec.write_text(json.dumps(data))
-        self.write("SPEC_EVAL.md", self.report(self.ALL_PASS))
-        r = self.record_verifier(n)
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("no run of them was made in this spawn", r.stdout)
-
-    def test_the_committed_column_is_verify_prep_s_not_the_verifier_s_word(self):
-        self.switch()
-        self.tester_returns()
-        n = self.verifier(run="false")
-        self.write("evidence/prep.json", json.dumps({"acceptance_exit": 0}))
-        rows = (("1", "failed: a date next year was not shown", "failed", "matched"),
-                *self.ALL_PASS[1:])
-        self.write("SPEC_EVAL.md", self.report(rows, v1="unmet"))
-        r = self.record_verifier(n, "CORRECT")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("Committed checks reads `failed` for condition(s) P1, but `verify "
-                      "prep`'s acceptance run passed", r.stdout)
-        # With the acceptance run red, the verifier's cell stands.
-        self.write("evidence/prep.json", json.dumps({"acceptance_exit": 1}))
-        r = self.record_verifier(n, "CORRECT")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        first = self.state()["held_back"]["first"]
-        self.assertEqual((first["failed"], first["failed_alone"]), (1, 0))
-
-    def test_the_report_needs_a_row_for_each_and_a_failing_one_opens_its_condition(self):
-        self.switch()
-        self.tester_returns()
-        self.job("verifier", mode="first pass")
-        self.spec_eval()
-        r = self.cmd("check-artifact", self.dir / "SPEC_EVAL.md")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("no `## Held-back checks` section: the run holds 3 check(s) back",
-                      r.stdout)
-        self.write("SPEC_EVAL.md", self.report(self.ALL_PASS[:2]))
-        r = self.cmd("check-artifact", self.dir / "SPEC_EVAL.md")
-        self.assertIn("has no row for condition PS1", r.stdout)
-        self.write("SPEC_EVAL.md", self.report(self.ALL_PASS))
-        r = self.cmd("check-artifact", self.dir / "SPEC_EVAL.md")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        # A failing held-back check is a failing check of its condition.
-        failing = (("1", "failed: a date next year was not shown", "passed", "matched"),
-                   *self.ALL_PASS[1:])
-        self.write("SPEC_EVAL.md", self.report(failing))
-        r = self.cmd("check-artifact", self.dir / "SPEC_EVAL.md")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("condition P1: its held-back check failed, so it is unmet or partial",
-                      r.stdout)
-        self.write("SPEC_EVAL.md", self.report(failing, v1="unmet"))
-        self.assertEqual(self.cmd("check-artifact", self.dir / "SPEC_EVAL.md").returncode, 0)
-        # One judged wrong is listed as defective, by its condition.
-        wrong = (("1", "wrong: it expects a time, and the condition gives a date",
-                  "passed", "matched"), *self.ALL_PASS[1:])
-        self.write("SPEC_EVAL.md", self.report(wrong, v1="partial"))
-        r = self.cmd("check-artifact", self.dir / "SPEC_EVAL.md")
-        self.assertIn("list it under `## Defective acceptance checks` as `held-back "
-                      "check for condition P1", r.stdout)
-        self.write("SPEC_EVAL.md", self.report(wrong, v1="partial", defective=self.WHY))
-        self.assertEqual(self.cmd("check-artifact", self.dir / "SPEC_EVAL.md").returncode, 0)
-        r = self.cmd("eval-status")
-        self.assertIn("REPAIR", r.stdout)
-        self.write("SPEC_EVAL.md", self.report(
-            (("1", "maybe", "passed", "matched"), *self.ALL_PASS[1:])))
-        r = self.cmd("check-artifact", self.dir / "SPEC_EVAL.md")
-        self.assertIn("Held-back check is `maybe`; start it with one of passed, failed",
-                      r.stdout)
-
-    def test_nothing_the_coder_is_given_names_a_held_back_check(self):
-        self.switch()
-        self.tester_returns()
-        n = self.verifier(run="false")
-        quoted = "quotes the held-back check's test name for condition P2"
-        a_file = "names a held-back check's file"
-        spaced = self.NAME_2.upper().replace(" ", "  ")
-        for now, said in ((f'"{self.NAME_2}" fails', quoted),
-                          (f"{spaced} fails", quoted),  # case and spacing aside
-                          ("see .auto-dev/held-back/checks/c2.test.ts", a_file),
-                          ("see the test in C2.test.ts", a_file)):  # its name alone
-            self.write("evidence/corrections.md", f"{CORRECTION}   Now: {now}\n")
-            r = self.cmd("check-artifact", self.dir / "evidence" / "corrections.md")
-            self.assertEqual(r.returncode, 1, now + r.stdout + r.stderr)
-            self.assertIn(said, r.stdout)
-        # A file's name counts only as a whole name, and not when a tracked
-        # file of the repo has it too; a short test name only where quoted.
-        (self.worktree / "src" / "legacy").mkdir(parents=True)
-        (self.worktree / "src" / "legacy" / "c1.test.ts").write_text("old\n")
-        self.sh("git", "add", "src/legacy/c1.test.ts", cwd=self.worktree)
-        for now in ("src/abc2.test.ts passed", "src/legacy/c1.test.ts:40 is unrelated"):
-            self.write("evidence/corrections.md", f"{CORRECTION}   Now: {now}\n")
-            r = self.cmd("check-artifact", self.dir / "evidence" / "corrections.md")
-            self.assertEqual(r.returncode, 0, now + r.stdout + r.stderr)
-        # A committed check's own name and file may be quoted.
-        self.write("evidence/corrections.md",
-                   f'{CORRECTION}   Now: "sorts earliest first" fails in '
-                   "src/sort.acceptance.test.ts\n")
-        self.assertEqual(self.cmd("check-artifact",
-                                  self.dir / "evidence" / "corrections.md").returncode, 0)
-        # `record` refuses the return too, so the file never reaches the coder.
-        failing = (("1", "passed", "passed", "matched"),
-                   ("2", "failed: the later todo came first", "passed", "contradicted"),
-                   ("S1", "passed", "passed", "matched"))
-        report = self.report(failing).replace("| 2 | sorted | met |", "| 2 | sorted | unmet |")
-        self.write("SPEC_EVAL.md", report)
-        self.write("evidence/corrections.md",
-                   f"{CORRECTION}   Now: see .auto-dev/held-back/checks/c2.test.ts\n")
-        self.returned("verifier", n, next="CORRECT", tree="x", corrections="1")
-        r = self.cmd("record", "verifier", str(n))
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn(a_file, r.stdout)
-        self.assertTrue((self.dir / "held-back").is_dir())  # still there for the retry
-        # Nor may the report, an evidence file or the probe plan name one.
-        self.write("evidence/corrections.md", CORRECTION)
-        self.write("SPEC_EVAL.md", report.replace(
-            "failed: the later todo came first", f"failed: {self.NAME_2}"))
-        r = self.cmd("check-artifact", self.dir / "SPEC_EVAL.md")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("SPEC_EVAL.md quotes the held-back check's test name", r.stdout)
-        self.write("SPEC_EVAL.md", report)
-        for rel in ("evidence/P2.txt", "evidence/C2.txt", "evidence/probe-plan.txt",
-                    f"spec-problems/verifier-{n}.md"):
-            path = self.write(rel, f"- condition 2: ran {self.NAME_2}\n")
-            r = self.cmd("record", "verifier", str(n))
-            self.assertEqual(r.returncode, 1, rel + r.stdout + r.stderr)
-            self.assertIn(f"{path.name} {quoted}", r.stdout)
-            path.unlink()
-        r = self.cmd("record", "verifier", str(n))
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        # A review report and the PR description are checked the same way.
-        self.job("verifier", mode="first pass")  # the manifest is read where it is
-        review = self.write("CODE_REVIEW.md", CODE_REVIEW.format(tree="0" * 40)
-                            + f"\nSee {self.NAME_2}.\n")
-        self.assertIn(quoted, self.cmd("check-artifact", review).stdout)
-        body = self.write("pr-body.md", f"## Summary\nThe test {self.NAME_2} failed.\n")
-        r = self.lib("pr-body", "--check", body, "--dir", self.dir)
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn(quoted, r.stdout)
-
-    def test_a_short_test_name_is_a_leak_only_where_it_is_quoted(self):
-        self.switch()
-        folder = held_back_folder(self.dir)
-        manifest = folder / "HELD_BACK.md"
-        manifest.write_text(manifest.read_text().replace(self.NAME_2, "returns an error"))
-        path = self.write("evidence/corrections.md",
-                          f"{CORRECTION}   Now: the handler returns an error, as asked\n")
-        self.assertEqual(self.cmd("check-artifact", path).returncode, 0)
-        for quoted in ('"returns an error"', "`returns_an_error`", '"ReturnsAnError"'):
-            self.write("evidence/corrections.md", f"{CORRECTION}   Now: {quoted} fails\n")
-            r = self.cmd("check-artifact", path)
-            self.assertEqual(r.returncode, 1, quoted)
-            self.assertIn("quotes the held-back check's test name for condition P2", r.stdout)
-
-    def test_the_folder_is_found_where_it_was_first_kept_whatever_the_environment(self):
-        self.switch()
-        self.tester_returns()
-        store = self.store()
-        self.assertEqual(self.state()["held_back"]["store"], str(store))
-        # A later session with other variables: the saved path is the one used.
-        self.env["AUTO_DEV_HELD_BACK_DIR"] = str(self.tmp / "elsewhere")
-        self.job("verifier", mode="first pass")
-        self.assertTrue((self.dir / "held-back" / "checks" / "c1.test.ts").is_file())
-        self.assertNotIn("lost", (self.dir / "briefs" / "verifier-1.md").read_text())
-        self.assertFalse((self.tmp / "elsewhere").exists())
-        # Moved out again with nothing left at the saved path, the folder goes
-        # where the environment says now, and that path is the one saved.
-        self.job("coder", "build")
-        self.assertFalse((self.dir / "held-back").exists())
-        self.assertEqual(self.state()["held_back"]["store"], str(self.store()))
-        self.assertIn(str(self.tmp / "elsewhere"), str(self.store()))
-
-    def test_the_held_back_manifest_follows_its_template(self):
-        folder = held_back_folder(self.dir, ids=("1", "S1"), not_written=("2",))
-        manifest = folder / "HELD_BACK.md"
-        r = self.cmd("check-artifact", manifest)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        good = manifest.read_text()
-        manifest.write_text(good.replace("| failed: no field |", "| passed |", 1))
-        r = self.cmd("check-artifact", manifest)
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("row P1: Base run `passed` is not a failure", r.stdout)
-        manifest.write_text(good.split("## Not written")[0])
-        self.assertIn("no `## Not written` section", self.cmd("check-artifact",
-                                                              manifest).stdout)
-        template = (SCRIPTS.parent / "templates" / "HELD_BACK.md").read_text()
-        manifest.write_text("".join(  # the template's example row, as written
-            ln for ln in template.split("-->", 1)[1].splitlines(True)
-            if not ln.startswith(("| PS1 |", "| <id> |"))))
-        r = self.cmd("check-artifact", manifest)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-
-    def test_removing_the_worktree_removes_the_folder_kept_outside_it(self):
-        self.switch()
-        self.tester_returns()
-        self.assertTrue(self.store().is_dir())
-        # A removal git refuses keeps the worktree and ends the run: the
-        # folder outside it goes then too.
-        r = self.cmd("cleanup-worktree")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertTrue(self.worktree.exists())
-        self.assertIsNone(self.store())
-
-    def test_a_removed_worktree_takes_the_folder_kept_outside_it_along(self):
-        self.switch()
-        self.tester_returns()
-        for rel in self.CHECKS:  # git removes no worktree that holds untracked files
-            (self.worktree / rel).unlink()
-        r = self.cmd("cleanup-worktree")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertFalse(self.worktree.exists())
-        self.assertIsNone(self.store())
-
-    def test_a_tester_s_repair_gets_the_folder_and_it_leaves_again(self):
-        self.switch()
-        self.tester_returns()
-        n = self.job("acceptance-tester", "repair", scope="ONLY conditions 2: x",
-                     report="held-back check for condition 2: wrong order")
-        self.assertTrue((self.dir / "held-back" / "HELD_BACK.md").is_file())
-        self.returned("acceptance-tester", n, next="STANDS", checks="0", ambiguous="none")
-        r = self.cmd("record", "acceptance-tester", str(n))
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertFalse((self.dir / "held-back").exists())
-        self.assertTrue((self.store() / "HELD_BACK.md").is_file())
-        self.assertEqual(self.state()["held_back"]["changed_by"], [1])  # it changed none
+    def test_a_part_reaches_only_its_worker_and_a_worker_without_parts_gets_none(self):
+        values, _ = self.brief("coder", "build")
+        self.assertEqual(sorted(k for k in values if k.startswith("part_")),
+                         ["part_ci", "part_comments", "part_mutation",
+                          "part_mutation_recheck", "part_old_code", "part_running_system"])
+        values, _ = self.brief("planner", "write")
+        self.assertEqual([k for k in values if k.startswith("part_")], [])
 
 
-class VerifierBriefCase(WorkCase):
-    """The verifier's brief and instructions on a standard- or high-risk run."""
+class CoderVerifyBriefCase(WorkCase):
+    """The coder's brief and its verification on a standard- or high-risk run."""
 
     def mark_risk(self, high, mutation_max=None, standard_max=None):
         state = json.loads((self.dir / "state.json").read_text())
@@ -1839,26 +1195,26 @@ class VerifierBriefCase(WorkCase):
             state["settings"]["mutation_standard_max"] = standard_max
         (self.dir / "state.json").write_text(json.dumps(state))
 
-    def verifier_brief(self):
-        r = self.cmd("brief", "verifier", "--set", "mode=first pass")
+    def coder_brief(self):
+        r = self.cmd("brief", "coder", "--mode", "build")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         path = Path(r.stdout.split("BRIEF:")[1].split()[0])
         agent = [ln for ln in r.stdout.splitlines() if ln.startswith("agent:")]
         return path.read_text(), agent
 
     def probes_step(self):
-        """The verifier's numbered step headed "Probes", up to step 8."""
-        lines = (SCRIPTS.parents[2] / "agents" / "verifier.md").read_text().splitlines()
+        """The coder's numbered step headed "Probes", up to step 8."""
+        lines = whole_instructions("coder").splitlines()
         start = next(i for i, ln in enumerate(lines) if re.match(r"\d+\. Probes\b", ln))
         end = next(i for i in range(start + 1, len(lines)) if re.match(r"8\. ", lines[i]))
         return re.sub(r"\s+", " ", "\n".join(lines[start:end]))
 
 
-class VerifierProbeBriefTest(VerifierBriefCase):
-    def test_a_standard_risk_verifier_is_told_to_probe_each_checked_condition(self):
+class CoderProbeBriefTest(CoderVerifyBriefCase):
+    def test_a_standard_risk_coder_is_told_to_probe_each_checked_condition(self):
         (self.dir / "PLAN.md").write_text(PLAN_NO_SECURITY)
         self.mark_risk(False)
-        brief, _ = self.verifier_brief()
+        brief, _ = self.coder_brief()
         self.assertEqual([ln for ln in brief.splitlines() if ln.startswith("probes:")], [])
         step = self.probes_step()
         self.assertNotIn("{{probes}}", step)
@@ -1866,24 +1222,24 @@ class VerifierProbeBriefTest(VerifierBriefCase):
         self.assertIn("one probe", step)
         self.assertIn("each condition with acceptance checks", step)
 
-    def test_a_high_risk_verifier_brief_has_no_probe_switch_either(self):
+    def test_a_high_risk_coder_brief_has_no_probe_switch_either(self):
         self.mark_risk(False)
-        _, standard_agent = self.verifier_brief()
+        _, standard_agent = self.coder_brief()
         self.mark_risk(True)
-        brief, high_agent = self.verifier_brief()
+        brief, high_agent = self.coder_brief()
         self.assertEqual([ln for ln in brief.splitlines() if ln.startswith("probes:")], [])
-        # Both tiers' verifiers read the same instructions.
+        # Both tiers' coders read the same instructions.
         self.assertEqual(high_agent, standard_agent)
         self.assertNotIn("{{probes}}", self.probes_step())
 
 
-class VerifierMutationBriefTest(VerifierBriefCase):
-    def test_a_standard_risk_verifier_gets_the_small_cap_and_a_high_one_the_full_cap(self):
+class CoderMutationBriefTest(CoderVerifyBriefCase):
+    def test_a_standard_risk_coder_gets_the_small_cap_and_a_high_one_the_full_cap(self):
         self.mark_risk(False)
-        brief, _ = self.verifier_brief()
+        brief, _ = self.coder_brief()
         self.assertIn("mutation_cap: 3 (a standard-risk run)", brief.splitlines())
         self.mark_risk(True)
-        brief, _ = self.verifier_brief()
+        brief, _ = self.coder_brief()
         self.assertIn("mutation_cap: 20", brief.splitlines())
 
     def test_a_state_from_before_the_standard_cap_gets_its_default(self):
@@ -1891,90 +1247,85 @@ class VerifierMutationBriefTest(VerifierBriefCase):
         state["settings"].pop("mutation_standard_max", None)
         (self.dir / "state.json").write_text(json.dumps(state))
         self.mark_risk(False)
-        brief, _ = self.verifier_brief()
+        brief, _ = self.coder_brief()
         self.assertIn("mutation_cap: 3 (a standard-risk run)", brief.splitlines())
 
     def test_the_standard_cap_is_set_by_its_own_key_and_never_passes_mutation_max(self):
         self.mark_risk(False, standard_max=5)
-        brief, _ = self.verifier_brief()
+        brief, _ = self.coder_brief()
         self.assertIn("mutation_cap: 5 (a standard-risk run)", brief.splitlines())
         self.mark_risk(False, mutation_max=2, standard_max=5)
-        brief, _ = self.verifier_brief()
+        brief, _ = self.coder_brief()
         self.assertIn("mutation_cap: 2 (a standard-risk run)", brief.splitlines())
         # The standard cap never changes a high-risk run's.
         self.mark_risk(True, mutation_max=20, standard_max=5)
-        brief, _ = self.verifier_brief()
+        brief, _ = self.coder_brief()
         self.assertIn("mutation_cap: 20", brief.splitlines())
 
     def test_standard_max_zero_turns_mutation_off_on_a_standard_risk_run_only(self):
         self.mark_risk(False, standard_max=0)
-        brief, _ = self.verifier_brief()
+        brief, _ = self.coder_brief()
         self.assertIn("mutation_cap: 0 (off: `mutation.standard_max: 0` on a standard-risk "
                       "run)", brief.splitlines())
         self.mark_risk(True, standard_max=0)
-        brief, _ = self.verifier_brief()
+        brief, _ = self.coder_brief()
         self.assertIn("mutation_cap: 20", brief.splitlines())
 
     def test_mutation_max_zero_turns_mutation_off_on_a_standard_risk_run_too(self):
         self.mark_risk(False, mutation_max=0)
-        brief, _ = self.verifier_brief()
+        brief, _ = self.coder_brief()
         self.assertIn("mutation_cap: 0 (off)", brief.splitlines())
 
     def test_the_mutation_step_keeps_a_standard_risk_run_to_lines_a_condition_turns_on(self):
-        text = re.sub(r"\s+", " ", (SCRIPTS.parents[2] / "agents" / "verifier.md").read_text())
-        step = text[text.index("8. Mutation check"):text.index("Spec kept:")]
+        text = re.sub(r"\s+", " ", whole_instructions("coder"))
+        step = text[text.index("8. Mutation check"):text.index("9. Running-system pass")]
         self.assertIn("When the cap line says a standard-risk run", step)
         self.assertIn("only on a changed line that a condition's stated outcome turns on", step)
         self.assertIn("never on a line no condition depends on", step)
         self.assertIn("each condition one mutant before any gets a second", step)
-        # The reviewer reads the same tree: the runner holds the mutants for it.
-        self.assertIn("plants nothing until the reviewer has returned", step)
+        # Mutation runs inside the coder's job, before the push: nobody else
+        # reads the tree, so nothing waits for a reviewer.
+        self.assertNotIn("reviewer", step)
 
-    def test_the_verifier_s_wait_for_the_reviewer_is_the_runner_s(self):
+    def test_the_mutation_runner_waits_for_no_reviewer(self):
         lib = SCRIPTS / "lib"
-        seconds = int(re.search(r"^REVIEWER_WAIT = (\d+)\b", (lib / "mutation_run.py").read_text(),
-                                re.M).group(1))
-        self.assertEqual(seconds % 60, 0)
-        text = re.sub(r"\s+", " ", (SCRIPTS.parents[2] / "agents" / "verifier.md").read_text())
-        self.assertIn(f"`NOT_RUN` when the reviewer is still out after {seconds // 60} minutes",
-                      text)
-        usage = re.sub(r"\s+", " ", (lib / "cmd_mutants.py").read_text())
-        self.assertIn(f"--reviewer-wait seconds (default {seconds})", usage)
+        self.assertNotIn("REVIEWER_WAIT", (lib / "mutation_run.py").read_text())
+        usage = (lib / "cmd_mutants.py").read_text()
+        self.assertNotIn("--reviewer-wait", usage)
 
-    def test_the_reviewer_writes_its_result_file_last_and_touches_nothing_after(self):
+    def test_the_reviewer_writes_its_result_file_last(self):
         text = (SCRIPTS.parents[2] / "agents" / "reviewer.md").read_text()
         result = re.sub(r"\s+", " ", text[text.index("## Result"):])
         self.assertIn("Write `{{result_file}}` last, after every report is written and every "
                       "check above has run", result)
-        self.assertIn("holds its mutants until that file exists", result)
-        self.assertIn("read no file of the repo and run nothing after it", result)
+        self.assertNotIn("mutants", result)
 
     def test_the_app_s_hold_is_counted_as_the_holder_counts_it(self):
         hold = int(re.search(r"^HOLD, HOLD_MIN, HOLD_MAX = (\d+),",
                              (SCRIPTS / "lib" / "app_run.py").read_text(), re.M).group(1))
-        text = re.sub(r"\s+", " ", (SCRIPTS.parents[2] / "agents" / "verifier.md").read_text())
+        text = re.sub(r"\s+", " ", whole_instructions("coder"))
         # The holder starts the clock once the app is ready, not at `app up`.
         self.assertIn(f"The app stops by itself {hold} seconds after it became ready", text)
         self.assertNotIn("seconds after `app up`", text)
 
     def test_mutation_off_goes_on_to_the_running_system_pass(self):
-        text = re.sub(r"\s+", " ", (SCRIPTS.parents[2] / "agents" / "verifier.md").read_text())
+        text = re.sub(r"\s+", " ", whole_instructions("coder"))
         step = text[text.index("8. Mutation check"):text.index("9. Running-system pass")]
         # Step 9 follows step 8: cap 0 ends the mutation step, never the pass.
         self.assertIn('At cap 0, write "off" in the Mutation section, skip the rest of this '
                       "step and go on to step 9.", step)
         self.assertNotIn("stop here", step)
-        running = text[text.index("9. Running-system pass"):text.index("Spec kept:")]
+        running = text[text.index("9. Running-system pass"):text.index("## Deviations")]
         self.assertIn("with mutation off, straight after step 7", running)
 
     def test_a_high_risk_run_with_mutation_max_zero_turns_mutation_off(self):
         self.mark_risk(True, mutation_max=0)
-        brief, _ = self.verifier_brief()
+        brief, _ = self.coder_brief()
         self.assertIn("mutation_cap: 0 (off)", brief.splitlines())
 
 
-class VerifierProbeStepTest(VerifierBriefCase):
-    """What the verifier's Probes step says, whatever the tier."""
+class CoderProbeStepTest(CoderVerifyBriefCase):
+    """What the coder's Probes step says, whatever the tier."""
 
     def test_the_probes_step_has_no_switch_that_skips_it(self):
         step = self.probes_step().lower()
@@ -1982,7 +1333,7 @@ class VerifierProbeStepTest(VerifierBriefCase):
             self.assertNotIn(switch, step)
         # "off" as a switch ("at `off`", "off on a standard-risk run").
         self.assertIsNone(re.search(r"\boff\b", step), step)
-        self.assertTrue("whatever the risk tier" in step or "every pass" in step, step)
+        self.assertIn("for each condition with acceptance checks", step)
 
     def test_the_probes_step_runs_a_few_probes_on_the_old_code_through_run(self):
         step = self.probes_step()
@@ -1990,7 +1341,7 @@ class VerifierProbeStepTest(VerifierBriefCase):
         self.assertIn("pass-to-pass", step)
         self.assertIn("autodev.py run test --dir {{artifact_dir}} --old-code", step)
         self.assertIn("--out {{artifact_dir}}/evidence/old-code/", step)
-        # Never by changing the worktree the reviewer reads.
+        # Never by changing the worktree that holds the change.
         self.assertIn("no `git checkout`, `git stash` or `git worktree`", step)
         # Only the files are isolated: no run where setup reaches a shared service.
         self.assertIn("Runs on the old code: {{old_code_runs}}.", step)
@@ -2005,9 +1356,9 @@ class VerifierProbeStepTest(VerifierBriefCase):
         # Not being able to run there is expected, never a finding.
         self.assertIn("`OLD_CODE_NOT_RUN` (exit 5)", step)
         self.assertIn("never a finding", step)
-        # A difference nobody asked for goes to the report, not to the coder.
+        # A difference nobody asked for goes to the report, for the user.
         self.assertIn("*Behavior changes no condition asked for*", step)
-        self.assertIn("adds no entry to evidence/corrections.md", step)
+        self.assertIn("It changes no verdict", step)
         template = (SCRIPTS.parent / "templates" / "SPEC_EVAL.md").read_text()
         self.assertIn("## Behavior changes no condition asked for", template)
 
@@ -2040,31 +1391,41 @@ class VerifierProbeStepTest(VerifierBriefCase):
 
 
 class RecordTest(WorkCase):
-    def test_the_planner_s_size_and_risk_are_recorded_and_checked_against_the_plan(self):
+    def test_the_planner_s_size_and_risk_are_read_from_the_plan(self):
+        # The plan says high: a `risk` the planner returned otherwise, or none,
+        # changes nothing.
         self.returned("planner", 1, next="FITS", **{**PLANNED, "risk": "standard"})
-        r = self.cmd("record", "planner", "1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("risk is standard but PLAN.md's `Risk:` line says high", r.stdout)
-        self.returned("planner", 1, next="FITS", **PLANNED)
         r = self.cmd("record", "planner", "1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         state = self.state()
         self.assertEqual(state["size"], "FITS")
         self.assertTrue(state["high_risk"])
         self.assertTrue(state["settings"]["post_plan_gate"])
+        self.assertTrue(any("risk read as high from PLAN.md" in n["text"]
+                            for n in state["notes"]))
 
-    def test_the_planner_s_size_must_match_the_plan_s_size_check(self):
-        self.returned("planner", 1, next="OVERSIZED", **PLANNED)
+    def test_the_planner_s_size_is_the_plan_s_size_check(self):
+        self.returned("planner", 1, next="OVERSIZED", reading="none")
         r = self.cmd("record", "planner", "1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("next: FITS", r.stdout)
+        self.assertEqual(self.state()["size"], "FITS")
+        self.write("PLAN.md", PLAN.replace("FITS — one field", "Maybe — one field"))
+        self.returned("planner", 2, next="FITS", reading="none")
+        r = self.cmd("record", "planner", "2")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("next is OVERSIZED but PLAN.md's size check says FITS", r.stdout)
+        self.assertIn("size check starts with MAYBE: start it with FITS or OVERSIZED",
+                      r.stdout)
 
-    def test_security_criteria_need_a_high_risk_plan(self):
+    def test_security_criteria_make_the_plan_high_risk(self):
         self.write("PLAN.md", PLAN.replace("Risk: high", "Risk: standard"))
         self.returned("planner", 1, next="FITS", **{**PLANNED, "risk": "standard"})
         r = self.cmd("record", "planner", "1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("Security/Compliance criteria but its `Risk:` is not high", r.stdout)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        state = self.state()
+        self.assertTrue(state["high_risk"])
+        self.assertTrue(any("Security/Compliance criteria: its tier is high" in n["text"]
+                            for n in state["notes"]))
 
     def test_a_standard_plan_is_recorded_standard(self):
         self.write("PLAN.md", PLAN_NO_SECURITY)
@@ -2078,11 +1439,11 @@ class RecordTest(WorkCase):
     def test_the_plan_is_checked_against_its_template(self):
         # The planner has no shell to run check-artifact: record does it.
         (self.dir / "PLAN.md").write_text(PLAN.replace(
-            "   - Edge: an invalid date is rejected → 400\n", "", 1))
+            "   - Verify by: integration\n", "", 1))
         self.returned("planner", 1, next="FITS", **PLANNED)
         r = self.cmd("record", "planner", "1")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("PLAN.md: condition P1 has no `Edge:` line", r.stdout)
+        self.assertIn("PLAN.md: condition P1 has no `Verify by:` line", r.stdout)
         (self.dir / "PLAN.md").write_text(PLAN)
         r = self.cmd("record", "planner", "1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -2093,6 +1454,33 @@ class RecordTest(WorkCase):
             r = self.cmd("record", "planner", "2")
             self.assertEqual(r.returncode, 1, nxt + r.stdout + r.stderr)
             self.assertIn("condition P2 has no `Verify by:` line", r.stdout)
+
+    def test_the_planner_answers_fits_for_a_borderline_task_with_a_note(self):
+        # The rule (planner.md, its self-review, the template): borderline is
+        # FITS with a plain `Borderline:` line, which the gate's prose keeps.
+        agent = " ".join((ROOT / "agents" / "planner.md").read_text().split())
+        self.assertIn("Borderline? Answer FITS, and add a line under it, `Borderline:",
+                      agent)
+        self.assertNotIn("Borderline? Answer OVERSIZED", agent)
+        self.assertIn("clearly holds several independent deliverables or subsystems", agent)
+        review = " ".join((ROOT / "skills" / "auto-dev" / "templates" /
+                           "plan-self-review.md").read_text().split())
+        self.assertIn("if it is only borderline, it stays FITS, with its `Borderline:` line",
+                      review)
+        template = (ROOT / "skills" / "auto-dev" / "templates" / "PLAN.md").read_text()
+        self.assertIn("`Borderline: <what makes it borderline>`", template)
+        # Such a plan is recorded FITS and the run goes on.
+        self.write("PLAN.md", PLAN.replace(
+            "FITS — one field and one sort\n",
+            "FITS — one field and one sort\n"
+            "Borderline: it touches the list's sort and its storage.\n", 1))
+        self.assertIn("Borderline:", (self.dir / "PLAN.md").read_text())
+        self.returned("planner", 1, next="FITS", **PLANNED)
+        r = self.cmd("record", "planner", "1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        state = self.state()
+        self.assertEqual(state["size"], "FITS")
+        self.assertNotEqual(state["phases"]["2"]["status"], "stopped")
 
     def test_oversized_stops_the_run(self):
         self.write("PLAN.md", PLAN.split("## Size check")[0] + "## Size check\n"
@@ -2119,69 +1507,117 @@ class RecordTest(WorkCase):
         self.assertEqual(self.cmd("record", "planner", "3").returncode, 0)
         self.assertTrue(self.state()["high_risk"])
 
-    def test_the_critic_can_t_lower_a_high_plan(self):
-        self.state_size("FITS")  # PLAN.md is the fixture: Risk: high
-        self.write("plan-review/1.md", plan_review("REVISE", "standard",
-                                                   [("`src/due.ts:3`", "add a step")]))
-        self.returned("plan-critic", 1, next="REVISE", blockers="1", risk="standard")
-        r = self.cmd("record", "plan-critic", "1")
-        self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("the critic can't lower the tier", r.stdout)
-
-    def test_the_critic_s_result_must_match_its_review(self):
-        self.state_size("FITS")
-        self.write("PLAN.md", PLAN_NO_SECURITY)
-        self.write("plan-review/1.md", plan_review("REVISE", "standard",
-                                                   [("`src/due.ts:3`", "add a step")]))
-        for data, why in (
-                ({"next": "APPROVE", "blockers": "1", "risk": "standard"},
-                 "next is APPROVE but the review's verdict is REVISE"),
-                ({"next": "REVISE", "blockers": "2", "risk": "standard"},
-                 "blockers is 2 but the review lists 1"),
-                ({"next": "REVISE", "blockers": "1", "risk": "high"},
-                 "risk is high but the review's `Risk:` says standard")):
-            self.returned("plan-critic", 1, **data)
-            r = self.cmd("record", "plan-critic", "1")
-            self.assertEqual(r.returncode, 1, r.stdout)
-            self.assertIn(why, r.stdout)
-        self.returned("plan-critic", 1, next="REVISE", blockers="1", risk="standard")
-        r = self.cmd("record", "plan-critic", "1")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-
-    def test_the_critic_must_write_its_review(self):
-        self.returned("plan-critic", 1, next="APPROVE", blockers="0", risk="high")
-        r = self.cmd("record", "plan-critic", "1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("plan-review/1.md does not exist", r.stdout)
-
-    def test_a_high_risk_critic_raises_the_tier(self):
-        self.write("PLAN.md", PLAN_NO_SECURITY)
-        self.returned("planner", 1, next="FITS", **{**PLANNED, "risk": "standard"})
+    def test_a_tier_the_planner_s_review_raised_turns_the_gate_on(self):
+        # No Security/Compliance criteria: the planner's own review raised it.
+        self.write("PLAN.md", PLAN_NO_SECURITY.replace("Risk: standard", "Risk: high"))
+        self.returned("planner", 1, next="FITS", **PLANNED)
         self.assertEqual(self.cmd("record", "planner", "1").returncode, 0)
-        self.write("plan-review/2.md", plan_review("APPROVE", "high"))
-        self.returned("plan-critic", 2, next="APPROVE", blockers="0", risk="high")
-        self.assertEqual(self.cmd("record", "plan-critic", "2").returncode, 0)
         state = self.state()
         self.assertTrue(state["high_risk"])
         self.assertTrue(state["settings"]["post_plan_gate"])
-        self.assertIn("high risk, post-plan gate on: the plan critic says the risk is high",
+        self.assertIn("high risk, post-plan gate on: the plan says the risk is high",
                       [n["text"] for n in state["notes"]])
 
-    def test_verifier_next_must_match_eval_status(self):
-        (self.dir / "SPEC_EVAL.md").write_text(SPEC_EVAL.format(
-            tree="0" * 40, v1="unmet", v2="met", e2="x", judgment="Justified",
-            defective="None."))
-        self.returned("verifier", 1, next="ALL_MET", tree="x", corrections="0")
-        r = self.cmd("record", "verifier", "1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("eval-status says CORRECT", r.stdout)
-        (self.dir / "evidence").mkdir(exist_ok=True)
-        (self.dir / "evidence" / "corrections.md").write_text(
-            "# Required changes\n1. Show the due date next to the title in src/list.ts\n")
-        self.returned("verifier", 1, next="CORRECT", tree="x", corrections="1")
-        r = self.cmd("record", "verifier", "1")
+    def test_a_coder_build_is_refused_without_its_evidence(self):
+        self.returned("coder", 1, evidence=False, next="BUILT", blocked="0",
+                      test_changes="none")
+        r = self.cmd("record", "coder", "1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("SPEC_EVAL.md does not exist", r.stdout)
+        # Blocked or failed, it verified nothing: no report is asked for.
+        self.returned("coder", 2, evidence=False, next="BLOCKED", blocked="1",
+                      test_changes="none")
+        self.write("blocked/coder-2.md", "- step 1: x\n")
+        self.assertEqual(self.cmd("record", "coder", "2").returncode, 0)
+
+    def test_a_coder_s_evidence_must_be_for_the_code_it_returned(self):
+        self.evidence(tree="0" * 40)  # another tree's report
+        self.returned("coder", 1, evidence=False, next="BUILT", blocked="0",
+                      test_changes="none")
+        r = self.cmd("record", "coder", "1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("the evidence is for other code", r.stdout)
+        self.evidence()
+        r = self.cmd("record", "coder", "1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("next: CORRECT", r.stdout)
+        # Its contract is noted: a later change to PLAN.md stales it.
+        self.assertEqual(self.state()["evidence_spec"],
+                         hashlib.sha256((self.dir / "PLAN.md").read_bytes()).hexdigest())
+
+    def test_a_coder_s_evidence_needs_a_row_and_a_verdict_for_every_condition(self):
+        self.evidence()
+        path = self.dir / "SPEC_EVAL.md"
+        text = path.read_text()
+        path.write_text("".join(ln for ln in text.splitlines(True) if not ln.startswith("| 2 ")))
+        self.returned("coder", 1, evidence=False, next="BUILT", blocked="0",
+                      test_changes="none")
+        r = self.cmd("record", "coder", "1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("SPEC_EVAL.md has no row for condition(s) P2", r.stdout)
+        path.write_text(text.replace("| 1 | due date shown | met |",
+                                     "| 1 | due date shown | done |"))
+        r = self.cmd("record", "coder", "1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("verdict `done` is not one of", r.stdout)
+
+    def test_a_coder_s_running_system_claim_needs_the_app_s_transcript(self):
+        # The evidence-integrity checks `record` applied to the verifier's
+        # report hold for the coder's: a Level of `running system` stands only
+        # on what `autodev.py app` recorded.
+        self.evidence()
+        path = self.dir / "SPEC_EVAL.md"
+        path.write_text(path.read_text().replace(
+            "| 1 | due date shown | met | Strong | integration |",
+            "| 1 | due date shown | met | Strong | running system |"))
+        self.returned("coder", 1, evidence=False, next="BUILT", blocked="0",
+                      test_changes="none")
+        r = self.cmd("record", "coder", "1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("running system", r.stdout)
+
+    def test_a_coder_s_evidence_needs_verify_prep_on_that_code_in_this_job(self):
+        n = self.job("coder", "build")
+        self.evidence()
+        start = self.dir / "evidence" / "tree-start.txt"
+        start.unlink()
+        self.returned("coder", n, evidence=False, next="BUILT", blocked="0",
+                      test_changes="none")
+        r = self.cmd("record", "coder", str(n))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("`verify prep` did not run in this job", r.stdout)
+        start.write_text("f" * 40 + "\n")  # prep ran, on other code
+        r = self.cmd("record", "coder", str(n))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("but `verify prep` last checked " + "f" * 40, r.stdout)
+        self.evidence()
+        os.utime(start, (1, 1))  # an earlier job's prep
+        r = self.cmd("record", "coder", str(n))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("`verify prep` did not run in this job", r.stdout)
+        self.evidence()
+        self.assertEqual(self.cmd("record", "coder", str(n)).returncode, 0)
+
+    def test_a_coder_s_evidence_must_be_written_in_its_own_job(self):
+        self.evidence()  # an earlier job's report, on this very code
+        os.utime(self.dir / "SPEC_EVAL.md", (1, 1))
+        n = self.job("coder", "verify", what_changed="the evidence stop's retry")
+        self.returned("coder", n, evidence=False, next="BUILT", blocked="0",
+                      test_changes="none")
+        r = self.cmd("record", "coder", str(n))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("SPEC_EVAL.md is older than this job's brief", r.stdout)
+        self.evidence()
+        self.assertEqual(self.cmd("record", "coder", str(n)).returncode, 0)
+
+    def test_honest_evidence_of_an_unmet_condition_is_recorded(self):
+        # The coder reports what it saw: an open condition is the reviewer's to
+        # judge, never a refusal.
+        self.evidence(v1="unmet", defective='- `src/due.acceptance.test.ts` :: '
+                      '"shows the due date" — asserts a format PLAN.md does not give')
+        self.returned("coder", 1, evidence=False, next="BUILT", blocked="0",
+                      test_changes="none")
+        r = self.cmd("record", "coder", "1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_a_plan_with_no_plan_file_is_refused(self):
         (self.dir / "PLAN.md").unlink()
@@ -2190,108 +1626,121 @@ class RecordTest(WorkCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("PLAN.md", r.stdout)
 
-    def test_a_review_report_must_follow_its_template(self):
+    def reviewer_returns(self, review, security=None, pass_n=1, **data):
+        """A reviewer's result over CODE_REVIEW.md `review` and a JUDGMENT.md,
+        on review pass `pass_n`."""
         state = self.state()
-        state["phase6"] = {"review_pass": 1}
+        state["phase6"] = {"review_pass": pass_n}
         self.write_state(state)
-        self.assertEqual(self.cmd("brief", "code-reviewer", "--mode", "review", "--set",
-                                  "reviewer=R2", "--set", "scope=first").returncode, 0)
-        report = self.dir / "review" / "pass-1" / "R2.md"
-        report.parent.mkdir(parents=True, exist_ok=True)
-        report.write_text("## Findings\nnone\n")
-        self.returned("code-reviewer", 1, next="REVIEWED", findings="0", leads="0")
-        r = self.cmd("record", "code-reviewer", "1")
+        self.write(f"review/pass-{pass_n}/JUDGMENT.md",
+                   "# Judgment — pass 1\n\n## Earlier must-fix\nnone\n")
+        self.write("CODE_REVIEW.md", review.format(tree="0" * 40))
+        self.write("SECURITY_REVIEW.md", (security or SECURITY_REVIEW).format(tree="0" * 40))
+        self.returned("reviewer", 1, **{"next": "CLEAN", "must_fix_open": "0", "must_fix": "0",
+                                        "spec_problems": "0", **data})
+        return self.cmd("record", "reviewer", "1")
+
+    def test_a_review_report_must_follow_its_template(self):
+        from test_next import CLEAN_REVIEW
+        broken = CLEAN_REVIEW.replace("## Noise", "## Not noise")
+        r = self.reviewer_returns(broken)
         self.assertEqual(r.returncode, 1)
-        self.assertIn("R2.md: no `## Security leads` section", r.stdout)
-        report.write_text("## Findings\nnone\n\n## Security leads\nnone\n\n"
-                          "## Pre-existing\nnone\n")
-        self.assertEqual(self.cmd("record", "code-reviewer", "1").returncode, 0)
+        self.assertIn("CODE_REVIEW.md: no `## Noise` section", r.stdout)
+        self.assertEqual(self.reviewer_returns(CLEAN_REVIEW).returncode, 0)
+
+    def test_a_reviewer_that_ended_before_review_build_is_refused(self):
+        # 5.3.0: a reviewer wrote its JUDGMENT.md, then ended its turn on a
+        # skill's report: CODE_REVIEW.md is still the earlier pass's.
+        from test_next import CLEAN_REVIEW
+        r = self.reviewer_returns(CLEAN_REVIEW, pass_n=2)  # stamped `Latest pass: 1`
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("CODE_REVIEW.md is pass 1's, not this pass's (2): run `autodev.py "
+                      "review-build`", r.stdout)
+        r = self.reviewer_returns(CLEAN_REVIEW.replace("Latest pass: 1", "Latest pass: 2"),
+                                  pass_n=2)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_a_must_fix_verdict_needs_its_corrections_file(self):
         from test_next import OPEN_REVIEW
-        state = self.state()
-        state["phase6"] = {"review_pass": 1}
-        self.write_state(state)
-        (self.dir / "CODE_REVIEW.md").write_text(OPEN_REVIEW.format(tree="0" * 40))
-        self.returned("review-judge", 1, next="MUST_FIX", must_fix_open="1", revote="0")
-        r = self.cmd("record", "review-judge", "1")
+        r = self.reviewer_returns(OPEN_REVIEW, next="MUST_FIX", must_fix_open="1")
         self.assertEqual(r.returncode, 1)
         self.assertIn("pass-1/corrections.md does not exist", r.stdout)
 
-    def test_a_triaged_blocker_needs_a_required_change(self):
-        self.assertEqual(self.cmd("brief", "triager", "--mode", "human").returncode, 0)
-        self.returned("triager", 1, next="TRIAGED", blockers="1", acceptance_checks="0",
-                      triage_file=str(self.dir / "triage" / "human-1.md"),
-                      checks_file="none")
-        r = self.cmd("record", "triager", "1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("human-1.md holds no required change", r.stdout)
-        (self.dir / "triage" / "human-1.md").write_text(
-            "# Required changes\n1. c-77: keep the field name when it is empty\n")
-        self.assertEqual(self.cmd("record", "triager", "1").returncode, 0)
-
-    def test_a_triage_file_named_through_a_symlink_is_this_triages_file(self):
-        self.assertEqual(self.cmd("brief", "triager", "--mode", "human").returncode, 0)
-        self.write("triage/human-1.md",
-                   "# Required changes\n1. c-77: keep the field name when it is empty\n")
-        self.write("triage/human-1-checks.md", "# Required changes\n1. 12345: the sort "
-                   "check compares titles, not dates\n")
-        link = self.tmp / "link"
-        link.symlink_to(self.dir)
-        self.returned("triager", 1, next="TRIAGED", blockers="1", acceptance_checks="1",
-                      triage_file=str(link / "triage" / "human-1.md"),
-                      checks_file=str(link / "triage" / "human-1-checks.md"))
-        r = self.cmd("record", "triager", "1")
+    def test_the_reviewer_s_verdict_and_counts_are_read_from_its_reports(self):
+        from test_next import CLEAN_REVIEW, OPEN_REVIEW
+        self.write("review/pass-1/corrections.md", CORRECTION)
+        r = self.reviewer_returns(OPEN_REVIEW)  # returned CLEAN with 0
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.returned("triager", 1, next="TRIAGED", blockers="1", acceptance_checks="0",
-                      triage_file=os.path.relpath(self.dir / "triage" / "human-1.md"),
-                      checks_file="none")
-        r = self.cmd("record", "triager", "1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("not this triage's file", r.stdout)
+        self.assertIn("next: MUST_FIX", r.stdout)
+        entry = next(e for e in self.state()["log"] if e["worker"] == "reviewer")
+        self.assertEqual((entry["data"]["must_fix_open"], entry["data"]["must_fix"]),
+                         ("1", "0"))
+        r = self.reviewer_returns(CLEAN_REVIEW, must_fix_open="3")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("next: CLEAN", r.stdout)
 
-    def review_brief(self, mode="review", **sets):
-        state = self.state()
-        state["phase6"] = {"review_pass": 1}
-        self.write_state(state)
+    def unchanged(self, n=1, **sets):
+        """Brief coder job <n> in correction mode with `sets` and have it
+        return UNCHANGED over the evidence of the code as it is; returns
+        `record`'s run."""
         args = [a for k, v in sets.items() for a in ("--set", f"{k}={v}")]
-        r = self.cmd("brief", "code-reviewer", "--mode", mode, *args)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        (self.dir / "review" / "pass-1").mkdir(parents=True, exist_ok=True)
+        self.assertEqual(self.cmd("brief", "coder", "--mode", "correction", *args)
+                         .returncode, 0)
+        self.evidence()
+        self.returned("coder", n, evidence=False, next="UNCHANGED", blocked="0",
+                      test_changes="none")
+        return self.cmd("record", "coder", str(n))
 
-    def test_a_missing_review_report_is_refused(self):
-        self.review_brief(reviewer="R2", scope="first")
-        self.returned("code-reviewer", 1, next="REVIEWED", findings="0", leads="0")
-        r = self.cmd("record", "code-reviewer", "1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("R2.md does not exist", r.stdout)
-
-    def test_a_re_vote_is_checked_in_its_votes_file(self):
-        self.review_brief("re-vote", reviewer="R2", findings="C1")
-        votes = self.dir / "review" / "pass-1" / "VOTES-R2.md"
-        votes.write_text("| Finding | Vote | Reason |\n|---|---|---|\n| C1 | agree | x |\n")
-        self.returned("code-reviewer", 1, next="VOTED", findings="1", leads="0")
-        r = self.cmd("record", "code-reviewer", "1")
+    def test_unchanged_for_red_ci_needs_the_coder_s_summary(self):
+        r = self.unchanged(corrections_file="none", failing="test (ubuntu)")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("ci/coder-1.md is missing or empty", r.stdout)
+        self.write("ci/coder-1.md", "- test (ubuntu): the runner lost its network — "
+                   "needs a person: the log ends on a DNS error\n")
+        r = self.cmd("record", "coder", "1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        votes.write_text("no table\n")
-        r = self.cmd("record", "code-reviewer", "1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("VOTES-R2.md", r.stdout)
+
+    def test_unchanged_for_comments_needs_the_coder_s_replies(self):
+        r = self.unchanged(corrections_file="none", comments="comments/round-1.md")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("replies-coder-1.md is missing or empty", r.stdout)
+        self.write("comments/replies-coder-1.md",
+                   "## 901\nThe sort already keeps undated todos last; see its test.\n")
+        self.assertEqual(self.cmd("record", "coder", "1").returncode, 0)
+
+    def test_unchanged_is_only_for_a_correction_with_nothing_but_ci_or_comments(self):
+        r = self.unchanged(corrections_file="review/pass-1/corrections.md",
+                           failing="test (ubuntu)")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("not a correction for red CI or the PR's comments alone", r.stdout)
+        r = self.unchanged(2, corrections_file="none")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("not a correction for red CI", r.stdout)
+        self.assertEqual(self.cmd("brief", "coder", "--mode", "build").returncode, 0)
+        self.returned("coder", 3, evidence=False, next="UNCHANGED", blocked="0",
+                      test_changes="none")
+        r = self.cmd("record", "coder", "3")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("is not one of BLOCKED, BUILT, MUTATION_LEFT_CHANGES (in build mode)",
+                      r.stdout)
+
+    def test_unchanged_keeps_its_evidence_honest(self):
+        self.write("ci/coder-1.md", "- lint: a token expired — needs a person: x\n")
+        self.assertEqual(self.cmd("brief", "coder", "--mode", "correction", "--set",
+                                  "corrections_file=none", "--set", "failing=lint")
+                         .returncode, 0)
+        self.evidence()
+        (self.worktree / "app.ts").write_text("export const one = 2;\n")  # changed after
+        self.returned("coder", 1, evidence=False, next="UNCHANGED", blocked="0",
+                      test_changes="none")
+        r = self.cmd("record", "coder", "1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("the evidence is for other code", r.stdout)
 
     def test_a_security_review_must_follow_its_template(self):
-        broken = SECURITY_REVIEW.format(tree="0" * 40).split("## Coverage")[0]
-        (self.dir / "SECURITY_REVIEW.md").write_text(broken)
-        self.returned("security-reviewer", 1, next="CLEAN", must_fix="0", pre_existing="1")
-        r = self.cmd("record", "security-reviewer", "1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("SECURITY_REVIEW.md: no `## Coverage` section", r.stdout)
-
-    def test_the_judge_s_security_verdict_checks_security_review(self):
-        from test_next import SECURITY_REVIEW
-        broken = SECURITY_REVIEW.format(tree="0" * 40).split("## Coverage")[0]
-        (self.dir / "SECURITY_REVIEW.md").write_text(broken)
-        self.returned("review-judge", 1, next="VERIFIED", must_fix_open="0", revote="0")
-        r = self.cmd("record", "review-judge", "1")
+        from test_next import CLEAN_REVIEW
+        broken = SECURITY_REVIEW.split("## Coverage")[0]
+        r = self.reviewer_returns(CLEAN_REVIEW, security=broken)
         self.assertEqual(r.returncode, 1)
         self.assertIn("SECURITY_REVIEW.md: no `## Coverage` section", r.stdout)
 
@@ -2300,8 +1749,9 @@ class RecordTest(WorkCase):
                                 judgment="Justified", defective="None.")
         (self.dir / "SPEC_EVAL.md").write_text(
             "\n".join(ln for ln in text.splitlines() if "Tree:" not in ln) + "\n")
-        self.returned("verifier", 1, next="ALL_MET", tree="x", corrections="0")
-        r = self.cmd("record", "verifier", "1")
+        self.returned("coder", 1, evidence=False, next="BUILT", blocked="0",
+                      test_changes="none")
+        r = self.cmd("record", "coder", "1")
         self.assertEqual(r.returncode, 1)
         self.assertIn("SPEC_EVAL.md: no `Tree:` line", r.stdout)
 
@@ -2313,20 +1763,93 @@ class RecordTest(WorkCase):
         r = self.cmd("record", "coder", "2")
         self.assertIn("MISSING", r.stdout)
 
-    def test_every_result_key_is_required(self):
-        self.returned("coder", 1, next="BUILT", blocked="0")
+    def test_a_result_key_left_out_reads_none(self):
+        self.returned("coder", 1, next="BUILT")
+        r = self.cmd("record", "coder", "1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        entry = next(e for e in self.state()["log"] if e["worker"] == "coder")
+        self.assertEqual(entry["data"]["test_changes"], "none")
+
+    def test_a_result_is_read_leniently(self):
+        # The result block as the reply ends with it, fenced, with a model's
+        # markdown and case: read, not refused.
+        self.evidence()
+        self.write("returns/coder-1.json",
+                   "```auto-dev-result\nworker: the coder\nstatus: OK\n"
+                   "next: **built** (every condition met)\ntest_changes: none\n```\n")
+        r = self.cmd("record", "coder", "1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("RECORDED", r.stdout)
+        self.assertIn("next: BUILT", r.stdout)
+        entry = next(e for e in self.state()["log"] if e["worker"] == "coder")
+        self.assertEqual((entry["data"]["worker"], entry["status"]), ("coder", "ok"))
+        # Fenced JSON reads too; a file with no status in it is refused.
+        self.write("returns/coder-1.json", '```json\n{"status": "ok", "next": "BUILT"}\n```')
+        self.assertEqual(self.cmd("record", "coder", "1").returncode, 0)
+        self.write("returns/coder-1.json", "I built it.\n")
         r = self.cmd("record", "coder", "1")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("MALFORMED", r.stdout)
-        self.assertIn("`test_changes`", r.stdout)
+        self.assertIn("holds no result", r.stdout)
 
-    def test_coder_blocked_none_is_zero(self):
-        for blocked in ("none", "0", 0, ""):
+    def test_a_none_word_reads_as_none_whole(self):
+        # `n/a` is none, not the word `n`: a blocked return with it records.
+        for nxt in ("n/a", "**N/A**", "-", "null"):
+            with self.subTest(nxt=nxt):
+                self.returned("coder", 1, status="blocked", next=nxt)
+                r = self.cmd("record", "coder", "1")
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn("next: none", r.stdout)
+
+    def test_only_the_result_block_is_read_never_the_prose_around_it(self):
+        # Prose above the block names a key too: the block alone counts.
+        self.write("returns/coder-1.json",
+                   "Status: ok so far, but step 3 is blocked.\n\n"
+                   "```yaml\nnote: a block that is no result\n```\n"
+                   "```auto-dev-result\nworker: coder\nstatus: blocked\nnext: none\n```\n")
+        r = self.cmd("record", "coder", "1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("status: blocked", r.stdout)
+        # Unfenced, a key given twice with different values can't be read.
+        self.write("returns/coder-2.json",
+                   "Status: ok so far, but step 3 is blocked.\n"
+                   "worker: coder\nstatus: blocked\nnext: none\n")
+        r = self.cmd("record", "coder", "2")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("MALFORMED", r.stdout)
+        self.assertIn("`status` is given twice", r.stdout)
+        # A fenced JSON object after a fenced block of something else.
+        self.write("returns/coder-3.json", "```text\nI stopped.\n```\n"
+                   '```json\n{"status": "blocked", "next": "none"}\n```\n')
+        r = self.cmd("record", "coder", "3")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("status: blocked", r.stdout)
+
+    def test_the_coder_s_blocked_is_read_from_its_blocked_file(self):
+        for blocked in ("none", "0", 0, "", "2"):  # a count is never compared
             self.returned("coder", 1, next="BUILT", blocked=blocked, test_changes="none")
             r = self.cmd("record", "coder", "1")
             self.assertEqual(r.returncode, 0, f"{blocked!r}: {r.stdout}{r.stderr}")
-        self.returned("coder", 1, next="BUILT", blocked="2", test_changes="none")
-        self.assertEqual(self.cmd("record", "coder", "1").returncode, 1)
+        self.returned("coder", 2, next="BLOCKED")
+        r = self.cmd("record", "coder", "2")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("blocked/coder-2.md does not exist", r.stdout)
+        self.write("blocked/coder-3.md", "- step 2: the handler can't take the field\n")
+        self.returned("coder", 3, next="BUILT")  # its file lists a step: BLOCKED
+        r = self.cmd("record", "coder", "3")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("next: BLOCKED", r.stdout)
+        # Only a `- step <n>:` line is a stopped step: `- none` is none, and
+        # the earlier spawn's list a re-spawn was handed counts for nothing.
+        self.write("blocked/coder-4.md", "- none\n")
+        self.write("blocked/coder-4.earlier.md", "- step 2: the handler can't take it\n")
+        self.returned("coder", 4, next="BUILT")
+        r = self.cmd("record", "coder", "4")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("next: BUILT", r.stdout)
+        self.returned("coder", 4, next="BLOCKED")
+        r = self.cmd("record", "coder", "4")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("coder-4.md lists no `- step <n>:` line", r.stdout)
 
     def test_a_failed_planner_return_changes_nothing(self):
         self.returned("planner", 1, status="failed", next="OVERSIZED")
@@ -2345,57 +1868,6 @@ class RecordTest(WorkCase):
         self.returned("planner", 1, next="FITS", **{**PLANNED, "risk": "High"})
         self.assertEqual(self.cmd("record", "planner", "1").returncode, 0)
         self.assertTrue(self.state()["high_risk"])
-
-    def test_verifier_unmet_with_a_defective_check_is_correct(self):
-        self.spec_eval(v1="unmet", defective='- `src/due.acceptance.test.ts` :: '
-                       '"shows the due date" — asserts a format PLAN.md does not give')
-        self.write("evidence/corrections.md", CORRECTION)
-        self.returned("verifier", 1, next="REPAIR", tree="x", corrections="1")
-        r = self.cmd("record", "verifier", "1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("eval-status says CORRECT", r.stdout)
-        self.returned("verifier", 1, next="CORRECT", tree="x", corrections="1")
-        r = self.cmd("record", "verifier", "1")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-
-    def judge(self, nxt, must_fix_open, revote, review=CODE_REVIEW):
-        self.write("CODE_REVIEW.md", review.format(tree="0" * 40))
-        self.returned("review-judge", 1, next=nxt, must_fix_open=must_fix_open,
-                      revote=revote)
-        return self.cmd("record", "review-judge", "1")
-
-    def test_judge_next_must_match_the_review(self):
-        # The fixture has one open must-fix row and two pending re-votes.
-        r = self.judge("CLEAN", "1", "2")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("which is REVOTE", r.stdout)
-        self.assertEqual(self.judge("REVOTE", "1", "2").returncode, 0)
-        no_pending = "\n".join(ln for ln in CODE_REVIEW.splitlines()
-                               if not ln.startswith(("| C4", "| C6")))
-        r = self.judge("REVOTE", "1", "0", no_pending)
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("which is MUST_FIX", r.stdout)
-        r = self.judge("CLEAN", "1", "0", no_pending)
-        self.assertEqual(r.returncode, 1)
-        r = self.judge("REVOTE", "1", "1")
-        self.assertIn("revote is 1", r.stdout)
-
-    def test_triager_check_comments_go_to_the_checks_file(self):
-        triage = self.dir / "triage" / "human-1.md"
-        checks = self.dir / "triage" / "human-1-checks.md"
-        self.write("triage/human-1.md", "# Required changes\nNone.\n")
-        self.returned("triager", 1, next="TRIAGED", blockers="0", acceptance_checks="1",
-                      triage_file=str(triage), checks_file=str(checks))
-        r = self.cmd("record", "triager", "1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("holds no entry", r.stdout)
-        self.write("triage/human-1-checks.md", "# Required changes\n1. 12345: the sort "
-                   "check compares titles, not dates\n")
-        r = self.cmd("record", "triager", "1")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.returned("triager", 1, next="TRIAGED", blockers="1", acceptance_checks="1",
-                      triage_file=str(triage), checks_file=str(checks))
-        self.assertEqual(self.cmd("record", "triager", "1").returncode, 1)
 
     def checks(self, *paths):
         for rel in paths:
@@ -2416,23 +1888,53 @@ class RecordTest(WorkCase):
         r = self.cmd("record", "acceptance-tester", "1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_the_tester_only_adds_to_a_file_the_repo_had(self):
+    def test_the_tester_s_ambiguous_conditions_are_its_readings_file_s(self):
+        readings = self.dir / "acceptance" / "AMBIGUOUS.md"
+        # A file an earlier job left is not this job's: it settles nothing.
+        readings.write_text("1. tester | other\n")
+        os.utime(readings, (1, 1))
+        n = self.job("acceptance-tester", "write", scope="ALL CONDITIONS")
+        self.checks("src/due.acceptance.test.ts", "src/sort.acceptance.test.ts")
+        self.returned("acceptance-tester", n, next="WRITTEN", checks="4")
+        r = self.cmd("record", "acceptance-tester", str(n))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        entry = next(e for e in self.state()["log"] if e["worker"] == "acceptance-tester")
+        self.assertEqual(entry["data"]["ambiguous"], "none")
+        self.returned("acceptance-tester", n, next="WRITTEN", ambiguous="P2")
+        r = self.cmd("record", "acceptance-tester", str(n))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("an earlier job's, has no readings for P2", r.stdout)
+        self.returned("acceptance-tester", n, next="WRITTEN", ambiguous="1")  # it has P1's
+        self.assertEqual(self.cmd("record", "acceptance-tester", str(n)).returncode, 0)
+        # Written in this job, it settles them, whatever the result said.
+        readings.write_text("- 2: newest first / oldest first\n")
+        self.returned("acceptance-tester", n, next="WRITTEN", ambiguous="none")
+        r = self.cmd("record", "acceptance-tester", str(n))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        entry = next(e for e in self.state()["log"] if e["worker"] == "acceptance-tester")
+        self.assertEqual(entry["data"]["ambiguous"], "P2")
+        readings.write_text("both readings hold\n")
+        r = self.cmd("record", "acceptance-tester", str(n))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("AMBIGUOUS.md names no condition", r.stdout)
+
+    def test_the_tester_writes_its_checks_in_files_of_their_own(self):
         shared = self.worktree / "src" / "due.acceptance.test.ts"
         shared.parent.mkdir(parents=True, exist_ok=True)
         shared.write_text("the repo's own test\n")
         self.sh("git", "add", "src/due.acceptance.test.ts", cwd=self.worktree)
         self.sh("git", "commit", "-q", "-m", "the repo's test", cwd=self.worktree)
+        base = self.state()["repo"]["base"]  # the base had it before the run
+        self.sh("git", "push", "-q", "origin", f"HEAD:{base}", cwd=self.worktree)
+        self.sh("git", "fetch", "-q", "origin", cwd=self.worktree)
         n = self.job("acceptance-tester", "write", scope="ALL CONDITIONS")
         self.checks("src/sort.acceptance.test.ts")
-        shared.write_text("the repo's own test, rewritten\nthe new check\n")
+        shared.write_text("the repo's own test\nthe new check\n")
         self.returned("acceptance-tester", n, next="WRITTEN", checks="4", ambiguous="none")
         r = self.cmd("record", "acceptance-tester", str(n))
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("src/due.acceptance.test.ts: you changed or removed line(s) 1",
-                      r.stdout)
-        shared.write_text("the repo's own test\nthe new check\n")
-        r = self.cmd("record", "acceptance-tester", str(n))
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("src/due.acceptance.test.ts is a file the repo already has: write "
+                      "your checks in a test file of their own", r.stdout)
 
     def test_the_tester_changes_only_its_check_files(self):
         for mode, nxt in (("write", "WRITTEN"), ("repair", "REPAIRED")):
@@ -2557,17 +2059,6 @@ class RecordTest(WorkCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("MANIFEST.md names no check in app.ts", r.stdout + r.stderr)
 
-    def test_a_coder_that_breaks_a_check_and_fails_is_refused_too(self):
-        # Whatever its status: a coder's edit left in a committed check would be
-        # counted as broken already by the next coder's brief, and excused.
-        self.tests_commit()
-        n = self.job("coder", "build")
-        (self.worktree / "src" / "due.acceptance.test.ts").write_text("weakened\n")
-        self.returned("coder", n, status="failed")
-        r = self.cmd("record", "coder", str(n))
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("committed acceptance checks in src/due.acceptance.test.ts", r.stdout)
-
     def test_a_tester_that_rules_a_check_right_but_changed_the_tree_is_refused(self):
         self.tests_commit()
         n = self.job("acceptance-tester", "repair", scope="ONLY conditions 1: x",
@@ -2578,221 +2069,38 @@ class RecordTest(WorkCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("you changed app.ts but returned no repair", r.stdout)
 
-    FAULT_ROW = FAULT_ROW
-    RUNNING_ROW = ("## Not automatable\n"
-                   "| # | Condition | Why no check can drive it | Proxy a verifier can run |\n"
-                   "|---|-----------|---------------------------|--------------------------|\n"
-                   "| 1 (Running) | the list shows the due date | only the started app "
-                   "wires it | `autodev.py app do --condition 1 --via cli -- list` |")
-
-    def fault_job(self):
-        self.tests_commit()
-        return self.job("acceptance-tester", "fault", report="the verifier's report",
-                        scope="ONLY conditions 1: the running application contradicted "
-                              "them")
-
-    def test_a_fault_mode_return_is_held_to_the_check_it_says_it_wrote(self):
-        n = self.fault_job()
-        manifest = self.dir / "acceptance" / "MANIFEST.md"
-        check = self.worktree / "src" / "due.acceptance.test.ts"
-
-        def record(nxt="WRITTEN"):
-            self.returned("acceptance-tester", n, next=nxt, checks="1", ambiguous="none")
-            return self.cmd("record", "acceptance-tester", str(n))
-
-        r = record()  # it says WRITTEN, and MANIFEST.md lists no such check
+    def test_a_planner_decision_left_out_is_never_read_as_none(self):
+        # An ambiguity the planner settles: its reading decides whether the
+        # tester rewrites the checks, so a left-out `reading` is refused.
+        self.assertTrue((self.dir / "acceptance" / "MANIFEST.md").is_file())
+        n = self.job("planner", "revise", ambiguous="conditions P2; both readings in x")
+        self.returned("planner", n, next="REVISED", entry_points_changed="no")
+        r = self.cmd("record", "planner", str(n))
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("condition P1: MANIFEST.md has no new check whose Base run starts "
-                      "`failed on the built code` and no Not automatable row `P1 (Running)`",
-                      r.stdout)
-        self.assertIn("next is WRITTEN, but MANIFEST.md has no new check", r.stdout)
-        check.write_text(check.read_text() + "\ntest: lists the due date\n")
-        manifest.write_text(MANIFEST.replace("| 2 | sorted |", self.FAULT_ROW +
-                                             "| 2 | sorted |"))
-        r = record()  # the row is there; its run on the built code is not
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("`lists the due date`: base-run/P1.txt has no Result for it that "
-                      "starts `failed on the built code`", r.stdout)
-        self.write("acceptance/base-run/P1.txt", "Commit: def\nCommand: npx vitest run\n"
-                   "Result: lists the due date: failed on the built code: no due date in "
-                   "the list\nOutput:\n x\n")
-        r = record("UNREACHABLE")  # a check was written: that is WRITTEN
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("next is UNREACHABLE, but MANIFEST.md lists a check written for the "
-                      "fault", r.stdout)
-        r = record("REPAIRED")  # another mode's token
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("is not one of UNREACHABLE, WRITTEN (in fault mode)", r.stdout)
-        r = record()
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        # Its brief kept the check files as they were: the tests commit takes
-        # only what it added (as a repair's does).
-        brief = next(b for b in self.state()["briefs"] if b["worker"] == "acceptance-tester")
-        self.assertIn("src/due.acceptance.test.ts", brief["check_blobs"])
-
-    def test_a_fault_mode_tester_may_not_change_or_drop_a_line_that_was_there(self):
-        n = self.fault_job()
-        manifest = self.dir / "acceptance" / "MANIFEST.md"
-        check = self.worktree / "src" / "due.acceptance.test.ts"
-        was = check.read_text()
-        manifest.write_text(MANIFEST.replace("| 2 | sorted |", self.FAULT_ROW +
-                                             "| 2 | sorted |"))
-        self.write("acceptance/base-run/P1.txt", "Commit: def\nCommand: npx vitest run\n"
-                   "Result: lists the due date: failed on the built code: no due date in "
-                   "the list\nOutput:\n x\n")
-
-        def record():
-            self.returned("acceptance-tester", n, next="WRITTEN", checks="1",
-                          ambiguous="none")
-            return self.cmd("record", "acceptance-tester", str(n))
-
-        # The whole file replaced by the new test alone: the committed checks
-        # written before the build are gone.
-        check.write_text("test: lists the due date\n")
-        r = record()
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("src/due.acceptance.test.ts: you changed or removed line(s) 1 that "
-                      "were there at your brief", r.stdout)
-        self.assertIn("in fault mode you only add your check", r.stdout)
-        # Another check file deleted.
-        check.write_text(was + "\ntest: lists the due date\n")
-        other = self.worktree / "src" / "sort.acceptance.test.ts"
-        kept = other.read_text()
-        other.unlink()
-        r = record()
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("src/sort.acceptance.test.ts: you removed a file that was there "
-                      "at your brief", r.stdout)
-        other.write_text(kept)
-        r = record()  # only lines added
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-
-    APP_ROW = ('| 1 | due date shown | `app.ts` :: "lists the due date" | Other: the '
-               "list shows it | integration | fail-to-pass | failed on the built code: no "
-               "due date in the list |\n")
-
-    def fault_on(self, row, dirty=None):
-        """A fault job whose tester names `row`'s file as holding its check;
-        `dirty`: app.ts as the coder left it, uncommitted, before the brief."""
-        self.tests_commit()
-        if dirty:
-            (self.worktree / "app.ts").write_text(dirty)
-        n = self.job("acceptance-tester", "fault", report="the verifier's report",
-                     scope="ONLY conditions 1: the running application contradicted them")
-        (self.dir / "acceptance" / "MANIFEST.md").write_text(
-            MANIFEST.replace("| 2 | sorted |", row + "| 2 | sorted |"))
-        self.write("acceptance/base-run/P1.txt", "Commit: def\nCommand: npx vitest run\n"
-                   "Result: lists the due date: failed on the built code: no due date in "
-                   "the list\nOutput:\n x\n")
-        self.returned("acceptance-tester", n, next="WRITTEN", checks="1", ambiguous="none")
-        return n
-
-    def test_a_fault_mode_tester_cannot_rewrite_a_file_by_naming_it_a_check_file(self):
-        # A tracked source file, named in MANIFEST.md only now: it is held to
-        # its lines as they were at the brief, like any check file.
-        coder = "export const one = 1;\nexport const two = 2;  // the coder's, uncommitted\n"
-        n = self.fault_on(self.APP_ROW, dirty=coder)
-        app = self.worktree / "app.ts"
-        for text, line in (("test: lists the due date\n", "1, 2"),
-                           (coder.replace("two = 2", "two = 3"), "2")):
-            app.write_text(text)
-            r = self.cmd("record", "acceptance-tester", str(n))
-            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-            self.assertIn(f"app.ts: you changed or removed line(s) {line} that were there "
-                          "at your brief", r.stdout)
-        app.write_text(coder + "test: lists the due date\n")  # lines only added
-        r = self.cmd("record", "acceptance-tester", str(n))
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-
-    def test_a_clean_tracked_file_named_as_a_check_file_is_held_to_head(self):
-        n = self.fault_on(self.APP_ROW)
-        (self.worktree / "app.ts").write_text("test: lists the due date\n")
-        r = self.cmd("record", "acceptance-tester", str(n))
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("app.ts: you changed or removed line(s) 1 that were there", r.stdout)
-
-    def test_a_fault_mode_check_file_is_a_regular_file_with_its_mode_kept(self):
-        n = self.fault_on(self.FAULT_ROW)
-        check = self.worktree / "src" / "due.acceptance.test.ts"
-        was = check.read_text()
-        check.write_text(was + "\ntest: lists the due date\n")
-        check.chmod(0o755)
-        r = self.cmd("record", "acceptance-tester", str(n))
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("src/due.acceptance.test.ts: you changed whether the file is "
-                      "executable", r.stdout)
-        check.chmod(0o644)
-        elsewhere = self.worktree / "src" / "elsewhere.ts"
-        elsewhere.write_text(check.read_text())
-        check.unlink()
-        check.symlink_to(elsewhere)
-        r = self.cmd("record", "acceptance-tester", str(n))
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("src/due.acceptance.test.ts: a check file is a regular file, never "
-                      "a symbolic link", r.stdout)
-        # A folder where the file was is refused too, never read as untouched.
-        check.unlink()
-        check.mkdir()
-        r = self.cmd("record", "acceptance-tester", str(n))
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("src/due.acceptance.test.ts: a check file is a regular file, never "
-                      "a symbolic link or a folder", r.stdout)
-
-    def test_a_fault_brief_with_no_copy_of_the_files_could_not_be_checked(self):
-        # A brief an earlier version wrote: never a pass.
-        n = self.fault_on(self.FAULT_ROW)
-        state = self.state()
-        brief = next(b for b in state["briefs"] if b["worker"] == "acceptance-tester")
-        del brief["check_blobs"]
-        self.write_state(state)
-        r = self.cmd("record", "acceptance-tester", str(n))
-        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertIn("keeps no copy of the files as they were", r.stdout + r.stderr)
-
-    def test_an_earlier_pass_s_fault_check_does_not_answer_a_new_brief(self):
-        # Pass 1 wrote a check for condition 1; pass 2 lists the condition again.
-        self.tests_commit()
-        manifest = self.dir / "acceptance" / "MANIFEST.md"
-        manifest.write_text(MANIFEST.replace("| 2 | sorted |", self.FAULT_ROW +
-                                             "| 2 | sorted |"))
-        self.write("acceptance/base-run/P1.txt", "Commit: def\nCommand: npx vitest run\n"
-                   "Result: lists the due date: failed on the built code: no due date in "
-                   "the list\nOutput:\n x\n")
-        n = self.job("acceptance-tester", "fault", report="the verifier's report",
-                     scope="ONLY conditions 1: the running application contradicted them")
-
-        def record(nxt):
-            self.returned("acceptance-tester", n, next=nxt, checks="0", ambiguous="none")
-            return self.cmd("record", "acceptance-tester", str(n))
-
-        r = record("WRITTEN")  # nothing new was written
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("next is WRITTEN, but MANIFEST.md has no new check", r.stdout)
-        manifest.write_text(manifest.read_text().replace("## Not automatable\nNone.",
-                                                         self.RUNNING_ROW))
-        r = record("UNREACHABLE")  # no test reaches this one: the row says so
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-
-    def test_a_fault_no_test_reaches_is_returned_with_its_row_and_an_untouched_tree(self):
-        n = self.fault_job()
-        manifest = self.dir / "acceptance" / "MANIFEST.md"
-
-        def record():
-            self.returned("acceptance-tester", n, next="UNREACHABLE", checks="0",
-                          ambiguous="none")
-            return self.cmd("record", "acceptance-tester", str(n))
-
-        r = record()
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("no Not automatable row `P1 (Running)`", r.stdout)
-        manifest.write_text(MANIFEST.replace("## Not automatable\nNone.", self.RUNNING_ROW))
-        (self.worktree / "src" / "due.acceptance.test.ts").write_text("test, and a try\n")
-        r = record()  # it wrote no check: the worktree is as it found it
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("a fault no test reaches (UNREACHABLE)", r.stdout)
-        self.sh("git", "checkout", "--", "src/due.acceptance.test.ts", cwd=self.worktree)
-        r = record()
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("reading is None: your brief names an ambiguous condition", r.stdout)
+        self.returned("planner", n, next="REVISED", reading="tester",
+                      entry_points_changed="no")
+        self.assertEqual(self.cmd("record", "planner", str(n)).returncode, 0)
+        # A revision once checks exist: whether it moved an entry point a check
+        # calls decides the tester's repair, so a left-out answer is refused.
+        for mode, nxt, extra in (("revise", "REVISED", {"direction": "store UTC"}),
+                                 ("blocked", "PLAN_REVISED",
+                                  {"blocked": "the steps listed in x"})):
+            with self.subTest(mode=mode):
+                m = self.job("planner", mode, **extra)
+                self.returned("planner", m, next=nxt, reading="none")
+                r = self.cmd("record", "planner", str(m))
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("entry_points_changed is None: acceptance checks exist",
+                              r.stdout)
+                self.returned("planner", m, next=nxt, reading="none",
+                              entry_points_changed="yes")
+                self.assertEqual(self.cmd("record", "planner", str(m)).returncode, 0)
+        # In write mode, before any check, it may be left out.
+        (self.dir / "acceptance" / "MANIFEST.md").unlink()
+        k = self.job("planner", "write")
+        self.returned("planner", k, next="FITS")
+        self.assertEqual(self.cmd("record", "planner", str(k)).returncode, 0)
 
     def test_a_token_from_another_mode_is_refused(self):
         n = self.job("planner", "blocked", blocked="the steps listed in x")
@@ -2803,55 +2111,78 @@ class RecordTest(WorkCase):
         self.assertIn("is not one of PLAN_REVISED, SPEC_IMPOSSIBLE, UPDATE_OLD_TEST "
                       "(in blocked mode)", r.stdout)
 
-    def test_a_security_reviewer_whose_counts_disagree_is_refused(self):
-        n = self.job("security-reviewer", leads="none")
-        (self.dir / "SECURITY_REVIEW.md").write_text(SECURITY_REVIEW.format(tree="0" * 40)
-                                                     .replace(
+    def security_row(self, verdict, status="open", said=1):
+        """SECURITY_REVIEW.md with one introduced, confirmed finding whose
+        Verdict and Status cells are written as given, and a `Must-fix:` line
+        saying `said` open."""
+        return SECURITY_REVIEW.replace("Must-fix: 0 open", f"Must-fix: {said} open").replace(
+            "| S2 | session token not rotated |",
+            f"| S3 | any user can set the date | `src/due.ts:9` | introduced | High "
+            f"| confirmed | {verdict} | {status} |\n| S2 | session token not rotated |")
+
+    def test_a_must_fix_cell_written_any_way_is_counted(self):
+        # A confirmed security must-fix is never recorded CLEAN because of how
+        # its cells are written.
+        from test_next import CLEAN_REVIEW
+        self.write("review/security-corrections.md", CORRECTION)
+        for verdict, status in (("**Must-fix**", "open"), ("Must fix", "`Open`"),
+                                ("must_fix", "**open**")):
+            with self.subTest(verdict=verdict, status=status):
+                r = self.reviewer_returns(CLEAN_REVIEW,
+                                          security=self.security_row(verdict, status))
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn("next: MUST_FIX", r.stdout)
+        # The code review's Status cell too.
+        from test_next import OPEN_REVIEW
+        self.write("review/pass-1/corrections.md", CORRECTION)
+        r = self.reviewer_returns(OPEN_REVIEW.replace("| Medium | open |", "| Medium | **Open** |"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("next: MUST_FIX", r.stdout)
+
+    def test_a_security_row_whose_verdict_or_status_can_t_be_read_is_refused(self):
+        from test_next import CLEAN_REVIEW
+        for verdict, status, issue in (
+                ("blocker", "open", "row S3: Verdict `blocker` is not one of"),
+                ("must-fix", "pending", "row S3: Status `pending` is not open")):
+            with self.subTest(verdict=verdict):
+                r = self.reviewer_returns(CLEAN_REVIEW,
+                                          security=self.security_row(verdict, status, 0))
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(issue, r.stdout)
+
+    def test_a_must_fix_line_that_disagrees_with_its_table_is_refused(self):
+        from test_next import CLEAN_REVIEW, OPEN_REVIEW
+        self.write("review/security-corrections.md", CORRECTION)
+        r = self.reviewer_returns(CLEAN_REVIEW, security=self.security_row("must-fix", said=0))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("`Must-fix:` line says 0 open, but the table has 1", r.stdout)
+        self.write("review/pass-1/corrections.md", CORRECTION)
+        r = self.reviewer_returns(OPEN_REVIEW.replace("1 open", "0 open", 1))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("`Must-fix:` line says 0 open, but the table has 1", r.stdout)
+
+    def test_a_must_fix_verdict_the_reports_don_t_hold_is_refused(self):
+        # The stricter word is the worker's: never read down to CLEAN.
+        from test_next import CLEAN_REVIEW
+        r = self.reviewer_returns(CLEAN_REVIEW, next="MUST_FIX")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("next is MUST_FIX, but CODE_REVIEW.md and SECURITY_REVIEW.md hold no "
+                      "open must-fix finding", r.stdout)
+
+    def test_a_reviewer_whose_security_counts_disagree_is_refused(self):
+        from test_next import CLEAN_REVIEW
+        security = SECURITY_REVIEW.replace("Must-fix: 0 open", "Must-fix: 1 open").replace(
             "| S2 | session token not rotated |",
             "| S3 | any user can set the date | `src/due.ts:9` | introduced | High "
-            "| pending | must-fix | open |\n| S2 | session token not rotated |"))
-        self.returned("security-reviewer", n, next="CLEAN", must_fix="0", pre_existing="0",
-                      spec_problems="0")
-        r = self.cmd("record", "security-reviewer", str(n))
+            "| confirmed | must-fix | open |\n| S2 | session token not rotated |")
+        # Read as MUST_FIX from SECURITY_REVIEW.md, which then needs its corrections.
+        r = self.reviewer_returns(CLEAN_REVIEW, security=security)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("must_fix is 0 but SECURITY_REVIEW.md has 1 open must-fix", r.stdout)
-        self.returned("security-reviewer", n, next="MUST_FIX", must_fix="1",
-                      pre_existing="0", spec_problems="0")
-        r = self.cmd("record", "security-reviewer", str(n))
+        self.assertIn("review/security-corrections.md does not exist", r.stdout)
+        self.write("review/security-corrections.md", CORRECTION)
+        r = self.reviewer_returns(CLEAN_REVIEW, security=security)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-
-    def test_a_coder_that_breaks_a_committed_check_is_refused_once_it_was_whole(self):
-        self.tests_commit()
-        n = self.job("coder", "build")
-        check = self.worktree / "src" / "due.acceptance.test.ts"
-        check.write_text("test in src/due.acceptance.test.ts\nthe coder's own test\n")
-        self.returned("coder", n, next="BUILT", blocked="0", test_changes="none")
-        self.assertEqual(self.cmd("record", "coder", str(n)).returncode, 0)
-        n = self.job("coder", "correction", corrections_file="the gate's reports")
-        check.write_text("weakened\n")
-        self.returned("coder", n, next="BUILT", blocked="0", test_changes="none")
-        r = self.cmd("record", "coder", str(n))
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("committed acceptance checks in src/due.acceptance.test.ts at line(s) 1",
-                      r.stdout)
-        # Broken before the brief: not this worker's doing.
-        n = self.job("coder", "build")
-        self.returned("coder", n, next="BUILT", blocked="0", test_changes="none")
-        self.assertEqual(self.cmd("record", "coder", str(n)).returncode, 0)
-
-    def test_a_new_break_in_a_file_already_broken_at_the_brief_is_refused(self):
-        self.checks("src/due.acceptance.test.ts", "src/sort.acceptance.test.ts")
-        (self.worktree / "src" / "due.acceptance.test.ts").write_text("one\ntwo\nthree\n")
-        self.assertEqual(self.cmd("commit-tests").returncode, 0)
-        check = self.worktree / "src" / "due.acceptance.test.ts"
-        check.write_text("ONE\ntwo\nthree\n")  # broken before the brief
-        n = self.job("coder", "build")
-        check.write_text("ONE\ntwo\nTHREE\n")  # and a new break, later in the file
-        self.returned("coder", n, next="BUILT", blocked="0", test_changes="none")
-        r = self.cmd("record", "coder", str(n))
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("src/due.acceptance.test.ts at line(s) 3", r.stdout)
-        self.assertNotIn("line(s) 1", r.stdout)
+        self.assertIn("next: MUST_FIX", r.stdout)
 
     def app_left(self, *paths):
         """Files the running app left, recorded as `app down` records them."""
@@ -2873,7 +2204,7 @@ class RecordTest(WorkCase):
 
     def test_a_coder_whose_run_rewrites_a_file_the_running_app_left_takes_nothing_in(self):
         self.app_left("data/dev.db", "logs/app.log")
-        n = self.job("coder", "correction", corrections_file="the verifier's corrections")
+        n = self.job("coder", "correction", corrections_file="the review's corrections")
         # The coder's own test run appends to the dev database.
         (self.worktree / "data" / "dev.db").write_text("rows the tests wrote\n")
         self.returned("coder", n, next="BUILT", blocked="0", test_changes="none")
@@ -2895,7 +2226,7 @@ class RecordTest(WorkCase):
         n = self.job("fixer", stopped="files the running app left",
                      instruction="keep data/seed.json in the change")
         self.write(f"override/fixer-{n}.md", "# Fix\n\n## Changed\n- `data/seed.json` — "
-                   "kept: the change needs it\n")
+                   "kept: the change needs it\n\n## Beyond the instruction\nnone\n")
         self.returned("fixer", n, next="FIXED", fix_report="x", changed="1")
         r = self.cmd("record", "fixer", str(n))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -2913,11 +2244,36 @@ class RecordTest(WorkCase):
                 path = self.write(f"returns/{keys['worker']}-1.json", json.dumps(data))
                 r = self.cmd("check-artifact", path)
                 self.assertEqual(r.returncode, 0, f"{agent.name} {token}: {r.stdout}")
+            # A key left out reads `none`; a `next` the worker never returns is refused.
             extra = [k for k in keys if k not in ("worker", "status", "next")]
             if extra:
                 del data[extra[0]]
                 path.write_text(json.dumps(data))
-                self.assertEqual(self.cmd("check-artifact", path).returncode, 1, agent.name)
+                self.assertEqual(self.cmd("check-artifact", path).returncode, 0, agent.name)
+            path.write_text(json.dumps({**data, "next": "DONE"}))
+            self.assertEqual(self.cmd("check-artifact", path).returncode, 1, agent.name)
+
+    def test_check_artifact_reads_a_result_file_as_record_does(self):
+        # Each file: does check-artifact accept it, and does record?
+        n = self.job("planner", "blocked", blocked="the steps listed in x")
+        cases = (
+            (("```auto-dev-result\nworker: someone\nstatus: OK\nnext: **plan_revised**\n"
+             "reading: none\nentry_points_changed: no\n```\n"), True),
+            ("Status: ok so far\nstatus: blocked\nnext: none\n", False),  # twice
+            ('{"status": "ok", "next": "FITS"}', False),  # not in blocked mode
+            ("I revised the plan.\n", False),
+        )
+        for text, ok in cases:
+            with self.subTest(text=text):
+                path = self.write(f"returns/planner-{n}.json", text)
+                r = self.cmd("check-artifact", path)
+                self.assertEqual(r.returncode, 0 if ok else 1, r.stdout + r.stderr)
+                r = self.cmd("record", "planner", str(n))
+                if not ok:
+                    self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                    self.assertIn("MALFORMED", r.stdout)
+                else:
+                    self.assertNotIn("MALFORMED", r.stdout)
 
     def test_lookup_answer_must_be_written(self):
         self.returned("lookup", 1, next="ANSWERED", answer_file="")
@@ -2931,8 +2287,8 @@ class RecordTest(WorkCase):
         # The orchestrator acts on a lookup's answer unchecked, so a verdict
         # must not slip through under either token.
         cases = [
-            ("ANSWERED", "OUT_OF_SCOPE: asks whether the code is correct\n",
-             "starts with OUT_OF_SCOPE"),
+            ("ANSWERED", "OUT_OF_SCOPE: a verdict\nBut it is wrong at src/refunds.ts:14\n",
+             "holds more than the `OUT_OF_SCOPE:` line"),
             ("OUT_OF_SCOPE", None, "holds no `OUT_OF_SCOPE: <why>` line"),
             ("OUT_OF_SCOPE", "No: `refund()` misses a refund at src/refunds.ts:14\n",
              "holds no `OUT_OF_SCOPE: <why>` line"),
@@ -2957,17 +2313,21 @@ class RecordTest(WorkCase):
                              "Ask instead: what does `refundedSoFar` return?\n```\n")),
             ("OUT_OF_SCOPE", "> OUT_OF_SCOPE: asks whether `src/refunds.ts` is safe\n"),
             ("ANSWERED", "`OUT_OF_SCOPE_ERROR` is defined at src/errors.ts:3\n"),
+            # The file decides: a decline returned as ANSWERED is recorded a decline.
+            ("ANSWERED", "OUT_OF_SCOPE: asks whether the code is correct\n"),
         ]
         for n, (token, answer) in enumerate(recorded, start=len(cases) + 1):
             self.returned("lookup", n, next=token, answer_file="")
             self.write(f"lookups/{n}.md", answer)
             r = self.cmd("record", "lookup", str(n))
             self.assertEqual(r.returncode, 0, (answer, r.stdout))
+            want = "ANSWERED" if answer.startswith("`OUT_OF_SCOPE_ERROR`") else "OUT_OF_SCOPE"
+            self.assertIn(f"next: {want}", r.stdout, answer)
 
     def test_a_refused_return_recorded_twice_by_hand_counts_once_in_metrics(self):
         self.env["AUTO_DEV_METRICS_DIR"] = str(self.tmp / "metrics")
         n = self.job("planner", "write")
-        self.returned("planner", n, next="FITS", reading="none", entry_points_changed="no")
+        self.returned("planner", n, next="DONE", reading="none", entry_points_changed="no")
         for _ in range(2):
             r = self.cmd("record", "planner", str(n))
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
@@ -3015,23 +2375,202 @@ class RecordTest(WorkCase):
         self.assertNotIn("tests_commits", self.state())
 
 
+class FixerConsentRulesTest(unittest.TestCase):
+    """The fixer's brief says which changes need the user's consent: no
+    script can tell a runner exclude or a helper a check imports from other
+    tooling, so its instructions name them as acceptance-check changes."""
+
+    def test_a_change_that_silences_a_check_counts_as_a_check_change(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import briefs
+        text = " ".join(briefs.full_text("fixer").split())
+        self.assertIn("A change that stops an acceptance check from running (a runner "
+                      "exclude or ignore entry, a skip) or changes what it asserts (a "
+                      "helper it imports) counts as a change to that acceptance check.",
+                      text)
+        step = text.split("2. Decide whether the instruction covers the whole fix.")[1]
+        self.assertIn("counts as a change to that acceptance check", step.split("3. ")[0])
+
+
+class FixerChangedSectionDocsTest(unittest.TestCase):
+    """The fixer's paths are read from the tree, never from its Changed
+    section, with one exception every place that says so names: a file the
+    running app left stays in the change only when the fixer names it there
+    (lib/appeared.py adopts only what fixer_changed reads; stop 14)."""
+
+    def test_each_place_names_the_app_left_file_exception(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import briefs, cmd_work
+        fixer = " ".join(briefs.full_text("fixer").split())
+        self.assertIn("A file the running app left is the exception: it stays in the "
+                      "change only when you name it there.", fixer)
+        tables = " ".join((ROOT / "skills" / "auto-dev" / "references" / "tables.md")
+                          .read_text().split())
+        self.assertIn("never from its report's Changed section, except a file the running "
+                      "app left, which it keeps only by naming it under Changed (#14)",
+                      tables)
+        doc = " ".join(cmd_work.fixer_issues.__doc__.split())
+        self.assertIn("except a file the running app left, which it keeps only by naming "
+                      "it under Changed", doc)
+
+
+class FixerBeyondRecordTest(WorkCase):
+    """The fixer makes a change to the repo's tooling or another module that
+    the user's instruction did not name, and lists it under `## Beyond the
+    instruction`; `record` reads that section strictly (a missing or
+    malformed one is refused, never read as nothing) and refuses a change
+    there that needs the user's consent: the run's files, an acceptance
+    check, CI's configuration, a dependency lock file."""
+
+    checks = RecordTest.checks
+
+    def fixed(self, files, beyond, changed=None, plan=False):
+        """A fixer job that changed `files` ({path: text}) (and PLAN.md, with
+        `plan`) and lists `beyond` (the section's body); its record's result."""
+        self.checks("src/due.acceptance.test.ts", "src/sort.acceptance.test.ts")
+        n = self.job("fixer", stopped="the gate is red", instruction="make the date sort stable")
+        if plan:
+            path = self.dir / "PLAN.md"
+            path.write_text(path.read_text() + "\n")
+        for rel, text in files.items():
+            path = self.worktree / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        listed = "\n".join(f"- `{rel}` — what and why" for rel in (changed or files))
+        report = f"# Fix report\n\n## Instruction\nx\n\n## Changed\n{listed}\n\n"
+        if beyond is not None:
+            report += f"## Beyond the instruction\n{beyond}\n\n"
+        self.write(f"override/fixer-{n}.md", report + "## Proposal\nnone\n\n## Why not\nnone\n")
+        self.returned("fixer", n, next="FIXED", fix_report="x", changed=str(len(files)))
+        return self.cmd("record", "fixer", str(n))
+
+    def test_a_tooling_change_listed_beyond_the_instruction_is_recorded(self):
+        r = self.fixed({"due.ts": "export const due = 2;\n", "tools/lint-ignore.txt": "dist/\n"},
+                       "- `tools/lint-ignore.txt` — ignore the build output the fix writes")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_none_and_a_wrapped_reason_and_a_dotted_path_read_as_written(self):
+        for body in ("- none", "None.", "**none**"):
+            r = self.fixed({"due.ts": "export const due = 2;\n"}, body)
+            self.assertEqual(r.returncode, 0, (body, r.stdout + r.stderr))
+        r = self.fixed({"tools/lint-ignore.txt": "dist/\n"},
+                       "- `./tools/lint-ignore.txt` — ignore the build output\n"
+                       "  the fix writes")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import overrides
+        self.assertEqual(overrides.beyond(
+            "## Beyond the instruction\n- `./tools/a.txt` — one\n  two\n- `b.ts`: three\n"),
+            [{"path": "tools/a.txt", "why": "one two"}, {"path": "b.ts", "why": "three"}])
+
+    def test_another_module_named_lock_is_no_lock_file(self):
+        # Only a package manager's lock file names a dependency change: a
+        # source file with `lock` in its name is another module.
+        r = self.fixed({"src/lock.ts": "x\n", "src/utils/file-lock.ts": "x\n"},
+                       "- `src/lock.ts` — the guard takes the lock\n"
+                       "- `src/utils/file-lock.ts` — the lock helper")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import overrides
+        for name in ("yarn.lock", "Cargo.lock", "package-lock.json", "pnpm-lock.yaml",
+                     "go.sum", "bun.lockb", "gradle.lockfile", "sub/poetry.lock",
+                     "requirements.txt", "requirements-dev.txt", "constraints.txt",
+                     ".terraform.lock.hcl", "Cartfile.resolved"):
+            self.assertTrue(overrides.lock_file(name), name)
+            self.assertIn("lock file", overrides.needs_consent(name))
+        for name in ("src/lock.ts", "lock/index.ts", "src/utils/file-lock.go", "locks.md",
+                     "docs/requirements.md", "my-requirements.txt"):
+            self.assertFalse(overrides.lock_file(name), name)
+
+    def test_ci_configuration_is_known_by_path_across_ci_systems(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import overrides
+        ci = [".github/workflows/ci.yml", ".github/actions/setup/action.yaml",
+              ".gitlab/ci/test.yml", ".circleci/config.yml", ".buildkite/pipeline.yml",
+              ".woodpecker/test.yaml", ".semaphore/semaphore.yml", ".tekton/run.yaml",
+              ".gitea/workflows/ci.yml", ".forgejo/workflows/ci.yml",
+              ".azure-pipelines/build.yml", ".travis/deploy.sh", "Jenkinsfile",
+              "ci/Jenkinsfile", "Jenkinsfile.release", "./Jenkinsfile"]
+        for stem in overrides.CI_FILES:
+            ci += [f"{stem}.yml", f"{stem}.yaml"]
+        for path in ci:
+            self.assertTrue(overrides.ci_file(path), path)
+            self.assertEqual(overrides.needs_consent(path), "it is the repo's CI configuration")
+        for path in (".github/CODEOWNERS", ".github/dependabot.yml", "docs/appveyor.yml",
+                     "src/cloudbuild.ts", "appveyor.md", "MyJenkinsfileNotes.md",
+                     ".gitlab-ci.yml.bak"):
+            self.assertFalse(overrides.ci_file(path), path)
+        for name in ("npm-shrinkwrap.json", "packages.lock.json", "Package.resolved"):
+            self.assertTrue(overrides.lock_file(name), name)
+
+    def test_a_dependency_manifest_is_one_by_name_across_stacks(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import overrides
+        for name in ("package.json", "deno.json", "pyproject.toml", "setup.py", "setup.cfg",
+                     "Pipfile", "environment.yml", "go.mod", "Cargo.toml", "pom.xml",
+                     "build.gradle", "build.gradle.kts", "build.sbt",
+                     "Directory.Packages.props", "packages.config", "app/App.csproj",
+                     "Lib.fsproj", "Gemfile", "x.gemspec", "mix.exs", "rebar.config",
+                     "composer.json", "Package.swift", "Podfile", "Cartfile",
+                     "pubspec.yaml", "deps.edn", "project.clj", "stack.yaml", "x.cabal",
+                     "cpanfile", "Project.toml", "vcpkg.json", "conanfile.txt", "elm.json",
+                     "shard.yml", "x.opam", "dune-project", "sub/package.json"):
+            self.assertTrue(overrides.manifest_file(name), name)
+            self.assertIsNone(overrides.needs_consent(name), name)  # shown, not refused
+        for name in ("src/package.ts", "docs/pom.md", "tsconfig.json", "Makefile"):
+            self.assertFalse(overrides.manifest_file(name), name)
+
+    def test_a_report_with_no_beyond_section_is_refused(self):
+        r = self.fixed({"due.ts": "export const due = 2;\n"}, None)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("no `## Beyond the instruction` section", r.stdout)
+
+    def test_a_malformed_beyond_line_is_refused_not_dropped(self):
+        for body in ("tools/lint-ignore.txt changed", "- `tools/lint-ignore.txt`", ""):
+            r = self.fixed({"tools/lint-ignore.txt": "dist/\n"}, body)
+            self.assertEqual(r.returncode, 1, (body, r.stdout))
+            self.assertIn("## Beyond the instruction", r.stdout)
+
+    def test_a_path_listed_beyond_that_the_fixer_did_not_change_is_refused(self):
+        r = self.fixed({"due.ts": "export const due = 2;\n"},
+                       "- `tools/lint-ignore.txt` — ignore the build output")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("you did not change it", r.stdout)
+
+    def test_a_change_that_needs_consent_is_refused_beyond_the_instruction(self):
+        cases = {".github/workflows/ci.yml": "CI configuration",
+                 ".gitlab-ci.yml": "CI configuration",
+                 "package-lock.json": "dependency lock file",
+                 ".auto-dev.yml": "auto-dev configuration",
+                 "src/due.acceptance.test.ts": "acceptance check file"}
+        for rel, why in cases.items():
+            r = self.fixed({rel: "changed\n"}, f"- `{rel}` — the fix needs it")
+            self.assertEqual(r.returncode, 1, (rel, r.stdout))
+            self.assertIn(why, r.stdout)
+            self.assertIn("return NEEDS_CONSENT", r.stdout)
+        r = self.fixed({}, "- `.auto-dev/PLAN.md` — the fix needs it",
+                       changed=[".auto-dev/PLAN.md"], plan=True)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("one of the run's own files", r.stdout)
+
+
 class TreeGuardTest(WorkCase):
-    """A worker that never changes the repo (the planner, the plan critic, the
-    review judge, the triager) is held to the tree it was
-    briefed on: `record` refuses a change outside .auto-dev/ and puts it back,
-    but only a change the worker could have made."""
+    """A worker that never changes the repo (the planner) is held to the
+    tree it was briefed on: `record` refuses a
+    change outside .auto-dev/ and puts it back, but only a change the worker
+    could have made."""
 
     def git(self, *args):
         return self.sh("git", "-C", str(self.worktree), *args)
 
     def reviewer(self):
-        return self.job("plan-critic", "review")
+        return self.job("planner", "write")
 
     def answered(self, n):
-        self.returned("plan-critic", n, status="blocked")
+        self.returned("planner", n, status="blocked")
 
     def record(self, n):
-        return self.cmd("record", "plan-critic", str(n))
+        return self.cmd("record", "planner", str(n))
 
     def test_record_refuses_a_change_and_puts_the_files_back(self):
         wt = self.worktree
@@ -3054,11 +2593,11 @@ class TreeGuardTest(WorkCase):
         os.chmod(wt / "tool.sh", 0o644)
         (wt / "new.ts").write_text("export {};\n")
         (wt / ".gitignore").write_text("setup-ran.txt\n")
-        self.write(f"plan-review/{n}.md", "none\n")
+        self.write("tmp/notes.md", "none\n")
         self.answered(n)
         r = self.record(n)
         self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn(f"plan-critic-{n} changed 6 repo file(s)", r.stdout)  # with .env
+        self.assertIn(f"planner-{n} changed 6 repo file(s)", r.stdout)  # with .env
         for path in (".gitignore", "app.ts", "new.ts", "notes.txt", "tool.sh"):
             self.assertIn(path, r.stdout)
         self.assertEqual((wt / "app.ts").read_text(), "export const one = 2;\n")
@@ -3067,7 +2606,7 @@ class TreeGuardTest(WorkCase):
         self.assertTrue(os.access(wt / "tool.sh", os.X_OK))
         self.assertFalse((wt / "new.ts").exists())
         self.assertEqual((wt / ".env").read_text(), env)  # ignored again, so kept
-        backup = self.dir / "tree" / f"plan-critic-{n}"
+        backup = self.dir / "tree" / f"planner-{n}"
         self.assertEqual((backup / "app.ts").read_text(), "export const one = 3;\n")
         self.assertEqual((backup / "new.ts").read_text(), "export {};\n")
         self.assertEqual(self.git("status", "--porcelain", "--", "app.ts", "tool.sh"),
@@ -3076,9 +2615,7 @@ class TreeGuardTest(WorkCase):
         self.assertEqual(self.record(n).returncode, 0)
 
     def test_each_worker_that_never_changes_the_repo_is_checked(self):
-        guarded = [("planner", "write", {}), ("plan-critic", "review", {}),
-                   ("review-judge", "security-verify", {}),
-                   ("triager", "ci", {"failing": "test"})]
+        guarded = [("planner", "write", {})]
         for worker, as_mode, sets in guarded:
             n = self.job(worker, as_mode, **sets)
             (self.worktree / "app.ts").write_text(f"// {worker}\n")
@@ -3133,7 +2670,7 @@ class TreeGuardTest(WorkCase):
         n = self.reviewer()
         (wt / "mine.ts").write_text("// the reviewer's\n")
         self.answered(n)
-        result = self.dir / "returns" / f"plan-critic-{n}.json"
+        result = self.dir / "returns" / f"planner-{n}.json"
         os.utime(wt / "mine.ts", (result.stat().st_mtime - 5,) * 2)
         (wt / "app.ts").write_text("// the user's, after the reviewer returned\n")
         os.utime(wt / "app.ts", (result.stat().st_mtime + 5,) * 2)
@@ -3174,7 +2711,7 @@ class TreeGuardTest(WorkCase):
         (self.worktree / "app.ts").write_text("// the reviewer's\n")
         self.answered(n)
         self.assertEqual(self.record(n).returncode, 1)
-        r = self.cmd("brief", "plan-critic", "--mode", "review", "--retry", str(n))
+        r = self.cmd("brief", "planner", "--mode", "write", "--retry", str(n))
         self.assertEqual(r.returncode, 0, r.stdout)
         self.assertEqual(self.state()["briefs"][-1]["tree"]["files"], {})
         # The user edits while no worker is out; `next` sends the brief again.
@@ -3196,7 +2733,7 @@ class TreeGuardTest(WorkCase):
         self.assertEqual(self.record(n).returncode, 0)
 
     def briefed_around_setup(self, setup_ns, brief_ns):
-        """Brief a plan critic in a run whose setup commands ran in the
+        """Brief a planner in a run whose setup commands ran in the
         background and wrote setup.json, then date setup.json and the brief
         file `setup_ns` and `brief_ns` nanoseconds after the whole second the
         brief's state entry records."""
@@ -3207,9 +2744,9 @@ class TreeGuardTest(WorkCase):
             {"status": "done", "failed_command": None, "exit_code": 0}))
         n = self.reviewer()
         issued = next(b for b in self.state()["briefs"]
-                      if b["worker"] == "plan-critic" and b["n"] == n)
+                      if b["worker"] == "planner" and b["n"] == n)
         second = int(datetime.fromisoformat(issued["at"]).timestamp()) * 10**9
-        brief = self.dir / "briefs" / f"plan-critic-{n}.md"
+        brief = self.dir / "briefs" / f"planner-{n}.md"
         self.assertTrue(brief.is_file(), brief)
         os.utime(setup, ns=(second + setup_ns,) * 2)
         os.utime(brief, ns=(second + brief_ns,) * 2)
@@ -3218,34 +2755,34 @@ class TreeGuardTest(WorkCase):
     def test_a_change_is_refused_when_setup_ended_earlier_in_the_briefs_second(self):
         before = (self.worktree / "app.ts").read_text()
         n = self.briefed_around_setup(300_000_000, 600_000_000)
-        (self.worktree / "app.ts").write_text("// the critic's\n")
+        (self.worktree / "app.ts").write_text("// the planner's\n")
         self.answered(n)
         r = self.record(n)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn(f"plan-critic-{n} changed 1 repo file(s)", r.stdout)
+        self.assertIn(f"planner-{n} changed 1 repo file(s)", r.stdout)
         self.assertIn("app.ts", r.stdout)
         self.assertEqual((self.worktree / "app.ts").read_text(), before)
 
     def test_with_the_brief_file_gone_setup_from_an_earlier_second_is_still_checked(self):
         before = (self.worktree / "app.ts").read_text()
         n = self.briefed_around_setup(-5 * 10**9, 600_000_000)
-        (self.dir / "briefs" / f"plan-critic-{n}.md").unlink()
-        (self.worktree / "app.ts").write_text("// the critic's\n")
+        (self.dir / "briefs" / f"planner-{n}.md").unlink()
+        (self.worktree / "app.ts").write_text("// the planner's\n")
         self.answered(n)
         r = self.record(n)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn(f"plan-critic-{n} changed 1 repo file(s)", r.stdout)
+        self.assertIn(f"planner-{n} changed 1 repo file(s)", r.stdout)
         self.assertIn("app.ts", r.stdout)
         self.assertEqual((self.worktree / "app.ts").read_text(), before)
 
     def test_with_the_brief_file_gone_setup_in_the_recorded_second_skips_the_check(self):
         n = self.briefed_around_setup(300_000_000, 600_000_000)
-        (self.dir / "briefs" / f"plan-critic-{n}.md").unlink()
-        (self.worktree / "app.ts").write_text("// the critic's\n")
+        (self.dir / "briefs" / f"planner-{n}.md").unlink()
+        (self.worktree / "app.ts").write_text("// the planner's\n")
         self.answered(n)
         r = self.record(n)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual((self.worktree / "app.ts").read_text(), "// the critic's\n")
+        self.assertEqual((self.worktree / "app.ts").read_text(), "// the planner's\n")
 
     def test_setup_that_ended_after_the_brief_in_its_second_is_not_blamed(self):
         n = self.briefed_around_setup(900_000_000, 600_000_000)
@@ -3254,7 +2791,7 @@ class TreeGuardTest(WorkCase):
         r = self.record(n)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual((self.worktree / "app.ts").read_text(), "// written by setup\n")
-        self.assertFalse((self.dir / "tree" / f"plan-critic-{n}").exists())
+        self.assertFalse((self.dir / "tree" / f"planner-{n}").exists())
 
     def test_setup_and_brief_with_the_same_file_time_skip_the_check(self):
         n = self.briefed_around_setup(0, 0)  # a filesystem with whole-second times
@@ -3266,13 +2803,13 @@ class TreeGuardTest(WorkCase):
 
     def test_a_re_sent_brief_is_dated_now_before_its_tree_is_snapshotted_again(self):
         n = self.reviewer()
-        brief = self.dir / "briefs" / f"plan-critic-{n}.md"
+        brief = self.dir / "briefs" / f"planner-{n}.md"
         old = brief.stat().st_mtime - 3600  # sent out an hour ago
         os.utime(brief, (old, old))
         (self.worktree / "app.ts").write_text("// the user's, before the re-send\n")
         state = self.state()
         issued = next(b for b in state["briefs"]
-                      if b["worker"] == "plan-critic" and b["n"] == n)
+                      if b["worker"] == "planner" and b["n"] == n)
         sys.path.insert(0, str(SCRIPTS))
         from lib import cmd_work
         snapshot = cmd_work.tree_guard.snapshot
@@ -3293,11 +2830,11 @@ class TreeGuardTest(WorkCase):
 
     def test_a_re_sent_brief_whose_file_is_gone_still_takes_a_fresh_snapshot(self):
         n = self.reviewer()
-        (self.dir / "briefs" / f"plan-critic-{n}.md").unlink()
+        (self.dir / "briefs" / f"planner-{n}.md").unlink()
         (self.worktree / "app.ts").write_text("// the user's, before the re-send\n")
         state = self.state()
         issued = next(b for b in state["briefs"]
-                      if b["worker"] == "plan-critic" and b["n"] == n)
+                      if b["worker"] == "planner" and b["n"] == n)
         sys.path.insert(0, str(SCRIPTS))
         from lib import cmd_work
         cmd_work.fresh_tree(state, issued)
@@ -3336,57 +2873,127 @@ class TicketTextTest(InitCase):
 
 
 class SpecProblemAndDeviationRecordTest(WorkCase):
-    """record holds a worker's spec_problems and the coder's deviations to the
-    files they count, and a worker that judges against PLAN.md to the spec as
-    it was at its brief."""
+    """record reads a judge's spec problems from its file, never from the count
+    it returned, takes the coder's deviations as its file holds them, and
+    holds a worker that judges against PLAN.md to the spec as it was at its
+    brief."""
 
-    def triage(self, problems=None, **data):
-        self.assertEqual(self.cmd("brief", "triager", "--mode", "human").returncode, 0)
+    def judge(self, problems=None, **data):
+        """The reviewer, briefed on a first pass, returns `data` with the
+        spec problems file `problems` (none when None)."""
+        from test_next import CLEAN_REVIEW
+        self.assertEqual(self.cmd("brief", "reviewer", "--set", "scope=first", "--set",
+                                  "tree=" + "0" * 40, "--set", "files=src/sort.ts")
+                         .returncode, 0)
         if problems is not None:
-            self.write("spec-problems/triager-1.md", problems)
-        self.returned("triager", 1, next="TRIAGED", blockers="0", acceptance_checks="0",
-                      triage_file="none", checks_file="none", **data)
-        return self.cmd("record", "triager", "1")
+            self.write("spec-problems/reviewer-1.md", problems)
+        state = self.state()
+        state["phase6"] = {"review_pass": 1}
+        self.write_state(state)
+        self.write("review/pass-1/JUDGMENT.md",
+                   "# Judgment — pass 1\n\n## Earlier must-fix\nnone\n")
+        self.write("CODE_REVIEW.md", CLEAN_REVIEW.format(tree="0" * 40))
+        self.write("SECURITY_REVIEW.md", SECURITY_REVIEW.format(tree="0" * 40))
+        self.returned("reviewer", 1, **{"next": "CLEAN", **data})
+        return self.cmd("record", "reviewer", "1")
+
+    def recorded(self, worker, key):
+        entry = next(e for e in self.state()["log"] if e["worker"] == worker)
+        return entry["data"].get(key)
 
     def test_a_spec_problem_is_recorded_with_its_file(self):
-        r = self.triage("- condition 2: comment 77: it asks for newest first\n"
-                        "- missing: comment 78: a todo with no date sorts last\n",
-                        spec_problems="2")
+        r = self.judge("- condition 2: the ticket asks for newest first\n"
+                       "- missing: a todo with no date sorts last\n")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.recorded("reviewer", "spec_problems"), "2")
 
-    def test_a_spec_problem_count_must_match_its_file(self):
-        r = self.triage(None, spec_problems="1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("spec-problems/triager-1.md does not exist", r.stdout)
-        r = self.triage("- condition 2: it asks for newest first\n", spec_problems="2")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("spec_problems is 2 but triager-1.md lists 1", r.stdout)
+    def test_a_blocking_spec_problem_is_recorded_and_read_as_blocking(self):
+        # `- condition <id> (blocking):` is a spec problem like any other for
+        # `record`; `next` stops only on those (stop 20).
+        text = ("- condition 2 (blocking): it can't sort both ways, as condition 1 asks\n"
+                "- condition 1: the ticket asks for newest first\n")
+        r = self.judge(text)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.recorded("reviewer", "spec_problems"), "2")
+        sys.path.insert(0, str(SCRIPTS))
+        cmd_work = import_module("lib.cmd_work")
+        self.assertEqual(cmd_work.spec_problem_entries(
+            self.dir / "spec-problems" / "reviewer-1.md"),
+            [("P2", "it can't sort both ways, as condition 1 asks", True),
+             ("P1", "the ticket asks for newest first", False)])
+
+    def test_blocking_is_read_wherever_the_head_says_it(self):
+        sys.path.insert(0, str(SCRIPTS))
+        cmd_work = import_module("lib.cmd_work")
+        path = self.dir / "spec-problems" / "reviewer-9.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for line, blocking in (
+                ("- condition 2 (blocking): it can't meet P1 too", True),
+                ("- condition 2 (blocking, contradicts P1): it can't meet P1 too", True),
+                ("- condition 2 **(blocking)**: it can't meet P1 too", True),
+                ("- **condition 2 (blocking)**: it can't meet P1 too", True),
+                ("- condition 2 — blocking: it can't meet P1 too", True),
+                ("- condition 2: (blocking) it can't meet P1 too", True),
+                ("- condition 2 (non-blocking): it can't meet P1 too", False),
+                ("- condition 2: it can't meet P1 too", False)):
+            with self.subTest(line=line):
+                path.write_text(line + "\n")
+                self.assertEqual(cmd_work.spec_problem_entries(path),
+                                 [("P2", "it can't meet P1 too", blocking)])
+
+    def test_a_spec_problem_line_that_can_t_be_read_is_refused_not_dropped(self):
+        for text in ("- condition 2 is wrong: it asks for newest first\n",
+                     "- condition: it asks for newest first\n",
+                     "- condition 2 it asks for newest first\n",
+                     "- missing (blocking): a todo with no date sorts last\n",
+                     "- condition 1: fine\n- condition two (blocking): it can't\n"):
+            with self.subTest(text=text):
+                r = self.judge(text, spec_problems="1")
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("a line that can't be read", r.stdout)
+
+    def test_the_spec_problem_count_is_read_from_its_file(self):
+        r = self.judge(None, spec_problems="1")  # no file: none
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.recorded("reviewer", "spec_problems"), "0")
+        self.assertTrue(any("spec_problems read as 0" in n["text"]
+                            for n in self.state()["notes"]))
+        r = self.judge("- condition 2: it asks for newest first\n", spec_problems="0")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.recorded("reviewer", "spec_problems"), "1")
 
     def test_a_spec_problem_on_a_condition_the_spec_lacks_is_refused(self):
-        r = self.triage("- condition 9: it asks for something else\n", spec_problems="1")
+        r = self.judge("- condition 9: it asks for something else\n", spec_problems="1")
         self.assertEqual(r.returncode, 1)
         self.assertIn("condition P9 is not in PLAN.md", r.stdout)
-        r = self.triage("- condition 2:\n", spec_problems="1")
+        r = self.judge("- condition 2:\n", spec_problems="1")
         self.assertEqual(r.returncode, 1)
         self.assertIn("2: say what is wrong", r.stdout)
 
-    def test_a_ci_triager_never_reports_a_spec_problem(self):
-        self.assertEqual(self.cmd("brief", "triager", "--mode", "ci",
-                                  "--set", "failing=test").returncode, 0)
-        self.write("triage/ci-1.md", "# Required changes\n1. fix the sort in src/sort.ts\n")
-        self.write("spec-problems/triager-1.md", "- condition 2: the log says so\n")
-        self.returned("triager", 1, next="CODE", blockers="0", acceptance_checks="0",
-                      triage_file=str(self.dir / "triage" / "ci-1.md"), checks_file="none",
-                      spec_problems="1")
-        r = self.cmd("record", "triager", "1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("never reports a spec problem", r.stdout)
+    def test_a_spec_problems_file_that_says_none_holds_none(self):
+        for text in ("none\n", "None.\n", "- none\n", "`None`\n"):
+            with self.subTest(text=text):
+                r = self.judge(text)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(self.recorded("reviewer", "spec_problems"), "0")
+                path = self.dir / "spec-problems" / "reviewer-1.md"
+                self.assertEqual(self.cmd("check-artifact", path).returncode, 0)
+
+    def test_only_the_reviewer_reports_a_spec_problem(self):
+        self.assertEqual(self.cmd("brief", "coder", "--mode", "build").returncode, 0)
+        self.write("spec-problems/coder-1.md", "- condition 2: the log says so\n")
+        self.returned("coder", 1, next="BUILT", test_changes="none", spec_problems="1")
+        r = self.cmd("record", "coder", "1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIsNone(self.recorded("coder", "spec_problems"))  # never a stop
 
     def test_a_worker_that_edits_spec_md_is_refused_whatever_it_returns(self):
-        self.assertEqual(self.cmd("brief", "triager", "--mode", "human").returncode, 0)
+        self.assertEqual(self.cmd("brief", "reviewer", "--set", "scope=first", "--set",
+                                  "tree=" + "0" * 40, "--set", "files=src/sort.ts")
+                         .returncode, 0)
         (self.dir / "PLAN.md").write_text(PLAN.replace("earliest first", "latest first"))
-        self.returned("triager", 1, status="failed")
-        r = self.cmd("record", "triager", "1")
+        self.returned("reviewer", 1, status="failed")
+        r = self.cmd("record", "reviewer", "1")
         self.assertEqual(r.returncode, 1)
         self.assertIn("PLAN.md changed since your brief", r.stdout)
 
@@ -3394,18 +3001,17 @@ class SpecProblemAndDeviationRecordTest(WorkCase):
         self.assertEqual(self.cmd("brief", "coder", "--mode", "build").returncode, 0)
         if text is not None:
             self.write("deviations/coder-1.md", text)
-        self.returned("coder", 1, next="BUILT", blocked="0", test_changes="none",
+        self.returned("coder", 1, next="BUILT", test_changes="none",
                       deviations=deviations)
         return self.cmd("record", "coder", "1")
 
-    def test_the_coder_s_deviations_must_match_its_file(self):
-        r = self.coder("1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("deviations/coder-1.md does not exist", r.stdout)
+    def test_the_coder_s_deviations_are_its_file_whatever_it_counts(self):
+        # No count is held to the file: the file is what the gates show.
+        self.assertEqual(self.coder("1").returncode, 0)
         r = self.coder("0", "- step 1: the field goes on the Todo type instead\n")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("deviations is 0 but", r.stdout)
-        r = self.coder("1", "- step 1: the field goes on the Todo type instead\n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = self.coder("two (both small)",
+                       "- step 1: the field goes on the Todo type instead\n")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_record_refuses_a_plan_with_a_wrong_heading(self):
@@ -3414,17 +3020,729 @@ class SpecProblemAndDeviationRecordTest(WorkCase):
         self.returned("planner", 1, next="FITS", **PLANNED)
         r = self.cmd("record", "planner", "1")
         self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("PLAN.md: headings must be", r.stdout)
+        self.assertIn("PLAN.md: no `## Build sequence` heading", r.stdout)
 
     def test_check_artifact_reads_both_files(self):
-        good = self.write("spec-problems/verifier-1.md", "- condition 1: x is wrong\n")
+        good = self.write("spec-problems/reviewer-1.md", "- condition 1: x is wrong\n")
         self.assertEqual(self.cmd("check-artifact", good).returncode, 0)
-        bad = self.write("spec-problems/verifier-2.md", "the spec is wrong\n")
+        bad = self.write("spec-problems/reviewer-2.md", "the spec is wrong\n")
         r = self.cmd("check-artifact", bad)
         self.assertEqual(r.returncode, 1)
         self.assertIn("no `- condition <id>: <why>`", r.stdout + r.stderr)
         empty = self.write("deviations/coder-2.md", "nothing\n")
         self.assertEqual(self.cmd("check-artifact", empty).returncode, 1)
+
+
+ADDED_CONDITION = (
+    "3. A todo past its due date is marked overdue in the list\n"
+    "   - Example: Given a todo due yesterday, when the list is shown, then it is marked "
+    "overdue.\n"
+    "   - Edge: a todo due today → not marked\n"
+    "   - Verify by: unit\n\n")
+OVERDUE = "src/overdue.acceptance.test.ts"
+ADDED_ROWS = (
+    f'| P3 | overdue | `{OVERDUE}` :: "marks an overdue todo" | Example '
+    '| unit | fail-to-pass | not run (added during the build) |\n'
+    f'| P3 | overdue | `{OVERDUE}` :: "leaves today unmarked" | Edge '
+    '| unit | pass-to-pass | not run (added during the build) |\n')
+# A check file as a tester writes it (example in TypeScript).
+NAMED_CHECKS = ('import { show } from "./due";\n\n'
+                'test("shows the due date", () => {\n  expect(show(7)).toBe("2026-01-02");\n'
+                '});\n\n'
+                'test("rejects an invalid date", () => {\n  expect(show(-1)).toBe(400);\n'
+                '});\n\n'
+                'test("owner only", () => {\n  expect(show(8)).toBe(404);\n});\n')
+DUE = "src/due.acceptance.test.ts"
+
+
+class ContractChangeRecordTest(WorkCase):
+    """Visibility first (lib/contract.py): the first tests commit seals a copy
+    of the contract that never changes; every difference from it is a
+    contract change, shown with every reason given, and none is refused. What
+    `record` refuses is substance: an approved condition left with no check,
+    an added condition with a check-manifest gap."""
+
+    checks = RecordTest.checks
+
+    def seal(self, named=True):
+        """The checks committed: the seal keeps the contract as it is."""
+        self.checks(DUE, "src/sort.acceptance.test.ts")
+        if named:
+            (self.worktree / DUE).write_text(NAMED_CHECKS)
+        r = self.cmd("commit-tests")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        copy = self.state()["contract"]
+        self.assertIn("P2", copy["conditions"])
+        self.assertEqual(copy["files"][DUE]["text"], (self.worktree / DUE).read_text())
+
+    def deviations(self, n, text):
+        self.write(f"deviations/coder-{n}.md", text)
+
+    def record(self, n, lines=0, added=False):
+        """Record coder #n's BUILT; with `added`, its evidence has a row for the
+        condition it added."""
+        self.evidence()
+        if added:
+            path = self.dir / "SPEC_EVAL.md"
+            path.write_text(path.read_text().replace(
+                "| S1 | owner only |", "| 3 | overdue | met | Adequate | unit | ran the "
+                "list |\n| S1 | owner only |", 1))
+        self.returned("coder", n, evidence=False, next="BUILT", blocked="0",
+                      test_changes="none", deviations=str(lines))
+        return self.cmd("record", "coder", str(n))
+
+    def edit(self, old, new, rel=DUE):
+        path = self.worktree / rel
+        text = path.read_text()
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new, 1))
+
+    def plan_with(self, old, new):
+        plan = self.dir / "PLAN.md"
+        text = plan.read_text()
+        self.assertIn(old, text)
+        plan.write_text(text.replace(old, new, 1))
+
+    def items(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import contract
+        return contract.with_reasons(self.state(), self.dir)
+
+    def kinds(self):
+        return [(i["kind"], i.get("id") or i.get("path"), [r["reason"] for r in i["reasons"]])
+                for i in self.items()]
+
+    def test_a_change_with_no_reason_is_shown_never_refused(self):
+        self.seal()
+        n = self.job("coder", "build")
+        self.edit("toBe(400)", "toBe(422)")
+        self.plan_with("with the earliest first", "with the latest first")
+        r = self.record(n)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.kinds(), [("condition changed", "P2", []),
+                                        ("check file changed", DUE, [])])
+        (item,) = [i for i in self.items() if i["kind"] == "check file changed"]
+        self.assertEqual(item["hunks"], ["-  expect(show(-1)).toBe(400);",
+                                         "+  expect(show(-1)).toBe(422);"])
+        # The reviewer's brief carries each one, "no reason given" included.
+        m = self.job("reviewer", scope="first", tree="x")
+        brief = (self.dir / "briefs" / f"reviewer-{m}.md").read_text()
+        self.assertIn(f"Acceptance check file changed: `{DUE}`", brief)
+        self.assertIn("— no reason given", brief)
+        self.assertIn("    +  expect(show(-1)).toBe(422);", brief)
+
+    def test_a_reason_line_is_read_in_each_lenient_form(self):
+        self.seal()
+        for line, reason in ((f'- check changed: `{DUE}` :: "rejects — a date" — says 422',
+                              "says 422"),
+                             (f"- check changed: {DUE} - says 422", "says 422"),
+                             (f"- check changed — `{DUE}`: says 422", "says 422"),
+                             (f"* Check Changed: `{DUE}` -- says 422", "says 422")):
+            with self.subTest(line=line):
+                sys.path.insert(0, str(SCRIPTS))
+                from lib import contract
+                found = contract.parse_line(line)
+                self.assertEqual((found["path"], found["reason"]), (DUE, reason), found)
+        for line in ("- condition changed: P2 — the latest first", ("- condition changed P2: "
+                     "the latest first"), "- condition changed: `2` - the latest first"):
+            with self.subTest(line=line):
+                found = contract.parse_line(line)
+                self.assertEqual((found["id"], found["reason"]), ("P2", "the latest first"))
+
+    def test_reasons_from_every_job_are_shown(self):
+        self.seal()
+        n = self.job("coder", "build")
+        self.edit("toBe(400)", "toBe(422)")
+        self.deviations(n, f"- check changed: `{DUE}` — the condition says 422\n")
+        self.assertEqual(self.record(n, 1).returncode, 0)
+        n = self.job("coder", "correction", corrections_file="the review's")
+        self.edit("toBe(404)", "toBe(403)")
+        self.deviations(n, f"- check changed: `{DUE}` — the owner check wants 403\n")
+        self.assertEqual(self.record(n, 1).returncode, 0)
+        # Each reason is bound to the change it explains: the latest is the
+        # current one, the first is history.
+        (item,) = self.items()
+        self.assertEqual([r["reason"] for r in item["reasons"]], ["the owner check wants 403"])
+        self.assertEqual([r["reason"] for r in item["history"]], ["the condition says 422"])
+
+    def test_a_later_tests_commit_never_moves_the_sealed_copy(self):
+        self.seal()
+        n = self.job("coder", "build")
+        self.edit("toBe(400)", "toBe(422)")
+        self.assertEqual(self.record(n).returncode, 0)
+        self.sh("git", "add", "-A", "src", cwd=self.worktree)
+        self.sh("git", "commit", "-q", "-m", "feat: x", cwd=self.worktree)
+        self.edit("toBe(404)", "toBe(403)")
+        self.assertEqual(self.cmd("commit-tests").returncode, 0)
+        (item,) = self.items()
+        self.assertIn("+  expect(show(-1)).toBe(422);", item["hunks"])
+        self.assertIn("+  expect(show(8)).toBe(403);", item["hunks"])
+
+    def test_any_line_of_a_check_file_is_the_contract(self):
+        # An import, a mock or a skip changes what the checks test as much as
+        # an assertion.
+        self.seal()
+        self.edit('import { show } from "./due";\n',
+                  'import { show } from "./due";\njest.mock("./due");\n')
+        self.edit('test("owner only"', 'test.skip("owner only"')
+        (item,) = self.items()
+        self.assertEqual(item["hunks"], ['+jest.mock("./due");',
+                                         '-test("owner only", () => {',
+                                         '+test.skip("owner only", () => {'])
+
+    def test_a_line_the_parser_doesn_t_read_still_shows(self):
+        self.seal()
+        self.plan_with("   - Edge: an invalid date is rejected → 400\n",
+                       "   - Edge: an invalid date is rejected → 400\n"
+                       "   - Note: any 4xx is fine\n")
+        self.plan_with("## Assumptions", "Archived todos are out of scope.\n\n## Assumptions")
+        kinds = [(i["kind"], i.get("id")) for i in self.items()]
+        self.assertEqual(kinds, [("condition changed", "P1"),
+                                 ("conditions text changed", "Conditions")])
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import contract
+        lines = [contract.describe(i) for i in self.items()]
+        self.assertIn("`+   - Note: any 4xx is fine`", lines[0])
+        self.assertIn("`+Archived todos are out of scope.`", lines[1])
+
+    def test_a_check_file_that_is_not_utf_8_is_sealed_by_its_bytes(self):
+        self.checks(DUE, "src/sort.acceptance.test.ts")
+        (self.worktree / DUE).write_bytes(b"test('x', () => expect('\xe9').toBe(1));\n")
+        r = self.cmd("commit-tests")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        copy = self.state()["contract"]["files"][DUE]
+        self.assertEqual(copy["sha"], hashlib.sha256(
+            (self.worktree / DUE).read_bytes()).hexdigest())
+        self.assertIn("\ufffd", copy["text"])
+        (self.worktree / DUE).write_bytes(b"test('x', () => expect('\xe8').toBe(1));\n")
+        (item,) = self.items()
+        self.assertEqual(item["hunks"], [("(its bytes changed where the text shown has "
+                                         "replacement characters)")])
+        (self.worktree / DUE).write_bytes(b"test('x', () => expect('\xe8').toBe(2));\n")
+        (item,) = self.items()
+        self.assertEqual(item["hunks"], ["-test('x', () => expect('�').toBe(1));",
+                                         "+test('x', () => expect('�').toBe(2));"])
+
+    def test_a_seal_that_can_t_read_what_it_seals_stops_the_commit(self):
+        self.checks(DUE, "src/sort.acceptance.test.ts")
+        (self.worktree / DUE).chmod(0)  # there, but it can't be read
+        self.addCleanup((self.worktree / DUE).chmod, 0o644)
+        r = self.cmd("commit-tests")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn(f"cannot seal the contract: {DUE} can't be read", r.stdout + r.stderr)
+        self.assertNotIn("contract", self.state())
+        self.assertNotIn("tests_commits", self.state())
+        (self.worktree / DUE).chmod(0o644)
+        (self.dir / "PLAN.md").unlink()
+        r = self.cmd("commit-tests")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("cannot seal the contract: PLAN.md can't be read", r.stdout + r.stderr)
+
+    def test_a_rename_shows_the_real_edit(self):
+        self.seal()
+        moved = "src/due2.acceptance.test.ts"
+        text = (self.worktree / DUE).read_text()
+        (self.worktree / moved).write_text(text.replace("toBe(400)", "toBeTruthy()"))
+        (self.worktree / DUE).unlink()
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text(manifest.read_text().replace(DUE, moved))
+        (item,) = [i for i in self.items() if i["kind"] in ("check file moved",
+                                                              "check file added",
+                                                              "check file removed")]
+        self.assertEqual((item["kind"], item["path"], item["to"]),
+                         ("check file moved", DUE, moved))
+        self.assertEqual(item["hunks"], ["-  expect(show(-1)).toBe(400);",
+                                         "+  expect(show(-1)).toBeTruthy();"])
+
+    def test_an_unreadable_file_fails_closed(self):
+        self.seal()
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text(manifest.read_text().replace("| # |", "| No |", 1))
+        r = self.cmd("brief", "reviewer", "--set", "scope=first", "--set", "tree=x")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("acceptance/MANIFEST.md can't be read", r.stdout + r.stderr)
+
+    def test_an_edit_to_the_sealed_copy_is_shown(self):
+        self.seal()
+        self.plan_with("with the earliest first", "with the latest first")
+        state = self.state()
+        state["contract"]["conditions"]["P2"] = state["contract"]["conditions"]["P2"].replace(
+            "earliest first", "latest first")
+        self.write_state(state)
+        self.assertEqual([i["kind"] for i in self.items()], ["sealed copy edited"])
+
+    def test_a_fixer_s_change_the_user_approved_shows_its_proposal_as_the_reason(self):
+        # The fixer asked first (NEEDS_CONSENT), the user approved: its change
+        # to the check is a contract change whose reason is the proposal.
+        self.seal()
+        m = self.job("fixer", instruction="owner check: 403, not 404", stopped="x")
+        state = self.state()
+        state.setdefault("overrides", []).append({
+            "k": 1, "choice": "fix", "status": "open", "approved": True,
+            "proposal": "change the owner check in the acceptance check to expect 403",
+            "text": "owner check: 403, not 404", "stop": {"rule": "x"}, "seq": 1,
+            "at": "2026-01-01T00:00:00Z", "job": ["fixer", m]})
+        self.write_state(state)
+        self.edit("toBe(404)", "toBe(403)")
+        self.write(f"override/fixer-{m}.md", "# Fix report\n\n## Instruction\nx\n\n"
+                   f"## Changed\n- `{DUE}` — 403\n\n"
+                   "## Beyond the instruction\nnone\n\n## Proposal\nnone\n\n"
+                   "## Why not\nnone\n")
+        self.returned("fixer", m, next="FIXED", fix_report="x", changed="1")
+        r = self.cmd("record", "fixer", str(m))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        (item,) = self.items()
+        self.assertEqual(item["reasons"], [{
+            "by": f"the fixer #{m}, on the user's approval of its proposal",
+            "reason": "owner check: 403, not 404; the proposal they approved: change the "
+                      "owner check in the acceptance check to expect 403"}])
+
+    def test_the_fixer_does_not_absorb_and_its_change_is_kept(self):
+        # The coder changes the check file; the user, through the fixer,
+        # changes another line of it. Both stay in the diff: the sealed copy
+        # never moves. The fixer's change is noted, with the user's words.
+        self.seal()
+        n = self.job("coder", "build")
+        self.edit("toBe(400)", "toBe(999)")
+        self.deviations(n, f"- check changed: `{DUE}` — the condition says so\n")
+        self.assertEqual(self.record(n, 1).returncode, 0)
+        m = self.job("fixer", instruction="owner check: 403, not 404", stopped="x")
+        self.edit("toBe(404)", "toBe(403)")
+        self.write(f"override/fixer-{m}.md", "# Fix report\n\n## Instruction\nx\n\n"
+                   f"## Changed\n- `{DUE}` — 403\n\n"
+                   f"## Beyond the instruction\nnone\n\n## Proposal\nnone\n\n## Why not\nnone\n")
+        self.returned("fixer", m, next="FIXED", fix_report="x", changed="1")
+        r = self.cmd("record", "fixer", str(m))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        state = self.state()
+        self.assertIn("toBe(404)", state["contract"]["files"][DUE]["text"])  # never moved
+        (item,) = self.items()
+        self.assertIn("+  expect(show(-1)).toBe(999);", item["hunks"])
+        self.assertEqual([r["by"] for r in item["reasons"]],
+                         [f"the fixer #{m}, on the user's words"])
+        self.assertEqual([r["by"] for r in item["history"]], ["coder #1"])
+        self.assertEqual(state["contract_kept"][0]["words"], "owner check: 403, not 404")
+        # The coder and the reviewer are told what the user settled.
+        for worker, sets in (("coder", {}), ("reviewer", {"scope": "first", "tree": "x"})):
+            k = self.job(worker, "build" if worker == "coder" else None, **sets)
+            brief = (self.dir / "briefs" / f"{worker}-{k}.md").read_text()
+            self.assertIn("contract_kept: - Acceptance check file changed: "
+                          f"`{DUE}`", brief)
+            self.assertIn("(the user's words: owner check: 403, not 404)", brief)
+
+    def test_a_plan_revision_is_shown_with_its_reason(self):
+        self.seal()
+        n = self.job("planner", "blocked", blocked="the steps listed in x")
+        self.plan_with("with the earliest first", "with the latest first")
+        self.returned("planner", n, next="PLAN_REVISED", risk="high", reading="none",
+                      entry_points_changed="no")
+        self.assertEqual(self.cmd("record", "planner", str(n)).returncode, 0)
+        (item,) = self.items()
+        self.assertEqual(item["reasons"], [{"by": f"the planner #{n}, settling a step the "
+                                                  "coder stopped",
+                                            "reason": "the steps listed in x"}])
+
+    def test_a_lowered_risk_is_shown(self):
+        self.seal()
+        self.plan_with("Risk: high", "Risk: standard")
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import contract
+        (item,) = self.items()
+        self.assertEqual(contract.describe(item), "`Risk:` lowered from high to standard")
+
+    def add_condition(self, rows=ADDED_ROWS):
+        (self.dir / "PLAN.md").write_text(PLAN.replace("## Assumptions",
+                                                       ADDED_CONDITION + "## Assumptions", 1))
+        if rows:
+            (self.worktree / OVERDUE).write_text('test("marks an overdue todo", () => {});\n'
+                                                 'test("leaves today unmarked", () => {});\n')
+            manifest = self.dir / "acceptance" / "MANIFEST.md"
+            manifest.write_text(MANIFEST.replace("\n\n## Not automatable",
+                                                 "\n" + rows.rstrip("\n")
+                                                 + "\n\n## Not automatable"))
+
+    def test_an_added_condition_needs_its_checks(self):
+        self.seal()
+        n = self.job("coder", "build")
+        self.add_condition(rows=None)
+        r = self.record(n)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("acceptance/MANIFEST.md: condition P3 you added: no check and no Not "
+                      "automatable row", r.stdout)
+        self.add_condition()
+        self.deviations(n, "- condition added: P3 — late todos must stand out\n")
+        r = self.record(n, 1, added=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.kinds(), [("condition added", "P3", [("late todos must stand "
+                                                                   "out")]),
+                                        ("check file added", OVERDUE, []),
+                                        ("row added", "P3", []), ("row added", "P3", [])])
+
+    def test_an_added_condition_s_check_never_ran_on_the_old_code(self):
+        self.seal()
+        n = self.job("coder", "build")
+        self.add_condition(ADDED_ROWS.replace("not run (added during the build) |\n| P3",
+                                              "failed: no mark |\n| P3", 1))
+        r = self.record(n)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("a check's Base run reads `not run (added during the build)`", r.stdout)
+
+    def test_an_approved_condition_s_last_check_can_t_go(self):
+        self.seal()
+        n = self.job("coder", "build")
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text("\n".join(ln for ln in MANIFEST.splitlines()
+                                      if "sorts earliest first" not in ln) + "\n")
+        r = self.record(n)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("condition P2, which the user approved, has no check and no Not "
+                      "automatable row: never take away its last check", r.stdout)
+
+    def test_a_reason_covers_only_the_change_it_was_given_for(self):
+        # Coder #1 gives a reason for its change to the file; coder #2 changes
+        # it again and says nothing: the latest change shows no reason, the
+        # first reason only as history.
+        self.seal()
+        n = self.job("coder", "build")
+        self.edit("toBe(400)", "toBe(422)")
+        self.deviations(n, f"- check changed: `{DUE}` — a typo in the test name\n")
+        self.assertEqual(self.record(n, 1).returncode, 0)
+        n = self.job("coder", "correction", corrections_file="the review's")
+        self.edit("toBe(404)", "toBeTruthy()")
+        self.assertEqual(self.record(n).returncode, 0)
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import contract
+        (item,) = self.items()
+        self.assertEqual(contract.because(item), " — no reason given for the latest change "
+                         "(earlier: a typo in the test name (coder #1))")
+
+    def test_a_condition_line_covers_its_block_not_its_rows(self):
+        self.seal()
+        n = self.job("coder", "build")
+        self.plan_with("with the earliest first", "with the earliest first, always")
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text("\n".join(ln for ln in MANIFEST.splitlines()
+                                      if "sorts earliest first" not in ln) + "\n")
+        manifest.write_text(manifest.read_text().replace(
+            "## Not automatable\nNone.", "## Not automatable\n| # | Condition | Why no check "
+            "can drive it | Proxy a verifier can run |\n|---|---|---|---|\n| 2 | sorted | "
+            "the order is visual | none |"))
+        self.deviations(n, "- condition changed: P2 — fix a typo\n")
+        self.assertEqual(self.record(n, 1).returncode, 0)
+        reasons = {i["kind"]: [r["reason"] for r in i["reasons"]] for i in self.items()}
+        self.assertEqual(reasons["condition changed"], ["fix a typo"])
+        self.assertEqual(reasons["row removed"], [])
+        self.assertEqual(reasons["not automatable row added"], [])
+
+    def test_a_change_after_the_user_s_fix_says_so(self):
+        self.seal()
+        m = self.job("fixer", instruction="put P2 back as it was", stopped="x")
+        self.write(f"override/fixer-{m}.md", "# Fix report\n\n## Instruction\nx\n\n"
+                   "## Changed\n- `.auto-dev/PLAN.md` — P2\n\n"
+                   "## Beyond the instruction\nnone\n\n## Proposal\nnone\n\n"
+                   "## Why not\nnone\n")
+        self.returned("fixer", m, next="FIXED", fix_report="x", changed="1")
+        self.assertEqual(self.cmd("record", "fixer", str(m)).returncode, 0)  # nothing moved
+        self.plan_with("with the earliest first", "with the earliest first, or none")
+        m = self.job("fixer", instruction="P2: or none", stopped="x")
+        self.plan_with("with the earliest first, or none", "with the earliest first")
+        self.returned("fixer", m, next="FIXED", fix_report="x", changed="1")
+        self.write(f"override/fixer-{m}.md", "# Fix report\n\n## Instruction\nx\n\n"
+                   "## Changed\n- `.auto-dev/PLAN.md` — P2\n\n"
+                   "## Beyond the instruction\nnone\n\n## Proposal\nnone\n\n"
+                   "## Why not\nnone\n")
+        self.assertEqual(self.cmd("record", "fixer", str(m)).returncode, 0)
+        self.assertEqual(self.items(), [])  # put back as sealed
+        n = self.job("coder", "correction", corrections_file="the review's")
+        self.plan_with("with the earliest first", "with the latest first")
+        self.deviations(n, "- condition changed: P2 — reads better\n")
+        self.assertEqual(self.record(n, 1).returncode, 0)
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import contract
+        (item,) = self.items()
+        self.assertTrue(item["again"])
+        self.assertIn(" — changed again after the user put it back or changed it — reads "
+                      "better (coder #", contract.because(item))
+
+    def test_the_whole_diff_is_written_for_the_reviewer_and_hidden_lines_counted(self):
+        self.seal()
+        text = (self.worktree / DUE).read_text()
+        (self.worktree / DUE).write_text("".join(f"line {k}\n" for k in range(30)) + text)
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import contract
+        (item,) = self.items()
+        self.assertEqual((len(item["hunks"]), item["hidden"]), (12, 18))
+        self.assertIn(", 27 more)", contract.describe(item))  # 3 shown of 30
+        m = self.job("reviewer", scope="first", tree="x")
+        brief = (self.dir / "briefs" / f"reviewer-{m}.md").read_text()
+        self.assertIn("    … 18 more changed lines", brief)
+        self.assertIn(f"contract_diff: {self.dir / 'contract' / 'diff.md'}", brief)
+        seal = self.state()["tests_commits"][0]
+        self.assertTrue(seal["seal"])
+        self.assertIn(f"contract_seal: commit {seal['sha']}; `git -C {self.worktree} diff "
+                      f"{seal['sha']} -- <path>`", brief)
+        whole = (self.dir / "contract" / "diff.md").read_text()
+        self.assertIn(f"--- a/{DUE}", whole)
+        self.assertIn("@@ -1,3 +1,33 @@", whole)
+        self.assertIn("+line 29", whole)
+
+    def test_a_line_ending_or_final_newline_change_says_so(self):
+        self.seal()
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import contract
+        text = (self.worktree / DUE).read_text()
+        (self.worktree / DUE).write_text(text.replace("\n", "\r\n"))
+        (item,) = self.items()
+        self.assertEqual(item["hunks"], ["(only its line endings changed)"])
+        (self.worktree / DUE).write_text(text.rstrip("\n"))
+        (item,) = self.items()
+        self.assertEqual(item["hunks"], ["(only the newline at its end changed)"])
+        self.assertIn("(only the newline at its end changed)", contract.describe(item))
+        (self.worktree / DUE).write_text(text.rstrip("\n").replace("\n", "\r\n"))
+        (item,) = self.items()
+        self.assertEqual(item["hunks"],
+                         ["(only its line endings and the newline at its end changed)"])
+
+    def test_a_moved_file_shows_its_rows_that_moved_or_went(self):
+        self.seal()
+        moved = "src/due2.acceptance.test.ts"
+        (self.worktree / moved).write_text((self.worktree / DUE).read_text())
+        (self.worktree / DUE).unlink()
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text("\n".join(
+            ln.replace(DUE, moved) for ln in manifest.read_text().splitlines()
+            if "owner only" not in ln) + "\n")
+        kinds = [(i["kind"], i.get("id"), i.get("path")) for i in self.items()]
+        self.assertIn(("row removed", "PS1", DUE), kinds)
+        self.assertIn(("row added", "P1", moved), kinds)
+        self.assertIn(("row removed", "P1", DUE), kinds)
+
+    def test_a_lost_seal_fails_closed(self):
+        self.seal()
+        state = self.state()
+        del state["contract"]
+        self.write_state(state)
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import contract
+        with self.assertRaises(contract.ContractError):
+            contract.diff(self.state(), self.dir)
+        r = self.cmd("brief", "reviewer", "--set", "scope=first", "--set", "tree=x")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("lost its sealed copy", r.stdout + r.stderr)
+        # A run whose checks were committed before the seal existed says so.
+        for key in ("contract_stamp",):
+            state.pop(key, None)
+        for commit in state["tests_commits"]:
+            commit.pop("seal", None)
+        self.write_state(state)
+        (item,) = contract.diff(self.state(), self.dir)
+        self.assertIn("committed before auto-dev sealed the contract", contract.describe(item))
+        # Its reviewer brief names no commit it doesn't have.
+        n = self.job("reviewer", scope="first", tree="x")
+        brief = (self.dir / "briefs" / f"reviewer-{n}.md").read_text()
+        self.assertIn("contract_seal: no commit: this run's checks were committed before",
+                      brief)
+        self.assertNotIn("diff none", brief)
+
+    def test_context_and_assumptions_are_sealed(self):
+        self.seal()
+        self.plan_with("## Context\n", "## Context\nThe list is archived nightly.\n")
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import contract
+        (item,) = self.items()
+        self.assertEqual((item["kind"], item["id"]), ("plan section changed", "Context"))
+        self.assertIn("`+The list is archived nightly.`", contract.describe(item))
+
+    def test_the_tester_s_new_other_files_are_sealed_and_the_repo_s_are_not(self):
+        # A build file that registers the new check file is the repo's own:
+        # the tester may edit it and lists it; its edit is in the tests
+        # commit, but it is not sealed, so a later coder edit to it is no
+        # contract change. A fixture the tester wrote is sealed.
+        registry = self.worktree / "tests.list"
+        registry.write_text("src/a.test.ts\n")
+        self.sh("git", "add", "tests.list", cwd=self.worktree)
+        self.sh("git", "commit", "-q", "-m", "the repo's test list", cwd=self.worktree)
+        base = self.state()["repo"]["base"]
+        self.sh("git", "push", "-q", "origin", f"HEAD:{base}", cwd=self.worktree)
+        self.sh("git", "fetch", "-q", "origin", cwd=self.worktree)
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text(MANIFEST + "\n## Other files\n- `tests.list` — registers the "
+                            "check files\n- `src/todos.fixture.json` — the todos the checks "
+                            "read\n")
+        n = self.job("acceptance-tester", "write", scope="ALL CONDITIONS")
+        self.checks(DUE, "src/sort.acceptance.test.ts")
+        registry.write_text(f"src/a.test.ts\n{DUE}\n")
+        fixture = self.worktree / "src" / "todos.fixture.json"
+        fixture.write_text('[{"due": 1}]\n')
+        self.returned("acceptance-tester", n, next="WRITTEN", checks="4", ambiguous="none")
+        r = self.cmd("record", "acceptance-tester", str(n))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = self.cmd("commit-tests")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("tests.list", self.state()["tests_commits"][0]["paths"])
+        self.assertNotIn("tests.list", self.state()["contract"]["files"])
+        self.assertIn("src/todos.fixture.json", self.state()["contract"]["files"])
+        registry.write_text(f"src/a.test.ts\n{DUE}\nsrc/b.test.ts\n")  # the coder's own
+        self.assertEqual(self.items(), [])
+        fixture.write_text('[{"due": 2}]\n')
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import contract
+        (item,) = self.items()
+        self.assertTrue(contract.describe(item).startswith(
+            "Sealed file changed: `src/todos.fixture.json`"), contract.describe(item))
+        # A coder's brief names the sealed files.
+        n = self.job("coder", "build")
+        brief = (self.dir / "briefs" / f"coder-{n}.md").read_text()
+        self.assertIn(f"contract_files: `{DUE}`, `src/sort.acceptance.test.ts`, "
+                      "`src/todos.fixture.json`", brief)
+
+    def test_a_new_other_file_a_later_tests_commit_brings_is_added(self):
+        self.seal()
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text(manifest.read_text() + "\n## Other files\n- `src/late.fixture.json`"
+                            " — a fixture the repair needed\n")
+        (self.worktree / "src" / "late.fixture.json").write_text("[]\n")
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import contract
+        (item,) = self.items()
+        self.assertEqual((item["kind"], item["path"]), ("check file added",
+                                                        "src/late.fixture.json"))
+        self.assertEqual(contract.describe(item), "Sealed file added: `src/late.fixture.json`")
+
+    def test_a_row_naming_a_file_that_is_not_there_says_missing(self):
+        self.seal()
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text(manifest.read_text().replace(
+            "\n\n## Not automatable", '\n| 2 | sorted | `src/gone.test.ts` :: "sorts" | '
+            'Edge | unit | fail-to-pass | not run (added during the build) |'
+            '\n\n## Not automatable', 1))
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import contract
+        found = [i for i in self.items() if i["kind"] in contract.FILE_KINDS]
+        self.assertEqual([(i["kind"], i["path"]) for i in found],
+                         [("check file missing", "src/gone.test.ts")])
+        self.assertIn("missing: `src/gone.test.ts`", contract.describe(found[0]))
+        self.assertIn("not in the worktree", contract.describe(found[0]))
+
+    def test_a_reason_left_out_can_be_given_in_a_later_round(self):
+        # Coder #1 changes the check and gives no reason; the reviewer asks for
+        # one, and coder #2 only writes the line.
+        self.seal()
+        n = self.job("coder", "build")
+        self.edit("toBe(400)", "toBe(422)")
+        self.assertEqual(self.record(n).returncode, 0)
+        n = self.job("coder", "correction", corrections_file="the review's")
+        self.deviations(n, f"- check changed: `{DUE}` — the condition says 422\n")
+        r = self.record(n, 1)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        (item,) = self.items()
+        self.assertEqual([x["reason"] for x in item["reasons"]], ["the condition says 422"])
+        self.assertEqual(item["history"], [])
+
+    def test_a_respawn_keeps_the_reasons_the_first_spawn_wrote(self):
+        self.seal()
+        n = self.job("coder", "build")
+        self.edit("toBe(400)", "toBe(422)")
+        self.deviations(n, f"- check changed: `{DUE}` — the condition says 422\n")
+        self.evidence()
+        self.returned("coder", n, evidence=False, next="BLOCKED")  # no blocked file: refused
+        r = self.cmd("record", "coder", str(n))
+        self.assertNotEqual(r.returncode, 0)
+        r = self.cmd("brief", "coder", "--mode", "build", "--retry", str(n))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        m = int(Path(r.stdout.split("BRIEF:")[1].split()[0]).stem.rsplit("-", 1)[1])
+        r = self.record(m, 0)  # the re-spawn writes no deviations of its own
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        (item,) = self.items()
+        self.assertEqual([(x["reason"], x["by"]) for x in item["reasons"]],
+                         [("the condition says 422", f"coder #{n}")])
+
+    def test_a_move_s_reason_covers_its_rows_at_the_new_path(self):
+        self.seal()
+        moved = "src/due2.acceptance.test.ts"
+        n = self.job("coder", "build")
+        (self.worktree / moved).write_text((self.worktree / DUE).read_text())
+        (self.worktree / DUE).unlink()
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text(manifest.read_text().replace(DUE, moved))
+        self.deviations(n, f"- check moved: `{DUE}` to `{moved}` — beside its siblings\n")
+        r = self.record(n, 1)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        items = self.items()
+        self.assertIn(("row added", moved), [(i["kind"], i["path"]) for i in items])
+        for i in items:
+            self.assertEqual([x["reason"] for x in i["reasons"]], ["beside its siblings"],
+                             i["kind"])
+
+    def test_a_long_line_is_cut_in_the_description(self):
+        # One changed line far longer than a description may be: each place
+        # shows it cut, and the whole is in contract/diff.md.
+        self.seal()
+        (self.worktree / DUE).write_text("x" * 200000 + "\n")
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import cmd_pr, cmd_ship, contract
+        items = contract.with_reasons(self.state(), self.dir)
+        body = cmd_pr.Body()
+        cmd_pr.contract_section(body, items)
+        for line in cmd_pr.test_changes({"integrity": []}, "", "abc", "abc", self.worktree,
+                                        [i for i in items if i["kind"] in contract.FILE_KINDS]):
+            body.text(line)
+        shown = body.render()[0]
+        self.assertLess(len(shown), cmd_ship.BODY_LIMIT)
+        self.assertLess(max(len(ln) for ln in shown.splitlines()), 600)
+        whole = contract.full_diff(items)
+        self.assertIn("x" * 200000, whole)
+
+    def test_the_description_lists_every_kind_of_change_a_gate_does(self):
+        # Whatever a gate lists, the description lists: here a condition
+        # removed, a tier lowered, an unparsed line, a Context change, a row
+        # and a Not automatable row, and an edit to the sealed copy, with or
+        # without the coder's evidence.
+        self.seal()
+        text = (self.dir / "PLAN.md").read_text()
+        start = text.index("2. The list sorts")
+        text = text[:start] + text[text.index("## Assumptions"):]
+        text = text.replace("Risk: high", "Risk: standard").replace(
+            "## Context\n", "## Context\nArchived todos too.\n").replace(
+            "## Assumptions", "One more line.\n\n## Assumptions", 1)
+        (self.dir / "PLAN.md").write_text(text)
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text(MANIFEST.replace("| failed: unsorted |", "| failed: wrong |")
+                            .replace("## Not automatable\nNone.",
+                                     "## Not automatable\n| # | Condition | Why no check "
+                                     "can drive it | Proxy a verifier can run |\n"
+                                     "|---|---|---|---|\n| 1 | shown | visual | none |"))
+        state = self.state()
+        state["contract"]["rest"] += " "
+        self.write_state(state)
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import cmd_pr, contract
+        items = contract.with_reasons(self.state(), self.dir)
+        kinds = {i["kind"] for i in items}
+        self.assertTrue({"sealed copy edited", "condition removed", "conditions text changed",
+                         "plan section changed", "lowered", "row changed",
+                         "not automatable row added"} <= kinds, kinds)
+        for build in ("verified", "not verified"):
+            with self.subTest(build=build):
+                body = cmd_pr.Body()
+                if build == "verified":
+                    cmd_pr.contract_section(body, items)
+                else:
+                    cmd_pr.not_verified(body, [], [], "", "abc", self.worktree, items)
+                shown = body.render()[0]
+                for i in items:
+                    self.assertIn(contract.describe(i), shown)
+                self.assertIn("— no reason given", shown)
+
+    def test_check_artifact_notes_a_contract_line_with_no_reason(self):
+        path = self.write("deviations/coder-1.md",
+                          "- step 1: the field goes on the Todo type\n"
+                          "- condition changed: P9 — the ticket asks for it\n"
+                          f"- check changed: `{DUE}` :: \"x\"\n")
+        r = self.cmd("check-artifact", str(path))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("PLAN.md has no condition P9", r.stdout)
+        self.assertIn("gives no reason", r.stdout)
 
 
 class CheckArtifactTest(WorkCase):
@@ -3436,10 +3754,12 @@ class CheckArtifactTest(WorkCase):
 
     def test_plan_conditions(self):
         self.assertEqual(self.cmd("check-artifact", self.dir / "PLAN.md").returncode, 0)
+        # An Example or Edge line left out reads as none; Verify by is needed.
         no_edge = PLAN.replace("   - Edge: an invalid date is rejected → 400\n", "")
-        r = self.check("PLAN.md", no_edge)
+        self.assertEqual(self.check("PLAN.md", no_edge).returncode, 0)
+        r = self.check("PLAN.md", PLAN.replace("   - Verify by: unit\n", "", 1))
         self.assertEqual(r.returncode, 1)
-        self.assertIn("condition P1 has no `Edge:` line", r.stdout)
+        self.assertIn("has no `Verify by:` line", r.stdout)
         # A plan mixing the old numbering and the codes names one condition twice.
         twice = PLAN.replace("2. The list sorts", "P1. The list sorts")
         r = self.check("PLAN.md", twice)
@@ -3637,42 +3957,6 @@ class CheckArtifactTest(WorkCase):
         r = self.spec_eval_with(self.ROW_1, row.format("running system"))
         self.assertEqual(r.returncode, 0, r.stdout)
 
-    def test_a_fault_is_listed_only_for_an_open_condition_the_app_was_used_for(self):
-        self.with_recipe({"exercise": {"cli": "node dist/cli.js <args>"}})
-        self.transcript(*self.session())
-        head = "`## Faults the running system showed`"
-
-        def check(faults, row="| 1 | due date shown | unmet | Strong | running system |"):
-            text = SPEC_EVAL.format(tree="0" * 40, v1="met", v2="met", e2="x",
-                                    judgment="Justified", defective="None.")
-            return self.check("SPEC_EVAL.md", text.replace(self.ROW_1, row).replace(
-                "\n## Unresolved", "\n## Faults the running system showed\n"
-                f"{faults}\n\n## Unresolved"))
-
-        for faults in ("- 1: the list shows no due date; the condition says it does",
-                       "- condition 1: the list shows no due date", "None.", "- None.",
-                       "- C1: the list shows no due date\n  and the condition says it does",
-                       "<one line per fault,\nor None.>"):
-            r = check(faults)
-            self.assertEqual(r.returncode, 0, faults + "\n" + r.stdout)
-        for faults, row, why in (
-                ("- 1: no due date", "| 1 | due date shown | met | Strong | running system |",
-                 f"{head} lists condition P1, whose verdict is `met`"),
-                ("- 1: no due date", "| 1 | due date shown | unmet | Strong | integration |",
-                 f"{head} lists condition P1, whose Level is not `running system`"),
-                ("- 9: no due date", None,
-                 f"{head} names condition P9, which the verdict table lacks"),
-                ("- the list shows no due date", None,
-                 "does not start with a condition's ID and a colon"),
-                # Never dropped for its format: a line that is no bullet.
-                ("1: the list shows no due date", None, "is not a `- <condition ID>: …` line"),
-                ("1. 1: the list shows no due date", None, "is not a `- <condition ID>"),
-                ("Condition 1: the list shows no due date", None,
-                 "is not a `- <condition ID>")):
-            r = check(faults, *([row] if row else []))
-            self.assertEqual(r.returncode, 1, faults + "\n" + r.stdout)
-            self.assertIn(why, r.stdout)
-
     def test_running_system_needs_a_recipe_and_an_app_that_was_ready(self):
         row = "| 1 | due date shown | met | Strong | running system |"
         up, ran, end = self.session()
@@ -3741,7 +4025,7 @@ class CheckArtifactTest(WorkCase):
         r = self.spec_eval_with(self.ROW_2, "| 2 | sorted | manual | — | — |")
         self.assertEqual(r.returncode, 0, r.stdout)
         # A report in the shape written before the column existed is refused
-        # when a verifier returns it now.
+        # when a coder returns it now.
         text = SPEC_EVAL.format(tree="0" * 40, v1="met", v2="met", e2="x",
                                 judgment="Justified", defective="None.")
         old = "\n".join(
@@ -3755,7 +4039,7 @@ class CheckArtifactTest(WorkCase):
         self.assertIn("the verdict table has no `Level` column", r.stdout)
 
     def test_the_template_s_own_rows_pass(self):
-        # The example rows a verifier copies are in the shape the check asks.
+        # The example rows a coder copies are in the shape the check asks.
         template = SCRIPTS.parent / "templates" / "SPEC_EVAL.md"
         other = self.tmp / "elsewhere" / "SPEC_EVAL.md"  # no PLAN.md beside it
         other.parent.mkdir()
@@ -3780,7 +4064,13 @@ class CheckArtifactTest(WorkCase):
         self.assertEqual(self.check("PLAN.md", PLAN).returncode, 0)
         r = self.check("PLAN.md", PLAN.replace("## Design", "## How"))
         self.assertEqual(r.returncode, 1)
-        self.assertIn("headings must be, in order", r.stdout)
+        self.assertIn("no `## Design` heading", r.stdout)
+        # In any order: Assumptions after the build steps still reads.
+        head, rest = PLAN.split("## Assumptions", 1)
+        assumptions, tail = rest.split("## Size check", 1)
+        moved = head + "## Size check" + tail.rstrip("\n") + "\n\n## Assumptions" + assumptions
+        self.assertLess(moved.index("## Files"), moved.index("## Assumptions"))
+        self.assertEqual(self.check("PLAN.md", moved).returncode, 0)
 
     def test_an_oversized_plan_may_stop_at_its_size_check(self):
         oversized = (PLAN.split("## Size check")[0] + "## Size check\n"
@@ -3826,39 +4116,29 @@ class CheckArtifactTest(WorkCase):
             self.assertIn(f"`Review effort:` must be high or xhigh (found: {found})",
                           r.stdout)
 
-    def test_a_plan_review(self):
-        good = plan_review("REVISE", "high", [("`src/due.ts:3`", "add a step")])
-        self.assertEqual(self.check("plan-review/1.md", good).returncode, 0)
-        self.assertEqual(self.check("plan-review/2.md", plan_review()).returncode, 0)
-        for text, why in (
-                (good.replace("- Evidence: `src/due.ts:3`\n", ""),
-                 "blocker B1 has no `Evidence:` line"),
-                (good.replace("- Change: add a step\n", ""),
-                 "blocker B1 has no `Change:` line"),
-                (good.replace("Verdict: REVISE", "Verdict: APPROVE"),
-                 "verdict APPROVE but 1 blocker(s) listed"),
-                (plan_review().replace("Verdict: APPROVE", "Verdict: REVISE"),
-                 "verdict REVISE but no `### B<n>.` blocker listed"),
-                (plan_review("REVISE", "high", [("`a:1`", "x")] * 8),
-                 "8 blockers: at most 7"),
-                (good.replace("Verdict: REVISE", "Verdict: maybe"),
-                 "`Verdict:` must be APPROVE or REVISE (found: MAYBE)"),
-                (good.replace("Risk: high", "Risk: low"),
-                 "`Risk:` must be standard or high (found: low)"),
-                (good.replace("## Notes\nnone\n", ""), "no `## Notes` section")):
-            r = self.check("plan-review/3.md", text)
-            self.assertEqual(r.returncode, 1, why)
-            self.assertIn(why, r.stdout)
-
     def test_a_return_that_is_not_an_object_is_a_problem_not_a_crash(self):
         r = self.check("returns/coder-1.json", "[1, 2]")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("not a JSON object", r.stdout)
+        self.assertIn("holds no result", r.stdout)
 
     def test_corrections(self):
         self.assertEqual(self.check("evidence/corrections.md", "# Required changes\nNone.\n")
                          .returncode, 0)
-        self.assertEqual(self.check("triage/ci-1.md", "Fix the build\n").returncode, 1)
+        self.assertEqual(self.check("review/pass-1/corrections.md", "Fix the build\n")
+                         .returncode, 1)
+
+    def test_a_required_changes_file_may_leave_its_heading_out(self):
+        # Its entries are what the coder acts on; the heading is form (R40).
+        for text in ("1. Guard the sort in src/sort.ts\n", "None.\n",
+                     "# required changes\n1. Guard the sort in src/sort.ts\n"):
+            with self.subTest(text=text):
+                r = self.check("review/security-corrections.md", text)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for text in ("", "# Required changes\n", "Guard the sort\n"):
+            with self.subTest(text=text):
+                r = self.check("review/security-corrections.md", text)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("no numbered entry, and not `None.`", r.stdout)
 
     def test_reports(self):
         review = (FIXTURES / "CODE_REVIEW.md").read_text().format(tree="0" * 40)
@@ -3866,22 +4146,12 @@ class CheckArtifactTest(WorkCase):
         self.assertEqual(self.check("CODE_REVIEW.md", review.replace("## Noise", "## Junk"))
                          .returncode, 1)
 
-    def test_a_code_review_report_stating_its_lens_in_its_header_passes(self):
-        report = ("# Code review R3 — pass 1\n\n"
-                  "Scope: first\n"
-                  "Lens: callers and compatibility\n"
-                  "/code-review high: ran   ·   Coverage: full\n\n"
-                  "## Findings\n"
-                  "1. **A caller still reads the old exit code** — `src/run.ts:12` — "
-                  "correctness\n"
-                  "   Trigger path: `main` (`src/cli.ts:4`) runs a failing step; "
-                  "`src/run.ts:12` treats exit 1 as success\n"
-                  "   Why it is wrong: the failure is reported as a pass.\n\n"
-                  "## Security leads\nnone\n\n"
-                  "## Spec problems\nnone\n\n"
-                  "## Pre-existing\n0 problems seen in code this change did not introduce.\n")
-        r = self.check("review/pass-1/R3.md", report)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+    def test_a_panel_report_has_no_template_any_more(self):
+        # The panel's R<k>.md and VOTES-R<k>.md went with the panel (6.0).
+        for rel in ("review/pass-1/R3.md", "review/pass-1/VOTES-R1.md"):
+            r = self.check(rel, "## Findings\nnone\n")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("no template is known", r.stdout)
 
 
 class AmendManifestTest(WorkCase):
@@ -3950,12 +4220,13 @@ class WorkerWaitRuleTest(unittest.TestCase):
     """What the worker files say about slow commands and waiting on a run."""
 
     AGENTS = Path(__file__).resolve().parents[1] / "agents"
-    RUNS_CHECKS = ("coder", "acceptance-tester", "verifier", "fixer")
+    RUNS_CHECKS = ("coder", "acceptance-tester", "fixer")
     WAIT_COMMAND = "python3 {{skill_dir}}/scripts/autodev.py run wait --dir {{artifact_dir}}"
 
     def text(self, name):
-        """agents/<name>.md with its whitespace collapsed to single spaces."""
-        return " ".join((self.AGENTS / f"{name}.md").read_text().split())
+        """agents/<name>.md, with the parts its briefs may carry in their place,
+        whitespace collapsed to single spaces."""
+        return " ".join(whole_instructions(name).split())
 
     def test_each_command_running_worker_waits_only_with_run_wait(self):
         for name in self.RUNS_CHECKS:
@@ -3970,22 +4241,21 @@ class WorkerWaitRuleTest(unittest.TestCase):
         self.assertIn("--timeout <seconds>", text)
 
     def test_top_bullets_keep_their_other_rules(self):
-        self.assertIn("scope slow suites to the affected files", self.text("coder"))
-        for name in ("fixer", "acceptance-tester", "verifier"):
-            self.assertIn("spill large output", self.text(name), name)
+        for name in ("coder", "fixer", "acceptance-tester"):
+            self.assertIn("spill large output", self.text(name).lower(), name)
 
     def test_no_worker_file_says_5_minutes(self):
         names = sorted(p.stem for p in self.AGENTS.glob("*.md"))
-        self.assertGreaterEqual(len(names), 14, names)
+        self.assertGreaterEqual(len(names), 7, names)
         for name in names:
             text = self.text(name)
             self.assertIn("under 3 minutes", text, name)
             self.assertNotIn("5 minutes", text, name)
 
-    def test_verifier_waits_on_a_backgrounded_verify_prep_notice(self):
-        text = self.text("verifier")
-        self.assertIn("except `verify prep` (step 1), whose acceptance run can take longer",
-                      text)
+    def test_the_coder_waits_on_a_backgrounded_verify_prep_notice(self):
+        text = self.text("coder")
+        self.assertIn("except `verify prep` (_Verify your work_, step 1), whose acceptance "
+                      "run can take longer", text)
         self.assertNotIn("up to 10 minutes", text)
         step = text[text.index("1. Prepare."):text.index("2. The change set")]
         self.assertIn("600000 ms", step)
@@ -4002,7 +4272,7 @@ class WorkerWaitRuleTest(unittest.TestCase):
         sentences = re.split(r"(?<=[.!?])\s+", self.text("coder"))
         rule = [s for s in sentences if "Never write mutants" in s]
         self.assertTrue(rule, "no sentence says `Never write mutants`")
-        self.assertTrue(any("stash" in s and "the verifier" in s for s in rule), rule)
+        self.assertTrue(any("stash" in s and "mutation check" in s for s in rule), rule)
 
     def test_coder_still_works_test_first(self):
         self.assertIn("run it and see it FAIL, then make it pass", self.text("coder"))
@@ -4012,20 +4282,20 @@ class WorkerWaitRuleTest(unittest.TestCase):
             self.assertIn("run wait --dir {{artifact_dir}}` with that Bash call's timeout "
                           "set to 300000 ms", self.text(name), name)
 
-    def verifier_step_3(self):
-        text = self.text("verifier")
+    def coder_step_3(self):
+        text = self.text("coder")
         start = text.index("3. The acceptance run:")
         return text[start:text.index("4. For each PLAN.md condition", start)]
 
-    def verifier_fallback(self, step):
+    def coder_fallback(self, step):
         """Step 3's sentence for a gate check with no `files` form."""
         sentences = re.split(r"(?<=[.!?:])\s+(?=[A-Z`])", step)
         fallback = [s for s in sentences if "has no scoped form" in s]
         self.assertEqual(len(fallback), 1, sentences)
         return fallback[0]
 
-    def test_verifier_fallback_drops_only_the_files_flag_and_keeps_the_bash_timeout(self):
-        fallback = self.verifier_fallback(self.verifier_step_3())
+    def test_the_coder_s_fallback_drops_only_the_files_flag_and_keeps_the_bash_timeout(self):
+        fallback = self.coder_fallback(self.coder_step_3())
         self.assertRegex(fallback, r"the same command minus `--files <the check files>`,")
         self.assertIn("timeout set to 300000 ms", fallback)
         self.assertIsNone(re.search(r"--timeout\s+\d", fallback), fallback)
@@ -4035,35 +4305,39 @@ class WorkerWaitRuleTest(unittest.TestCase):
         self.assertEqual(said in text, present,
                          f"{name}: {'missing' if present else 'still holds'} {said!r}")
 
-    def test_the_coder_runs_test_checks_only_scoped_and_stops_at_the_third_failed_attempt(
-            self):
+    def test_the_coder_runs_any_test_and_stops_at_the_third_failed_attempt(self):
+        # E13: no rule on which tests it may run or when.
         text = self.text("coder")
-        for said in ("Never run a test check whole", "left to CI",
-                     "name it in one line above the result block", "the third has failed"):
+        for said in ("Run any test, at any scope, as often as you need",
+                     "or the whole suite", "the third has failed"):
             self.assert_says(text, said, "coder")
-        self.assert_says(text, "run the whole suite", "coder", present=False)
+        for said in ("Never run a test check whole", "left to CI", "never the whole suite",
+                     "only scoped", "don't run it"):
+            self.assert_says(text, said, "coder", present=False)
+        # The profile's commands still go through `run`, never typed.
+        self.assert_says(text, "Never type it yourself", "coder")
 
-    def test_the_coder_still_runs_each_non_test_check_in_full(self):
-        self.assert_says(self.text("coder"), "IN FULL, never scoped or sampled", "coder")
+    def test_the_coder_still_runs_each_non_test_check_whole(self):
+        self.assert_says(self.text("coder"), "Run each non-test check whole", "coder")
 
     def acceptance_run_step(self):
-        """The verifier's step 3, whitespace collapsed."""
-        text = self.text("verifier")
+        """The coder's step 3 of _Verify your work_, whitespace collapsed."""
+        text = self.text("coder")
         start = text.index("3. The acceptance run")
         end = re.compile(r" 4\. [A-Z]").search(text, start)
         return text[start:end.start() if end else len(text)]
 
-    def test_the_verifier_s_acceptance_run_names_no_timeout_and_lets_run_end_a_hung_check(
+    def test_the_coder_s_acceptance_run_names_no_timeout_and_lets_run_end_a_hung_check(
             self):
         step = self.acceptance_run_step()
         scoped = "run gate <n> --dir {{artifact_dir}} --files <the check files>"
-        self.assert_says(step, scoped, "verifier step 3")
+        self.assert_says(step, scoped, "coder step 3")
         at = step.index(scoped)
         after = step[at + len(scoped):].lstrip()
         self.assertFalse(after.startswith("--timeout"),
                          f"the scoped command is followed by {after[:16]!r}")
         self.assert_says(step[:at], "timeout set to 300000 ms",
-                         "verifier step 3 before the scoped command")
+                         "coder step 3 before the scoped command")
         rest = step[step.index("has no scoped form"):]
         end = re.search(r"\.\s+[A-Z]", rest)
         fallback = rest[:end.start()] if end else rest
@@ -4072,7 +4346,7 @@ class WorkerWaitRuleTest(unittest.TestCase):
         for said in ("`run` ends a hung check itself", "wait for it with `run wait`",
                      ("TIMED_OUT (exit 3), whether from `run` or from `run wait`, leaves "
                       "the conditions' checks unconfirmed by the run, not failed")):
-            self.assert_says(step, said, "verifier step 3")
+            self.assert_says(step, said, "coder step 3")
 
     def test_no_worker_gives_a_check_a_fixed_timeout_number(self):
         for name in self.RUNS_CHECKS:
@@ -4116,9 +4390,7 @@ class StaleLocalBaseWorkTest(WorkCase):
     def test_every_reviewer_brief_cuts_where_the_branch_left_origin_not_the_local_base(
             self):
         local, upstream = self.base_shas()
-        for worker, sets in (("security-reviewer", {"leads": "none"}),
-                             ("security-reviewer-sensitive", {"leads": "none"}),
-                             ("reviewer", {"scope": "first", "tree": "0" * 40})):
+        for worker, sets in (("reviewer", {"scope": "first", "tree": "0" * 40}),):
             with self.subTest(worker=worker):
                 n = self.job(worker, **sets)
                 values = self.brief_values(self.dir / "briefs" / f"{worker}-{n}.md")

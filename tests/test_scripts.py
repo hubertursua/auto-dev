@@ -791,6 +791,23 @@ class ValidateConfigTest(unittest.TestCase):
             self.assertEqual(r.returncode, 1, bad)
             self.assertIn("checkpoint_events", r.stderr)
 
+    def test_continue_workers(self):
+        for good in ("true", "false"):
+            self.assertEqual(self.validate(f"continue_workers: {good}\n").returncode, 0)
+        r = self.validate("continue_workers: sometimes\n")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("continue_workers", r.stderr)
+        r = self.validate("continue_worker: false\n")  # a typo is named
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("continue_workers", r.stderr + r.stdout)
+        # Repo policy, like the budget: not a key a saved profile holds.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "profile.yml"
+            path.write_text("setup: []\ngate: []\ncontinue_workers: false\n")
+            r = run("validate-config.py", "--profile", path)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("continue_workers", r.stderr)
+
     def test_mutation_max_out_of_range(self):
         r = self.validate("mutation:\n  max: 500\n")
         self.assertEqual(r.returncode, 1)
@@ -917,16 +934,14 @@ class ValidateConfigTest(unittest.TestCase):
             self.assertEqual(r.returncode, 1, bad)
             self.assertIn(said, r.stderr, bad)
 
-    def test_held_back_checks_is_true_or_false(self):
+    def test_held_back_checks_is_no_longer_used(self):
+        # The experiment was removed in 6.0: a file that still sets the key
+        # validates, with a warning to delete it.
         for value in ("true", "false"):
-            r = self.validate(f"held_back_checks: {value}\n")
-            self.assertEqual(r.returncode, 0, r.stderr)
-            r = self.validate_profile(self.PROFILE + f"held_back_checks: {value}\n")
-            self.assertEqual(r.returncode, 0, r.stderr)  # a profile key too
-        for bad in ('"on"', "1", "[true]"):
-            r = self.validate(f"held_back_checks: {bad}\n")
-            self.assertEqual(r.returncode, 1, bad)
-            self.assertIn("held_back_checks", r.stderr)
+            for r in (self.validate(f"held_back_checks: {value}\n"),
+                      self.validate_profile(self.PROFILE + f"held_back_checks: {value}\n")):
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("held_back_checks: no longer used", r.stdout + r.stderr)
 
     RECIPE = ('run_recipe:\n  seed: ["npm run build"]\n  start: "npm run dev"\n'
               '  ready: "node scripts/ready.js"\n  ready_timeout: 60\n'
@@ -1305,6 +1320,223 @@ class ProfilePathTest(GitRepoCase):
         r = self.lookup("https://github.com/acme/../../etc/passwd")
         self.assertEqual(r.returncode, 2)
         self.assertNotIn("FOUND", r.stdout)
+
+
+class SpawnTokensTest(unittest.TestCase):
+    """spawn-tokens.py, the plugin's SubagentStop hook: run as Claude Code
+    runs it, with the hook's JSON on stdin and a throwaway transcript."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        sys.path.insert(0, str(SCRIPTS))
+        self.addCleanup(sys.path.remove, str(SCRIPTS))
+        from lib import state as st
+        self.ad = self.tmp / "wt" / ".auto-dev"
+        state = st.new_state({"text": "t"}, {"name": "app"}, self.tmp / "wt",
+                             "feat/due-dates", {}, 3)
+        st.save(self.ad, state)
+        self.metrics = self.tmp / "metrics"
+        self.out = self.metrics / "app" / "feat-due-dates.tokens.jsonl"
+
+    def transcript(self, prompt, *usages, extra=""):
+        """A subagent transcript: the brief prompt, then one assistant line per
+        usage (a repeated id is the same request, spread over two lines)."""
+        lines = [{"type": "user", "message": {"role": "user", "content": prompt}}]
+        for msg_id, usage in usages:
+            lines.append({"type": "assistant", "message": {
+                "id": msg_id, "role": "assistant", "usage": usage,
+                "content": [{"type": "text", "text": "secret code"}]}})
+        path = self.tmp / "agent-a1.jsonl"
+        path.write_text("\n".join(json.dumps(x) for x in lines) + "\n" + extra)
+        return path
+
+    def hook(self, stdin):
+        env = {**os.environ, "AUTO_DEV_METRICS_DIR": str(self.metrics)}
+        return subprocess.run([sys.executable, str(SCRIPTS / "spawn-tokens.py")],
+                              input=stdin, capture_output=True, text=True, env=env,
+                              check=False, timeout=60)  # a walk that loops fails, not hangs
+
+    def stop(self, transcript, agent="a1"):
+        return self.hook(json.dumps({
+            "hook_event_name": "SubagentStop", "session_id": "s1", "agent_id": agent,
+            "agent_type": "auto-dev:auto-dev-coder",
+            "agent_transcript_path": str(transcript)}))
+
+    def usage(self, i, o, read, write):
+        return {"input_tokens": i, "output_tokens": o, "cache_read_input_tokens": read,
+                "cache_creation_input_tokens": write}
+
+    def test_it_sums_the_transcript_s_usage_into_one_line(self):
+        prompt = f"Your brief is at {self.ad}/briefs/coder-2.md. Read it first."
+        path = self.transcript(prompt, ("m1", self.usage(2, 1, 10, 100)),
+                               ("m1", self.usage(2, 40, 10, 100)),  # m1 again: counts once
+                               ("m2", self.usage(3, 5, 110, 7)),
+                               extra="{not json\n")
+        r = self.stop(path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = self.out.read_text().splitlines()
+        self.assertEqual(len(lines), 1)
+        line = json.loads(lines[0])
+        from lib import metrics
+        self.assertEqual(line["run"], metrics.run_key(self.ad))
+        self.assertEqual(line["job"], "coder-2")
+        self.assertEqual((line["session"], line["agent"]), ("s1", "a1"))
+        self.assertEqual(line["usage"], {"input": 5, "output": 45, "cache_read": 120,
+                                         "cache_write": 107})
+        # Counts only: no prompt text, path or code.
+        self.assertNotIn(str(self.tmp), lines[0])
+        self.assertNotIn("secret", lines[0])
+
+    def test_it_adds_the_agents_the_worker_spawned_at_any_depth(self):
+        # The reviewer's /code-review skill spawns an agent (c1), which spawns
+        # another (g1). Claude Code writes them beside the worker's transcript,
+        # each with a meta file naming its parent. An unrelated agent (x1), an
+        # auto-dev worker (w2, which records its own line), what w2 spawned
+        # (w3) and an agent whose transcript isn't written yet (n1) don't count.
+        prompt = f"Your brief is at {self.ad}/briefs/reviewer-4.md. Read it first."
+        path = self.transcript(prompt, ("m1", self.usage(1, 2, 3, 4)))
+
+        def agent(name, parent, agent_type, *usages):
+            (self.tmp / f"agent-{name}.meta.json").write_text(json.dumps(
+                {"agentType": agent_type, "parentAgentId": parent}))
+            if name == "a1":
+                return  # the worker: its transcript is already written
+            lines = [{"type": "assistant", "message": {"id": f"{name}-{i}", "usage": u}}
+                     for i, u in enumerate(usages)]
+            (self.tmp / f"agent-{name}.jsonl").write_text(
+                "\n".join(json.dumps(x) for x in lines) + "\n")
+        agent("a1", "zz", "auto-dev:auto-dev-reviewer")
+        agent("c1", "a1", "general-purpose", self.usage(10, 20, 30, 40),
+              self.usage(1, 1, 1, 1))
+        agent("g1", "c1", "Explore", self.usage(100, 200, 300, 400))
+        agent("x1", "zz", "general-purpose", self.usage(9999, 9999, 9999, 9999))
+        agent("w2", "a1", "auto-dev:auto-dev-lookup", self.usage(7777, 7777, 7777, 7777))
+        agent("w3", "w2", "general-purpose", self.usage(5555, 5555, 5555, 5555))
+        agent("n1", "c1", "general-purpose")
+        (self.tmp / "agent-n1.jsonl").unlink()
+        (self.tmp / "agent-bad.meta.json").write_text("{not json")
+        r = self.stop(path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        line = json.loads(self.out.read_text().splitlines()[0])
+        self.assertEqual(line["nested"], {"agents": 2, "usage": {
+            "input": 111, "output": 221, "cache_read": 331, "cache_write": 441}})
+        self.assertEqual(line["usage"], {"input": 112, "output": 223, "cache_read": 334,
+                                         "cache_write": 445})
+
+    def nested_agent(self, name, meta, *usages, transcript=None):
+        (self.tmp / f"agent-{name}.meta.json").write_text(json.dumps(meta))
+        if transcript is None:
+            transcript = "\n".join(json.dumps({"type": "assistant", "message": {
+                "id": f"{name}-{i}", "usage": u}}) for i, u in enumerate(usages)) + "\n"
+        (self.tmp / f"agent-{name}.jsonl").write_text(transcript)
+
+    def test_a_loop_in_the_meta_files_counts_each_agent_once(self):
+        # The worker's own meta (no auto-dev type, as a hand-written one might
+        # be) names its grandchild as its parent: the walk comes back to it.
+        prompt = f"Your brief is at {self.ad}/briefs/reviewer-1.md. Read it first."
+        path = self.transcript(prompt, ("m1", self.usage(1, 1, 1, 1)))
+        own = path.read_text()
+        self.nested_agent("a1", {"parentAgentId": "g1"}, transcript=own)
+        self.nested_agent("c1", {"parentAgentId": "a1"}, self.usage(10, 10, 10, 10))
+        self.nested_agent("g1", {"parentAgentId": "c1"}, self.usage(100, 100, 100, 100))
+        r = self.stop(path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        line = json.loads(self.out.read_text().splitlines()[0])
+        self.assertEqual(line["nested"]["agents"], 2)
+        self.assertEqual(line["usage"]["input"], 111)
+
+    def test_a_bad_nested_file_never_costs_the_worker_its_own_line(self):
+        prompt = f"Your brief is at {self.ad}/briefs/reviewer-1.md. Read it first."
+        path = self.transcript(prompt, ("m1", self.usage(1, 2, 3, 4)))
+        self.nested_agent("c1", {"parentAgentId": ["a1"]}, self.usage(9, 9, 9, 9))
+        self.nested_agent("c2", {"parentAgentId": "a1"}, transcript=json.dumps(
+            {"type": "assistant", "message": {"id": "x", "usage": {"input_tokens": "n/a"}}}))
+        self.nested_agent("c3", {"parentAgentId": "a1"}, self.usage(10, 20, 30, 40))
+        r = self.stop(path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        line = json.loads(self.out.read_text().splitlines()[0])
+        self.assertEqual(line["nested"], {"agents": 1, "usage": {
+            "input": 10, "output": 20, "cache_read": 30, "cache_write": 40}})
+        self.assertEqual(line["usage"]["input"], 11)
+
+    def test_the_agent_id_comes_from_the_hook_or_else_the_file_name(self):
+        prompt = f"Your brief is at {self.ad}/briefs/reviewer-1.md. Read it first."
+        path = self.transcript(prompt, ("m1", self.usage(1, 1, 1, 1)))  # agent-a1.jsonl
+        self.nested_agent("c1", {"parentAgentId": "a1"}, self.usage(10, 10, 10, 10))
+        self.nested_agent("c9", {"parentAgentId": "h9"}, self.usage(100, 100, 100, 100))
+        self.nested_agent("top", {"agentType": "general-purpose"}, self.usage(7, 7, 7, 7))
+        self.stop(path, agent="h9")  # the hook's id wins over the file's
+        self.hook(json.dumps({"session_id": "s1", "agent_type": "auto-dev:auto-dev-coder",
+                              "agent_transcript_path": str(path)}))  # no id: the file's
+        other = self.tmp / "worker.jsonl"
+        other.write_text(path.read_text())
+        self.hook(json.dumps({"session_id": "s1", "agent_type": "auto-dev:auto-dev-coder",
+                              "agent_transcript_path": str(other)}))  # no id at all
+        lines = [json.loads(x) for x in self.out.read_text().splitlines()]
+        self.assertEqual([x["usage"]["input"] for x in lines], [101, 11, 1])
+        self.assertEqual([x["nested"]["agents"] for x in lines], [1, 1, 0])
+
+    def test_a_worker_that_spawned_nothing_has_no_nested_usage(self):
+        prompt = f"Your brief is at {self.ad}/briefs/coder-1.md. Read it first."
+        path = self.transcript(prompt, ("m1", self.usage(1, 2, 3, 4)))
+        self.assertEqual(self.stop(path).returncode, 0)
+        line = json.loads(self.out.read_text().splitlines()[0])
+        self.assertEqual(line["nested"]["agents"], 0)
+        self.assertEqual(line["usage"], {"input": 1, "output": 2, "cache_read": 3,
+                                         "cache_write": 4})
+
+    def test_a_continued_worker_s_line_names_its_latest_job(self):
+        # `next` sent coder #3, a follow-up, to the agent that did coder #2: its
+        # transcript holds both prompts, and the line is the later job's.
+        path = self.transcript(f"Your brief is at {self.ad}/briefs/coder-2.md. Read it first.",
+                               ("m1", self.usage(1, 1, 1, 1)))
+        lines = [json.loads(x) for x in path.read_text().splitlines()]
+        lines.insert(2, {"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "t1",
+             "content": f"Your brief is at {self.ad}/briefs/lookup-9.md."}]}})
+        lines.append({"type": "user", "message": {"role": "user", "content": (
+            "The coordinator sent a message while you were working:\n"
+            f"Your brief is at {self.ad}/briefs/coder-3.md. If you did coder #2 earlier "
+            f"in this conversation, read only {self.ad}/briefs/coder-3.continue.md "
+            "instead.")}})
+        lines.append({"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "t2",
+             "content": f"Your brief is at {self.ad}/briefs/lookup-8.md."}]}})
+        path.write_text("\n".join(json.dumps(x) for x in lines) + "\n")
+        self.assertEqual(self.stop(path).returncode, 0)
+        line = json.loads(self.out.read_text().splitlines()[0])
+        self.assertEqual(line["job"], "coder-3")  # never a tool's result
+
+    def test_a_second_stop_appends_a_line(self):
+        prompt = f"Your brief is at {self.ad}/briefs/planner-1.md. Read it first."
+        path = self.transcript(prompt, ("m1", self.usage(1, 1, 1, 1)))
+        self.stop(path)
+        self.stop(path)
+        lines = [json.loads(x) for x in self.out.read_text().splitlines()]
+        self.assertEqual([x["job"] for x in lines], ["planner-1", "planner-1"])
+
+    def test_it_exits_0_and_writes_nothing_when_it_can_t_read_a_run(self):
+        no_brief = self.transcript("Look up where dates are parsed.",
+                                   ("m1", self.usage(1, 1, 1, 1)))
+        no_run = self.transcript(f"Your brief is at {self.tmp}/elsewhere/briefs/lookup-1.md.",
+                                 ("m1", self.usage(1, 1, 1, 1)))
+        for stdin in ("", "not json", "[]", json.dumps({"agent_id": "a1"}),
+                      json.dumps({"agent_transcript_path": str(self.tmp / "missing.jsonl")})):
+            with self.subTest(stdin=stdin):
+                r = self.hook(stdin)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("nothing written", r.stderr)
+        for path in (no_brief, no_run):
+            with self.subTest(path=path):
+                r = self.stop(path)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("nothing written", r.stderr)
+        malformed = self.tmp / "bad.jsonl"
+        malformed.write_bytes(b"\xff\xfe garbage")
+        r = self.stop(malformed)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(self.out.exists())
 
 
 if __name__ == "__main__":

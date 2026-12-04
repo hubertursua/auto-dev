@@ -10,8 +10,9 @@ commit --message "<subject>" [--body TEXT]
     Re-checks that every report checked the code as it is now (check-fresh.py;
     before the first review pass, which runs on the draft PR, only the quality
     gate's lint reports),
-    refuses when a line of the committed acceptance checks changed (the guard
-    check-tests.py applies; only a tests commit changes them), stages every
+    refuses when a line of the committed acceptance checks changed before
+    the contract is sealed (after the seal, a change to a check is shown and
+    judged, never refused here: lib/contract.py), stages every
     changed path outside .auto-dev/ by name (deleted paths with
     `git rm --cached`), runs check-staged.py on exactly that list, commits, then
     checks the commit carries the checked code (check-fresh.py --ref HEAD) and
@@ -21,14 +22,20 @@ commit --message "<subject>" [--body TEXT]
     again on the clean tree and it checks that commit instead of committing.
     `next` uses the same path for commits pushed to the PR branch outside the
     pipeline, once they are brought into the worktree and re-checked.
+    While the base merge `next` made is in progress (the PR conflicted with
+    its base; MERGE_HEAD is set), the commit is that merge, with both
+    parents; it refuses while a file the merge conflicted in still holds a
+    conflict marker.
     Refuses first, before anything is staged, while a file the running app
     left in the worktree is still there (`app down` lists it under
     appeared: and records it in <artifact-dir>/app-appeared.json): it names
     each one; delete it, or list it in the repository's local exclude file
     (unstaging it first when it is in the index), and fix the run recipe.
     Exit: 0 committed and verified (push it); 1 refused: stale results (run
-    `next`: it re-runs them), nothing to commit, an acceptance check changed,
-    staged-set check or the commit failed; 2 could not run, as below, or a
+    `next`: it re-runs them), nothing to commit, an unsealed acceptance check
+    changed, a conflict marker left in a base merge, a base merge no longer
+    in progress that the commit would carry with one parent
+    (BASE-MERGE-LOST), staged-set check or the commit failed; 2 could not run, as below, or a
     file the running app left is there (`next` stops and asks the user
     before it would ask for a commit); 3 committed but NOT verified: do
     not push, stop and report.
@@ -65,11 +72,13 @@ ci-watch [--pr N] [--sha COMMIT] [--max-wait SECONDS] [--interval SECONDS]
     (TIMEOUT: CI still running at the profile's CI timeout); 4 the watcher is
     unavailable (no checks after the grace period, or a provider gh cannot
     see), or the PR conflicts with its base and no check reported (CONFLICT:
-    tell the user, who brings the base in, resolves and pushes; you only run
-    `next`); 2 could not run, as below, or --sha names no
+    `next` merges the base into the branch itself, a merge and never a
+    rebase, and re-checks the merge before it is pushed); 2 could not run, as
+    below, or --sha names no
     commit. Whatever it exits, run `next`: it asks for `ci-watch` again only
     while CI is PENDING, after TIMEOUT or UNAVAILABLE the gates show CI as not
-    monitored, and after CONFLICT as not run. Never assume green.
+    monitored, and after CONFLICT it merges the base in (when it can't, the
+    gates show CI as not run). Never assume green.
 
 merge-pr --pr N --sha <checked commit>
     `gh pr merge` with the repo's allowed method (squash first), locked with
@@ -119,7 +128,7 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
-from . import appeared, codes, held_back
+from . import appeared, base_merge, codes
 from . import artifacts as art
 from . import state as st
 from .output import CANNOT_RUN, FAILED, Fail, emit
@@ -147,15 +156,17 @@ ID_DEF_RE = re.compile(rf"^\s*\|\s*({ID_FORM})\s*\||^#+\s*({ID_FORM})\b|"
 ID_SOURCES = ("PLAN.md", "acceptance/MANIFEST.md", "SPEC_EVAL.md", "CODE_REVIEW.md",
               "SECURITY_REVIEW.md")
 ID_USE_RE = re.compile(rf"(?<![\w/.-])({ID_FORM})(?![\w-])")
-# A region the PR description quotes word for word (cmd_pr.QUOTE_OPEN). Its
-# test names, commands and output, and the workers' words, may carry an ID or a
-# .auto-dev/ path the lint would refuse, and nobody may edit them, so the ID,
-# .auto-dev/ path, term and tier checks skip a region generate() recorded
-# (phase6.quoted holds each one's digest), and each title or command it copied
-# outside one (phase6.verbatim). The other checks still run.
+# A region the PR description quotes word for word (cmd_pr.QUOTE_OPEN): its
+# test names, commands and output, and the workers' words. `pr publish` cuts
+# the output blocks only in a region generate() recorded (phase6.quoted holds
+# each one's digest). The lint reads none of what generate() wrote
+# (cmd_pr.by_hand), quoted or not.
 QUOTED_RE = re.compile(r"<!-- auto-dev:quoted -->\n.*?^ *<!-- /auto-dev:quoted -->$",
                        re.MULTILINE | re.DOTALL)
-# How the acceptance section of a draft opened before the verifier ran starts
+# A marker of the description's own (cmd_pr: the evidence block's, a quoted
+# region's, the closing `<!-- auto-dev -->`), which the orchestrator never writes.
+MARKER_LINE_RE = re.compile(r"<!--\s*/?auto-dev\b")
+# How the acceptance section of a draft opened with no evidence starts
 # (cmd_pr.not_verified writes it).
 NOT_VERIFIED_YET = "Not verified yet. The tests for these requirements"
 # Terms only the pipeline uses; words like "verifier" are ordinary English.
@@ -418,27 +429,56 @@ def make_commit(args, state):
             and git(wt, "rev-parse", "HEAD").strip() == unverified:
         # An earlier run committed but could not finish checking the commit.
         return verify_commit(args, state, unverified, 0)
+    lost = phase6.get("base_merge") or {}
+    if not base_merge.merge_head(wt) and lost.get("started") and not lost.get("committed") and \
+            git(wt, "merge-base", "--is-ancestor", lost["base"], "HEAD",
+                check=False)[0] != 0:
+        raise Fail("the base merge a correction was resolving is no longer in progress "
+                   "(no MERGE_HEAD), and a commit now would carry the base's changes with "
+                   "one parent: run `next`, which says how to go on", FAILED,
+                   "BASE-MERGE-LOST")
     # Before freshness: a changed check also makes the reports stale, and
     # re-running them would not undo it.
     broken = changed_checks(state)
     if broken:
-        raise Fail("the committed acceptance checks changed, which nothing may do (a fix "
-                   "the user asks for is committed as a tests commit first): "
+        raise Fail("the committed acceptance checks changed in a run that predates the "
+                   "contract's seal, where no gate can show the change: "
                    + ", ".join(broken), FAILED, "CHECKS-CHANGED")
     code, detail = check_fresh(wt, ad, *fresh_phase(state))
     if code != 0:
         raise Fail(f"results are stale; run `next`, which re-runs them:\n{detail}",
                    FAILED, "STALE")
-    if not add and not remove:
+    base_merge.recover(wt)
+    merging = base_merge.merge_head(wt)
+    if not add and not remove and not merging:
+        # A merge in progress is committed even when its tree is HEAD's (every
+        # conflict resolved to this branch's side): the base is in it then.
         raise Fail("nothing to commit", FAILED, "NOTHING")
+    if merging:
+        # The base merge `next` left in progress: committed with both parents,
+        # never with a conflict marker left in a file it conflicted in.
+        recorded = (phase6.get("base_merge") or {}).get("conflicts") or []
+        left = base_merge.with_markers(wt, sorted(set(recorded) | set(base_merge.unmerged(wt))))
+        if left:
+            raise Fail("the base merge in progress still has conflict markers in: "
+                       + ", ".join(left) + " (resolve them, then run `next`)", FAILED,
+                       "CONFLICT-MARKERS")
     staged = add + remove
     try:
         if add:
             git(wt, "add", "--", *add)
         if remove:
             git(wt, "rm", "-q", "--cached", "--ignore-unmatch", "--", *remove)
+        expect = staged
+        if merging:
+            # A conflict resolved to HEAD's side is staged with nothing to
+            # record: only the paths that still differ from HEAD are expected.
+            now = set(git(wt, "diff", "--cached", "--name-only", "--no-renames", "-z",
+                          errors="surrogateescape").split("\0"))
+            expect = [p for p in staged if p in now]
+        expect = ["--expect", *expect] if expect else []
         code, out, err = run([sys.executable, str(SCRIPTS / "check-staged.py"), wt,
-                              "--expect", *staged], check=False)
+                              *expect], check=False)
         if code != 0:
             raise Fail(f"check-staged.py exited {code}:\n{(err or out).strip()}",
                        CANNOT_RUN if code == 2 else FAILED, "NOT-CLEAN")
@@ -453,6 +493,9 @@ def make_commit(args, state):
     # Record the commit before checking it, so a check that cannot run (or a
     # killed process) leaves state describing the commit; a re-run verifies it.
     phase6["unverified_commit"] = sha
+    if merging and phase6.get("base_merge") and not phase6["base_merge"].get("committed"):
+        phase6["base_merge"]["committed"] = sha
+        st.add_note(state, f"committed the merge of {merging[:12]} from the base as {sha}")
     st.add_note(state, f"committed {sha}; checking it carries the checked code")
     st.save(args.dir, state)
     return verify_commit(args, state, sha, len(staged))
@@ -460,16 +503,24 @@ def make_commit(args, state):
 
 def changed_checks(state):
     """The committed acceptance checks' lines changed or removed in the
-    worktree, as `path:line` (`path` for a file that is gone)."""
-    from . import protected
+    worktree of a run whose checks were committed before the contract's seal
+    existed (where no gate can show the change), as `path:line` (`path` for
+    a file that is gone). Once sealed, a change to a check is never refused
+    here: the gates, the PR description and the reviewer show and judge it
+    (lib/contract.py). A seal that is missing where one was made is exit 2."""
+    from . import contract, protected
     shas = [c["sha"] for c in state.get("tests_commits") or []]
-    if not shas:
+    if not shas or state.get("contract"):
         return []
+    if state.get("contract_stamp") or contract.seal_commit(state):
+        raise Fail("state.json has lost its sealed copy of the contract (`contract`): "
+                   "the changes to the checks can't be shown, so nothing is committed",
+                   CANNOT_RUN, "ERROR")
     try:
         return protected.locations(state["worktree"], shas)
     except protected.GuardError as exc:
-        raise Fail(f"cannot check the committed acceptance checks: {exc}", CANNOT_RUN,
-                   "ERROR") from None
+        raise Fail(f"cannot check the committed acceptance checks: {exc}",
+                   CANNOT_RUN, "ERROR") from None
 
 
 def fresh_phase(state):
@@ -595,11 +646,10 @@ def ci_watch(args):
         base, ref = name or "its base", name or "<base>"
         emit(args.json, "CONFLICT", f"PR #{pr} conflicts with its base {base}, so GitHub "
              f"runs no pull_request checks on it and CI can't report on {sha[:12]}. "
-             "Tell the user: the PR conflicts with its base, and they bring the base in "
-             f"themselves in the worktree (fetch it first with `git fetch origin {ref}`: "
-             "the worktree's copy can predate the commit that conflicts; then `git merge "
-             f"origin/{ref}`, resolve, push). You only run `next`; the gates show CI as "
-             "not run — never assume green", detail=detail)
+             f"Run `next`: it merges origin/{ref} into the branch itself (a merge commit, "
+             "never a rebase or a force-push), the coder resolves any conflict, and the "
+             "merge is re-checked before it is pushed. You merge and edit nothing "
+             "yourself — never assume green", detail=detail)
         return EXIT_UNAVAILABLE
     if status == "timeout":
         emit(args.json, "TIMEOUT", f"CI still running for {sha[:12]} after "
@@ -823,32 +873,44 @@ def note_merge(args, state, result):
     st.save(args.dir, state)
 
 
-def lint_body(text, state, checklist=True):
-    """The problems in a PR description, which `pr publish` refuses.
+def lint_body(text, state, checklist=True, own=None):
+    """The problems in a PR description, which `pr publish` refuses: its form
+    problems, then its wording problems (lint_parts)."""
+    form, wording = lint_parts(text, state, checklist, own)
+    return form + wording
 
-    Everywhere: over 60,000 characters (`pr publish` cuts the quoted command
-    output first, so only text written by hand is left to shorten), the
-    attribution line missing, a `.auto-dev/` path, an absolute worktree or
-    home path, a held-back check's file or test name (on a run that holds
-    checks back), or something that looks like a secret; and, with
-    `checklist`, a checklist from the repo's PR template that lost its items
-    (off once the PR is open, where a person may have edited it on GitHub).
-    In the evidence block only (cmd_pr.evidence, between its markers; the
-    rest of the description is the repo's form): the block missing, a
-    strict heading missing, `Checked at commit <sha>` not naming the verified
-    commit, one of the run's own condition, finding or mutant IDs,
-    "held-out" / "fail-to-pass" / "pass-to-pass", an evidence tier used as
-    one; or lacking the "Not verified against the running system" line
-    generate wrote for a condition SPEC_EVAL.md's Level column marks so, or
-    that condition's item in the list of the same name; or citing evidence
-    from the running application that is no longer there
+
+def lint_parts(text, state, checklist=True, own=None):
+    """(form problems, wording problems) in a PR description.
+
+    `own` is (everywhere, inside the evidence block): the text the
+    orchestrator wrote, which `pr publish` reads off the finished description
+    as the lines that are neither generate()'s nor already on the PR
+    (cmd_pr.by_hand); None holds the whole description to the wording checks.
+    The wording checks read only that text, so what generate() wrote or quotes
+    (the workers', the reviews' and the user's words, test names, commands and
+    their output, condition titles) is never refused. They find, anywhere in
+    it, a `.auto-dev/` path, an absolute worktree or home path, or something
+    that looks like a secret; and inside the evidence block (the Assumptions
+    to check), one of the run's own condition, finding or mutant IDs,
+    "held-out" / "fail-to-pass" / "pass-to-pass", or an evidence tier used as
+    one.
+
+    The whole description is checked for its form, which only an edit can
+    break: over 60,000 characters (`pr publish` cuts the quoted command output
+    first, so only text written by hand is left to shorten), the attribution
+    line missing; with `checklist`, a checklist from the repo's PR template
+    that lost its items (off once the PR is open, where a person may have
+    edited it on GitHub); and in the evidence block (cmd_pr.evidence, between
+    its markers; the rest of the description is the repo's form): the block
+    missing, a strict heading missing, `Checked at commit <sha>` not naming
+    the verified commit; lacking the "Not verified against the running
+    system" line generate wrote for a condition SPEC_EVAL.md's Level column
+    marks so, or that condition's item in the list of the same name; or
+    citing evidence from the running application that is no longer there
     (cmd_pr.evidence_problems: a condition the report says was exercised with
     no valid `autodev.py app` observation on the report's tree, an output or
-    listed file gone or changed since the description was generated).
-    The ID, `.auto-dev/` path, term and tier checks skip what generate quoted
-    word for word between `<!-- auto-dev:quoted -->` markers, and the
-    condition titles and gate commands it copies; a quoted region edited
-    since is checked like the rest."""
+    listed file gone or changed since the description was generated)."""
     from .cmd_pr import EVIDENCE_RE, NOT_RUNNING_HEADING, checklist_problems, evidence_problems
     problems = []
     if len(text) > BODY_LIMIT:
@@ -875,17 +937,49 @@ def lint_body(text, state, checklist=True):
     elif checked and verified and not verified.startswith(checked.group(1)):
         problems.append(f"`Checked at commit {checked.group(1)}` is not the verified "
                         f"commit {verified}")
+    mine, words = own if own is not None else (text, block)
+    wording = wording_problems(mine, words, state)
+    # One of the description's own markers in what the orchestrator wrote
+    # would move where the script finds a region (the evidence block's start
+    # or end, a quoted region, the closing line).
+    if own is not None and MARKER_LINE_RE.search(mine):
+        wording.append("holds one of the description's own `<!-- auto-dev… -->` markers: "
+                       "drop it")
+    # A description written with no evidence yet lists no verdict.
+    # Each line as generate writes it: the words elsewhere (a summary
+    # sentence, a reason) don't stand in for a condition's own line.
+    expected = Counter() if NOT_VERIFIED_YET in block else Counter(
+        not_running_lines(state.get("artifact_dir"), state))
+    dropped = sum(max(0, n - block.count(line)) for line, n in expected.items())
+    if dropped > 0:
+        problems.append(f"{dropped} requirement(s) the coder marked `{art.NOT_RUNNING}` "
+                        "no longer say so: put the line back under each")
+    listed = block.split(NOT_RUNNING_HEADING + "\n", 1)[1].split("\n#", 1)[0] \
+        if NOT_RUNNING_HEADING + "\n" in block else ""
+    unlisted = sum(expected.values()) - len(re.findall(r"^- \*\*", listed, re.MULTILINE))
+    if unlisted > 0:
+        problems.append(f"{unlisted} requirement(s) the coder marked `{art.NOT_RUNNING}` "
+                        f"are missing from the list under `{NOT_RUNNING_HEADING}`: put "
+                        "each item back, with its reason")
+    if found and NOT_VERIFIED_YET not in block and state.get("artifact_dir"):
+        # The evidence the description cites must still be there, and be the
+        # evidence it was generated from: never published on trust.
+        problems += evidence_problems(state, state["artifact_dir"])
+    if checklist:
+        problems += checklist_problems(text, state["worktree"], state.get("settings"))
+    return problems, wording
 
-    def prose(part):
-        part = unquoted(part, p6.get("quoted", []))
-        for copied in p6.get("verbatim", []):
-            part = part.replace(copied, " ")
-        return part
-    if ARTIFACTS in prose(text):
+
+def wording_problems(mine, words, state):
+    """What lint_parts' wording checks find: in `mine` (anywhere), a
+    `.auto-dev/` path, the worktree's or a home path, something that looks
+    like a secret; in `words` (inside the evidence block), one of the run's
+    own IDs, a pipeline term or an evidence tier."""
+    problems = []
+    if ARTIFACTS in mine:
         problems.append("names a .auto-dev/ path, which nobody else can open")
-    words = prose(block)
-    own = run_ids(state.get("artifact_dir"))
-    ids = sorted({m.group(1) for m in ID_USE_RE.finditer(words)} & own)
+    ids = sorted({m.group(1) for m in ID_USE_RE.finditer(words)}
+                 & run_ids(state.get("artifact_dir")))
     if ids:
         problems.append(f"uses a condition or finding ID: {', '.join(ids[:5])}")
     for pattern, what in ((TERMS_RE, "a pipeline term"),
@@ -895,35 +989,11 @@ def lint_body(text, state, checklist=True):
             problems.append(f"uses {what}: {', '.join(hits[:5])}")
     for path, what, whole in ((state["worktree"], "the worktree's absolute path", True),
                               (os.path.expanduser("~"), "a home directory", False)):
-        if path_shown(text, path, whole):
+        if path_shown(mine, path, whole):
             problems.append(f"shows {what}; replace it with `.` or `~`")
-    # On a run that holds checks back: none is named to the PR's readers.
-    problems += held_back.leaks(text, Path(state.get("artifact_dir") or "."), state)
-    secrets = looks_secret(text)
+    secrets = looks_secret(mine)
     if secrets:
         problems.append(f"{len(secrets)} line(s) look like a secret; drop them")
-    # The draft's description lists no verdict (the verifier runs on the draft).
-    # Each line as generate writes it: the words elsewhere (a summary
-    # sentence, a reason) don't stand in for a condition's own line.
-    expected = Counter() if NOT_VERIFIED_YET in block else Counter(
-        not_running_lines(state.get("artifact_dir"), state))
-    dropped = sum(max(0, n - block.count(line)) for line, n in expected.items())
-    if dropped > 0:
-        problems.append(f"{dropped} requirement(s) the verifier marked `{art.NOT_RUNNING}` "
-                        "no longer say so: put the line back under each")
-    listed = block.split(NOT_RUNNING_HEADING + "\n", 1)[1].split("\n#", 1)[0] \
-        if NOT_RUNNING_HEADING + "\n" in block else ""
-    unlisted = sum(expected.values()) - len(re.findall(r"^- \*\*", listed, re.MULTILINE))
-    if unlisted > 0:
-        problems.append(f"{unlisted} requirement(s) the verifier marked `{art.NOT_RUNNING}` "
-                        f"are missing from the list under `{NOT_RUNNING_HEADING}`: put "
-                        "each item back, with its reason")
-    if found and NOT_VERIFIED_YET not in block and state.get("artifact_dir"):
-        # The evidence the description cites must still be there, and be the
-        # evidence it was generated from: never published on trust.
-        problems += evidence_problems(state, state["artifact_dir"])
-    if checklist:
-        problems += checklist_problems(text, state["worktree"], state.get("settings"))
     return problems
 
 
@@ -952,14 +1022,6 @@ def quoted_digests(text):
     """The digest of each quoted region in a description generate() wrote."""
     return {hashlib.sha256(m.group(0).encode()).hexdigest()
             for m in QUOTED_RE.finditer(text)}
-
-
-def unquoted(text, digests):
-    """`text` without the quoted regions generate() wrote; a region edited since,
-    or one it did not write, stays and is linted like the rest."""
-    known = set(digests)
-    return QUOTED_RE.sub(lambda m: "" if hashlib.sha256(m.group(0).encode()).hexdigest()
-                         in known else m.group(0), text)
 
 
 def run_ids(artifact_dir):
@@ -1028,7 +1090,6 @@ def record_kept(artifact_dir, state, reason):
     is rewritten in place instead. The error when neither write worked, else None."""
     state["gates"].append({"gate": "cleanup", "choice": "keep", "reason": reason,
                            "at": st.now(), "seq": st.seq(state)})
-    held_back.sweep(state)  # the run is finished: its held-back checks go
     try:
         st.save(artifact_dir, state)
     except OSError:
@@ -1072,10 +1133,8 @@ def cleanup_worktree(args):
         # (st.cleanup_pending) and `next` no longer gives this command.
         state["gates"].append({"gate": "cleanup", "choice": "keep", "reason": REFUSED_REMOVAL,
                                "at": st.now(), "seq": st.seq(state)})
-        held_back.sweep(state)  # the run is finished
         st.save(args.dir, state)
         raise Fail(f"git refused to remove {wt}; leave it in place and report what is "
                    f"there:\n{(err or out).strip()}", FAILED, "REFUSED")
-    held_back.sweep(state)  # the held-back checks kept outside the worktree go too
     emit(args.json, "REMOVED", wt)
     return 0

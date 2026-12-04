@@ -4,8 +4,8 @@ Usage:
     autodev.py resume [--repo <the directory you are in>] [--task "<ticket or task>"] [--json]
 
 Scans every tree `git worktree list` names for `.auto-dev/state.json` (a run;
-schema 4 is a 4.x run) or a `WORK_LOG.md` with no state.json (a 3.x run), and
-prints one decision on the first line:
+schema 5 is a 5.x run, schema 4 a 4.x run) or a `WORK_LOG.md` with no
+state.json (a 3.x run), and prints one decision on the first line:
 
     FRESH            --task names no run here: start a fresh run (init)
     RESUME <tree>    continue this run: its stage (and that stage's runbook,
@@ -24,9 +24,13 @@ prints one decision on the first line:
                      so is a finished run whose worktree the user chose to remove
                      and is still there: `next` gives the `cleanup-worktree`
                      command, as its `action:` line says)
-    OLD-VERSION <tree>  the run was started on auto-dev 3.x or 4.x, which this
-                     version does not resume: finish it on that version (3.9,
-                     or 4.27), or remove its worktree and start again
+    OLD-VERSION <tree>  the run was started on auto-dev 3.x, 4.x or 5.x, which
+                     this version does not resume: finish it on that version
+                     (3.9, 4.27 or 5.3), or remove its worktree and start
+                     again. A 4.x or 5.x run that already ended is FINISHED;
+                     for a 5.x one, its `action:` line says a stop is
+                     overridden only on 5.3, and a removal it left undone is
+                     the user's to do
 
 Pass --task whenever the user states the task (its Jira key or what it does);
 omit it on a bare `auto-dev continue` or a loose name like "the dark-mode run".
@@ -109,21 +113,22 @@ def candidates(repo):
 
 
 def old_state_fields(artifact_dir):
-    """The task fields of a 4.x run's state.json (schema 4), or None for any
-    other file: this version's runs, and ones `st.load` reports as unreadable."""
+    """The task fields of an older release's state.json (schema 4 is a 4.x run,
+    schema 5 a 5.x one), or None for any other file: this version's runs, and
+    ones `st.load` reports as unreadable."""
     try:
         state = json.loads((artifact_dir / st.STATE_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if not isinstance(state, dict) or state.get("schema") != 4:
+    if not isinstance(state, dict) or state.get("schema") not in st.OLD_SCHEMAS:
         return None
     task = state.get("task") if isinstance(state.get("task"), dict) else {}
     phases = state.get("phases") if isinstance(state.get("phases"), dict) else {}
     statuses = [p.get("status") for p in phases.values() if isinstance(p, dict)]
     ended = bool(statuses) and (all(s in st.COMPLETE for s in statuses)
                                 or "stopped" in statuses)
-    return {"Task": task.get("text", ""), "Ticket": st.ticket_line(task), "version": "4.x",
-            "ended": ended}
+    return {"Task": task.get("text", ""), "Ticket": st.ticket_line(task),
+            "version": st.OLD_SCHEMAS[state["schema"]], "ended": ended}
 
 
 def current_tree(repo):
@@ -224,13 +229,18 @@ def main(args):
 
 def decide_one(item, args):
     kind, tree, fields, state = item
-    if kind == "old" and fields.get("ended"):  # nothing left to finish on 4.x
-        emit(args.json, "FINISHED", tree, run="ended on auto-dev 4.x",
-             task=fields.get("Task", ""))
+    if kind == "old" and fields.get("ended"):  # nothing left to finish on that version
+        extra = {}
+        if fields["version"] == "5.x":
+            extra["action"] = ("to override a stop of this run, finish it on auto-dev 5.3; "
+                               "if you chose to remove its worktree and it is still there, "
+                               "remove it yourself (`git worktree remove <tree>`)")
+        emit(args.json, "FINISHED", tree, run=f"ended on auto-dev {fields['version']}",
+             task=fields.get("Task", ""), **extra)
         return 0
     if kind == "old":
         version = fields["version"]
-        last = {"3.x": "3.9", "4.x": "4.27"}[version]
+        last = {"3.x": "3.9", "4.x": "4.27", "5.x": "5.3"}[version]
         emit(args.json, "OLD-VERSION", tree, task=fields.get("Task", ""),
              action=f"this run was started on auto-dev {version}; finish it on {last}, "
                     "or remove its worktree and start again")

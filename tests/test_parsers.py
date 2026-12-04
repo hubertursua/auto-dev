@@ -1,5 +1,5 @@
-"""Tests for autodev.py's artifact parsers (check-manifest, eval-status,
-votes, and the gate summaries through tests/lib_cli.py).
+"""Tests for autodev.py's artifact parsers (check-manifest, eval-status, and
+the gate summaries through tests/lib_cli.py).
 
 Run: python3 -m unittest discover -s tests -v   (from the repo root)
 
@@ -42,42 +42,6 @@ SPEC_EVAL = (FIXTURES / "SPEC_EVAL.md").read_text()
 CODE_REVIEW = (FIXTURES / "CODE_REVIEW.md").read_text()
 
 SECURITY_REVIEW = (FIXTURES / "SECURITY_REVIEW.md").read_text()
-
-
-HELD_BACK_NAMES = {"1": "a todo due next year shows that date",
-                   "2": "three todos list in date order",
-                   "S1": "a stranger setting a due date is refused"}
-
-
-def held_back_folder(ad, ids=("1", "2", "S1"), not_written=()):
-    """A tester's held-back/ folder in artifact dir `ad`: one check per id."""
-    folder = Path(ad) / "held-back"
-    (folder / "checks").mkdir(parents=True, exist_ok=True)
-    (folder / "base-run").mkdir(exist_ok=True)
-    rows = []
-    for cid in ids:
-        name = HELD_BACK_NAMES[cid]
-        (folder / "checks" / f"c{cid.lower()}.test.ts").write_text("test")
-        (folder / "base-run" / f"P{cid}.txt").write_text(
-            f"Commit: abc\nCommand: npx vitest run\nResult: {name}: failed: no field\n"
-            "Output:\n x\n")
-        rows.append(f"| {cid} | `.auto-dev/held-back/checks/c{cid.lower()}.test.ts` :: "
-                    f'"{name}" | integration | failed: no field |')
-    skipped = "\n".join(["| # | Why no held-back check was written |", "|---|---|"]
-                        + [f"| {cid} | its only checks are pass-to-pass |"
-                           for cid in not_written]) if not_written else "None."
-    (folder / "HELD_BACK.md").write_text(
-        "# Held-back checks — due dates\n\n"
-        "| # | Check (path :: test name) | Level | Base run |\n|---|---|---|---|\n"
-        + "\n".join(rows) + f"\n\n## Not written\n{skipped}\n")
-    return folder
-
-
-def held_back_section(rows):
-    """SPEC_EVAL.md's Held-back checks section from (id, held, committed, probe)."""
-    return ("## Held-back checks\n| # | Held-back check | Committed checks | Own probe |\n"
-            "|---|---|---|---|\n"
-            + "".join(f"| {' | '.join(r)} |\n" for r in rows) + "\n")
 
 
 def autodev(*args, cwd=None, env=None):
@@ -185,7 +149,7 @@ class ConditionIdTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ad = Path(tmp)
             for rel in ("acceptance/base-run/C2.txt", "acceptance/base-run/CS1.txt",
-                        "held-back/base-run/C1.txt", "evidence/C2.txt",
+                        "evidence/C2.txt",
                         "evidence/old-code/C3.txt", "evidence/integrity.txt",
                         "evidence/running/C2/shot.png"):
                 (ad / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -193,9 +157,9 @@ class ConditionIdTest(unittest.TestCase):
             (ad / "evidence" / "P3.txt").write_text("taken", encoding="utf-8")
             (ad / "evidence" / "C3.txt").write_text("old", encoding="utf-8")
             renamed = self.art.rename_legacy_files(ad)
-            self.assertEqual(len(renamed), 5, renamed)
+            self.assertEqual(len(renamed), 4, renamed)
             for rel in ("acceptance/base-run/P2.txt", "acceptance/base-run/PS1.txt",
-                        "held-back/base-run/P1.txt", "evidence/P2.txt",
+                        "evidence/P2.txt",
                         "evidence/old-code/P3.txt"):
                 self.assertTrue((ad / rel).is_file(), rel)
             self.assertEqual((ad / "acceptance/base-run/P2.txt").read_text(),
@@ -209,7 +173,7 @@ class ConditionIdTest(unittest.TestCase):
             self.assertEqual(self.art.rename_legacy_files(ad), [])  # once
 
     def test_what_state_json_holds_from_an_earlier_run_reads_as_codes(self):
-        from lib import app_run, cmd_pr, held_back
+        from lib import app_run, cmd_pr
         tree = "a" * 40
         with tempfile.TemporaryDirectory() as tmp:
             ad = Path(tmp)
@@ -228,270 +192,53 @@ class ConditionIdTest(unittest.TestCase):
             self.assertNotEqual(why, "`autodev.py app do` recorded no run for it")
             _, why = app_run.observations(ad, "P4", {})
             self.assertEqual(why, "`autodev.py app do` recorded no run for it")
-        # The held-back conditions an earlier run saved are matched to the rows.
-        state = {"settings": {held_back.SETTING: True},
-                 "held_back": {"written": 1, "conditions": ["2"]}}
-        text = (f"## {held_back.SECTION}\n| # | Held-back check | Committed checks | Own probe |"
-                "\n|---|---|---|---|\n| 2 | passed | passed | passed |\n")
-        ev = {"rows": [{"#": "P2", "Verdict": "met"}], "defective": ""}
-        problems = held_back.spec_eval_problems(text, ev, Path(tmp), state)
-        self.assertFalse([p for p in problems if "has no row" in p], problems)
 
-    def test_a_fault_or_a_scope_names_a_condition_in_either_form(self):
-        faults, problems = self.art.running_faults("- 2: still listed\n- PS1: open\n- C3: x\n")
-        self.assertEqual(problems, [])
-        self.assertEqual([cid for cid, _ in faults], ["P2", "PS1", "P3"])
+    def test_a_scope_names_a_condition_in_either_form(self):
         self.assertEqual(self.art.only_ids("ONLY conditions 1, S2, P3: why"),
                          ["P1", "PS2", "P3"])
 
 
-class HeldBackManifestTest(ArtifactCase):
-    """check-manifest and eval-status on a run that holds checks back."""
+class ContractLineTest(unittest.TestCase):
+    """The reasons the coder gives for its contract changes, as lines of its
+    deviations file (lib/contract.py): what changed comes from the diff, the
+    line gives the reason, matched by the file's path or the condition's id."""
 
     def setUp(self):
-        super().setUp()
-        self.env = {**os.environ, "AUTO_DEV_HELD_BACK_DIR": str(self.tmp / "store")}
-        self.switch(True)
+        from lib import contract
+        self.contract = contract
 
-    def switch(self, on):
-        (self.dir / "state.json").write_text(json.dumps({
-            "schema": 5, "worktree": str(self.tmp), "artifact_dir": str(self.dir),
-            "repo": {"name": "app"}, "branch": "feat/due",
-            "settings": {"held_back_checks": on}}))
+    def test_each_kind_reads_its_target_and_its_reason(self):
+        check = self.contract.parse_line(
+            '- check changed: `src/due.test.ts` :: "rejects — an invalid date" — it expected '
+            'a 200: the condition says 400')
+        self.assertEqual((check["kind"], check["path"], check["name"]),
+                         ("check changed", "src/due.test.ts", "rejects — an invalid date"))
+        self.assertEqual(check["reason"], "it expected a 200: the condition says 400")
+        unnamed = self.contract.parse_line("- check added: `src/edge.test.ts` — the Edge")
+        self.assertEqual((unnamed["path"], unnamed["name"], unnamed["reason"]),
+                         ("src/edge.test.ts", "", "the Edge"))
+        added = self.contract.parse_line("- condition added: 3 -- the ticket asks for it")
+        self.assertEqual((added["kind"], added["id"], added["reason"]),
+                         ("condition added", "P3", "the ticket asks for it"))
+        changed = self.contract.parse_line("- condition changed: PS1 – owner or admin")
+        self.assertEqual((changed["id"], changed["reason"]), ("PS1", "owner or admin"))
+        self.assertIsNone(self.contract.parse_line("- step 2: the field goes on Todo"))
+        bare = self.contract.parse_line("- check changed: `src/due.test.ts`")
+        self.assertEqual((bare["path"], bare["reason"]), ("src/due.test.ts", ""))
+        self.assertIn("gives no reason", self.contract.problems([bare])[0])
 
-    def check(self):
-        return autodev("check-manifest", "--dir", self.dir, env=self.env)
+    def test_a_check_file_s_change_shows_as_its_lines(self):
+        old = "a\nb\nc\n"
+        self.assertEqual(self.contract.hunks(old, "a\nB\nc\n"), (["-b", "+B"], 0))
+        # What is left out is counted from every changed line, not the shown.
+        many = self.contract.hunks("", "\n".join(str(i) for i in range(20)), limit=3)
+        self.assertEqual(many, (["+0", "+1", "+2"], 17))
+        self.assertEqual(self.contract.lines_note(*many), "`+0` · `+1` · `+2`, 17 more")
 
-    def test_off_the_folder_is_never_read(self):
-        self.switch(False)
-        r = self.check()  # no held-back/ folder, and none asked for
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        (self.dir / "held-back").mkdir()
-        (self.dir / "held-back" / "HELD_BACK.md").write_text("not a manifest")
-        self.assertEqual(self.check().returncode, 0)
 
-    def test_on_each_condition_with_a_fail_to_pass_check_needs_one(self):
-        r = self.check()
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        for cid in ("P1", "P2", "PS1"):
-            self.assertIn(f"gap: {cid}: no held-back check and no Not written row",
-                          r.stdout)
-        held_back_folder(self.dir)
-        r = self.check()
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        held_back_folder(self.dir, ids=("1", "S1"))
-        r = self.check()
-        self.assertIn("gap: P2: no held-back check and no Not written row", r.stdout)
-        held_back_folder(self.dir, ids=("1", "S1"), not_written=("2",))
-        self.assertEqual(self.check().returncode, 0)
-
-    def test_a_check_written_after_the_build_is_never_held_back(self):
-        # Condition 2 guards old behavior (pass-to-pass), and a fault the
-        # running app showed got a check after the build: that check is
-        # committed and shown to the coder, so it asks for no held-back one.
-        manifest = self.dir / "acceptance" / "MANIFEST.md"
-        manifest.write_text(MANIFEST.replace(
-            "unit | fail-to-pass | failed: unsorted", "unit | pass-to-pass | passed").replace(
-            "| S1 | owner only |", CheckManifestTest.BUILT_ROW + "| S1 | owner only |"))
-        (self.dir / "acceptance" / "base-run" / "P2.txt").write_text(
-            BASE_RUNS["P2.txt"].replace("failed: unsorted", "passed")
-            + CheckManifestTest.BUILT_RUN)
-        state = json.loads((self.dir / "state.json").read_text())
-        state["briefs"] = [{"worker": "acceptance-tester", "n": 2, "mode": "fault"}]
-        (self.dir / "state.json").write_text(json.dumps(state))
-        held_back_folder(self.dir, ids=("1", "S1"))
-        r = self.check()
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        # And holding one back for it is a gap, as for any such condition.
-        held_back_folder(self.dir)
-        r = self.check()
-        self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("gap: P2: a held-back check, but the condition has no fail-to-pass",
-                      r.stdout)
-
-    def test_a_pass_to_pass_condition_gets_none(self):
-        manifest = self.dir / "acceptance" / "MANIFEST.md"
-        manifest.write_text(MANIFEST.replace(
-            "unit | fail-to-pass | failed: unsorted", "unit | pass-to-pass | passed"))
-        (self.dir / "acceptance" / "base-run" / "P2.txt").write_text(
-            BASE_RUNS["P2.txt"].replace("failed: unsorted", "passed"))
-        held_back_folder(self.dir, ids=("1", "S1"))
-        self.assertEqual(self.check().returncode, 0, self.check().stdout)
-        held_back_folder(self.dir)
-        r = self.check()
-        self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("gap: P2: a held-back check, but the condition has no fail-to-pass",
-                      r.stdout)
-
-    def test_a_held_back_check_is_under_its_folder_fails_first_and_has_its_own_name(self):
-        folder = held_back_folder(self.dir)
-        manifest = folder / "HELD_BACK.md"
-        good = manifest.read_text()
-        manifest.write_text(good.replace(".auto-dev/held-back/checks/c2.test.ts",
-                                         "src/sort.acceptance.test.ts"))
-        self.assertIn("a held-back check never goes in the repo's test files",
-                      self.check().stdout)
-        manifest.write_text(good.replace(HELD_BACK_NAMES["2"], "sorts earliest first"))
-        self.assertIn("is, holds or is part of a committed check's test name",
-                      self.check().stdout)
-        manifest.write_text(good)
-        (folder / "checks" / "c2.test.ts").unlink()
-        self.assertIn("gap: P2: its held-back check's file", self.check().stdout)
-        (folder / "checks" / "c2.test.ts").write_text("test")
-        base = folder / "base-run" / "P2.txt"
-        base.write_text(base.read_text().replace("failed: no field", "passed"))
-        self.assertIn("gap: P2: its held-back check did not fail on the untouched tree",
-                      self.check().stdout)
-        base.unlink()
-        self.assertIn("gap: P2: held-back/base-run/P2.txt has no Result", self.check().stdout)
-
-    def test_a_held_back_name_cannot_be_taken_for_a_committed_check_s(self):
-        folder = held_back_folder(self.dir)
-        manifest = folder / "HELD_BACK.md"
-        good = manifest.read_text()
-        part = "is, holds or is part of a committed check's test name"
-        for name, said in (("earliest first", "has fewer than 3 words"),
-                           ("SORTS  earliest first", part),
-                           ("the list sorts earliest first every time", part)):
-            manifest.write_text(good.replace(HELD_BACK_NAMES["2"], name))
-            r = self.check()
-            self.assertEqual(r.returncode, 1, name + r.stdout)
-            self.assertIn(f"gap: P2: its held-back check's test name (`{name}`) {said}",
-                          r.stdout)
-        # A committed name that is only part of a word is no clash.
-        committed = self.dir / "acceptance" / "MANIFEST.md"
-        committed.write_text(MANIFEST.replace("sorts earliest first", "list"))
-        base = self.dir / "acceptance" / "base-run" / "P2.txt"
-        base.write_text(BASE_RUNS["P2.txt"].replace("sorts earliest first", "list"))
-        manifest.write_text(good.replace(HELD_BACK_NAMES["2"],
-                                         "three todos are listed by date"))
-        (folder / "base-run" / "P2.txt").write_text(
-            "Commit: abc\nCommand: x\nResult: three todos are listed by date: failed: "
-            "x\nOutput:\n x\n")
-        self.assertEqual(self.check().returncode, 0, self.check().stdout)
-        manifest.write_text(good)  # "three todos list in date order" holds `list`
-        self.assertIn("is, holds or is part of a committed check's test name (`list`)",
-                      self.check().stdout)
-        committed.write_text(MANIFEST)
-        base.write_text(BASE_RUNS["P2.txt"])
-        # Nor may its file have a committed check file's name.
-        manifest.write_text(good.replace("checks/c2.test.ts",
-                                         "checks/sort.acceptance.test.ts"))
-        (folder / "checks" / "sort.acceptance.test.ts").write_text("test")
-        self.assertIn("gap: P2: its held-back check's file has a committed check file's "
-                      "name (`sort.acceptance.test.ts`)", self.check().stdout)
-
-    def test_a_test_name_written_as_an_identifier_has_its_words(self):
-        folder = held_back_folder(self.dir)
-        manifest = folder / "HELD_BACK.md"
-        good = manifest.read_text()
-        for name in ("TestThreeTodosListInDateOrder", "test_three_todos_list_in_date_order",
-                     "three-todos-list-in-date-order", "Todos > list > three in date order",
-                     "todos.list: threeInDateOrder", "HTTPListKeepsDateOrder"):
-            manifest.write_text(good.replace(HELD_BACK_NAMES["2"], name))
-            (folder / "base-run" / "P2.txt").write_text(
-                f"Commit: abc\nCommand: x\nResult: {name}: failed: x\nOutput:\n x\n")
-            r = self.check()
-            self.assertEqual(r.returncode, 0, name + r.stdout)
-        # An identifier is compared by its words too.
-        clash = ("is, holds or is part of a committed check's test name "
-                 "(`sorts earliest first`)")
-        for name, said in (("TestSort", "has fewer than 3 words"),
-                           ("test_it_sorts_earliest_first", clash)):
-            manifest.write_text(good.replace(HELD_BACK_NAMES["2"], name))
-            self.assertIn(said, self.check().stdout, name)
-
-    def test_the_committed_manifest_never_lists_a_held_back_check(self):
-        held_back_folder(self.dir)
-        manifest = self.dir / "acceptance" / "MANIFEST.md"
-        manifest.write_text(MANIFEST.replace(
-            "\n\n## Not automatable",
-            "\n| 2 | sorted | `.auto-dev/held-back/checks/c2.test.ts` :: \"x\" | Edge | "
-            "unit | fail-to-pass | failed: x |\n\n## Not automatable"))
-        self.assertIn("a held-back check: it belongs in held-back/HELD_BACK.md only",
-                      self.check().stdout)
-
-    def test_the_folder_is_read_where_the_pipeline_keeps_it(self):
-        folder = held_back_folder(self.dir)
-        from lib import held_back
-        state = json.loads((self.dir / "state.json").read_text())
-        os.environ["AUTO_DEV_HELD_BACK_DIR"] = self.env["AUTO_DEV_HELD_BACK_DIR"]
-        self.addCleanup(os.environ.pop, "AUTO_DEV_HELD_BACK_DIR", None)
-        self.assertIsNone(held_back.hide(self.dir, state))
-        self.assertFalse(folder.exists())
-        self.assertTrue((held_back.stash_dir(state) / "HELD_BACK.md").is_file())
-        self.assertEqual(self.check().returncode, 0, self.check().stdout)
-        self.assertIsNone(held_back.restore(self.dir, state))
-        self.assertTrue((folder / "checks" / "c2.test.ts").is_file())
-        self.assertFalse(held_back.stash_dir(state).exists())
-
-    def moves(self):
-        """lib.held_back with this test's store, and the run's state."""
-        from lib import held_back
-        os.environ["AUTO_DEV_HELD_BACK_DIR"] = self.env["AUTO_DEV_HELD_BACK_DIR"]
-        self.addCleanup(os.environ.pop, "AUTO_DEV_HELD_BACK_DIR", None)
-        return held_back, json.loads((self.dir / "state.json").read_text())
-
-    def test_a_move_cut_short_never_shadows_or_replaces_the_whole_copy(self):
-        held_back, state = self.moves()
-        folder = held_back_folder(self.dir)
-        self.assertIsNone(held_back.hide(self.dir, state))
-        store = held_back.stash_dir(state)
-        self.assertTrue(held_back.complete(store))
-        # A hide that died while deleting the source: a partial folder, with
-        # no marker, is left in the worktree beside the whole stored copy.
-        held_back_folder(self.dir, ids=("1",))
-        self.assertFalse(held_back.marked(folder))
-        self.assertEqual(held_back.where(self.dir, state), store)
-        self.assertEqual(self.check().returncode, 0, self.check().stdout)  # reads the store
-        # The next hide keeps the stored copy and deletes the leftover.
-        self.assertIsNone(held_back.hide(self.dir, state))
-        self.assertFalse(folder.exists())
-        self.assertTrue((store / "checks" / "c2.test.ts").is_file())
-        # And a restore replaces such a leftover with the whole copy.
-        held_back_folder(self.dir, ids=("1",))
-        self.assertIsNone(held_back.restore(self.dir, state))
-        self.assertTrue(held_back.complete(folder))
-        self.assertTrue((folder / "checks" / "c2.test.ts").is_file())
-        self.assertFalse(store.exists())
-        # A restore that died before it deleted the store: both are whole, and
-        # the worktree's copy, which the worker may have changed, is the one kept.
-        self.assertIsNone(held_back.hide(self.dir, state))
-        import shutil as sh
-        sh.copytree(store, folder)
-        (folder / "checks" / "c2.test.ts").write_text("test, repaired")
-        self.assertEqual(held_back.where(self.dir, state), folder)
-        self.assertIsNone(held_back.restore(self.dir, state))
-        self.assertIsNone(held_back.hide(self.dir, state))
-        self.assertEqual((store / "checks" / "c2.test.ts").read_text(), "test, repaired")
-        # A copy that died before its marker was written is never put back.
-        sh.rmtree(store)
-        half = store.with_name(store.name + ".new")
-        half.mkdir(parents=True)
-        (half / "HELD_BACK.md").write_text("half")
-        self.assertIsNone(held_back.restore(self.dir, state))
-        self.assertFalse(folder.exists())
-        self.assertIsNone(held_back.where(self.dir, state))
-
-    def test_a_folder_that_cannot_be_moved_stays_and_says_so(self):
-        held_back, state = self.moves()
-        folder = held_back_folder(self.dir)
-        blocker = self.tmp / "a-file"
-        blocker.write_text("x")
-        os.environ["AUTO_DEV_HELD_BACK_DIR"] = str(blocker / "store")
-        self.assertTrue(held_back.hide(self.dir, state))
-        self.assertTrue((folder / "checks" / "c2.test.ts").is_file())
-        with self.assertRaises(held_back.NotMoved):
-            held_back.note_brief({**state, "held_back": {}}, self.dir, "coder", 1)
-
-    def test_a_held_back_check_judged_wrong_goes_to_repair_by_its_condition(self):
-        self.spec_eval(v2="partial",
-                       defective="held-back check for condition 2: it asserts an order "
-                                 "the condition does not give")
-        r = autodev("eval-status", "--dir", self.dir, env=self.env)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("REPAIR", r.stdout)
-        self.assertIn("repair: P2", r.stdout)
+def art_module():
+    from lib import artifacts
+    return artifacts
 
 
 class CheckManifestTest(ArtifactCase):
@@ -502,51 +249,46 @@ class CheckManifestTest(ArtifactCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("no tests commit holds it", r.stdout)
         (self.dir / "state.json").write_text(json.dumps({
-            "schema": 5, "worktree": str(self.tmp),
+            "schema": 6, "worktree": str(self.tmp),
             "tests_commits": [{"sha": "abc", "paths": ["src/sort.acceptance.test.ts"]}]}))
         r = self.cmd("check-manifest")  # repaired: committed before, so it ran then
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    BUILT_ROW = ('| 2 | sorted | `src/sort.acceptance.test.ts` :: "lists them sorted" | '
-                 "Other: the list is sorted | integration | fail-to-pass | failed on the "
-                 "built code: the list is unsorted |\n")
-    BUILT_RUN = ("Commit: def\nCommand: npx vitest run\nResult: lists them sorted: failed "
-                 "on the built code: the list is unsorted\nOutput:\n x\n")
+    def test_a_condition_added_during_the_build_has_no_run_on_the_old_code(self):
+        # The coder added it once the code existed (agents/coder.md, _Changing
+        # the contract_): one the approved contract in state.json lacks. Its
+        # checks never ran on the old code, and say so.
+        condition = ("3. A todo past its due date is marked overdue\n"
+                     "   - Example: Given a todo due yesterday, when listed, then it is "
+                     "marked.\n   - Edge: a todo due today → not marked\n"
+                     "   - Verify by: unit\n\n")
+        rows = ('| 3 | overdue | `src/sort.acceptance.test.ts` :: "marks it" | Example, Edge '
+                '| unit | fail-to-pass | {base} |\n')
+        approved = {c["id"]: {} for c in art_module().spec_conditions(self.dir / "PLAN.md")}
 
-    def test_failed_on_the_built_code_is_only_for_a_check_fault_mode_wrote(self):
-        manifest = self.dir / "acceptance" / "MANIFEST.md"
-        base = self.dir / "acceptance" / "base-run" / "P2.txt"
-        manifest.write_text(MANIFEST.replace("| S1 | owner only |",
-                                             self.BUILT_ROW + "| S1 | owner only |"))
-        base.write_text(BASE_RUNS["P2.txt"] + self.BUILT_RUN)
-        r = self.cmd("check-manifest")  # written before the code: it ran on the old tree
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("`lists them sorted` says `failed on the built code`, but no "
-                      "acceptance tester ran in fault mode", r.stdout)
-        (self.dir / "state.json").write_text(json.dumps({
-            "schema": 5, "worktree": str(self.tmp),
-            "briefs": [{"worker": "acceptance-tester", "n": 2, "mode": "fault"}]}))
-        r = self.cmd("check-manifest")
+        def setup(base, sealed=True, approve=False):
+            self.write("PLAN.md", PLAN.replace("## Assumptions", condition + "## Assumptions",
+                                               1))
+            self.write("acceptance/MANIFEST.md", MANIFEST.replace(
+                "\n\n## Not automatable", "\n" + rows.format(base=base).rstrip("\n")
+                + "\n\n## Not automatable"))
+            copy = {**approved, **({"P3": {}} if approve else {})}
+            self.write("state.json", json.dumps(
+                {"schema": 6, "worktree": str(self.tmp),
+                 **({"contract": {"conditions": copy}} if sealed else {})}))
+            return self.cmd("check-manifest")
+        r = setup("not run (added during the build)")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        # MANIFEST.md and the base run say the same of it: never a plain
-        # `failed`, which says the untouched tree.
-        base.write_text(BASE_RUNS["P2.txt"] + self.BUILT_RUN.replace(
-            "failed on the built code", "failed"))
-        r = self.cmd("check-manifest")
+        self.assertIn("OK: 4 condition(s)", r.stdout)
+        r = setup("failed: no mark")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("MANIFEST.md's Base run and base-run/P2.txt disagree", r.stdout)
-
-    def test_a_fault_no_test_reaches_is_a_row_of_its_own_under_not_automatable(self):
-        manifest = self.dir / "acceptance" / "MANIFEST.md"
-        manifest.write_text(MANIFEST.replace(
-            "## Not automatable\nNone.", "## Not automatable\n"
-            "| # | Condition | Why no check can drive it | Proxy a verifier can run |\n"
-            "|---|-----------|---------------------------|--------------------------|\n"
-            "| 2 (Running) | the list is sorted | only the started app wires it | "
-            "`autodev.py app do --condition 2 --via cli -- list` |"))
-        r = self.cmd("check-manifest")  # condition 2 keeps its checks, and its Edge rule
+        self.assertIn("gap: P3: it was added during the build", r.stdout)
+        # Approved since (the fixer, at the user's word): its added check stands.
+        r = setup("not run (added during the build)", approve=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("OK: 3 condition(s)", r.stdout)
+        r = setup("not run (added during the build)", sealed=False, approve=True)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)  # the tester's: it must run
+        self.assertIn("but the checks are not committed yet", r.stdout)
 
     def test_complete_manifest_passes(self):
         r = self.cmd("check-manifest")
@@ -559,7 +301,7 @@ class CheckManifestTest(ArtifactCase):
         # write mode: `next` runs the check after no other mode.
         agent = (Path(__file__).resolve().parents[1] / "agents" / "acceptance-tester.md")
         text = " ".join(agent.read_text().split())
-        write = text.split("## Mode: write", 1)[1].split("## Mode: repair", 1)[0]
+        write = text.split("## Mode: write", 1)[1].split("{{part_mode}}", 1)[0]
         found = re.search(r"`(python3 \{\{skill_dir\}\}/scripts/autodev\.py "
                           r"check-manifest[^`]*)`", write)
         self.assertIsNotNone(found, "write mode gives no check-manifest command")
@@ -732,41 +474,6 @@ class EvalStatusTest(ArtifactCase):
         self.assertTrue(r.stdout.startswith("REPAIR"), r.stdout)
         self.assertIn("repair: P2", r.stdout)
 
-    FAULTS = "\n## Faults the running system showed\n{}\n\n## Unresolved"
-
-    def running_eval(self, faults, v1="unmet", level="running system", **kw):
-        """SPEC_EVAL.md with condition 1 at `level` and the faults section."""
-        self.spec_eval(v1=v1, **kw)
-        path = self.dir / "SPEC_EVAL.md"
-        row = f"| 1 | due date shown | {v1} | Strong | integration |"
-        text = path.read_text()
-        self.assertIn(row, text)
-        path.write_text(text.replace(row, row.replace("integration", level)).replace(
-            "\n## Unresolved", self.FAULTS.format(faults)))
-
-    def test_a_fault_the_running_app_showed_is_named_for_the_tester(self):
-        self.running_eval("- 1: the list shows no due date; the condition says it does.\n"
-                          "  Its checks pass.")
-        r = self.cmd("eval-status")
-        self.assertTrue(r.stdout.startswith("CORRECT"), r.stdout)
-        self.assertIn("condition P1 unmet", r.stdout)
-        self.assertIn("  fault: P1\n", r.stdout)
-        # Only an open condition the report says was exercised in the app: not
-        # one checked by tests alone, not one met, and not one whose check is
-        # defective (that is a repair).
-        for kw in ({"level": "integration"}, {"v1": "met"},
-                   {"defective": '`src/due.acceptance.test.ts` :: "shows the due date" is too '
-                                 "weak"}):
-            self.running_eval("- 1: the list shows no due date", **kw)
-            r = self.cmd("eval-status")
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            self.assertNotIn("fault:", r.stdout, kw)
-        # No fault listed (or a report from before the section existed): none.
-        self.running_eval("None.")
-        self.assertNotIn("fault:", self.cmd("eval-status").stdout)
-        self.spec_eval(v1="unmet")
-        self.assertNotIn("fault:", self.cmd("eval-status").stdout)
-
     def test_evidence_saying_not_defective_is_a_correction(self):
         self.spec_eval(v2="unmet", e2="the check is not defective; the list is unsorted")
         r = self.cmd("eval-status")
@@ -860,235 +567,37 @@ class EvalStatusTest(ArtifactCase):
         self.assertIn("no row for condition(s) PS1", r.stderr)
 
 
-class SecurityReviewerTest(ArtifactCase):
-    def test_no_spec_cannot_run(self):
-        (self.dir / "PLAN.md").unlink()
-        r = self.cmd("security-reviewer")
-        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertIn("PLAN.md does not exist", r.stderr)
-
-    def test_a_spec_without_conditions_is_malformed(self):
-        (self.dir / "PLAN.md").write_text("# Spec\n\nNo conditions here.\n")
-        r = self.cmd("security-reviewer")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("MALFORMED", r.stderr)
-
-    def test_security_criteria_pick_the_sensitive_reviewer(self):
-        r = self.cmd("security-reviewer")
-        self.assertIn("AGENT: auto-dev:security-reviewer-sensitive", r.stdout)
-        spec = self.dir / "PLAN.md"
-        spec.write_text(spec.read_text().split("## Security/Compliance criteria")[0])
-        r = self.cmd("security-reviewer")
-        self.assertIn("AGENT: auto-dev:security-reviewer\n", r.stdout)
-
-
-class VotesTest(ArtifactCase):
-    def setUp(self):
-        super().setUp()
-        self.write("CODE_REVIEW.md", CODE_REVIEW.format(tree="0" * 40))
-        for k in (1, 2, 3):
-            self.write(f"review/pass-1/R{k}.md", f"# Code review R{k}\n\n## Findings\nnone\n")
-
-    def test_plan_names_each_slot_that_did_not_raise_the_finding(self):
-        r = self.cmd("votes", "--plan")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("spawn: R1: C6", r.stdout)
-        self.assertIn("spawn: R2: C4", r.stdout)
-        self.assertIn("spawn: R3: C4, C6", r.stdout)
-
-    def test_a_failed_slot_never_votes(self):
-        (self.dir / "review" / "pass-1" / "R3.md").unlink()
-        r = self.cmd("votes", "--plan")
-        self.assertNotIn("R3", r.stdout)
-
-    def test_apply_moves_findings_and_recounts(self):
-        table = "| Finding | Vote | Reason |\n|---|---|---|\n"
-        self.write("review/pass-1/VOTES-R1.md", table + "| C6 | disagree | schema rejects it |\n")
-        self.write("review/pass-1/VOTES-R2.md", table + "| C4 | agree | unguarded |\n")
-        self.write("review/pass-1/VOTES-R3.md", table + "| C4 | disagree | guarded |\n"
-                                                        "| C6 | disagree | fine |\n")
-        r = self.cmd("votes", "--apply")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        text = (self.dir / "CODE_REVIEW.md").read_text()
-        self.assertIn("| C4 | empty list indexed | `src/list.ts:42` | correctness | 2/3 "
-                      "(re-vote) | Medium | open |", text)
-        self.assertIn("| C6 | blank title saved | `src/save.ts:18` | tests | 1/3 (re-vote) "
-                      "| Low |", text)
-        self.assertIn("**Overall confidence: Medium**", text)
-        self.assertIn("must-fix decided 2–1: C4", text)
-        self.assertIn("Must-fix: 2 open · 0 fixed   ·   Advisory: 1", text)
-        pending = text.split("## Pending re-vote")[1].split("### C4")[0]
-        self.assertNotIn("| C4 |", pending)
-        corrections = (self.dir / "review" / "pass-1" / "corrections.md").read_text()
-        self.assertIn("1. C4: in `src/list.ts`, return an empty page", corrections)
-        self.assertNotIn("C6", corrections)
-
-    def test_apply_needs_a_required_change_for_new_must_fix(self):
-        path = self.dir / "CODE_REVIEW.md"
-        path.write_text(path.read_text().replace(
-            "Required change: in `src/list.ts`", "Note: in `src/list.ts`"))
-        corrections = self.write("review/pass-1/corrections.md",
-                                 "# Required changes\n1. C1: guard the null due date\n")
-        before = path.read_bytes(), corrections.read_bytes()
-        self.promote_c4()
-        r = self.cmd("votes", "--apply")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("no `Required change:` line", r.stderr)
-        # Nothing is written: neither file changes.
-        self.assertEqual((path.read_bytes(), corrections.read_bytes()), before)
-
-    def test_an_empty_required_change_does_not_take_the_next_line(self):
-        path = self.dir / "CODE_REVIEW.md"
-        path.write_text(path.read_text().replace(
-            "Required change: in `src/list.ts`, return an empty page when there are no "
-            "todos instead of reading the first item", "Required change:"))
-        before = path.read_bytes()
-        self.promote_c4()
-        r = self.cmd("votes", "--apply")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("no `Required change:` line", r.stderr)
-        self.assertEqual(path.read_bytes(), before)
-        self.assertFalse((self.dir / "review" / "pass-1" / "corrections.md").exists())
-
-    def promote_c4(self):
-        """Votes that make C4 must-fix and leave C6 advisory."""
-        self.votes(R1=[("C6", "disagree")], R2=[("C4", "agree")],
-                   R3=[("C4", "agree"), ("C6", "disagree")])
-
-    def corrections(self):
-        return (self.dir / "review" / "pass-1" / "corrections.md").read_text()
-
-    def test_apply_continues_an_existing_corrections_file(self):
-        for name, existing, number in (
-                ("numbered", ("# Required changes\n1. C1: guard the null due date\n"
-                              "   Where: `src/sort.ts:4`\n"), 2),
-                ("indented numbered", "# Required changes\n  1. C1: guard it\n", 2),
-                ("None.", "# Required changes\nNone.\n", 1),
-                ("indented None.", "# Required changes\n  None.\n", 1)):
-            with self.subTest(name):
-                self.write("CODE_REVIEW.md", CODE_REVIEW.format(tree="0" * 40))
-                self.write("review/pass-1/corrections.md", existing)
-                self.promote_c4()
-                r = self.cmd("votes", "--apply")
-                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-                text = self.corrections()
-                self.assertIn(f"\n{number}. C4: in `src/list.ts`", text)
-                self.assertNotIn("None.", text)
-                self.assertTrue(text.startswith(existing.replace("None.", "").rstrip()))
-
-    def test_entry_copies_where_now_and_test(self):
-        path = self.dir / "CODE_REVIEW.md"
-        path.write_text(path.read_text().replace(
-            "Judge: confirmed; nothing guards the empty list.",
-            "Judge: confirmed; nothing guards the empty list.\n"
-            "Where: `src/list.ts:40-44`\n"
-            "Test: listing with no todos returns an empty page"))
-        self.promote_c4()
-        r = self.cmd("votes", "--apply")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("1. C4: in `src/list.ts`, return an empty page when there are no "
-                      "todos instead of reading the first item\n"
-                      "   Where: `src/list.ts:40-44`\n"
-                      "   Now: `GET /todos` with no todos → `src/list.ts:42` reads "
-                      "`items[0].id`\n"
-                      "   Test: listing with no todos returns an empty page\n",
-                      self.corrections())
-
-    def test_entry_falls_back_to_the_rows_location(self):
-        self.promote_c4()
-        self.assertEqual(self.cmd("votes", "--apply").returncode, 0)
-        self.assertIn("   Where: `src/list.ts:42`\n", self.corrections())
-
-    def test_a_promoted_acceptance_check_goes_to_the_tester(self):
-        path = self.dir / "CODE_REVIEW.md"
-        path.write_text(path.read_text().replace(
-            "| C4 | empty list indexed | `src/list.ts:42` | correctness | R1 |",
-            "| C4 | check asserts the wrong status | `src/list.acceptance.test.ts:9` | "
-            "acceptance-check | R1 |"))
-        self.votes(R1=[("C6", "agree")], R2=[("C4", "agree")],
-                   R3=[("C4", "agree"), ("C6", "disagree")])
-        r = self.cmd("votes", "--apply")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("2 must-fix (1 acceptance-check), 0 advisory", r.stdout)
-        self.assertIn("must_fix: C6\n", r.stdout)
-        self.assertIn("acceptance_check: C4\n", r.stdout)
-        text = self.corrections()
-        self.assertIn("1. C6: in `src/save.ts`", text)
-        self.assertNotIn("C4", text)
-        self.assertIn("| C4 | check asserts the wrong status | "
-                      "`src/list.acceptance.test.ts:9` | acceptance-check | 3/3 (re-vote) "
-                      "| Medium | open |", path.read_text())
-
-    def test_apply_refuses_a_missing_vote(self):
-        r = self.cmd("votes", "--apply")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("no re-vote recorded", r.stderr)
-
-
-    def votes(self, **files):
-        table = "| Finding | Vote | Reason |\n|---|---|---|\n"
-        for slot, rows in files.items():
-            self.write(f"review/pass-1/VOTES-{slot}.md", table + "".join(
-                f"| {fid} | {vote} | why |\n" for fid, vote in rows))
-
-    def test_apply_refuses_a_missing_planned_votes_file(self):
-        # R3 voted on C6, but R1 (also planned for C6) wrote nothing.
-        self.votes(R2=[("C4", "agree")], R3=[("C4", "disagree"), ("C6", "agree")])
-        before = (self.dir / "CODE_REVIEW.md").read_text()
-        r = self.cmd("votes", "--apply")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("C6 (R1: no VOTES-R1.md)", r.stderr)
-        self.assertEqual((self.dir / "CODE_REVIEW.md").read_text(), before)
-
-    def test_a_duplicate_agree_counts_once(self):
-        self.votes(R1=[("C6", "disagree")], R2=[("C4", "agree"), ("C4", "agree")],
-                   R3=[("C4", "disagree"), ("C6", "disagree")])
-        r = self.cmd("votes", "--apply")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("| C4 | empty list indexed | `src/list.ts:42` | correctness | 2/3 "
-                      "(re-vote) | Medium | open |", (self.dir / "CODE_REVIEW.md").read_text())
-
-    def test_the_raisers_own_vote_is_ignored(self):
-        # R1 raised C4; its agree must not count as a second vote.
-        self.votes(R1=[("C4", "agree"), ("C6", "disagree")], R2=[("C4", "disagree")],
-                   R3=[("C4", "disagree"), ("C6", "disagree")])
-        r = self.cmd("votes", "--apply")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("0 must-fix, 2 advisory", r.stdout)
-
-    def test_a_bad_vote_value_is_malformed(self):
-        self.votes(R1=[("C6", "disagree")], R2=[("C4", "maybe")],
-                   R3=[("C4", "disagree"), ("C6", "disagree")])
-        r = self.cmd("votes", "--apply")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("MALFORMED", r.stderr)
-
-    def all_disagree(self):
-        self.votes(R1=[("C6", "disagree")], R2=[("C4", "disagree")],
-                   R3=[("C4", "disagree"), ("C6", "disagree")])
-
-    def test_an_unparseable_confidence_line_is_malformed(self):
-        self.write("CODE_REVIEW.md", CODE_REVIEW.format(tree="0" * 40).replace(
-            "reviewers finished: 3/3; coverage: full", "three reviewers, all files"))
-        self.all_disagree()
-        before = (self.dir / "CODE_REVIEW.md").read_text()
-        r = self.cmd("votes", "--apply")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("reviewers finished", r.stderr)
-        self.assertEqual((self.dir / "CODE_REVIEW.md").read_text(), before)
-
-    def test_a_hyphen_in_decided_2_1_keeps_the_earlier_ids(self):
-        self.write("CODE_REVIEW.md", CODE_REVIEW.format(tree="0" * 40).replace(
-            "must-fix decided 2–1: none", "must-fix decided 2-1: C1"))
-        self.all_disagree()
-        r = self.cmd("votes", "--apply")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("must-fix decided 2–1: C1", (self.dir / "CODE_REVIEW.md").read_text())
-
-
 # The codes a run knows, and what each is, for CodeTagTest.
 KNOWN_CODES = {"C1": "null due date crashes sort", "P2": "the list sorts by due date",
                "D1": "a deviation", "C4": "the export drops a newline"}
+
+
+class ReviewCellTest(unittest.TestCase):
+    """A review report's Verdict and Status cells are read leniently by every
+    script that counts open must-fix findings (record, next, review-build, the
+    PR body): a must-fix written any way is never counted as none."""
+
+    def setUp(self):
+        from lib import artifacts
+        self.art = artifacts
+
+    def test_a_must_fix_cell_reads_the_same_however_it_is_written(self):
+        for cell in ("must-fix", "**Must-fix**", "Must fix", "`must_fix`", " MUST-FIX "):
+            self.assertEqual(self.art.cell_word(cell), "must-fix", cell)
+        for cell in ("—", "-", "", "n/a"):
+            self.assertEqual(self.art.cell_word(cell), "", cell)
+        self.assertTrue(self.art.is_open("**Open**"))
+        self.assertTrue(self.art.status_known("fixed (run 2)"))
+        self.assertFalse(self.art.status_known("pending"))
+
+    def test_security_open_counts_a_must_fix_written_in_bold(self):
+        text = SECURITY_REVIEW.replace(
+            "| S2 | session token not rotated |",
+            "| S3 | any user sets the date | `src/due.ts:9` | introduced | High "
+            "| confirmed | **Must-fix** | Open |\n| S2 | session token not rotated |")
+        self.assertEqual(self.art.security_open(text), 1)
+        refuted = text.replace("| confirmed | **Must-fix**", "| **Refuted** | **Must-fix**")
+        self.assertEqual(self.art.security_open(refuted), 0)
 
 
 class CodeTagTest(unittest.TestCase):
@@ -1301,7 +810,7 @@ class ReviewAndGateTest(RunCase):
         self.reports()
         state = json.loads((self.dir / "state.json").read_text())
         state["stop"] = {"rule": "a spec problem", "kind": "spec-problem",
-                         "report": ["The verifier says condition P2 can't be met."]}
+                         "report": ["The reviewer says condition P2 can't be met."]}
         state["gate_codes"] = {"gate": "ready", "shown": [], "codes": {"D1": "a deviation"}}
         (self.dir / "state.json").write_text(json.dumps(state))
         r = self.cmd("override", "fix", "--text", "P2 should sort by title; D1 and C1 too")
@@ -1415,21 +924,26 @@ class ReviewAndGateTest(RunCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         out = json.loads(r.stdout)
         summary = "\n".join(out["summary"])
-        self.assertNotIn("Acceptance —", summary)  # the verifier runs on the draft
-        self.assertIn("Not verified or reviewed yet", summary)
+        self.assertNotIn("Acceptance —", summary)  # the draft gate summarizes no review yet
+        self.assertIn("Not reviewed yet", summary)
         self.assertEqual([q["header"] for q in out["questions"]], ["Gate"])
         self.assertEqual(out["questions"][0]["options"][0]["label"], "Open PR")
 
-    def test_ready_gate_refuses_stale_results_and_open_integrity_findings(self):
+    def test_ready_gate_refuses_stale_results_and_asks_about_open_integrity_findings(self):
         self.reports()
         (self.worktree / "app.ts").write_text("export const one = 5;\n")
         r = self.lib("gate-summary", "--dir", self.dir, "ready")
         self.assertEqual(r.returncode, 1)
         self.assertIn("stale", r.stderr)
+        # An Unjustified test change still open is the user's to decide at the
+        # gate (its review finding left for want of a round, or signed off):
+        # never a stop with no way past it.
         self.reports(judgment="Unjustified")
-        r = self.lib("gate-summary", "--dir", self.dir, "ready")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("Unjustified", r.stderr)
+        r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        summary = "\n".join(json.loads(r.stdout)["summary"])
+        self.assertIn("Test change not justified, still open:", summary)
+        self.assertIn("ship it anyway?", summary)
 
     def stub_git(self, **env):
         """A `git` ahead of the real one on PATH, for this test's autodev runs:
@@ -1493,6 +1007,40 @@ class ReviewAndGateTest(RunCase):
         found = [ln for ln in out["summary"] if "Pre-existing security finding" in ln]
         self.assertEqual([re.search(r"finding #(S\d)", ln).group(1) for ln in found],
                          ["S4", "S2", "S6", "S7"])  # the most severe first, each a decision
+
+    def test_ready_gate_flags_a_code_review_whose_coverage_was_partial(self):
+        self.reports()
+        path = self.dir / "CODE_REVIEW.md"
+        path.write_text(path.read_text().replace(
+            "**Overall confidence: Medium** — reviewers finished: 1/1; coverage: full",
+            "**Overall confidence: Low** — reviewers finished: 1/1; coverage: partial — "
+            "/code-review did not finish (pass 1)"))
+        r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        decide = "\n".join(json.loads(r.stdout)["summary"]).split("Checks:", 1)[0]
+        self.assertIn("Code review has Low confidence, which is not a clean pass", decide)
+
+    def test_ready_gate_lists_each_pre_existing_code_finding_and_asks_nothing(self):
+        # A finding on code the change didn't touch never blocks: the gate
+        # lists it, with no question and no decision, and nothing else changes.
+        self.reports()
+        path = self.dir / "CODE_REVIEW.md"
+        path.write_text(path.read_text().replace(
+            "|---------|----------|----------|------------------|\n",
+            "|---------|----------|----------|------------------|\n"
+            "| export drops the trailing newline | `src/export.ts:12` | correctness | "
+            "the line is older than the change |\n"))
+        r = self.lib("gate-summary", "--dir", self.dir, "ready", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = json.loads(r.stdout)
+        found = [ln for ln in out["summary"] if "Pre-existing code finding" in ln]
+        self.assertEqual(len(found), 1, out["summary"])
+        self.assertIn("src/export.ts:12: export drops the trailing newline", found[0])
+        self.assertIn("it never blocks", found[0])
+        self.assertNotIn("Pre-existing code finding", " ".join(
+            q["question"] for q in out["questions"]))
+        decide = "\n".join(out["summary"]).split("Checks", 1)[0]
+        self.assertNotIn("export drops the trailing newline", decide)
 
     def test_the_main_gate_asks_only_what_is_new_and_lists_the_triage_answers(self):
         self.reports()

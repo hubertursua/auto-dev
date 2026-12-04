@@ -2,8 +2,8 @@
 # Acceptance evaluation — <task>
 
 Read from the working tree, against the commit the worktree was cut from (`<CUT sha>`).
-Tree: <hash from check-fresh.py --print-tree after your last run>
-Pass: <first | re-check after <what changed>> · acceptance run: <n passed / n total> (`evidence/acceptance.txt`)
+Tree: <the hash `autodev.py verify tree` printed after your last run>
+Pass: <build | correction | verify: <what changed>> · acceptance run: <n passed / n total> (`evidence/acceptance.txt`)
 
 | # | Condition | Verdict | Tier | Level | Evidence | In plain words |
 |---|-----------|---------|------|-------|----------|----------------|
@@ -69,18 +69,9 @@ does. A person confirms each at the ready-for-review gate; none changes a
 verdict. "None: <k> probes ran on the old code and behaved the same." when
 none differed; "Not checked: <why>" when no probe could run on the old code.>
 
-## Faults the running system showed
-<one line for each condition the running-system pass exercised (its Level is
-`running system`) whose result contradicted the condition while none of its
-acceptance checks failed, written as `- <condition ID>: <what a user or caller
-gets, and what the condition says>` (for example `- P2: after a delete, the
-list still shows the deleted todo; the condition says it is gone`). Such a
-condition is `unmet` or `partial`, and the acceptance tester writes a check
-for the case before the coder fixes it. "None." when the pass showed no such
-fault, or did not run.>
-
 ## Unresolved
 <every condition still partial or unmet, and every Unjustified finding, as this
-pass found them, then every `manual` condition, then every Edge left for a
+verification found them (with why you could not settle each), then every
+`manual` condition, then every Edge left for a
 person (a met condition whose `<id> (Edge)` you could not observe). This is
 what the PR body's unticked boxes are drawn from.>

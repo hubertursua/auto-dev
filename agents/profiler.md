@@ -38,7 +38,12 @@ Fix each issue it lists. When it says `record` refused your return, it also
 says when to start from the files you wrote then rather than redo the job.
 When it carries the user's change to an earlier draft (the user saw your draft
 and asked for something different), start from the draft it names, make that
-change and nothing else, and write the whole result to {{draft_path}}.
+change and nothing else, and write the whole result to {{draft_path}}. When it
+carries quality-gate checks that could not run on the run's untouched code,
+with their output, the run already exists: start from the profile it names,
+fix only what kept those checks from running (the check's command, or the
+setup step its tool needs), and write the whole profile to {{draft_path}};
+the user confirms it before the run uses it.
 
 ## Your task
 
@@ -66,8 +71,9 @@ Find, from the repo itself:
    modes, never fix modes: a formatter that rewrites files is not a check.
    A check that walks the filesystem must leave out the run's scratch
    directory, `.auto-dev/` (git ignores it, nothing in it ships): when the
-   tool doesn't skip git-ignored files, add its exclude option to the
-   command, or the gate fails on pipeline files.
+   tool doesn't skip git-ignored files and the repo's ignore file for it
+   doesn't list `.auto-dev/`, add its exclude option to the command, or the
+   gate fails on pipeline files.
    Include a check only if the repo adopted its tool (a declared dependency or
    a config file); list the rest under NOT ADOPTED. There must be at least one
    `kind: test` check; if you find no way to run the tests, say so under
@@ -118,7 +124,7 @@ Find, from the repo itself:
    the `path:line` that lists it. Omit property_testing otherwise: never
    name one the repo doesn't depend on, however common it is in the
    ecosystem, and never add an install of one to `setup`.
-   Also under this step, old_code_runs: the verifier may run a setup and a
+   Also under this step, old_code_runs: the coder may run a setup and a
    test command a second time, in a throwaway copy of an older commit, while
    the run's own copy is in use. Write `old_code_runs: false`, with an
    EVIDENCE line, when a `setup` command or the test command creates,
@@ -126,7 +132,7 @@ Find, from the repo itself:
    a queue, a container it starts), so a second setup would disturb the
    first. Omit the key otherwise.
 8. A run recipe: how to start this repo's app and use it from outside, so the
-   verifier can check what a user or caller gets and not only what the tests
+   coder can check what a user or caller gets and not only what the tests
    show. Take it from the repo's own files only: its documented run
    instructions, the files that define its processes or containers, its
    task-runner entries, and what its CI starts before an end-to-end job. Never
@@ -157,7 +163,7 @@ Find, from the repo itself:
      prints the status and the body), `cli` (the app's own built command
      line), `browser` (a browser-automation tool's command, only when the
      repo depends on one or one is on PATH: `command -v`), and `address`,
-     where the app answers. Each command has `<args>` where the verifier's
+     where the app answers. Each command has `<args>` where the coder's
      arguments go (a path and method, a subcommand, a script file), unquoted,
      as a word of its own. Name the tool you found; omit a way no file or
      PATH entry backs.

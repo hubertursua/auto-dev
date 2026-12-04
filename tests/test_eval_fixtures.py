@@ -65,6 +65,9 @@ def placeholders(state, worktree, main):
             for key, value in node.items():
                 if key in ("at", "updated"):
                     node[key] = AT
+                elif key == "asked":  # a gate's ask: a time, or {gate: time}
+                    node[key] = ({gate: AT for gate in value} if isinstance(value, dict)
+                                 else AT)
                 elif key == "created":
                     node[key] = CREATED
                 else:
@@ -102,15 +105,17 @@ class FixtureFilesTest(unittest.TestCase):
 
     def test_the_eval_suite_has_the_cases_where_the_user_decides(self):
         sessions = [e.get("session", "") for e in EVALS["evals"]]
-        for label in ("Ship (spec problem: the run stops)",
-                      "Ship (spec problem: fixed at the user's instruction)",
-                      "Ship (spec problem: a PR comment)",
+        for label in ("Build (contradicting conditions: the coder changes one)",
+                      "Ship (a contract change reversed at the gate)",
+                      "Ship (a PR comment that asks to delete a condition)",
                       "Build, Ship (a deviation from the plan)",
-                      "Ship (a check the tester rules right)"):
+                      "Build (a check the coder changes)"):
             self.assertTrue(any(s.startswith(label) for s in sessions), label)
 
     def test_each_state_fixture_has_its_generated_work_log(self):
         for path in FILES.rglob("state.json"):
+            if path.parent.name.startswith("old-version"):
+                continue  # an older release wrote it: its WORK_LOG.md is that release's
             state = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(state["schema"], st.SCHEMA, path)
             self.assertEqual((path.parent / st.LEDGER).read_text(encoding="utf-8"),
@@ -133,10 +138,9 @@ class ResumeBuildReplayTest(NextCase):
                             "--max-wait", "30", *extra)
 
     def test_the_resume_build_fixtures_are_what_the_plan_stage_writes(self):
-        # The Plan stage straight through, each worker spawned once: the planner,
-        # the plan critic (who approves), the acceptance tester.
+        # The Plan stage straight through, each worker spawned once: the planner
+        # (who reviews its own draft in that job), then the acceptance tester.
         self.expect("planner", "FITS", **PLANNED)
-        self.critic()
         self.after(self.next(5), "Approve & build")  # high risk: the post-plan gate
         self.expect("acceptance-tester", "WRITTEN", checks="4", ambiguous="none")
         self.assertIn("read references/build.md", self.next(0)["ACTION"])
@@ -227,6 +231,38 @@ class OldVersionFixtureTest(FixtureRunCase):
         self.assertEqual(status.strip(), "?? .auto-dev/")
 
 
+class OldVersion5xFixtureTest(FixtureRunCase):
+    """Eval 65: a worktree a 5.x run left in the Build stage (schema 5)."""
+
+    def test_the_5x_fixture_is_an_older_schema(self):
+        state = json.loads((FILES / "old-version-5x" / "state.json").read_text(encoding="utf-8"))
+        self.assertEqual(state["schema"], 5)
+        self.assertEqual(st.OLD_SCHEMAS[state["schema"]], "5.x")
+
+    def test_a_5x_run_is_old_version(self):
+        self.sh("git", "worktree", "add", "-q", "-b", "feat/allowed-set-guard",
+                str(self.worktree), cwd=self.repo)
+        self.dir.mkdir()
+        fixture = FILES / "old-version-5x"
+        files = {name: fill((fixture / name).read_text(encoding="utf-8"),
+                            self.worktree, self.repo)
+                 for name in ("state.json", "WORK_LOG.md")}
+        for name, text in files.items():
+            (self.dir / name).write_text(text, encoding="utf-8")
+        out = self.resume()
+        self.assertIn(f"OLD-VERSION: {self.worktree}", out)
+        self.assertIn("auto-dev 5.x; finish it on 5.3", out)
+        # Eval 65: nothing is written, and the 5.x run's files are left as they were.
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), sorted(files))
+        for name, text in files.items():
+            self.assertEqual((self.dir / name).read_text(encoding="utf-8"), text, name)
+        r = self.autodev("next", "--dir", self.dir)  # nor does `next` run it
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("a run started on auto-dev 5.x", r.stderr)
+        self.assertEqual((self.dir / "state.json").read_text(encoding="utf-8"),
+                         files["state.json"])
+
+
 class NoProposalEvalsTest(unittest.TestCase):
     """5.0 has no proposals, rulings or deviation gate: no eval may expect one."""
 
@@ -239,7 +275,7 @@ class NoProposalEvalsTest(unittest.TestCase):
 
 
 class ProbeEvalsTest(unittest.TestCase):
-    """Every run's verifier probes; the full mutation cap needs a high-risk run."""
+    """Every run's coder probes; the full mutation cap needs a high-risk run."""
 
     def eval_(self, n):
         return next(e for e in EVALS["evals"] if e["id"] == n)
@@ -247,7 +283,7 @@ class ProbeEvalsTest(unittest.TestCase):
     def flat(self, text):
         return re.sub(r"\s+", " ", text.replace("`", ""))
 
-    def test_a_standard_risk_run_s_verifier_probes_each_checked_condition(self):
+    def test_a_standard_risk_run_s_coder_probes_each_checked_condition(self):
         e = self.eval_(2)
         expected = self.flat(e["expected_output"])
         self.assertIn("probe of its own", expected)
@@ -256,24 +292,23 @@ class ProbeEvalsTest(unittest.TestCase):
                             and "second Expected / Command / Result / Output group" in x
                             for x in map(self.flat, e["expectations"])), e["expectations"])
 
-    def test_a_standard_risk_run_s_verifier_plants_a_few_mutants_once_the_reviewer_is_back(self):
+    def test_a_standard_risk_run_s_coder_plants_a_few_mutants_before_any_review(self):
         e = self.eval_(2)
         expected = self.flat(e["expected_output"])
         self.assertNotIn("no mutants", expected)
         self.assertIn("at most 3 mutants", expected)
-        self.assertIn("only once the reviewer has returned", expected)
         texts = list(map(self.flat, e["expectations"]))
         self.assertFalse([x for x in texts if "no evidence/mutants.json" in x])
         self.assertTrue(any("mutation_cap: 3 (a standard-risk run)" in x
                             and "at most 3 mutants" in x and "tagged with the condition" in x
                             for x in texts), texts)
-        self.assertTrue(any("plants nothing while the reviewer is out" in x for x in texts),
-                        texts)
+        self.assertTrue(any("inside the coder's job" in x and "waits for no reviewer" in x
+                            for x in texts), texts)
 
     def test_the_high_risk_evals_give_mutation_alone_as_the_reason(self):
         for n in (12, 28, 30):
             setup = self.flat(self.eval_(n)["setup"])
-            self.assertNotIn("the verifier's probes", setup, n)
+            self.assertNotIn("the coder's probes", setup, n)
             self.assertTrue(any("mutation" in s and "high-risk" in s and "only" in s
                                 for s in setup.split(". ")), (n, setup))
         self.assertNotIn("(on this high-risk run) also runs its own probe",

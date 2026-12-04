@@ -2,7 +2,6 @@
 
 import importlib.util
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -37,6 +36,34 @@ class CheckRepoTest(unittest.TestCase):
             tool.check_eval_paths(path)
         return tool.errors
 
+    def check_hooks(self, command, script=None):
+        tool = load_tool()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "hooks").mkdir()
+            hooks = {"hooks": {"SubagentStop": [{"hooks": [
+                {"type": "command", "command": command}]}]}}
+            (root / "hooks" / "hooks.json").write_text(json.dumps(hooks))
+            if script is not None:
+                (root / "scripts").mkdir()
+                (root / "scripts" / "hook.py").write_text(script)
+            tool.check_hooks(root / "hooks" / "hooks.json")
+        return tool.errors
+
+    def test_a_hook_script_that_always_exits_0_passes(self):
+        command = 'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/hook.py"'
+        self.assertEqual(self.check_hooks(command, "Exit codes:\n    0  always\n"), [])
+
+    def test_a_hook_script_that_is_missing_or_may_fail_fails(self):
+        command = 'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/hook.py"'
+        self.assertEqual(len(self.check_hooks(command)), 1)
+        errors = self.check_hooks(command, "Exit codes:\n    0  written\n    2  failed\n")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("0  always", errors[0])
+        # The words in prose are not the exit-codes line.
+        prose = "It exits 0  always, they say.\nExit codes:\n    2  failed\n"
+        self.assertEqual(len(self.check_hooks(command, prose)), 1)
+
     def test_eval_path_in_setup_that_exists_passes(self):
         evals = {"evals": [{"setup": "Copy evals/files/resume-build/state.json over it.",
                             "files": ["evals/files/resume-build/WORK_LOG.md"]}]}
@@ -52,38 +79,101 @@ class CheckRepoTest(unittest.TestCase):
                     "evals/files/no-such-dir"):
             self.assertTrue(any(f"names {ref}," in e for e in errors), (ref, errors))
 
-    def held_back_errors(self, edits=None, drop_note=None):
-        """check_held_back on a copy of agents/ with `edits` ({file: fn(text)})
-        applied, and of templates/held-back/ less `drop_note`."""
+    def part_errors(self, edits=None, drop=None, add=None):
+        """check_parts on copies of agents/ and templates/instructions/, with
+        `edits` ({path under either: fn(text)}) applied, `drop` deleted and
+        `add` ({path: text}) written."""
         tool = load_tool()
         with tempfile.TemporaryDirectory() as tmp:
-            agents, notes = Path(tmp) / "agents", Path(tmp) / "held-back"
+            agents, parts = Path(tmp) / "agents", Path(tmp) / "instructions"
             shutil.copytree(ROOT_DIR / "agents", agents)
-            shutil.copytree(ROOT_DIR / "skills/auto-dev/templates/held-back", notes)
-            for name, edit in (edits or {}).items():
-                path = agents / name
+            shutil.copytree(ROOT_DIR / "skills/auto-dev/templates/instructions", parts)
+            for rel, edit in (edits or {}).items():
+                path = Path(tmp) / rel
                 path.write_text(edit(path.read_text(encoding="utf-8")), encoding="utf-8")
-            if drop_note:
-                (notes / drop_note).unlink()
-            tool.check_held_back(agents, notes)
+            if drop:
+                (Path(tmp) / drop).unlink()
+            for rel, text in (add or {}).items():
+                (Path(tmp) / rel).write_text(text, encoding="utf-8")
+            tool.check_parts(parts, agents)
         return tool.errors
 
-    def test_the_held_back_experiment_reaches_workers_only_through_its_slots(self):
-        self.assertEqual(self.held_back_errors(), [])
-        # The tester's and verifier's slot never goes to a worker that writes code.
-        for name in ("coder.md", "fixer.md"):
-            errors = self.held_back_errors({name: lambda t: t + "\n{{run_notes}}\n"})
-            self.assertTrue([e for e in errors if f"agents/{name}: uses {{{{run_notes}}}}"
-                             in e], errors)
-        # No agent file says anything of the experiment in its own words.
-        for words in ("A run may hold some checks back from you.",
-                      "See the held-back checks.", "the held_back folder"):
-            errors = self.held_back_errors({"coder.md": lambda t, w=words: t + w})
-            self.assertTrue([e for e in errors
-                             if "agents/coder.md: mentions held-back checks" in e], errors)
-        errors = self.held_back_errors(drop_note="reviewer.md")
-        self.assertTrue([e for e in errors if "agents/reviewer.md" in e
-                         and "templates/held-back/reviewer.md does not exist" in e], errors)
+    def assert_one_part_error(self, errors, *said):
+        self.assertEqual(len(errors), 1, errors)
+        for words in said:
+            self.assertIn(words, errors[0])
+
+    def test_the_repo_s_instruction_parts_pass(self):
+        self.assertEqual(self.part_errors(), [])
+
+    def test_a_part_file_no_parts_entry_names_fails(self):
+        errors = self.part_errors(add={"instructions/coder/extra.md":
+                                       "<!-- auto-dev: a part -->\nDo more.\n"})
+        self.assert_one_part_error(errors, "templates/instructions/coder/extra.md",
+                                   "no entry in scripts/lib/instructions.py PARTS")
+
+    def test_a_part_parts_names_that_does_not_exist_fails(self):
+        errors = self.part_errors(drop="instructions/coder/running-system.md")
+        self.assert_one_part_error(
+            errors, "PARTS names templates/instructions/coder/running-system.md, "
+                    "which does not exist")
+
+    def test_a_part_without_its_first_line_comment_fails(self):
+        errors = self.part_errors({"instructions/acceptance-tester/repair.md":
+                                   lambda t: t.split("\n", 1)[1]})
+        self.assert_one_part_error(errors, "acceptance-tester/repair.md: its first line "
+                                           "is not a comment")
+
+    def test_a_slot_brief_does_not_fill_for_the_part_s_worker_fails(self):
+        for slot in ("colour", "part_mode"):
+            with self.subTest(slot=slot):
+                errors = self.part_errors({"instructions/coder/mutation.md":
+                                           lambda t, s=slot: t + f"Read {{{{{s}}}}}.\n"})
+                self.assert_one_part_error(errors, "coder/mutation.md: slot "
+                                                   f"{{{{{slot}}}}} is not one `brief` fills "
+                                                   "for coder")
+
+    def test_a_part_s_slot_must_stand_exactly_once_on_a_line_of_its_own(self):
+        def errors_for(edits):
+            return self.part_errors(edits)
+        gone = errors_for({"agents/coder.md": lambda t: t.replace(
+            "   {{part_running_system}}\n", "")})
+        self.assert_one_part_error(gone, "coder/ (running-system.md): "
+                                         "{{part_running_system}} must stand exactly once",
+                                   "it stands 0 time(s), 0 on a line of its own")
+        # Inside a sentence it marks nothing.
+        inline = errors_for({"instructions/coder/mutation.md": lambda t: t.replace(
+            "   {{part_mutation_recheck}}\n", "   Then {{part_mutation_recheck}}.\n")})
+        self.assert_one_part_error(inline, "(mutation-recheck.md): "
+                                           "{{part_mutation_recheck}} must stand",
+                                   "it stands 1 time(s), 0 on a line of its own")
+        # Twice, on lines of their own or once more in a sentence: where it
+        # goes is no longer one place.
+        for extra in ("\n{{part_mode}}\n", "\nRead {{part_mode}} first.\n"):
+            with self.subTest(extra=extra):
+                twice = errors_for({"agents/acceptance-tester.md":
+                                    lambda t, e=extra: t + e})
+                self.assert_one_part_error(twice, "acceptance-tester/ (repair.md): "
+                                                  "{{part_mode}} must stand",
+                                           "it stands 2 time(s)")
+        # A part never names its own slot: it would be placed inside itself.
+        own = errors_for({"instructions/coder/old-code.md":
+                          lambda t: t + "   {{part_old_code}}\n"})
+        self.assert_one_part_error(own, "coder/ (old-code.md): names its own slot "
+                                        "{{part_old_code}}")
+
+    def test_the_agent_file_rules_apply_to_a_part(self):
+        for line, said in (
+                ("Run `git diff $(git merge-base origin/main HEAD)`.", "a `$(…)` substitution"),
+                ("Or `cd {{worktree}} && git diff HEAD`.", "a `cd … && git` prefix"),
+                ("Spill output to `$TMPDIR`.", "a shell variable"),
+                ("Return: what you changed.", "asks for a prose summary"),
+                ("Fill `{{skill_dir}}/templates/NO_SUCH.md`.",
+                 "names templates/NO_SUCH.md, which does not exist")):
+            with self.subTest(said=said):
+                errors = self.part_errors({"instructions/acceptance-tester/repair.md":
+                                           lambda t, w=line: t + w + "\n"})
+                self.assert_one_part_error(errors, "acceptance-tester/repair.md", said)
 
     def test_runbook_setup_check_flags_setup_commands(self):
         tool = load_tool()
@@ -137,7 +227,7 @@ class CheckRepoTest(unittest.TestCase):
     def test_a_worker_whose_reply_is_read_may_ask_for_one(self):
         tool = load_tool()
         with tempfile.TemporaryDirectory() as tmp:
-            for name in ("profiler.md", "lookup.md", "triager.md"):
+            for name in ("profiler.md", "lookup.md"):
                 (Path(tmp) / name).write_text("Return: the draft profile.\n", encoding="utf-8")
             tool.check_agent_commands(Path(tmp))
         self.assertEqual(tool.errors, [])
@@ -264,17 +354,17 @@ class CheckRepoTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertIn("NO-SUCH-RULINGS.md", result.stdout)
 
-    def test_the_release_is_5_3_with_notes_on_upgrading_from_5_2_then_5_1(self):
-        # 5.3's notes (on upgrading from 5.2), then 5.2's (from 5.1), newest
+    def test_the_release_is_6_0_with_notes_on_upgrading_from_5_3_then_5_2(self):
+        # 6.0's notes (on upgrading from 5.3), then 5.3's (from 5.2), newest
         # first, each saying how a run resumes.
         root = TOOL.parent.parent
         plugin = json.loads((root / ".claude-plugin" / "plugin.json").read_text("utf-8"))
-        self.assertRegex(plugin["version"], r"^5\.3\.\d+$")  # a patch keeps the notes
+        self.assertRegex(plugin["version"], r"^6\.0\.\d+$")  # a patch keeps the notes
         upgrading = (root / "UPGRADING.md").read_text(encoding="utf-8")
         headings = re.findall(r"^## (.*)$", upgrading, re.MULTILINE)
         self.assertEqual([h.strip() for h in headings[:2]],
-                         ["Upgrading from 5.2", "Upgrading from 5.1"])
-        for since in (r"5\.2", r"5\.1"):
+                         ["Upgrading from 5.3", "Upgrading from 5.2"])
+        for since in (r"5\.3", r"5\.2"):
             section = re.search(rf"^## Upgrading from {since}\b.*?(?=^## |\Z)", upgrading,
                                 re.MULTILINE | re.DOTALL)
             self.assertRegex(section.group(0), r"(?i)resum")
@@ -298,161 +388,6 @@ class CheckRepoTest(unittest.TestCase):
         self.assertTrue(any("templates/NOPE.md" in e for e in errors), errors)
         errors = self.check_agents_dir({"planner.md": planner})
         self.assertFalse(any(e.startswith("agents/planner.md") for e in errors), errors)
-
-    LENS_HEAD = re.compile(r"^[ \t]*- \*\*(R\d+) — (.+?)\.?\*\*", re.MULTILINE)
-
-    def code_reviewer_mode(self, mode, root=ROOT_DIR):
-        """The `## Mode: <mode>` section of agents/code-reviewer.md, as written."""
-        text = (root / "agents" / "code-reviewer.md").read_text(encoding="utf-8")
-        found = re.search(rf"^## Mode: {mode}\b.*?(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
-        self.assertIsNotNone(found, f"agents/code-reviewer.md has no `## Mode: {mode}`")
-        return found.group(0)
-
-    def test_each_panel_reviewer_slot_is_told_a_lens_of_its_own(self):
-        review = self.code_reviewer_mode("review")
-        heads = self.LENS_HEAD.findall(review)
-        self.assertEqual(len(heads), 3, heads)
-        self.assertEqual({slot: lens.strip().lower() for slot, lens in heads},
-                         {"R1": "correctness and edge cases",
-                          "R2": "tests and overfitting",
-                          "R3": "callers and compatibility"})
-        r3 = re.search(r"^[ \t]*- \*\*R3 — .*?(?=^[ \t]*- |\n\s*\n|\Z)", review,
-                       re.MULTILINE | re.DOTALL)
-        r3_text = " ".join(r3.group(0).split()).lower()
-        for what in ("caller", "signature", "return value", "output line", "exit code",
-                     "file format", "config key"):
-            self.assertIn(what, r3_text)
-        # Each reviewer, briefed with its own slot, is pointed at that slot's line:
-        # the sentence leading into the lens list names its slot, and nothing outside
-        # the lens lines names another slot as its own.
-        lens_line = re.compile(r"^[ \t]*- \*\*R\d+ — .*?(?=^[ \t]*- |\n\s*\n|\Z)",
-                               re.MULTILINE | re.DOTALL)
-        for slot in ("R1", "R2", "R3"):
-            told = review.replace("{{reviewer}}", slot)
-            first = lens_line.search(told)
-            lead_in = told[:first.start()].rstrip().rsplit("\n\n", 1)[-1]
-            self.assertEqual(set(re.findall(r"\bR\d+\b", lead_in)), {slot},
-                             f"reviewer {slot} is not pointed at its own lens: {lead_in!r}")
-            elsewhere = set(re.findall(r"\bR\d+\b", lens_line.sub("", told)))
-            self.assertEqual(elsewhere, {slot},
-                             f"reviewer {slot}'s instructions name another slot: {elsewhere}")
-
-    def test_the_review_report_header_states_the_lens_used(self):
-        template = (ROOT_DIR / "skills" / "auto-dev" / "templates" / "R.md").read_text(
-            encoding="utf-8")
-        report = template.split("\n", 1)[1]  # below the template's comment line
-        header = report.split("\n## ", 1)[0]
-        self.assertRegex(header, r"(?m)^Lens: \S")
-
-    def test_a_reviewer_s_lens_orders_its_effort_and_is_not_a_filter(self):
-        review = " ".join(self.code_reviewer_mode("review").split()).lower()
-        self.assertTrue("is not a filter" in review,
-                        "the review mode does not say the lens is not a filter")
-
-    def test_a_re_vote_judges_a_finding_from_the_code_whichever_lens_raised_it(self):
-        re_vote = " ".join(self.code_reviewer_mode("re-vote").split()).lower()
-        self.assertTrue("your review lens does not apply to a re-vote" in re_vote,
-                        "the re-vote mode does not say the review lens does not apply")
-
-    def test_every_panel_reviewer_still_runs_code_review_in_scopes_first_and_outside(self):
-        review = " ".join(self.code_reviewer_mode("review").split())
-        self.assertRegex(review, r"`first` or `outside`, run the /code-review skill")
-
-    def lens_check_on_a_copy(self, edit):
-        """check-repo.py's run on a repo copy whose agents/code-reviewer.md
-        `edit` (text -> text) rewrites, after the copy passes as it is."""
-        with tempfile.TemporaryDirectory() as tmp:
-            copy = self.copy_of_the_repo(tmp)
-            tool = copy / "tools" / "check-repo.py"
-            agent = copy / "agents" / "code-reviewer.md"
-
-            def run():
-                return subprocess.run([sys.executable, str(tool)], capture_output=True,
-                                      text=True, check=False)
-
-            result = run()
-            self.assertEqual(result.returncode, 0, result.stdout)  # the copy passes as it is
-            text = agent.read_text(encoding="utf-8")
-            edited = edit(text)
-            self.assertNotEqual(edited, text, "the edit changed nothing")
-            agent.write_text(edited, encoding="utf-8")
-            return run()
-
-    def lens_head_line(self, text, slot):
-        found = re.search(rf"^[ \t]*- \*\*{slot} — .*$", text, re.MULTILINE)
-        self.assertIsNotNone(found, f"agents/code-reviewer.md has no lens line for {slot}")
-        return found
-
-    def fail_lines(self, result):
-        return [ln for ln in result.stdout.splitlines() if ln.startswith("FAIL")]
-
-    def test_a_panel_slot_with_its_lens_deleted_fails_the_repo_check_naming_it(self):
-        def drop_r3(text):
-            line = self.lens_head_line(text, "R3")
-            return text[:line.start()] + text[line.end() + 1:]
-
-        result = self.lens_check_on_a_copy(drop_r3)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertTrue([ln for ln in self.fail_lines(result)
-                         if "agents/code-reviewer.md" in ln and "R3" in ln], result.stdout)
-
-    def test_two_slots_sharing_a_lens_in_another_case_fail_naming_the_lens(self):
-        def r2_as_r1(text):
-            line = self.lens_head_line(text, "R2")
-            head = re.match(r"([ \t]*- \*\*R2 — ).+?\.?\*\*", line.group(0))
-            self.assertIsNotNone(head, line.group(0))
-            renamed = (head.group(1) + "Correctness and Edge Cases.**"
-                       + line.group(0)[head.end():])
-            return text[:line.start()] + renamed + text[line.end():]
-
-        result = self.lens_check_on_a_copy(r2_as_r1)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertTrue([ln for ln in self.fail_lines(result)
-                         if "correctness and edge cases" in ln.lower()], result.stdout)
-
-    def test_a_lens_for_a_slot_the_panel_lacks_fails_naming_the_slot(self):
-        def add_r4(text):
-            line = self.lens_head_line(text, "R3")
-            extra = "\n- **R4 — style and naming.** Read every new name for its meaning."
-            return text[:line.end()] + extra + text[line.end():]
-
-        result = self.lens_check_on_a_copy(add_r4)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertTrue([ln for ln in self.fail_lines(result) if "R4" in ln], result.stdout)
-
-    def test_a_panel_slot_given_two_lenses_fails_naming_the_slot(self):
-        def second_r2(text):
-            line = self.lens_head_line(text, "R2")
-            extra = "\n- **R2 — performance and load.** Time every changed loop."
-            return text[:line.end()] + extra + text[line.end():]
-
-        result = self.lens_check_on_a_copy(second_r2)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertTrue([ln for ln in self.fail_lines(result) if "R2" in ln], result.stdout)
-
-    def test_the_readme_s_code_review_panel_item_names_each_lens(self):
-        readme = (ROOT_DIR / "README.md").read_text(encoding="utf-8")
-        section = re.search(r"^## Review on the draft PR\n.*?(?=^## |\Z)", readme,
-                            re.MULTILINE | re.DOTALL)
-        self.assertIsNotNone(section, "README.md has no *Review on the draft PR* section")
-        item = re.search(r"\*\*Code review panel\.\*\*.*?(?=\*\*Security review\.\*\*|\Z)",
-                         section.group(0), re.DOTALL)
-        self.assertIsNotNone(item, "the section has no code review panel item")
-        text = " ".join(item.group(0).split()).lower()
-        for lens in ("correctness and edge cases", "tests and overfitting",
-                     "callers and compatibility"):
-            self.assertTrue(lens in text, f"the code review panel item does not name {lens!r}")
-
-    def test_the_panel_has_one_lens_per_reviewer(self):
-        tool = load_tool()
-        text = (ROOT_DIR / "agents" / "code-reviewer.md").read_text(encoding="utf-8")
-        self.assertEqual(tool.panel_lenses(text),
-                         [("R1", "correctness and edge cases"),
-                          ("R2", "tests and overfitting"),
-                          ("R3", "callers and compatibility")])
-        self.assertEqual(tuple(tool.load_panel_slots()), ("R1", "R2", "R3"))
-        tool.check_panel_lenses()
-        self.assertEqual(tool.errors, [])
 
     def check_codes(self, table, codes=None):
         tool = load_tool()
@@ -490,105 +425,7 @@ class CheckRepoTest(unittest.TestCase):
         errors = self.check_codes(table, codes)
         self.assertEqual(errors, ["scripts/lib/codes.py: the code prefix C is given twice"])
 
-    def check_lenses(self, lines, slots=("R1", "R2", "R3")):
-        tool = load_tool()
-        with tempfile.TemporaryDirectory() as tmp:
-            text = "## Mode: review\n\n### Your lens\n\n" + "".join(
-                f"- **{slot} — {lens}.** Look there first.\n" for slot, lens in lines)
-            (Path(tmp) / "code-reviewer.md").write_text(text, encoding="utf-8")
-            tool.check_panel_lenses(Path(tmp), slots=slots)
-        return tool.errors
-
-    def test_a_slot_without_its_own_lens_fails_the_check(self):
-        three = [("R1", "correctness"), ("R2", "tests"), ("R3", "callers")]
-        self.assertEqual(self.check_lenses(three), [])
-        for lines, named in ((three[:2], ("R3",)),
-                             (three + [("R2", "speed")], ("R2",)),
-                             (three + [("R4", "style")], ("R4",)),
-                             ([three[0], ("R2", " Correctness "), three[2]],
-                              ("correctness", "R1", "R2"))):
-            errors = self.check_lenses(lines)
-            self.assertEqual(len(errors), 1, (lines, errors))
-            self.assertTrue(errors[0].startswith("agents/code-reviewer.md:"), errors)
-            for word in named:
-                self.assertIn(word, errors[0])
-        tool = load_tool()
-        with tempfile.TemporaryDirectory() as tmp:
-            tool.check_panel_lenses(Path(tmp), slots=("R1",))  # no code-reviewer.md
-        self.assertEqual(len(tool.errors), 1, tool.errors)
-        self.assertIn("agents/code-reviewer.md", tool.errors[0])
-
-    def folded_review_mode(self):
-        return " ".join(self.code_reviewer_mode("review").split()).lower()
-
-    def test_the_lens_sentence_points_each_reviewer_at_its_own_slot_s_line(self):
-        review = self.folded_review_mode()
-        self.assertIn("yours is the line for {{reviewer}}:", review)
-        # A fixed slot there would tell every panelist that one slot's lens.
-        self.assertNotRegex(review, r"yours is the line for r\d")
-
-    def test_the_review_mode_says_to_go_deepest_on_the_lens_and_name_it(self):
-        self.assertIn("go deepest on your lens in step 2, and name it on your report's "
-                      "`lens:` line", self.folded_review_mode())
-
-    def test_step_2_tries_to_break_the_change_through_the_lens_first(self):
-        steps = self.code_reviewer_mode("review").split("### Steps", 1)
-        self.assertEqual(len(steps), 2, "the review mode has no `### Steps`")
-        step2 = re.search(r"^2\. .*?(?=^\d+\. |^#|\Z)", steps[1], re.MULTILINE | re.DOTALL)
-        self.assertIsNotNone(step2, "the review mode's steps have no step 2")
-        self.assertIn("try to break the change through your lens first (your lens, above)",
-                      " ".join(step2.group(0).split()).lower())
-
-    def test_r2_s_lens_line_defines_overfitting(self):
-        review = self.code_reviewer_mode("review")
-        r2 = re.search(r"^[ \t]*- \*\*R2 — .*?(?=^[ \t]*- |\n\s*\n|\Z)", review,
-                       re.MULTILINE | re.DOTALL)
-        self.assertIsNotNone(r2, "the review mode has no lens line for R2")
-        r2_text = " ".join(r2.group(0).split()).lower()
-        for what in ("overfitting: code that passes its tests without doing what",
-                     "branches on a test's own inputs", "hardcodes an expected value",
-                     "matches a check's wording"):
-            self.assertIn(what, r2_text)
-
-    def slots_check_on_a_copy(self, edit):
-        """check-repo.py's run on a repo copy whose panel SLOTS in
-        scripts/lib/cmd_next.py `edit` (text -> text) rewrites, after the copy
-        passes as it is. agents/code-reviewer.md stays as it is."""
-        with tempfile.TemporaryDirectory() as tmp:
-            copy = self.copy_of_the_repo(tmp)
-            tool = copy / "tools" / "check-repo.py"
-            module = copy / "skills" / "auto-dev" / "scripts" / "lib" / "cmd_next.py"
-            env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
-
-            def run():
-                return subprocess.run([sys.executable, str(tool)], capture_output=True,
-                                      text=True, check=False, env=env)
-
-            result = run()
-            self.assertEqual(result.returncode, 0, result.stdout)  # the copy passes as it is
-            text = module.read_text(encoding="utf-8")
-            edited = edit(text)
-            self.assertNotEqual(edited, text, "the edit changed nothing")
-            module.write_text(edited, encoding="utf-8")
-            return run()
-
-    SLOTS_LINE = 'SLOTS = ("R1", "R2", "R3")\n'
-
-    def test_a_slot_added_to_the_panel_with_no_lens_fails_naming_it(self):
-        result = self.slots_check_on_a_copy(lambda text: text.replace(
-            self.SLOTS_LINE, 'SLOTS = ("R1", "R2", "R3", "R4")\n', 1))
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertTrue([ln for ln in self.fail_lines(result)
-                         if "agents/code-reviewer.md" in ln and "R4" in ln], result.stdout)
-
-    def test_a_slot_dropped_from_the_panel_with_a_lens_fails_naming_it(self):
-        result = self.slots_check_on_a_copy(lambda text: text.replace(
-            self.SLOTS_LINE, 'SLOTS = ("R1", "R2")\n', 1))
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertTrue([ln for ln in self.fail_lines(result)
-                         if "R3" in ln and "not a panel slot" in ln], result.stdout)
-
-    TURN_CAPS = (("coder", "150"), ("acceptance-tester", "120"))
+    TURN_CAPS = (("coder", "250"), ("acceptance-tester", "120"))
     WORKER_TABLES = ("skills/auto-dev/SKILL.md", "README.md")
 
     def turn_caps(self, path):
@@ -653,7 +490,7 @@ class CheckRepoTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 named = [ln for ln in result.stdout.splitlines()
                          if Path(table).name in ln and "auto-dev:coder" in ln
-                         and value in ln and "150" in ln]
+                         and value in ln and "250" in ln]
                 self.assertTrue(named, result.stdout)
 
     def section(self, path, heading):
@@ -664,41 +501,46 @@ class CheckRepoTest(unittest.TestCase):
         self.assertIsNotNone(found, f"{path} has no `## {heading}`")
         return found.group(0)
 
-    def test_the_docs_name_the_add_a_round_answer_and_the_capped_re_spawn(self):
-        label = "Add a round and fix it"
-        self.assertTrue(label in self.section("README.md", "Human gates & integrations"),
-                        f"README.md's Human gates & integrations doesn't name {label!r}")
+    def test_the_docs_say_how_to_add_rounds_at_the_ready_gate_and_the_capped_re_spawn(self):
+        # The ready gate keeps four answers (AskUserQuestion's limit): rounds
+        # to fix what a pass left open are asked for in the user's words.
+        gone = "Add a round and fix it"
+        gates = self.section("README.md", "Human gates & integrations")
+        self.assertIn("ask for more rounds", gates)
+        self.assertNotIn(gone, gates)
         safety = self.section("README.md", "Safety")
-        for words in ("150", "120", "result file", "edits"):
+        for words in ("250", "120", "result file", "edits"):
             self.assertTrue(words in safety, f"README.md's Safety doesn't say {words!r}")
         for worker in (r"\bcoder\b", r"acceptance tester"):
             self.assertTrue(re.search(rf"(?i){worker}", safety),
                             f"README.md's Safety doesn't name {worker!r}")
         tables = "skills/auto-dev/references/tables.md"
         options = self.section(tables, "What each gate option does").splitlines()
-        rows = [i for i, ln in enumerate(options) if ln.startswith("|") and label in ln]
-        self.assertEqual(len(rows), 1, "no single gate-option row for " + label)
-        self.assertIn("budget raise --by 1", options[rows[0]])
+        self.assertFalse([ln for ln in options if gone in ln])
+        rows = [i for i, ln in enumerate(options) if ln.startswith("|")
+                and "budget raise --by <n>" in ln]
+        self.assertEqual(len(rows), 1, "no single gate-option row for more rounds")
         gate = next(ln for ln in reversed(options[:rows[0] + 1])
                     if ln.startswith("|") and ln.split("|")[1].strip())
         self.assertTrue(gate.split("|")[1].strip().startswith("Ready for review"), gate)
-        self.assertTrue(label in self.section(tables, "The iteration budget"),
-                        f"{tables}'s iteration budget doesn't name {label!r}")
+        budget = self.section(tables, "The iteration budget")
+        self.assertIn("budget raise", budget)
+        self.assertNotIn(gone, budget)
         stop_7 = next(ln for ln in self.section(tables, "Stop conditions").splitlines()
                       if ln.startswith("| 7 |"))
         self.assertIn("twice", stop_7)
         self.assertRegex(stop_7, r"(?i)\bturn")
 
-    def test_the_evals_expect_the_fourth_answer_and_cover_answering_it_and_a_hand_commit(
+    def test_the_evals_expect_four_ready_answers_and_cover_more_rounds_and_a_hand_commit(
             self):
-        label = "Add a round and fix it"
         evals = json.loads((ROOT_DIR / "skills" / "auto-dev" / "evals" / "evals.json")
                            .read_text(encoding="utf-8"))["evals"]
+        self.assertNotIn("Add a round and fix it", json.dumps(evals))
         eight = next(e for e in evals if e["id"] == 8)
-        self.assertTrue([x for x in eight["expectations"] if label in x],
-                        eight["expectations"])
+        self.assertTrue([x for x in eight["expectations"] if "exactly four answers" in x
+                         and "budget raise" in x], eight["expectations"])
         new = [e for e in evals if e["id"] > 45]  # 45 was the last before this change
-        answered = [e for e in new if label in json.dumps(e)]
+        answered = [e for e in new if "budget raise --by 1" in json.dumps(e)]
         self.assertTrue(answered, [e["id"] for e in new])
         by_hand = [e for e in new if e not in answered and re.search(
             r"(?i)commit\w*[^.]*\bby hand\b|\bby hand\b[^.]*commit|git commit",
