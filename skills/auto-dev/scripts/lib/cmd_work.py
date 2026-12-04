@@ -1134,8 +1134,10 @@ def return_problems(worker, data, mode=None):
         data["status"] = status
     allowed = briefs.MODE_RESULTS.get((worker, mode)) or briefs.RESULTS.get(worker, set())
     if "next" in data:
-        nxt = word(data.get("next")).upper()
-        data["next"] = nxt if nxt.lower() not in NONE_WORDS else "none"
+        raw = "" if data.get("next") is None else str(data.get("next"))
+        # A none-word is read whole, before its first word: `n/a` is none.
+        data["next"] = "none" if raw.strip(" `*_\"'").lower() in NONE_WORDS \
+            else word(raw).upper()
     nxt = data.get("next")
     if status == "ok" or nxt not in (None, "none"):
         if nxt not in allowed:

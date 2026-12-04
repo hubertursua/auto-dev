@@ -1790,6 +1790,15 @@ class RecordTest(WorkCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("holds no result", r.stdout)
 
+    def test_a_none_word_reads_as_none_whole(self):
+        # `n/a` is none, not the word `n`: a blocked return with it records.
+        for nxt in ("n/a", "**N/A**", "-", "null"):
+            with self.subTest(nxt=nxt):
+                self.returned("coder", 1, status="blocked", next=nxt)
+                r = self.cmd("record", "coder", "1")
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn("next: none", r.stdout)
+
     def test_only_the_result_block_is_read_never_the_prose_around_it(self):
         # Prose above the block names a key too: the block alone counts.
         self.write("returns/coder-1.json",
