@@ -205,26 +205,36 @@ inventory rows it touches, since line numbers move.
    - The coder's BLOCKED step after the planner has settled it once (stop 22)
      gets one more planner decision before the user.
    - As built: a missing result goes through `pending_briefs`, since `next`
-     never records a job with no result file: once a send of the brief is
-     neither waited for nor answered (`--reissue`, three hours, or a MISSING
-     refusal from `record`), and the plugin's hook saw that send's agent stop
-     (a tokens line for its job since the send, `nudge_agent`), the same brief
-     goes out again on a `CONTINUE` line to that agent, asking it to write the
-     result file from the work it did (`cmd_work.nudge_prompt`, which a fresh
-     spawn reads as the whole job). One ask per send, in this session only,
-     with `continue_workers` on; it doesn't count toward stop 7's three
+     never records a job with no result file. Once the plugin's hook has seen
+     a send's agent stop (a tokens line for its job since the send,
+     `stopped_agent`), `in_flight` no longer waits for it, so the `next` right
+     after the Agent tool returns acts on it, with no `--reissue`. The same
+     brief then goes out again on a `CONTINUE` line to that agent, asking it
+     to write the result file from the work it did (`cmd_work.nudge_prompt`,
+     which a fresh spawn reads as the whole job). One ask per send, in this
+     session only, with `continue_workers` on, and only when `record` refused
+     it, if at all, as MISSING; it doesn't count toward stop 7's three
      spawns, and `metrics.json` lists it as an attempt of the same brief
      offered to its own job. Without the hook (no plugin install) `next`
-     can't tell the agent stopped or name it, so nothing changes there. The
-     second `blocked` goes back through the step that spawns the worker:
-     `not_ok` lets it through once when the job may be continued, and
-     `spawn_many` offers the new brief to the worker that returned it, whose
-     `previous_issues` is `cmd_work.BLOCKED_AGAIN`. The why lines are in the
-     worker's reply, which no script sees, so the text points that worker at
-     the reason it gave; a fresh spawn gets the same text without it. The
-     reviewer's own stop for two non-ok returns (13) and the fixer are left
-     as they were. The third bullet was done by the budget and decisions PR
-     (#170: up to three planner decisions), so this item doesn't repeat it.
+     can't tell the agent stopped or name it, so nothing changes there;
+     setup's workers (the profiler before the run exists) are never asked.
+     The second `blocked` goes back through the step that spawns the worker:
+     `not_ok` lets it through once (`send_back`: `continue_workers` on,
+     `cmd_work.blocked_twice`, and not already sent back along the job's
+     retries), `write_brief` gives the new brief `cmd_work.BLOCKED_AGAIN` and
+     marks it `sent_back`, and `spawn_many` offers it to the worker that
+     returned the second `blocked` when that worker is of this session; after
+     a checkpoint it goes to a fresh spawn, so a checkpoint can't turn the
+     send-back into a stop. A third `blocked` is stop 6, reported as three
+     times running. The lookup is never sent back (no step re-spawns it, the
+     orchestrator briefs each one), and the streak skips the fixer's and the
+     reviewer's results (`cmd_work.OWN_STOPS`, shared with `not_ok`). The why
+     lines are in the worker's reply, which no script sees, so the text points
+     that worker at the reason it gave; a fresh spawn gets the same text
+     without it. The reviewer's own stop for two non-ok returns (13) and the
+     fixer are left as they were. The third bullet was done by the budget and
+     decisions PR (#170: up to three planner decisions), so this item doesn't
+     repeat it.
 7. **C9: `record` checks substance, not form.** It refuses a result only when
    the artifact is missing or invalid, reads the counts from the files the
    worker wrote instead of cross-checking the numbers it returned, and parses

@@ -667,5 +667,5 @@ cannot run a scoped subset in seconds. `continue_workers` (default `true`)
 lets `next` send a follow-up job to the worker that did the job before it, in
 the same session (its `CONTINUE` line, `SKILL.md`'s _The loop_), and the same
 way ask a worker that ended with no result file to write it, or send a job
-blocked twice running back to its worker once; `false` sends every job to a
-fresh spawn, and a second `blocked` stops.
+blocked twice running back once; `false` sends every job to a fresh spawn,
+and a second `blocked` stops.

@@ -164,8 +164,9 @@ send is refused, spawn the `AGENT` with the same `PROMPT` as usual; the
 never offers a judge's later look (only a retry of the same job it refused or
 cut off), or a worker from an earlier session. The same line asks a worker
 that ended without its result file to write it (its own job, with its agent
-ID), and sends a job blocked twice running back to the worker that returned
-it: handle both the same way, before `next` re-spawns it or stops.
+ID; it comes on the `next` right after the worker returns), and sends a job
+blocked twice running back to the worker that returned it: handle both the
+same way, before `next` re-spawns it or stops.
 
 **A stop** is not final. Some stops are the user's call by design: a worker
 found a PLAN.md condition wrong or missing, or the acceptance tester ruled a

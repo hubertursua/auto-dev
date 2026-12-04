@@ -543,10 +543,11 @@ BLOCKED_ONCE = ("Your last spawn for this job returned `blocked`, and the run sp
 
 # A worker blocked twice running on the same job is sent back once, to the
 # worker that returned the second one (cmd_next.not_ok), before stop 6.
-BLOCKED_AGAIN = ("Your last two spawns for this job returned `blocked`. The run sends "
-                 "it back to you once before it stops and asks the user. The reason "
-                 "you gave above your last result block still stands, so don't try the "
-                 "same thing again: find another way to do the step. For a command "
+BLOCKED_AGAIN = ("The last two spawns for this job returned `blocked`. The run sends "
+                 "it back once more before it stops and asks the user. If you returned "
+                 "the last one, the reason you gave above its result block still "
+                 "stands, so don't try the same thing again: find another way to do "
+                 "the step. For a command "
                  "that was refused, use the form your instructions give for it "
                  "(`autodev.py run` where they name it), write it out in full (literal "
                  "paths, `git -C <path>`, no shell variable or `$(…)`), or use another "
@@ -555,17 +556,30 @@ BLOCKED_AGAIN = ("Your last two spawns for this job returned `blocked`. The run 
                  "`blocked` again only when no other way exists, and say what you "
                  "tried.")
 # Workers whose own step handles a second blocked or failed return: not_ok
-# leaves them out, so they are never sent back.
+# leaves them out, and so does reading a blocked streak (blocked_last).
 OWN_STOPS = ("fixer", "reviewer")
+# Never sent back: OWN_STOPS, and the lookup, which no step spawns again (the
+# orchestrator briefs each one itself), so a second blocked stops (stop 6).
+NEVER_SENT_BACK = OWN_STOPS + ("lookup",)
+
+
+def streak_log(state, worker):
+    """The log since the last resume or lifting retry that a blocked streak of
+    `worker` reads: without OWN_STOPS' results (their own steps handle them),
+    unless `worker` is one."""
+    lifted = max(state.get("resumed_seq", 0), state.get("lifted_seq", 0))
+    return [e for e in sorted((e for e in state.get("log") or [] if not e.get("aside")),
+                              key=lambda e: e.get("seq", 0))
+            if e.get("seq", 0) > lifted
+            and (e.get("worker") == worker or e.get("worker") not in OWN_STOPS)]
 
 
 def blocked_last(state, worker, mode=None):
     """Whether the newest result since the last resume is this worker's (in
-    `mode`), blocked. The same worker's results in another mode are skipped."""
-    lifted = max(state.get("resumed_seq", 0), state.get("lifted_seq", 0))
-    log = [e for e in state.get("log") or []
-           if e.get("seq", 0) > lifted
-           and not (e.get("worker") == worker and e.get("mode") != mode)]
+    `mode`), blocked. The same worker's results in another mode are skipped,
+    and so are OWN_STOPS' (streak_log)."""
+    log = [e for e in streak_log(state, worker)
+           if not (e.get("worker") == worker and e.get("mode") != mode)]
     return bool(log) and log[-1].get("worker") == worker and \
         log[-1].get("status") == "blocked"
 
@@ -573,13 +587,12 @@ def blocked_last(state, worker, mode=None):
 def blocked_twice(state, worker, mode=None):
     """Whether this worker's two newest results in `mode` since the last
     resume are both blocked, the newest being the newest result (blocked_last):
-    the job then goes back once to the worker that returned it (BLOCKED_AGAIN).
-    Never for OWN_STOPS."""
-    if worker in OWN_STOPS or not blocked_last(state, worker, mode):
+    the job then goes back once more (BLOCKED_AGAIN), to the worker that
+    returned it when it can be reached. Never for NEVER_SENT_BACK."""
+    if worker in NEVER_SENT_BACK or not blocked_last(state, worker, mode):
         return False
-    lifted = max(state.get("resumed_seq", 0), state.get("lifted_seq", 0))
-    same = [e for e in state.get("log") or [] if e.get("seq", 0) > lifted
-            and e.get("worker") == worker and e.get("mode") == mode]
+    same = [e for e in streak_log(state, worker)
+            if e.get("worker") == worker and e.get("mode") == mode]
     return len(same) >= 2 and same[-2].get("status") == "blocked"
 
 
@@ -805,6 +818,9 @@ def write_brief(state, where, worker, mode, given, retry=None, note=None):
             # A capped re-spawn of this brief carries them on (`note`).
             entry["carried"] = carried
         watch_spec(state, ad, worker, retry, entry)
+        if previous == BLOCKED_AGAIN:
+            # The one send-back of a job blocked twice: a third blocked stops.
+            entry["sent_back"] = True
         if retry is None and worker == "coder":
             # A check line broken already is not this worker's doing.
             entry["broken"] = guard_locations(state)
