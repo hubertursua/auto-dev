@@ -883,7 +883,8 @@ the Build stage's gate, and stops when it is still red after that. When
     configuration, a lockfile or `.auto-dev.yml` it made at your words is
     shown at the gate too, and so is every dependency manifest it changed
     (a manifest also holds scripts, so the script shows one rather than
-    refusing it).
+    refusing it) and a change to the run's settings, each setting with its
+    old and new value.
     `record` refuses its report if it leaves out a file it changed, the
     run's settings in `state.json` included, or if its list of changes
     beyond your words is missing, malformed, or holds one that needed your

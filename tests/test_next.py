@@ -12052,6 +12052,15 @@ class OverrideTest(OverrideCase):
         self.assertEqual(state["settings"]["gate"][0]["command"], command)
         fix = state["overrides"][-1]
         self.assertEqual((fix["status"], fix["changed"]), ("fixed", [".auto-dev/state.json"]))
+        # Shown at the gates and in the PR, each setting with its old and new value.
+        old = before["gate"][0]["command"]
+        why = (f"the run's settings changed: settings.gate[0].command: {json.dumps(old)} "
+               f"→ {json.dumps(command)}")
+        self.assertEqual(fix["consented"], [{"path": ".auto-dev/state.json", "setting": True,
+                                             "why": why}])
+        lines = [line for _, line in self.overrides().beyond_items(state, live=set())]
+        self.assertTrue(any(ln.startswith("The fixer changed `.auto-dev/state.json` (at a stop")
+                            and ln.endswith(why) for ln in lines), lines)
         # The new gate command ran (quality_gate above): a run counts only for its gate.
 
     def test_a_fixer_settings_change_is_put_back_when_it_does_not_fix(self):

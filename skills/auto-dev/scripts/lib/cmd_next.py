@@ -1073,7 +1073,7 @@ def fix_step(c):
     changed = fix_changes(c, brief)
     beyond = fixer_beyond(fix["report"])
     fix.update({"status": "fixed", "changed": changed, "beyond": beyond,
-                "consented": consented(c, changed, beyond),
+                "consented": consented(c, changed, beyond, brief),
                 "spec_changed": any(p.endswith("/PLAN.md")
                                     for p in changed)})
     stop_ = fix["stop"]
@@ -1113,14 +1113,17 @@ def scratch(c):
     return tree_guard.scratch(c.wt, c.ad) or ".auto-dev"
 
 
-def consented(c, changed, beyond):
+def consented(c, changed, beyond, brief):
     """[{path, why}]: what the fixer changed that the gates show beside its
     list beyond the instruction: each dependency manifest it changed, listed
     beyond the instruction or not (a new dependency or only a script: no
-    script can tell), and each change to CI's configuration, a lock file or
+    script can tell); each change to CI's configuration, a lock file or
     `.auto-dev.yml` it did not list there, so made at the user's words, which
-    the script can't read. The contract's own changes (PLAN.md, the check
-    files) are shown as contract changes instead."""
+    the script can't read; and a change to the run's settings in state.json
+    (a quality-gate check's command), each setting with its old and new value
+    (`setting`: shown whatever the branch's change holds). The contract's own
+    changes (PLAN.md, MANIFEST.md, the check files) are shown as contract
+    changes instead."""
     try:
         checks = cmd_work.check_paths(c.state, c.ad)
     except art.ArtifactError as exc:
@@ -1139,7 +1142,36 @@ def consented(c, changed, beyond):
         why = overrides.needs_consent(path, scratch(c), checks)
         if why:
             out.append({"path": path, "why": why})
+    before = brief.get("settings")
+    if before is not None and c.state.get("settings") != before:
+        moved = setting_changes(before, c.state.get("settings") or {})
+        out.append({"path": f"{scratch(c)}/state.json", "setting": True,
+                    "why": "the run's settings changed: " + "; ".join(moved)})
     return out
+
+
+def setting_changes(old, new, at="settings"):
+    """Each setting that differs, as `settings.gate[1].command: "a" → "b"`:
+    dicts by key and lists of one length by position, down to the values
+    that changed, each shown at most 120 characters."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        return [line for k in sorted(set(old) | set(new), key=str)
+                for line in setting_changes(old.get(k, MISSING), new.get(k, MISSING),
+                                            f"{at}.{k}")]
+    if isinstance(old, list) and isinstance(new, list) and len(old) == len(new):
+        return [line for i, (a, b) in enumerate(zip(old, new))
+                for line in setting_changes(a, b, f"{at}[{i}]")]
+    if old == new:
+        return []
+
+    def shown(value):
+        text = "(not set)" if value is MISSING else json.dumps(value, ensure_ascii=False)
+        return text if len(text) <= 120 else text[:119] + "…"
+
+    return [f"{at}: {shown(old)} → {shown(new)}"]
+
+
+MISSING = object()  # a setting one side doesn't have
 
 
 def fixer_beyond(report):

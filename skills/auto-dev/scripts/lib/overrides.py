@@ -614,7 +614,7 @@ def beyond_items(state, whose="your", live=None):
         made = [(b, f" beyond {whose} instruction") for b in o.get("beyond") or []] + [
             (b, "") for b in o.get("consented") or []]
         for b, how in made:
-            if live is None or b["path"] in live:
+            if live is None or b.get("setting") or b["path"] in live:
                 line = (f"The fixer changed `{b['path']}`{how} ({where}: \"{first}\"): "
                         f"{b['why']}")
                 out.append((o["k"], line))
