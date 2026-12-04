@@ -31,9 +31,12 @@ Its status, from the run's own records:
             reasons; the question is settled by it
   answered  the user named it (its D code) in a Fix these first answer that
             the fixer carried out
-  kept      the PR was marked ready with it on the gate (`questions_seen`,
-            {key: digest}, saved each time the ready-for-review gate is
-            asked): going on keeps the planner's reading, or PLAN.md as written
+  kept      the user marked the PR ready with it on the gate: going on keeps
+            the planner's reading, or PLAN.md as written. `questions_seen`
+            ({key: digest}) holds the open ones the ready-for-review gate
+            showed when it was last asked; `gate ready proceed` adds them to
+            `questions_kept`, which a later ask (a commit before the PR is
+            marked ready) never drops
   open      none of these: the ready-for-review gate asks it; the main gate
             asks one raised since
 
@@ -190,8 +193,8 @@ def items(state, ad):
     blocks = contract.plan_parts(ad)[1]
     sealed = (state.get("contract") or {}).get("conditions") or {}
     said = answered(state)
-    seen = state.get("questions_seen") or {}
-    kept = ready_proceeded(state)
+    kept_ones = state.get("questions_kept") or {}
+    proceeded = ready_proceeded(state)
     out, latest = [], {}
     for q in sorted(questions, key=lambda q: q.get("seq", 0)):
         if q["kind"] == READING:
@@ -209,10 +212,10 @@ def items(state, ad):
             moved = q["id"] != MISSING and q.get("block") is not None and \
                 blocks.get(q["id"]) != q["block"]
         q["status"] = ("changed" if moved else "answered" if q["key"] in said
-                       else "kept" if kept and seen.get(q["key"]) == q["digest"]
+                       else "kept" if kept_ones.get(q["key"]) == q["digest"]
                        else "open")
         q["words"] = said.get(q["key"], "")
-        q["after_ready"] = kept  # an open one raised after the PR was marked ready
+        q["after_ready"] = proceeded  # an open one raised after the PR was marked ready
         same = (q["kind"], q["id"] if q["id"] != MISSING else q.get("why"))
         if same in latest:  # a later one on the same condition replaces it
             out.remove(latest[same])
@@ -227,15 +230,20 @@ def open_items(state, ad):
 
 # ---------------------------------------------------------------- shown to people
 
+def quoted(text, missing):
+    return f"\"{short(text)}\"" if str(text or "").strip() else missing
+
+
 def what(q):
     """One line saying what the question is, with no answer."""
     if q["kind"] == READING:
-        other = f"\"{short(q.get('other'))}\"" if q.get("other") else \
-            "the other reading in acceptance/AMBIGUOUS.md"
+        other = quoted(q.get("other"), "the other reading in acceptance/AMBIGUOUS.md")
+        tested = quoted(q.get("tested"), "the reading the acceptance tester tested "
+                                         "(acceptance/AMBIGUOUS.md)")
         if q.get("chosen") == "other":
-            built, alt = other, f"\"{short(q.get('tested'))}\""
+            built, alt = other, tested
         else:
-            built, alt = f"\"{short(q.get('tested'))}\"", other
+            built, alt = tested, other
         who = ("the planner chose" if q.get("chosen") else
                "the planner's decisions in a row didn't settle it for the acceptance "
                "tester, so its reading stands:")
@@ -294,8 +302,9 @@ def pr_line(q):
     if q["kind"] == READING:
         built = q.get("other") if q.get("chosen") == "other" else q.get("tested")
         alt = q.get("tested") if q.get("chosen") == "other" else q.get("other")
-        head = (f"Condition {q['id']} reads two ways: built as \"{short(built)}\""
-                + (f", not \"{short(alt)}\"" if alt else ""))
+        head = (f"Condition {q['id']} reads two ways: built as "
+                + quoted(built, "one of its readings") + (f", not {quoted(alt, '')}"
+                                                          if str(alt or "").strip() else ""))
     elif q["id"] == MISSING:
         head = (f"The review found a requirement missing from the plan: "
                 f"{short(q.get('why'))}; built without it")

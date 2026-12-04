@@ -1037,6 +1037,12 @@ class PlanTest(NextCase):
         self.assertTrue(questions.gate_line(q).startswith(
             "Condition P2 reads two ways, and the planner chose \"b\", not \"a\": the "
             "checks and the build follow it. Keep it"), questions.gate_line(q))
+        # Once the checks are sealed, a change to the condition settles it.
+        self.assertIn("P2", self.state()["contract"]["conditions"])
+        plan = self.dir / "PLAN.md"
+        plan.write_text(plan.read_text().replace("earliest first", "newest first"))
+        (q,) = questions.items(self.state(), self.dir)
+        self.assertEqual(q["status"], "changed")
 
     def test_an_ambiguous_condition_read_the_tester_s_way_goes_on(self):
         self.planned()
@@ -3072,6 +3078,80 @@ class ShipTest(NextCase):
             "  #D1  Raised since the ready-for-review gate: The review (reviewer #90) "
             "finds condition #P2 wrong as written: the ticket asks for the newest first. "
             "The build meets it as written. Merging keeps PLAN.md as written"))
+
+    def spec_question_at_the_gate(self, text="- condition 2: the ticket asks for the "
+                                             "newest first\n"):
+        """The draft PR, a review pass raising `text`, and the ready gate
+        asked: returns (the gate's output, lib.questions)."""
+        self.draft_pr()
+        self.review_pass(problems=text)
+        self.refresh_body()
+        out = self.next(5)
+        self.assertIn("ready gate", out["QUESTION"])
+        sys.path.insert(0, str(SCRIPTS))
+        return out, import_module("lib.questions")
+
+    def test_a_question_kept_at_the_ready_gate_stays_kept_when_the_gate_comes_again(self):
+        # A commit between Mark ready and `gh pr ready` asks the gate again:
+        # it shows only open questions, and the ones kept stay kept.
+        _, questions = self.spec_question_at_the_gate()
+        r = self.autodev("gate", "ready", "proceed", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        state = self.state()
+        state.pop("questions_seen")  # what the gate asked again saves
+        self.write_state(state)
+        (q,) = questions.items(self.state(), self.dir)
+        self.assertEqual(q["status"], "kept")
+
+    def test_a_fix_the_fixer_proposed_otherwise_carries_the_question_it_named(self):
+        _, _ = self.spec_question_at_the_gate()
+        key = self.state()["questions"][0]["key"]
+        r = self.autodev("gate", "ready", "fix", "--reason", "change #D1 to newest first",
+                         "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        state = self.state()
+        state["overrides"][-1]["status"] = "proposed"  # the fixer asked consent
+        self.write_state(state)
+        r = self.autodev("gate", "ready", "fix", "--reason",
+                         "do what the fixer's report proposes", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.state()["gates"][-1]["questions"], [key])
+
+    def test_a_question_drops_out_when_its_condition_changes_or_its_result_is_aside(self):
+        _, questions = self.spec_question_at_the_gate()
+        body = (self.dir / "pr-body.md").read_text()
+        self.assertIn("Questions on the requirements, built as stated and left for the "
+                      "user to decide:", body)
+        self.assertIn("No change: the requirements and their tests are as they were", body)
+        (q,) = questions.items(self.state(), self.dir)
+        self.assertEqual(q["status"], "open")
+        # A later one on the same condition replaces it.
+        state = self.state()
+        state["questions"].append({**state["questions"][0], "key": "spec:reviewer-90:P2",
+                                   "job": ["reviewer", 90], "why": "newer words",
+                                   "seq": 10 ** 6})
+        self.write_state(state)
+        (q,) = questions.items(self.state(), self.dir)
+        self.assertEqual(q["why"], "newer words")
+        # Its result set aside (a retry): gone, and the earlier one back.
+        state = self.state()
+        state["questions"].pop()
+        next(e for e in state["log"] if e["worker"] == "reviewer")["aside"] = 1
+        self.write_state(state)
+        self.assertEqual(questions.items(self.state(), self.dir), [])
+        next(e for e in state["log"] if e["worker"] == "reviewer").pop("aside")
+        self.write_state(state)
+        # The condition changed since it was raised: settled by that change.
+        plan = self.dir / "PLAN.md"
+        plan.write_text(plan.read_text().replace("earliest first", "newest first"))
+        (q,) = questions.items(self.state(), self.dir)
+        self.assertEqual(q["status"], "changed")
+        # A PLAN.md that can't be read: the gate exits 2, never shows none.
+        plan.write_text("# Plan\n")
+        cmd_review = import_module("lib.cmd_review")
+        with self.assertRaises(import_module("lib.output").Fail) as raised:
+            cmd_review.question_items(self.state(), self.dir)
+        self.assertEqual(raised.exception.code, 2)
 
     def test_a_question_named_in_a_fix_at_the_ready_gate_is_answered(self):
         # The user answers the reviewer's spec problem with Fix these first,

@@ -375,8 +375,8 @@ longer used).
   change can meet them together. Later reviewers are told each question
   raised (in `spec_kept`), the PR description lists each with your answer,
   and the main gate asks only one raised since. None costs a round. state.json
-  gains `questions` and `questions_seen`, and a ready gate's fix answer its
-  `questions`. A 6.0 run in flight resumes: one stopped at #20 goes on, and
+  gains `questions`, `questions_seen` and `questions_kept`, and a ready
+  gate's fix answer its `questions`. A 6.0 run in flight resumes: one stopped at #20 goes on, and
   the reviewer's problems are asked at the ready-for-review gate instead (none
   was marked blocking before); one stopped at #22 on a condition that reads
   two ways goes on with the tester's reading, asked at the gate the same way.

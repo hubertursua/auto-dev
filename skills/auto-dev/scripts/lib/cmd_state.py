@@ -46,7 +46,9 @@ the user named what to fix before the PR leaves draft, in --reason, which it
 needs; the fixer does that, then the quality gate, a commit and a review pass
 run, and the gate is asked again; no round is spent; each question on the
 contract its words name by code, lib/questions.py, is recorded with the
-answer, and is answered once the fixer carries the fix out), leave (jira
+answer (an answer that accepts the fixer's proposal and names none keeps
+those of the fix it proposed for), and is answered once the fixer carries
+the fix out; `proceed` keeps each question the gate showed), leave (jira
 only: start work but leave Jira alone), already (jira only: the ticket is in
 progress already, so start work without moving it now; later milestones move
 it as after proceed), keep (cleanup: keep the worktree). `hold` marks the
@@ -299,8 +301,18 @@ def gate(args):
         # once the fixer carries the fix out, each is answered.
         named = [saved["questions"][c] for c in key or {}
                  if c in (saved.get("questions") or {})]
+        last = overrides.gate_fix_result(state)
+        if not named and last and last.get("status") == "proposed":
+            # Accepting the fixer's proposal ("do what the fixer's report
+            # proposes") names no code: the questions the fix it proposed for
+            # named carry over.
+            named = next((g.get("questions") or [] for g in state["gates"]
+                          if g.get("gate") == "ready" and g.get("seq") == last["seq"]), [])
         if named:
             entry["questions"] = named
+    if args.gate == "ready" and choice == "proceed" and state.get("questions_seen"):
+        # Marking the PR ready keeps each question the gate showed open.
+        state.setdefault("questions_kept", {}).update(state["questions_seen"])
     if args.report and args.gate != "base":
         raise Fail("--report is for `gate base` only", FAILED, "ERROR")
     if args.gate == "base":

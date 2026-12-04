@@ -457,10 +457,12 @@ inventory rows it touches, since line numbers move.
      change meets them together (keep/revise/retry answers as before). The
      gate line says what the build follows and how to change it: going on
      keeps it (`questions_seen`, {key: digest}, saved each ask, like
-     `contract_seen`/`beyond_seen`; kept = seen and the last ready answer is
-     proceed); Fix these first naming its D code records the question keys
-     on the gate entry (`gate_codes.questions` maps the codes), and once the
-     fixer carries the fix out it is `answered`, with the user's words; a
+     `contract_seen`/`beyond_seen`; `gate ready proceed` adds it to
+     `questions_kept`, which a later ask never drops); Fix these first naming
+     its D code records the question keys on the gate entry
+     (`gate_codes.questions` maps the codes; accepting the fixer's proposal
+     carries over the keys the proposed fix named), and once the fixer
+     carries the fix out it is `answered`, with the user's words; a
      question whose condition's block changed since (the sealed copy for a
      reading, the block when raised for a spec problem) is `changed` and
      drops out, the change showing as a contract change. A retried result's
