@@ -427,7 +427,14 @@ inventory rows it touches, since line numbers move.
      reaches only the Assumptions to check. The length check still counts the whole description,
      since GitHub's limit does; generated text that can't fit with every
      output block moved already fails at generate (`TOO-LONG`), so at publish
-     only text written since (or on GitHub) takes it over.
+     only text written since (or on GitHub) takes it over. A line holding one
+     of the description's own markers (`<!-- auto-dev…`) in what the
+     orchestrator wrote is refused (it would move the evidence block's or a
+     quoted region's bounds). Limit: a live description from before 5.3 has
+     its Assumptions moved into the evidence block by `merge_live`; those
+     moved lines may not line up with the live text in order, so they can be
+     read as the orchestrator's and linted. No 6.0 run publishes over such a
+     description except an old PR it adopts.
 9. **D11: contract questions at the ready-for-review gate.** The coder's
    changes to checks and conditions (item 3), a spec problem the reviewer
    raises, and the planner's chosen reading of an ambiguous condition become

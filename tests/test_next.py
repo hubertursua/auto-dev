@@ -3243,6 +3243,7 @@ class ShipTest(NextCase):
         out = self.next(0)
         self.assertIn("generated", self.state()["phase6"])
         self.assertNotIn("edited", self.state()["phase6"])  # not counted as an edit
+        self.assertIn("generated before this version", self.state()["notes"][-1]["text"])
         self.fill_write()
         self.after(out)
         self.assertEqual(self.state()["phase6"]["pr"], 12)
@@ -3260,6 +3261,16 @@ class ShipTest(NextCase):
         self.fill_write()
         self.after(out)
         self.assertEqual(self.state()["phase6"]["pr"], 12)
+
+    def test_a_marker_in_what_the_orchestrator_wrote_is_refused(self):
+        # An evidence-block marker in the Summary would move where the block
+        # starts: refused, and the orchestrator's to fix.
+        self.to_body()
+        self.fill_write("Due dates.\n<!-- auto-dev:evidence -->")
+        r = self.autodev("pr", "publish", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("own `<!-- auto-dev… -->` markers", r.stdout)
+        self.assertTrue(self.state()["phase6"]["publish_attempt"].get("own"))
 
     def edit_body(self):
         """Edit pr-body.md, the script's text, and have `pr publish` refuse it."""

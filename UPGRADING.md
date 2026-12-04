@@ -338,7 +338,7 @@ longer used).
   workers', the reviews' and your words, test names, commands and output,
   condition titles, the PR template's own text): its wording checks (a
   `.auto-dev/` path, a path from this machine, something that looks like a
-  secret; a run ID, pipeline term or evidence tier in the Assumptions to
+  secret, one of the description's own `<!-- auto-dev… -->` markers; a run ID, pipeline term or evidence tier in the Assumptions to
   check) read only the lines of the finished description that are neither
   `pr-body.md` as generated nor already on the PR. A box ticked is no edit;
   a generated line the orchestrator changed or copied into its own section

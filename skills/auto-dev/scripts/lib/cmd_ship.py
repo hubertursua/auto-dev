@@ -163,6 +163,9 @@ ID_USE_RE = re.compile(rf"(?<![\w/.-])({ID_FORM})(?![\w-])")
 # (cmd_pr.by_hand), quoted or not.
 QUOTED_RE = re.compile(r"<!-- auto-dev:quoted -->\n.*?^ *<!-- /auto-dev:quoted -->$",
                        re.MULTILINE | re.DOTALL)
+# A marker of the description's own (cmd_pr: the evidence block's, a quoted
+# region's, the closing `<!-- auto-dev -->`), which the orchestrator never writes.
+MARKER_LINE_RE = re.compile(r"<!--\s*/?auto-dev\b")
 # How the acceptance section of a draft opened with no evidence starts
 # (cmd_pr.not_verified writes it).
 NOT_VERIFIED_YET = "Not verified yet. The tests for these requirements"
@@ -936,6 +939,12 @@ def lint_parts(text, state, checklist=True, own=None):
                         f"commit {verified}")
     mine, words = own if own is not None else (text, block)
     wording = wording_problems(mine, words, state)
+    # One of the description's own markers in what the orchestrator wrote
+    # would move where the script finds a region (the evidence block's start
+    # or end, a quoted region, the closing line).
+    if own is not None and MARKER_LINE_RE.search(mine):
+        wording.append("holds one of the description's own `<!-- auto-dev… -->` markers: "
+                       "drop it")
     # A description written with no evidence yet lists no verdict.
     # Each line as generate writes it: the words elsewhere (a summary
     # sentence, a reason) don't stand in for a condition's own line.

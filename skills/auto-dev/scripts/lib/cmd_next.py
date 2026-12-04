@@ -4319,10 +4319,13 @@ def body_step(c, sha):
                 else "pr-write.md is gone: the description is generated again" if lost
                 else "the commit is pushed: the PR opens next" if reviewed is None else
                 "the reviews have settled: the PR's description gets them")
-        if edited:
+        if hand:
             st.add_note(c.state, f"{body.get('path')} was not the text generated (edited "
                         "by hand?): generated again; the orchestrator writes only "
                         "pr-write.md")
+        elif edited:
+            st.add_note(c.state, f"{body.get('path')} was generated before this version "
+                        "(it has no digest): generated again")
         path = cmd_pr.generate(c.state, c.ad, sha, reviewed=reviewed is not None,
                                ready=ready)
         # Generated again over an edit, for the same commit: the write pass it

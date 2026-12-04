@@ -197,8 +197,8 @@ heading; keep this line -->`, which stands for a heading: keep it too.
 In what you write, `pr publish`'s lint refuses: in the Assumptions to check
 (inside the evidence block), condition IDs (`P1`), finding IDs, words like
 "held-out" or "fail-to-pass", and evidence tiers; in every section, a
-`.auto-dev/` path, a path from this machine, or anything that looks like a
-secret. It reads only your words: the lines of the finished description that
+`.auto-dev/` path, a path from this machine, anything that looks like a
+secret, or one of the description's own `<!-- auto-dev… -->` markers. It reads only your words: the lines of the finished description that
 are neither the script's (`pr-body.md` as generated) nor already on the PR. A
 box you tick is no edit, and a line of the script's you change, or copy
 into your section, is yours. What the script wrote or quotes (test names,
@@ -230,7 +230,7 @@ Then run the `AFTER` line, `autodev.py pr publish`:
 | Exit | Do |
 |---|---|
 | 0 | published: run `next`. A failure to post the review findings (its `inline_comments` line) is saved; `next`'s final-report step names it |
-| 1 | IF it names a WRITE line or a problem in a section you wrote, fix them in `pr-write.md` and run it again. IF the title is still `<title>`, run `next`: it asks for it once more. IF it says `pr-body.md` is not the description `next` generated (`EDITED`), run `next`: it generates the description again and asks you to write your sections again. IF it names evidence from the running application (gone, changed or for other code), run `next`, which stops and asks the user how to go on. ELSE tell the user what it printed and stop |
+| 1 | IF it names a WRITE line or a problem in a section you wrote, fix them in `pr-write.md` and run it again. IF the title is still `<title>`, run `next`: it asks for it once more. IF it says `pr-body.md` is not the description `next` generated (`EDITED`), run `next`: it generates the description again, then asks you to write your sections again (before the PR opens) or to publish it (on an open PR); edited a second time for the same commit, it stops. IF it names evidence from the running application (gone, changed or for other code), run `next`, which stops and asks the user how to go on. ELSE tell the user what it printed and stop |
 | 2 | tell the user the error and stop |
 
 ## 6. Jira
