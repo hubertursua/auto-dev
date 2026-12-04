@@ -225,14 +225,15 @@ write the code judges that evidence against the diff.
   to one. The first tests commit also seals a copy of the contract in
   `state.json`, which never changes afterwards: each condition's whole
   block, the plan's Context and Assumptions, the risk tier and review
-  effort, every `MANIFEST.md` row, and the bytes of every file that commit
-  holds (the check files, and the fixtures or the build file registering
-  them that the tester lists). Every difference from it is the contract's
-  change: a sealed file changed anywhere (an assertion, an import, a mock,
-  a skip), added, removed or moved, a condition changed, added or removed,
-  a row, a lowered tier. The plan's build steps aren't sealed (the coder's
-  deviations cover them), nor is a helper the repo already had that a check
-  imports. The coder writes its own tests in other files. The
+  effort, every `MANIFEST.md` row, and the bytes of the files that commit
+  brought (the check files, and the new fixtures or helpers the tester
+  lists). Every difference from it is the contract's change: a sealed file
+  changed anywhere (an assertion, an import, a mock, a skip), added,
+  removed or moved, a condition changed, added or removed, a row, a lowered
+  tier. The plan's build steps aren't sealed (the coder's deviations cover
+  them), nor is a file the repo already had: a helper a check imports, or a
+  build file the tester edited to register a check (that edit shows in the
+  tests commit). The coder writes its own tests in other files. The
   acceptance tester (re-pointing checks after a plan revision) or the fixer
   (at your instruction) changes checks as a new tests commit, which is shown
   against the sealed copy like any other change.
@@ -672,7 +673,7 @@ runs while the change is reviewed. The pipeline pauses for approval:
 - before the PR leaves draft (the **ready-for-review gate**, once the reviews
   on the draft have settled; its summary lists first each change to the
   contract since the checks were sealed, each condition changed, added or
-    removed, each sealed file changed, added, removed or moved, each row and
+  removed, each sealed file changed, added, removed or moved, each row and
   each lowered tier, with the reasons given for it as it is now or "no
   reason given", for you to accept or
   have put back (*Fix these first*, naming it), so nothing merges without

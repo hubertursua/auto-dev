@@ -171,10 +171,11 @@ inventory rows it touches, since line numbers move.
      the contract in state.json's `contract` that never changes afterwards:
      each condition's whole block and the rest of those sections, Context
      and Assumptions, `Risk:` and `Review effort:`, every MANIFEST.md row,
-     and the bytes of every file that commit holds (the check files, in
-     files of their own, and the tester's Other files: fixtures, helpers, a
-     build file that registers a check). The build-plan sections and a
-     helper the repo already had are not sealed. Every difference from the
+     and the bytes of the files that commit brought (the check files, in
+     files of their own, and the new Other files the tester wrote:
+     fixtures, helpers). The build-plan sections and a file the repo
+     already had (a helper a check imports, a build file the tester edited
+     to register a check) are not sealed. Every difference from the
      copy is a contract change, shown with the reasons bound to it (each
      worker's result logs the items it moved with their new digest: the
      coder's deviations lines, a planner's or tester's brief, the user's

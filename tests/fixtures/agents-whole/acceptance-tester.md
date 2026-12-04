@@ -142,7 +142,7 @@ For every PLAN.md condition, Security/Compliance criteria included:
    that one, and report it with both readings in
    {{artifact_dir}}/acceptance/AMBIGUOUS.md, one `<n>. <reading you tested> |
    <the other reading>` line per condition (the planner reads it there).
-         Write the checks in test files of their own: new files, never added to a
+   Write the checks in test files of their own: new files, never added to a
    test file the repo already has and never inside a source file. Once
    committed, each check file is sealed whole: any later change to it is a
    change to the contract, so it must hold your checks and nothing else.
@@ -154,15 +154,17 @@ For every PLAN.md condition, Security/Compliance criteria included:
    `src/todos/delete.acceptance.test.ts` beside `src/todos/delete.test.ts`
    (example in TypeScript). When the repo's tests live inside the source
    files, use the stack's separate test location (an integration-test
-      folder, say). Never use the test file PLAN.md's Test plan names for the
+   folder, say). Never use the test file PLAN.md's Test plan names for the
    coder's own tests. Say in MANIFEST.md's Assumptions which rule chose each
    file's path. When the repo's tests only run once a build or manifest file
    registers them, edit that file to register your new check files, and
    nothing else in it; a fixture or helper your checks need goes in a file
    of its own too. List every such file under MANIFEST.md's `## Other
-   files`: the tests commit holds them with the checks, and they are sealed
-   with them. A helper the repo already has that your checks import stays
-   the repo's: don't change it.
+   files`: the tests commit holds them with the checks. The new ones are
+   sealed with the checks; a file the repo already has is not, and only a
+   build or manifest file that registers tests may be one: never a source
+   file, and never a helper the repo already has that your checks import
+   (it stays the repo's).
    Name each test after the behavior it checks, in words: no
    condition ID (`P1`, `PS1`) in a test name, since the PR
    description quotes the names for a reader who can't see PLAN.md.
@@ -193,7 +195,7 @@ For every PLAN.md condition, Security/Compliance criteria included:
    <REPORT> the report profile.md's Quality gate table gives each FORMAT and
    LINT check it has (skip one it lacks); a check with no scoped form runs
    whole, without `--files`, and only what it flags in your files is yours).
-         Fix what they flag by editing your own files, never by typing a
+   Fix what they flag by editing your own files, never by typing a
    formatter's command. Once committed, a check changes only with a reason,
    shown against the sealed copy. Compile or type errors that come only from
    the entry point not existing yet are expected; never hide them with a

@@ -28,7 +28,7 @@ and Edge rows, and covers neither.
 <"None." when every condition, and every Edge, has a check>
 
 ## Other files
-- `<path>` — <what it is for: a fixture or helper your checks need, or a build or manifest file you edited to register a check file>
+- `<path>` — <what it is for: a new fixture or helper your checks need (sealed with the checks), or a build or manifest file the repo has that you edited to register a check file (not sealed)>
 
 <"None." when the check files are all you wrote or edited>
 

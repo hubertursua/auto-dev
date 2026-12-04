@@ -211,7 +211,9 @@ def commit_tests(state, ad, only=None, before=None):
         # The seal: the contract as it is at the first commit, kept unchanged
         # from then on (lib/contract.py). A file it can't read stops the
         # commit: the run never goes on unsealed.
-        trial = {"worktree": wt}
+        # HEAD, before the commit, tells the repo's own files (one the tester
+        # edited to register a check) from the files the tester wrote.
+        trial = {"worktree": wt, "base": git(wt, "rev-parse", "HEAD").strip()}
         try:
             contract.seal(trial, ad)
         except contract.ContractError as exc:

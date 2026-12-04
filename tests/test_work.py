@@ -2928,7 +2928,8 @@ class ContractChangeRecordTest(WorkCase):
         self.assertIn(f"contract_diff: {self.dir / 'contract' / 'diff.md'}", brief)
         seal = self.state()["tests_commits"][0]
         self.assertTrue(seal["seal"])
-        self.assertIn(f"contract_seal: {seal['sha']}", brief)
+        self.assertIn(f"contract_seal: commit {seal['sha']}; `git -C {self.worktree} diff "
+                      f"{seal['sha']} -- <path>`", brief)
         whole = (self.dir / "contract" / "diff.md").read_text()
         self.assertIn(f"--- a/{DUE}", whole)
         self.assertIn("@@ -1,3 +1,33 @@", whole)
@@ -2946,6 +2947,10 @@ class ContractChangeRecordTest(WorkCase):
         (item,) = self.items()
         self.assertEqual(item["hunks"], ["(only the newline at its end changed)"])
         self.assertIn("(only the newline at its end changed)", contract.describe(item))
+        (self.worktree / DUE).write_text(text.rstrip("\n").replace("\n", "\r\n"))
+        (item,) = self.items()
+        self.assertEqual(item["hunks"],
+                         ["(only its line endings and the newline at its end changed)"])
 
     def test_a_moved_file_shows_its_rows_that_moved_or_went(self):
         self.seal()
@@ -2981,6 +2986,12 @@ class ContractChangeRecordTest(WorkCase):
         self.write_state(state)
         (item,) = contract.diff(self.state(), self.dir)
         self.assertIn("committed before auto-dev sealed the contract", contract.describe(item))
+        # Its reviewer brief names no commit it doesn't have.
+        n = self.job("reviewer", scope="first", tree="x")
+        brief = (self.dir / "briefs" / f"reviewer-{n}.md").read_text()
+        self.assertIn("contract_seal: no commit: this run's checks were committed before",
+                      brief)
+        self.assertNotIn("diff none", brief)
 
     def test_context_and_assumptions_are_sealed(self):
         self.seal()
@@ -2991,9 +3002,11 @@ class ContractChangeRecordTest(WorkCase):
         self.assertEqual((item["kind"], item["id"]), ("plan section changed", "Context"))
         self.assertIn("`+The list is archived nightly.`", contract.describe(item))
 
-    def test_the_tester_s_other_files_are_sealed_and_may_be_the_repo_s(self):
+    def test_the_tester_s_new_other_files_are_sealed_and_the_repo_s_are_not(self):
         # A build file that registers the new check file is the repo's own:
-        # the tester may edit it, lists it, and the seal holds it.
+        # the tester may edit it and lists it; its edit is in the tests
+        # commit, but it is not sealed, so a later coder edit to it is no
+        # contract change. A fixture the tester wrote is sealed.
         registry = self.worktree / "tests.list"
         registry.write_text("src/a.test.ts\n")
         self.sh("git", "add", "tests.list", cwd=self.worktree)
@@ -3003,20 +3016,129 @@ class ContractChangeRecordTest(WorkCase):
         self.sh("git", "fetch", "-q", "origin", cwd=self.worktree)
         manifest = self.dir / "acceptance" / "MANIFEST.md"
         manifest.write_text(MANIFEST + "\n## Other files\n- `tests.list` — registers the "
-                            "check files\n")
+                            "check files\n- `src/todos.fixture.json` — the todos the checks "
+                            "read\n")
         n = self.job("acceptance-tester", "write", scope="ALL CONDITIONS")
         self.checks(DUE, "src/sort.acceptance.test.ts")
         registry.write_text(f"src/a.test.ts\n{DUE}\n")
+        fixture = self.worktree / "src" / "todos.fixture.json"
+        fixture.write_text('[{"due": 1}]\n')
         self.returned("acceptance-tester", n, next="WRITTEN", checks="4", ambiguous="none")
         r = self.cmd("record", "acceptance-tester", str(n))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         r = self.cmd("commit-tests")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("tests.list", self.state()["tests_commits"][0]["paths"])
-        self.assertIn("tests.list", self.state()["contract"]["files"])
-        registry.write_text("src/a.test.ts\n")  # the registration taken out later
-        self.assertEqual([(i["kind"], i["path"]) for i in self.items()],
-                         [("check file changed", "tests.list")])
+        self.assertNotIn("tests.list", self.state()["contract"]["files"])
+        self.assertIn("src/todos.fixture.json", self.state()["contract"]["files"])
+        registry.write_text(f"src/a.test.ts\n{DUE}\nsrc/b.test.ts\n")  # the coder's own
+        self.assertEqual(self.items(), [])
+        fixture.write_text('[{"due": 2}]\n')
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import contract
+        (item,) = self.items()
+        self.assertTrue(contract.describe(item).startswith(
+            "Sealed file changed: `src/todos.fixture.json`"), contract.describe(item))
+        # A coder's brief names the sealed files.
+        n = self.job("coder", "build")
+        brief = (self.dir / "briefs" / f"coder-{n}.md").read_text()
+        self.assertIn(f"contract_files: `{DUE}`, `src/sort.acceptance.test.ts`, "
+                      "`src/todos.fixture.json`", brief)
+
+    def test_a_new_other_file_a_later_tests_commit_brings_is_added(self):
+        self.seal()
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text(manifest.read_text() + "\n## Other files\n- `src/late.fixture.json`"
+                            " — a fixture the repair needed\n")
+        (self.worktree / "src" / "late.fixture.json").write_text("[]\n")
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import contract
+        (item,) = self.items()
+        self.assertEqual((item["kind"], item["path"]), ("check file added",
+                                                        "src/late.fixture.json"))
+        self.assertEqual(contract.describe(item), "Sealed file added: `src/late.fixture.json`")
+
+    def test_a_row_naming_a_file_that_is_not_there_says_missing(self):
+        self.seal()
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text(manifest.read_text().replace(
+            "\n\n## Not automatable", '\n| 2 | sorted | `src/gone.test.ts` :: "sorts" | '
+            'Edge | unit | fail-to-pass | not run (added during the build) |'
+            '\n\n## Not automatable', 1))
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import contract
+        found = [i for i in self.items() if i["kind"] in contract.FILE_KINDS]
+        self.assertEqual([(i["kind"], i["path"]) for i in found],
+                         [("check file missing", "src/gone.test.ts")])
+        self.assertIn("missing: `src/gone.test.ts`", contract.describe(found[0]))
+        self.assertIn("not in the worktree", contract.describe(found[0]))
+
+    def test_a_reason_left_out_can_be_given_in_a_later_round(self):
+        # Coder #1 changes the check and gives no reason; the reviewer asks for
+        # one, and coder #2 only writes the line.
+        self.seal()
+        n = self.job("coder", "build")
+        self.edit("toBe(400)", "toBe(422)")
+        self.assertEqual(self.record(n).returncode, 0)
+        n = self.job("coder", "correction", corrections_file="the review's")
+        self.deviations(n, f"- check changed: `{DUE}` — the condition says 422\n")
+        r = self.record(n, 1)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        (item,) = self.items()
+        self.assertEqual([x["reason"] for x in item["reasons"]], ["the condition says 422"])
+        self.assertEqual(item["history"], [])
+
+    def test_a_respawn_keeps_the_reasons_the_first_spawn_wrote(self):
+        self.seal()
+        n = self.job("coder", "build")
+        self.edit("toBe(400)", "toBe(422)")
+        self.deviations(n, f"- check changed: `{DUE}` — the condition says 422\n")
+        r = self.record(n, 0)  # its count is wrong: refused
+        self.assertNotEqual(r.returncode, 0)
+        r = self.cmd("brief", "coder", "--mode", "build", "--retry", str(n))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        m = int(Path(r.stdout.split("BRIEF:")[1].split()[0]).stem.rsplit("-", 1)[1])
+        r = self.record(m, 0)  # the re-spawn writes no deviations of its own
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        (item,) = self.items()
+        self.assertEqual([(x["reason"], x["by"]) for x in item["reasons"]],
+                         [("the condition says 422", f"coder #{n}")])
+
+    def test_a_move_s_reason_covers_its_rows_at_the_new_path(self):
+        self.seal()
+        moved = "src/due2.acceptance.test.ts"
+        n = self.job("coder", "build")
+        (self.worktree / moved).write_text((self.worktree / DUE).read_text())
+        (self.worktree / DUE).unlink()
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text(manifest.read_text().replace(DUE, moved))
+        self.deviations(n, f"- check moved: `{DUE}` to `{moved}` — beside its siblings\n")
+        r = self.record(n, 1)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        items = self.items()
+        self.assertIn(("row added", moved), [(i["kind"], i["path"]) for i in items])
+        for i in items:
+            self.assertEqual([x["reason"] for x in i["reasons"]], ["beside its siblings"],
+                             i["kind"])
+
+    def test_a_long_line_is_cut_in_the_description(self):
+        # One changed line far longer than a description may be: each place
+        # shows it cut, and the whole is in contract/diff.md.
+        self.seal()
+        (self.worktree / DUE).write_text("x" * 200000 + "\n")
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import cmd_pr, cmd_ship, contract
+        items = contract.with_reasons(self.state(), self.dir)
+        body = cmd_pr.Body()
+        cmd_pr.contract_section(body, items)
+        for line in cmd_pr.test_changes({"integrity": []}, "", "abc", "abc", self.worktree,
+                                        [i for i in items if i["kind"] in contract.FILE_KINDS]):
+            body.text(line)
+        shown = body.render()[0]
+        self.assertLess(len(shown), cmd_ship.BODY_LIMIT)
+        self.assertLess(max(len(ln) for ln in shown.splitlines()), 600)
+        whole = contract.full_diff(items)
+        self.assertIn("x" * 200000, whole)
 
     def test_the_description_lists_every_kind_of_change_a_gate_does(self):
         # Whatever a gate lists, the description lists: here a condition

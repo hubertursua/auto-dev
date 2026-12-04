@@ -295,6 +295,18 @@ def tester_untouched_issues(state, ad, n):
             "worktree as it was. Put each back"]
 
 
+def seal_text(state):
+    """The reviewer's contract_seal slot: the commit that sealed the checks,
+    and how to see a sealed file's change against it; for a run whose checks
+    were committed before the seal existed, that it has none."""
+    sha = contract.seal_commit(state)
+    if not sha:
+        return ("no commit: this run's checks were committed before auto-dev sealed the "
+                "contract")
+    return (f"commit {sha}; `git -C {state['worktree']} diff {sha} -- <path>` shows a "
+            "sealed file's change since")
+
+
 def check_files(ad):
     """The files MANIFEST.md names, sorted: those that hold acceptance checks,
     and the other files the tester wrote or edited for them (its `## Other
@@ -475,7 +487,9 @@ def auto_values(worker, n, state, ad, mode):
         # Only the reviewer's brief names it: the diff reads every check file.
         "contract_changes": changes_text(state, ad) if worker == "reviewer" else "none",
         "contract_diff": str(ad / contract.DIFF_FILE),
-        "contract_seal": contract.seal_commit(state) or "none",
+        "contract_seal": seal_text(state),
+        "contract_files": ", ".join(f"`{p}`" for p in sorted(
+            (state.get("contract") or {}).get("files") or {})) or "none",
         "contract_kept": contract.kept_text(state),
     }
     return values

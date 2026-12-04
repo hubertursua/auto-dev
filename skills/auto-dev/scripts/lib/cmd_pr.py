@@ -1709,21 +1709,27 @@ def test_changes(ev, url, sha, cut, wt, changes=(), excused=()):
     lines = []
     for change in changes:
         path = change.get("to") or change["path"]
-        removed = change["kind"] == contract.FILE_REMOVED
+        removed = change["kind"] in (contract.FILE_REMOVED, contract.FILE_MISSING)
         target = link(url, cut if removed else sha, path)
+        # The same reasons, flag and lines the contract section shows.
         reasons = change.get("reasons") or []
-        why = ("because " + "; ".join(f"{r['reason']} ({r['by']})" for r in reasons)
-               if reasons else "no reason given")
-        what = {contract.FILE_CHANGED: "a file of tests written before the code, changed "
+        why = ("because " + contract.said(reasons) if reasons and not change.get("again")
+               else contract.because(change)[len(" — "):])
+        tests = ("a file of tests" if change.get("check", True)
+                 else "a file written with the tests")
+        what = {contract.FILE_CHANGED: f"{tests} written before the code, changed "
                                        "during the build",
-                contract.FILE_REMOVED: "a file of tests written before the code, removed "
+                contract.FILE_REMOVED: f"{tests} written before the code, removed "
                                        "during the build",
-                contract.FILE_MOVED: f"a file of tests written before the code, moved here "
+                contract.FILE_MOVED: f"{tests} written before the code, moved here "
                                      f"from `{change['path']}` during the build",
-                contract.FILE_ADDED: "a file of tests added during the build"}[change["kind"]]
+                contract.FILE_MISSING: "a file of tests MANIFEST.md names, missing",
+                contract.FILE_ADDED: f"{tests} added during the build"}[change["kind"]]
         lines.append(f"- [`{path}`]({target}): {what} — {why}")
-        if change.get("hunks"):
-            lines += ["", "  ```diff"] + [f"  {h}" for h in change["hunks"]] + ["  ```", ""]
+        shown, hidden = contract.bounded(change)
+        if shown:
+            lines += ["", "  ```diff"] + [f"  {h}" for h in shown] + (
+                [f"  … {hidden} more changed lines"] if hidden else []) + ["  ```", ""]
     for row in rows:
         loc = row.get("Location", "").strip("` ")
         path, _, line = loc.partition(":")

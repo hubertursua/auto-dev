@@ -30,18 +30,24 @@ are yours, besides steps 3–9 below:
   merge or edit the code: you only run `next`, which re-checks a head pushed
   from the worktree that the run didn't make.
 - **The ready-for-review gate (exit 5).** Its summary lists first each change
-  to the contract since the checks were sealed, in this order: the sealed copy edited (or, for a run whose checks were committed before the seal, a note that its changes can't be shown); a condition changed, added or removed; other lines of the Conditions sections; PLAN.md's Context or Assumptions changed; `Risk:` or `Review effort:` lowered; a sealed file changed, moved, removed or added; a MANIFEST.md row changed, added or removed; a Not automatable row added or removed; each
-  with the reasons given for it as it is now, or "no reason given": the user
-  accepts it by going on, or has it put back with `Fix these first`, naming
-  it. With pre-existing security findings it asks one more question per finding (_What each gate option does_ in
-  `references/tables.md`): run the `mark triage-<ID>` line for each answer.
+  to the contract since the checks were sealed, in this order: the sealed copy
+  edited (or, for a run whose checks were committed before the seal, a note
+  that its changes can't be shown); a condition changed, added or removed;
+  other lines of the Conditions sections; PLAN.md's Context or Assumptions
+  changed; `Risk:` or `Review effort:` lowered; a sealed file changed, moved,
+  removed, missing or added; a MANIFEST.md row changed, added or removed; a
+  Not automatable row added or removed; each with the reasons given for it as
+  it is now, or "no reason given": the user accepts it by going on, or has it
+  put back with `Fix these first`, naming it. With pre-existing security
+  findings it asks one more question per finding (_What each gate option does_
+  in `references/tables.md`): run the `mark triage-<ID>` line for each answer.
   Pre-existing code findings (on code the change didn't touch) are listed in
-  its summary with no question: they never block.
-  Then `gh pr ready`, as printed. On `Fix these first (say what)`, run its
-  `AFTER` line with the user's words as they typed them, codes and all, then
-  `next`, which spawns the fixer. When a pass left findings open for want of
-  a round, it also offers `Add a round and fix it`: for that answer run its
-  `AFTER` line (it adds the round), then `next`, which starts the correction.
+  its summary with no question: they never block. Then `gh pr ready`, as
+  printed. On `Fix these first (say what)`, run its `AFTER` line with the
+  user's words as they typed them, codes and all, then `next`, which spawns
+  the fixer. When a pass left findings open for want of a round, it also
+  offers `Add a round and fix it`: for that answer run its `AFTER` line (it
+  adds the round), then `next`, which starts the correction.
 
 - **The review.** One reviewer reviews each pass, at every risk level: the
   code, its security and the coder's evidence (`SPEC_EVAL.md`, which the coder
@@ -240,7 +246,7 @@ When `next` asks for it, write this for the user, filling every line from
 
 **Assumptions:** <the ones a reviewer should know about>
 
-**Contract changes:** <each change to the contract since the checks were sealed, as the gate summaries list them (the sealed copy edited (or, for a run whose checks were committed before the seal, a note that its changes can't be shown); a condition changed, added or removed; other lines of the Conditions sections; PLAN.md's Context or Assumptions changed; `Risk:` or `Review effort:` lowered; a sealed file changed, moved, removed or added; a MANIFEST.md row changed, added or removed; a Not automatable row added or removed), with its reasons or "no reason given", and whether the user kept it or had it put back — or "none">
+**Contract changes:** <each change to the contract since the checks were sealed, as the gate summaries list them (the sealed copy edited (or, for a run whose checks were committed before the seal, a note that its changes can't be shown); a condition changed, added or removed; other lines of the Conditions sections; PLAN.md's Context or Assumptions changed; `Risk:` or `Review effort:` lowered; a sealed file changed, moved, removed, missing or added; a MANIFEST.md row changed, added or removed; a Not automatable row added or removed), with its reasons or "no reason given", and whether the user kept it or had it put back — or "none">
 
 **Deviations from the plan:** <each step the coder built differently from the plan, and why, as the gate summaries list them — or "none">
 

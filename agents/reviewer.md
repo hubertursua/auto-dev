@@ -119,7 +119,7 @@ Then do the two reviews in this order, each ending with its report written.
    correctness finding on the code that fails it, and an integrity finding it
    leaves Unjustified is a `tests` finding on that test.
    Then judge the contract. The run sealed a copy of it when the checks
-   were committed (commit {{contract_seal}}), and lists every difference
+   were committed ({{contract_seal}}), and lists every difference
    from that copy: a condition changed, added or removed, PLAN.md's other
    condition lines, Context or Assumptions changed, `Risk:` or `Review
    effort:` lowered, a sealed file changed, added, removed or moved, a
@@ -131,8 +131,7 @@ Then do the two reviews in this order, each ending with its report written.
    {{contract_changes}}
    That list is bounded. Read every line of every change in
    {{contract_diff}}, whole, before you judge one: a shortened view hides
-   what a weakened check can turn on. `git -C {{worktree}} diff
-   {{contract_seal}} -- <path>` shows a sealed file's change too.
+   what a weakened check can turn on.
    What the user changed or put back through the fixer, with their words:
    {{contract_kept}}
    A change with no reason given for it as it is now (an earlier reason
