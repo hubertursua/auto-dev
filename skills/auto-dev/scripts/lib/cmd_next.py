@@ -165,6 +165,21 @@ before the PR is marked ready: what is open goes to the ready-for-review gate
 instead, whose summary says how the user adds rounds there (`budget raise`):
 the next `next` spends one on the correction for what is open.
 
+The scripts do the safe git chores themselves, each re-checked after it and
+none at a round, and never with a force-push. When the PR conflicts with its
+base (`ci-watch` reports CONFLICT), `next` merges the base into the branch: a
+merge with no conflicts is committed at once; one with conflicts is left in
+progress for the coder to resolve in a correction, and `commit` commits it
+with both parents. Either way the coder verifies the merged code, the quality
+gate runs and a review pass covers this PR's change as merged before the push.
+What the merge changes in the sealed contract shows at the gates like any
+contract change, its reason "merged from the base". When someone else
+pushed to the PR branch and the worktree is clean and behind it, `next`
+fast-forwards the worktree and re-checks what came in; a diverged branch or
+an uncommitted correction still stops. A CI watch that reported on another
+commit than the pushed one is asked for again on the pushed commit, once,
+before it stops.
+
 A correction the review pass checked in the working tree and the user then
 committed (and pushed) by hand leaves `commit` nothing to commit: when HEAD
 holds exactly the checked code (a clean tree, the acceptance checks intact,
@@ -319,6 +334,7 @@ from pathlib import Path
 from . import (
     appeared,
     base_gate,
+    base_merge,
     briefs,
     cmd_checks,
     cmd_gate,
@@ -1050,6 +1066,11 @@ def fix_step(c):
     if open_corr:
         # The open correction runs the gate again, and its review pass covers
         # the fixer's files with its own.
+        return None
+    bm = c.p6.get("base_merge") or {}
+    if bm and not bm.get("committed") and not bm.get("started"):
+        # A fix at the base merge's stop: merge_pending_step settles the merge,
+        # and the correction it starts covers what the fixer changed.
         return None
     if changed and st.phase(c.state, 6)["status"] == "in-progress":
         c.p6.setdefault("corrections", [])
@@ -3149,6 +3170,9 @@ def phase6(c):
     p6.setdefault("corrections", [])
     if p6.get("merged"):  # nothing before the merge runs again on a merged branch
         return main_step(c, p6["merged"])
+    result = merge_pending_step(c) or lost_merge_step(c)  # a base merge `next` made
+    if result is not None:
+        return result
     result = open_correction(c) or reverify_step(c) or respec_step(c)
     if result is not None:
         return result
@@ -3213,8 +3237,8 @@ def open_correction(c):
     if past:
         # HEAD is past the verified commit: a repair or a fix committed as a
         # tests commit on top of it, or commits the run did not make (a base
-        # merged in by hand while the correction ran, as a CONFLICT line says,
-        # or the branch rebased onto it). A working-tree pass would see nothing
+        # merged in by hand while the correction ran, or the branch rebased
+        # onto it). A working-tree pass would see nothing
         # of them, and with a clean tree `commit` would find nothing to commit.
         # `commit` verifies HEAD instead (or commits the correction on top), and
         # the pass reviews everything since `sha`. HEAD is recorded with an edit
@@ -3349,7 +3373,7 @@ def closed_correction(c, spend_id):
 def unchanged(c):
     """Whether the tree is the verified commit's: nothing to review or commit."""
     sha = c.p6.get("verified_sha")
-    if not sha:
+    if not sha or base_merge.merge_head(c.wt):  # a base merge in progress is to commit
         return False
     add, remove = changed_paths(c.wt)
     return not add and not remove and git(c.wt, "rev-parse", "HEAD").strip() == sha
@@ -4016,6 +4040,25 @@ def commit_step(c):
                          "outside .auto-dev/. Tell the user; nothing was pushed.")],
                         "an empty change", retry={},
                         no_signoff="there is no change to ship", number=14)
+    if base_merge.merge_head(c.wt):
+        bm = c.p6.get("base_merge") or {}
+        left = base_merge.with_markers(c.wt, sorted(set(bm.get("conflicts") or [])
+                                                    | set(base_merge.unmerged(c.wt))))
+        if left:
+            return stop([(f"The base merge is still in progress and {', '.join(left)} "
+                          "still holds conflict markers after the coder's correction, so it "
+                          "can't be committed; nothing was committed or pushed. Tell the "
+                          "user which files: they say how to resolve them (the fixer does "
+                          "it), or resolve them in the worktree themselves, without "
+                          "committing or aborting the merge, and choose _I fixed it "
+                          "myself_.")],
+                        "conflict markers left in the base merge", retry={},
+                        no_signoff="a conflict marker would be committed", number=14)
+        return action(f"commit the base merge: run `"
+                      f"{c.cmd('commit', '--message', merge_message(c))}` as printed (the "
+                      "merge commit, with both parents)",
+                      "the base merge is resolved, verified and reviewed: it is committed",
+                      AFTER=[c.cmd("next")])
     first = not c.p6.get("verified_sha")
     return action(commit_wording(c),
                   "the build is verified: it is committed and pushed as a draft PR before "
@@ -4230,22 +4273,37 @@ def ci_watch(c, rule, sha=None):
     """Watch CI on `sha`, the pushed commit, named so that a tests commit made
     on top of it (and not pushed) doesn't stand in for it. A watch run since
     `sha` was committed (and since the last resume or retry) that reported on
-    another commit stops the run, rather than asking for a watch that would
-    never settle on `sha`."""
+    another commit is no result for `sha`: the watch is asked for again, on
+    `sha`, once (phase6.ci_rewatch). A second such watch after that stops the
+    run, rather than asking for a watch that would never settle on `sha`."""
     ci = c.p6.get("ci") or {}
     other = ci.get("sha")
-    if sha and other and other != sha and \
-            ci.get("seq", 0) > max(c.p6.get("commit_seq", 0), c.resumed()):
-        return stop([(f"CI is to settle on the pushed commit {sha[:12]}, but `ci-watch` "
-                      f"reported on {other[:12]} instead, so CI never reported on "
-                      f"{sha[:12]}. Tell the user; `auto-dev continue` watches "
-                      f"{sha[:12]} again.")],
-                    "CI reported on another commit", retry={"lift": True},
-                    no_signoff="CI never reported on the commit that ships")
+    since = max(c.p6.get("commit_seq", 0), c.resumed())
+    if sha and other and other != sha and ci.get("seq", 0) > since:
+        asked = c.p6.get("ci_rewatch") or {}
+        if asked.get("sha") == sha and since < asked.get("seq", 0) < ci.get("seq", 0):
+            return stop([(f"CI is to settle on the pushed commit {sha[:12]}, but `ci-watch` "
+                          f"reported on {other[:12]} instead, again after `next` asked "
+                          f"for a watch of {sha[:12]}, so CI never reported on "
+                          f"{sha[:12]}. Tell the user; `auto-dev continue` watches "
+                          f"{sha[:12]} again.")],
+                        "CI reported on another commit", retry={"lift": True},
+                        no_signoff="CI never reported on the commit that ships", number=23)
+        if not asked.get("seq", 0) > ci.get("seq", 0):
+            c.p6["ci_rewatch"] = {"sha": sha, "seq": c.seq()}
+            c.dirty = True
+        rule = (f"`ci-watch` reported on {other[:12]}, not the pushed commit "
+                f"{sha[:12]}: CI is watched again on {sha[:12]}, as printed (with --sha)")
+        shown = True
+    else:
+        shown = False
     watch = c.cmd("ci-watch", "--sha", sha) if sha else c.cmd("ci-watch")
-    return action(f"watch CI: run `{watch}` (it waits up to 9 minutes), "
-                  "then run AFTER whatever it exits: `next` asks for another watch "
-                  "while CI is still pending", rule, AFTER=[c.cmd("next")])
+    result = action(f"watch CI: run `{watch}` (it waits up to 9 minutes), "
+                    "then run AFTER whatever it exits: `next` asks for another watch "
+                    "while CI is still pending", rule, AFTER=[c.cmd("next")])
+    if shown:
+        result[SHOW_RULE] = True
+    return result
 
 
 def base_ci_note(c):
@@ -4271,8 +4329,12 @@ def ci_step(c, sha):
         return ci_watch(c, "CI has not settled on the pushed commit", sha)
     if ci["status"] in cmd_gate.UNWATCHED_STATUS:
         return whole_gate_step(c, ci["status"])  # the main gate says which
+    if ci["status"] == "conflict":
+        # The script merges the base in; None when it can't (the gates then
+        # show CI as not run, because of the conflict).
+        return base_merge_step(c, sha)
     if ci["status"] != "red":
-        return None  # green or a conflict: the main gate says which
+        return None  # green: the main gate says so
     triage = c.last("triager", after=ci["seq"], mode="ci")
     if triage is None:
         return spawn(c, "triager", "ci", {"failing": ("\n".join(ci.get("failing", []))
@@ -4350,6 +4412,255 @@ def whole_gate_step(c, status):
                             f"CI can't be watched ({status}) and the quality gate, run "
                             "whole, is red: the coder makes it green (no round; up to "
                             f"{GATE_FIXES} corrections in all, then a stop)", red=latest)
+
+
+MERGE_RULE = ("the PR conflicts with its base: `next` merges the base into the branch "
+              "itself (a merge, never a rebase or a force-push), and the merge is "
+              "re-checked before it is pushed (no round)")
+
+
+def is_ancestor(c, older, newer):
+    return git(c.wt, "merge-base", "--is-ancestor", older, newer, check=False)[0] == 0
+
+
+def head_of(c):
+    return git(c.wt, "rev-parse", "HEAD").strip()
+
+
+def merge_message(c):
+    return f"Merge {c.state['repo']['base']} into {c.state['branch']}"
+
+
+def base_merge_step(c, sha):
+    """CI on the pushed commit `sha` found the PR conflicts with its base:
+    merge origin/<base> into the branch in the worktree (lib/base_merge.py),
+    then settle it (merge_pending_step). None when the run can't merge it, so
+    the gates show CI as not run: the worktree holds uncommitted changes, CI
+    reported on another commit, or the branch holds the base already (GitHub's
+    conflict is one a merge of the base can't clear)."""
+    if (c.p6.get("ci") or {}).get("sha") != sha:
+        return None
+    merging = base_merge.merge_head(c.wt)
+    if merging:  # a merge in progress: settle it, never merge twice
+        if not c.p6.get("base_merge"):
+            adopted = adopt_merge(c, merging)
+            if adopted is not None:
+                return adopted
+        return merge_pending_step(c)
+    add, remove = changed_paths(c.wt)
+    if add or remove:
+        return None
+    base = c.state["repo"]["base"]
+    if not c.readonly or c.probing:
+        # The worktree's copy of the base can predate the commit that conflicts.
+        # A fetch that can't reach origin uses the last one fetched.
+        git(c.wt, "fetch", "-q", "origin", base, check=False)
+    code, out, _ = git(c.wt, "rev-parse", "--verify", "--quiet",
+                       f"origin/{base}^{{commit}}", check=False)
+    tip, head = out.strip(), head_of(c)
+    if code != 0 or not tip or is_ancestor(c, tip, head):
+        return None
+    c.would(f"merge origin/{base} ({tip[:12]}) into the branch in the worktree",
+            MERGE_RULE)
+    before = base_merge.contract_digests(c.state, c.ad)  # to tell what the merge moved
+    code, out, err = git(c.wt, "merge", "--no-ff", "--no-commit", "--no-edit", tip,
+                         check=False)
+    if not base_merge.merge_head(c.wt):
+        # git refused before it began (a file in the worktree in the way, say):
+        # nothing changed, so a retry merges again.
+        return stop([(f"The PR conflicts with its base {base}, and `next` could not merge "
+                      f"origin/{base} into the branch: git said "
+                      f"{(err or out).strip()[-600:] or f'exit {code}'}. Nothing was "
+                      "changed or pushed. Tell the user what git said; once the cause is "
+                      "fixed, _I fixed it myself_ merges it again.")],
+                    "the base merge could not start", retry={},
+                    no_signoff="the PR can't be merged while it conflicts with its base",
+                    number=24)
+    conflicts = base_merge.unmerged(c.wt)
+    c.p6["base_merge"] = {"seq": c.seq(), "base": tip, "head": head,
+                          "conflicts": conflicts}
+    base_merge.log_contract(c.state, c.ad, before, tip, conflicts)
+    st.add_note(c.state, f"the PR conflicts with its base: merged origin/{base} "
+                f"({tip[:12]}) into the branch"
+                + (f", conflicts in {', '.join(conflicts)}" if conflicts else
+                   ", with no conflict"))
+    # Saved at once: git holds a merge now, and a `next` that fails after this
+    # must still find the record of it.
+    st.save(c.dir, c.state)
+    return merge_pending_step(c)
+
+
+def adopt_merge(c, merging):
+    """A merge of the base git holds with no record of it (a `next` that
+    merged and then failed before it saved, or the user's own `git merge
+    --no-commit`): recorded as the run's own, then settled. None when what
+    git holds is no merge of the base (MERGE_HEAD not on origin/<base>, or in
+    HEAD already). What it changed in the contract gets no base reason: the
+    digests before it are not known."""
+    base = c.state["repo"]["base"]
+    head = head_of(c)
+    if not is_ancestor(c, merging, f"origin/{base}") or is_ancestor(c, merging, head):
+        return None
+    c.would(f"take over the merge of the base ({merging[:12]}) in progress in the "
+            "worktree", MERGE_RULE)
+    conflicts = base_merge.unmerged(c.wt)
+    c.p6["base_merge"] = {"seq": c.seq(), "base": merging, "head": head,
+                          "conflicts": conflicts}
+    st.add_note(c.state, f"a merge of the base ({merging[:12]}) was in progress with no "
+                "record of it: taken over" + (f", conflicts in {', '.join(conflicts)}"
+                                              if conflicts else ""))
+    st.save(c.dir, c.state)
+    return merge_pending_step(c)
+
+
+def merge_pending_step(c):
+    """The base merge `next` made (phase6.base_merge) while nothing settles it
+    yet: the step that does, or None once a correction re-checks it (or there
+    is none). A merge with conflicts left goes to the coder (a correction at
+    no round), a conflict in an acceptance check file like any other; a clean
+    one is committed here. What it changed in the sealed contract, outside the
+    files it left in conflict, is shown at the gates like any contract
+    change, its reason "merged from the base" (base_merge.log_contract, at
+    the merge). Then the coder verifies the merged code, the
+    quality gate runs and a review pass covers this PR's change as merged
+    (against the base's head: the conflicts' resolution with it), before
+    `commit` (which commits a merge still in progress with both parents) and
+    the push."""
+    bm = c.p6.get("base_merge")
+    if not bm or bm.get("committed") or bm.get("started"):
+        return None
+    if not c.readonly:  # MERGE_HEAD a killed tests commit left set aside
+        base_merge.recover(c.wt)
+    head = head_of(c)
+    if not base_merge.merge_head(c.wt):
+        if head != bm["head"] and is_ancestor(c, bm["base"], head):
+            # Committed outside the run (by hand at a stop): re-checked as is.
+            c.would("re-check the base merge committed in the worktree", MERGE_RULE)
+            bm["committed"] = head
+            return recheck_merge(c, bm, head)
+        c.would("forget the base merge given up in the worktree", MERGE_RULE)
+        c.p6.pop("base_merge")
+        st.add_note(c.state, "the base merge was given up in the worktree (no merge in "
+                    "progress, nothing committed): a later conflict merges it again")
+        c.dirty = True
+        return None
+    left = sorted(set(base_merge.unmerged(c.wt))
+                  | set(base_merge.with_markers(c.wt, bm.get("conflicts") or [])))
+    if left:
+        c.would("start a correction for the coder to resolve the base merge's conflicts",
+                MERGE_RULE)
+        bm["started"] = c.seq()
+        c.dirty = True
+        return start_correction(c, "merge", conflicts_file(c, bm, left), None,
+                                "the base merge left conflicts: the coder resolves them, "
+                                "then the merged code is verified, gated and reviewed "
+                                "(no round)", since=bm["base"])
+    c.would("commit the base merge (no conflict left)", MERGE_RULE)
+    code, out, err = git(c.wt, "commit", "-q", "-m", merge_message(c), "-m",
+                         cmd_ship.TRAILER, check=False)
+    if code != 0:
+        return stop([(f"The base merge has no conflict, but committing it failed: "
+                      f"{(err or out).strip()[-600:]}. The merge is left in progress in "
+                      f"{c.wt}; nothing was pushed. Tell the user what git said (a commit "
+                      "hook, say); once the cause is fixed, _I fixed it myself_ commits it "
+                      "again.")],
+                    "the base merge commit failed", retry={},
+                    no_signoff="nothing was committed to go on with", number=14)
+    new = head_of(c)
+    bm["committed"] = new
+    st.add_note(c.state, f"committed the merge of the base as {new}")
+    return recheck_merge(c, bm, new)
+
+
+LOST_RULE = "the base merge in progress was lost"
+
+
+def lost_merge_step(c):
+    """The base merge whose conflicts a correction is resolving, when git no
+    longer holds it (MERGE_HEAD gone: a reset, a stash, an abort while the
+    correction was out). Never committed with one parent, carrying the
+    base's changes: committed by hand (HEAD holds the base), it is re-checked
+    as such; given up with the tree back at the commit before it, it is
+    forgotten and the next CONFLICT merges again; else the run stops (#24)
+    until the user merges again or puts the tree back. None otherwise."""
+    bm = c.p6.get("base_merge")
+    if not bm or not bm.get("started") or bm.get("committed"):
+        return None
+    if not c.readonly:
+        base_merge.recover(c.wt)
+    if base_merge.merge_head(c.wt):
+        return None
+    head = head_of(c)
+    if is_ancestor(c, bm["base"], head):
+        c.would("record the base merge committed in the worktree", LOST_RULE)
+        bm["committed"] = head
+        c.dirty = True
+        return None
+    add, remove = changed_paths(c.wt)
+    if not add and not remove and head == bm["head"]:
+        c.would("forget the base merge given up in the worktree", LOST_RULE)
+        c.p6.pop("base_merge")
+        for corr in c.p6.get("corrections") or []:
+            if corr.get("entry") == "merge" and corr["seq"] >= bm["started"]:
+                corr["closed"] = True
+        mark_committed(c, "the base merge was given up in the worktree, its correction "
+                       "with it: a later conflict merges it again")
+        return None
+    base, tip = c.state["repo"]["base"], bm["base"][:12]
+    return stop([(f"The merge of the base ({base} at {tip}) that the coder's correction "
+                  "was resolving is no longer in progress: git holds no MERGE_HEAD (a "
+                  "reset, a stash or an abort in the worktree), yet the worktree still "
+                  "holds changes. The run never commits the base's changes with one "
+                  "parent, so nothing was committed or pushed. Tell the user: merge the "
+                  f"base again without committing (`git -C {q(c.wt)} merge --no-ff "
+                  f"--no-commit {bm['base']}`, the worktree's changes set aside first) "
+                  "and resolve the conflicts, or put the worktree back to the commit "
+                  f"before the merge (`git -C {q(c.wt)} checkout -- .` and remove the "
+                  "files it added), so the run merges it again; then choose _I fixed it "
+                  "myself_.")],
+                LOST_RULE, retry={"clear": ["commit_attempt"]},
+                no_signoff="the base's changes would be committed "
+                "with one parent", number=24)
+
+
+def recheck_merge(c, bm, head):
+    """Re-check a committed base merge as commits from outside the run are:
+    the coder's verification, the quality gate and a review pass on this PR's
+    change as merged (`git diff` against the base's head it merged); `commit`
+    then verifies it as the new head, or commits the re-check's edits on top."""
+    bm["started"] = c.seq()
+    c.p6["unverified_commit"] = head
+    c.dirty = True
+    return start_correction(c, "outside", None, None,
+                            "the base merge is committed: the coder verifies it, the "
+                            "quality gate runs and a review pass covers this PR's change "
+                            "as merged onto the base (no round)", since=bm["base"])
+
+
+def conflicts_file(c, bm, paths):
+    """The coder's corrections for the base merge's conflicts."""
+    base = c.state["repo"]["base"]
+    n = len(list((c.ad / "merge").glob("base-*.md"))) + 1 if (c.ad / "merge").is_dir() else 1
+    path = c.ad / "merge" / f"base-{n}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "# Required changes\n"
+        f"1. Merge conflicts: the PR conflicted with its base branch {base}, so the run "
+        f"merged origin/{base} ({bm['base'][:12]}) into this branch and left the merge "
+        "in progress, with git's conflict markers in: " + ", ".join(paths) + ". "
+        "Resolve each conflict: keep what this PR's change needs and what the base's "
+        "change needs, combining them where they touch the same code, and remove "
+        "every marker line (`<<<<<<<`, `=======`, `>>>>>>>`). A conflict in an "
+        "acceptance check file is resolved the same way: it is a change to the "
+        "check, so record it in your deviations file as such a change, its reason "
+        "that it was merged from the base. Then run the quality "
+        "gate to green on the merged code and verify your work, as for any correction. "
+        "Leave the merge itself to the run: never commit, `git merge --abort`, "
+        "`git reset` or stash; the run commits the merge with both parents once it is "
+        "re-checked.\n"
+        "   Test: the tests of the code the conflicts touched, and the acceptance "
+        "checks, pass on the merged code.\n", encoding="utf-8")
+    return str(path)
 
 
 def triage_file(c, triage, key="triage_file"):
@@ -4623,41 +4934,59 @@ def rewritten_push(c, sha, remote):
 
 def outside_push(c, sha, stale):
     """The PR's branch moved past the verified commit: seen by moved_head before
-    a CI watch, a push or a gate, and by the main gate's freshness check. Once
-    the user has brought those commits into the worktree (HEAD is the PR's
-    head), they are re-checked like any outside change (the coder's
-    verification, the quality gate, then a review pass on what changed since
-    `sha`, the working tree
+    a CI watch, a push or a gate, and by the main gate's freshness check. When
+    the worktree is clean and its HEAD is behind the PR's head (which builds on
+    the commit the run pushed), `next` fast-forwards the worktree to it itself;
+    once the commits are in the worktree (HEAD is the PR's head), they are
+    re-checked like any outside change (the coder's verification, the quality
+    gate, then a review pass on what changed since `sha`, the working tree
     with it: a correction the run left uncommitted is reviewed with them), and
     `commit` then verifies HEAD, or commits the re-check's edits on top.
-    With such a correction in the worktree, the report has the user stash it
-    around the merge, which git would otherwise refuse. `stale` names what
-    changed."""
+    Otherwise it stops: the run's own unpushed commit and the outside commits
+    diverged (a fast-forward can't join them), or a correction is uncommitted
+    (the report has the user stash it around the merge, which git would
+    otherwise refuse). `stale` names what changed."""
     branch = c.state["branch"]
-    head = git(c.wt, "rev-parse", "HEAD").strip()
+    head = head_of(c)
     code, remote, _ = git(c.wt, "rev-parse", f"origin/{branch}", check=False)
-    if code == 0 and remote.strip() == head and head != sha:
+    remote = remote.strip()
+    if code == 0 and remote == head and head != sha:
+        return recheck_outside(c, sha, stale, head, "the user brought the outside "
+                               "commits in")
+    behind = code == 0 and is_ancestor(c, "HEAD", f"origin/{branch}")
+    pushed = (c.mark("pushed") or {}).get("value")
+    add, remove = changed_paths(c.wt)
+    if behind and remote != head and not add and not remove and \
+            (not pushed or is_ancestor(c, pushed, remote)):
         twice = stale_twice(c, stale, since=sha)  # before c.would: --explain shows it
         if twice:
             return twice
-        c.would("re-check the PR branch's commits brought into the worktree",
-                "the user brought the outside commits in")
-        c.p6["unverified_commit"] = head  # a clean `commit` verifies it, no new commit
-        c.dirty = True
-        return stale_again(c, stale, since=sha)
+        c.would(f"fast-forward the worktree to the PR branch's head {remote[:12]} and "
+                "re-check what came in", "someone pushed to the PR branch, and the "
+                "worktree is clean and behind it")
+        code, out, err = git(c.wt, "merge", "--ff-only", "-q", remote, check=False)
+        if code == 0 and head_of(c) == remote:
+            st.add_note(c.state, f"someone pushed to the PR branch: fast-forwarded the "
+                        f"worktree from {head[:12]} to {remote[:12]}")
+            return recheck_outside(c, sha, stale, remote, "someone pushed to the PR "
+                                   "branch: the worktree is fast-forwarded to it")
+        stale = f"{stale} (the fast-forward failed: {(err or out).strip()[-300:]})"
     ref = q("origin/" + branch)
-    behind = code == 0 and git(c.wt, "merge-base", "--is-ancestor", "HEAD",
-                               f"origin/{branch}", check=False)[0] == 0
     wt = q(c.wt)
     if code != 0 or behind:
         bring = f"`git -C {wt} merge --ff-only {ref}`"
+        why = ("the run brings such commits in itself only onto a clean worktree"
+               if add or remove else "the run could not fast-forward the worktree")
     else:
         # The run's own unpushed commit and the outside commits diverged: a
         # fast-forward can't take them, a merge pushed to the branch can.
         bring = (f"`git -C {wt} merge {ref}` (resolving any conflict and "
                  f"committing the merge), then push it with `git -C {wt} push "
                  "origin HEAD`,")
-    add, remove = changed_paths(c.wt)
+        why = ("the PR's branch and the worktree's have diverged (the run's own "
+               "commit is not pushed yet, or someone rewrote the branch over the "
+               "commit the run pushed), so a fast-forward can't bring them in and the "
+               "run never merges them itself")
     if add or remove:
         # git refuses a merge that would overwrite the uncommitted correction.
         # Staged first, a file the correction added comes back from the stash
@@ -4674,11 +5003,22 @@ def outside_push(c, sha, stale):
     else:
         how = f"to ship them, they bring them into the worktree with {bring}"
     return stop([("The PR's branch holds commits the pipeline did not check (someone "
-                  f"pushed to it). Tell the user: {how} and say `auto-dev continue`; "
-                  "the pipeline then re-checks them (the coder's verification, the "
-                  "quality gate, a review) before it goes on:"), stale],
+                  f"pushed to it), and {why}. Tell the user: {how} and say `auto-dev "
+                  "continue`; the pipeline then re-checks them (the coder's "
+                  "verification, the quality gate, a review) before it goes on:"), stale],
                 "the PR head moved", retry={},
                 no_signoff="the pipeline never ships commits it did not check", number=16)
+
+
+def recheck_outside(c, sha, stale, head, why):
+    """Re-check the PR branch's commits, now at the worktree's HEAD `head`."""
+    twice = stale_twice(c, stale, since=sha)  # before c.would: --explain shows it
+    if twice:
+        return twice
+    c.would("re-check the PR branch's commits brought into the worktree", why)
+    c.p6["unverified_commit"] = head  # a clean `commit` verifies it, no new commit
+    c.dirty = True
+    return stale_again(c, stale, since=sha)
 
 
 def fetch_and_check(c):

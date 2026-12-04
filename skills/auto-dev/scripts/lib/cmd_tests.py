@@ -56,7 +56,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import contract
+from . import base_merge, contract
 from . import state as st
 from .cmd_ship import TRAILER
 from .cmd_work import base_commit, check_files
@@ -224,20 +224,25 @@ def commit_tests(state, ad, only=None, before=None):
     index = Path(ad) / "tmp" / "tests-index"
     index.parent.mkdir(parents=True, exist_ok=True)
     index.unlink(missing_ok=True)
-    try:
-        stage(state, wt, index, changed, before or {})
-        env = {**os.environ, "GIT_INDEX_FILE": str(index)}
-        r = subprocess.run(["git", "-C", wt, "commit", "-q", "-m", subject(state), "-m",
-                            TRAILER], env=env, capture_output=True, check=False)
-    except subprocess.CalledProcessError as exc:
-        raise Fail(f"git could not stage the checks: {exc}", CANNOT_RUN, "ERROR") from None
-    finally:
-        index.unlink(missing_ok=True)
-    if r.returncode != 0:  # a hook said no, or git couldn't: nothing was staged
-        out = (r.stderr or r.stdout).decode("utf-8", "replace").strip()
-        raise Fail(f"git commit failed: {out}", FAILED, "COMMIT-FAILED")
-    # The real index follows HEAD for these paths, so none reads as staged.
-    git(wt, "reset", "-q", "--", *changed, check=False)
+    # A base merge the run left in progress (lib/base_merge.py) is set aside
+    # meanwhile: the tests commit is an ordinary commit on HEAD, and the merge
+    # commit made later has it as its first parent.
+    with base_merge.set_aside(wt):
+        try:
+            stage(state, wt, index, changed, before or {})
+            env = {**os.environ, "GIT_INDEX_FILE": str(index)}
+            r = subprocess.run(["git", "-C", wt, "commit", "-q", "-m", subject(state), "-m",
+                                TRAILER], env=env, capture_output=True, check=False)
+        except subprocess.CalledProcessError as exc:
+            raise Fail(f"git could not stage the checks: {exc}", CANNOT_RUN,
+                       "ERROR") from None
+        finally:
+            index.unlink(missing_ok=True)
+        if r.returncode != 0:  # a hook said no, or git couldn't: nothing was staged
+            out = (r.stderr or r.stdout).decode("utf-8", "replace").strip()
+            raise Fail(f"git commit failed: {out}", FAILED, "COMMIT-FAILED")
+        # The real index follows HEAD for these paths, so none reads as staged.
+        git(wt, "reset", "-q", "--", *changed, check=False)
     sha = git(wt, "rev-parse", "HEAD").strip()
     state.setdefault("tests_commits", []).append(
         {"sha": sha, "paths": changed, "at": st.now(),

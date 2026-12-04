@@ -1572,7 +1572,7 @@ class ShipTest(RunCase):
                          "stderr": "no checks reported on the 'feat/due-dates' branch"}])
         r = self.watch("--max-wait", "0", "--grace", "300")
         self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
-        self.assertIn("bring the base in", r.stdout)
+        self.assertIn("merges origin/main into the branch itself", r.stdout)
         self.assertEqual(self.state()["phase6"]["ci"]["status"], "conflict")
         state = self.state()
         state["phase6"]["ci"]["started"] = 1.0
@@ -1610,21 +1610,18 @@ class ShipTest(RunCase):
         self.assertNotIn("TIMEOUT", r.stdout)
         self.assertEqual(self.state()["phase6"]["ci"]["status"], "conflict")
 
-    def test_a_conflict_tells_the_user_to_bring_the_base_in(self):
+    def test_a_conflict_says_next_merges_the_base_in(self):
         self.set_settings(ci="github-actions")
         head = self.checks_on_a_pr("CONFLICTING", **self.no_checks())
         r = self.watch("--max-wait", "0", "--sha", head)
         line = self.conflict_line(r) or ""
-        self.assertIn("Tell the user", line, r.stdout)
-        self.assertIn("they bring the base in themselves", line)
-        self.assertIn("You only run `next`", line)
-        # The base moved after the run last fetched it: a merge of the stale
-        # origin/<base> would be "Already up to date".
         base = self.state()["repo"]["base"]
-        fetch, merge = f"git fetch origin {base}", f"git merge origin/{base}"
-        self.assertIn(fetch, line)
-        self.assertIn(merge, line)
-        self.assertLess(line.index(fetch), line.index(merge))
+        self.assertIn("Run `next`", line, r.stdout)
+        self.assertIn(f"merges origin/{base} into the branch itself", line)
+        self.assertIn("never a rebase or a force-push", line)
+        self.assertIn("re-checked before it is pushed", line)
+        self.assertNotIn("Tell the user", line)
+        self.assertNotIn("git merge", line)  # nothing for the orchestrator to run
 
     def test_ci_ignores_checks_for_another_head(self):
         self.set_settings(ci="github-actions")

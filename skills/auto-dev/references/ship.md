@@ -24,11 +24,18 @@ are yours, besides steps 3–9 below:
   printed, with the Bash tool's timeout at 600000 ms. Whatever it exits, run its `AFTER` line.
 - **`ci-watch`.** Whatever it exits, run its `AFTER` line (`next`). Never
   report CI as green when it never ran. On `CONFLICT` (exit 4: the PR conflicts
-  with its base, so no check runs), tell the user the PR conflicts with its
-  base and that they bring the base in themselves, with the commands its line
-  names (fetch the base, merge it in the worktree, resolve, push). You never
-  merge or edit the code: you only run `next`, which re-checks a head pushed
-  from the worktree that the run didn't make.
+  with its base, so no check runs), you only run `next`: it merges the base
+  into the branch itself (a merge, never a rebase or a force-push). A merge
+  with no conflict it commits at once; with conflicts, it spawns the coder to
+  resolve them (a correction at no round). Either way the coder verifies the
+  merged code, the quality gate runs and a review pass covers this PR's
+  change as merged before `next` asks for the commit and the push. You never merge,
+  resolve or edit the code yourself. When `next` can't merge it (the worktree
+  holds uncommitted changes, or the branch holds the base already), the gates
+  show CI as not run because of the conflict: tell the user to commit or
+  remove the worktree's changes and say `auto-dev continue`, which merges it. A watch that reported on another
+  commit than the pushed one is asked for again, on the pushed commit: run it
+  as printed.
 - **The ready-for-review gate (exit 5).** Its summary lists first each change
   to the contract since the checks were sealed, in this order: the sealed copy
   edited (or, for a run whose checks were committed before the seal, a note
@@ -101,6 +108,10 @@ these wins:
 Take the summary from the task and its restated ask (the `STATE:` and `ask:`
 lines `autodev.py show` prints), not from the code. Run it, then `next` (it
 reads the result, whatever the exit code).
+
+The base merge's commit is the one exception: `next` prints "commit the base
+merge" with its `--message` filled in (`Merge <base> into <branch>`). Run it
+as printed; `commit` makes the merge commit, with both parents.
 
 ## 4. Push
 
@@ -305,10 +316,12 @@ Every stop is exit 4 with its reason in `REPORT`
   or 3 rounds (or a number they type, up to 10), tell the fixer what to do
   instead, or leave it (`references/tables.md`, _The iteration budget_).
 - **Someone pushed to the PR branch (#16):** `next` notices it before a CI
-  watch, a push or a gate, as well as at the main gate. Tell the user what the
+  watch, a push or a gate, as well as at the main gate. When the worktree is
+  clean and behind the pushed commits, `next` fast-forwards it itself, with no
+  stop, and re-checks them. It stops only when it can't: tell the user what the
   `REPORT` says: to ship those commits, they bring them into the worktree with
-  the `git merge --ff-only` command it names (or, when the run's own unpushed
-  commit and theirs diverged, the `git merge` and the push it names) and say
+  the command it names (when the run's own unpushed commit and theirs
+  diverged, the `git merge` and the push it names) and say
   `auto-dev continue`. When the run's correction is still uncommitted, the
   `REPORT` has them set it aside first (`git add -A` and `git stash push
   --include-untracked`) and bring it back after (`git stash pop`, resolving any
@@ -323,5 +336,16 @@ Every stop is exit 4 with its reason in `REPORT`
   rewritten branch themselves with the `git push --force-with-lease` command it
   names and say `auto-dev continue`. Never force-push it yourself, and never
   merge the old commits back in.
+- **The base merge could not start, or was lost (#24):** the PR conflicts
+  with its base, and git refused to start the merge (a file in the worktree in
+  the way, say; nothing changed), or the merge the coder was resolving is no
+  longer in progress while the worktree still holds changes. Tell the user
+  what the `REPORT` says, and ask its `QUESTION`: once they fixed the cause
+  (or merged again, or put the worktree back), _I fixed it myself_ goes on. What a merge changes
+  in the acceptance checks is no stop: it shows at the gates as a contract
+  change, merged from the base.
+- **Conflict markers left in the base merge (#14):** the coder's correction
+  left a marker in a file the merge conflicted in; tell the user which files,
+  and ask its `QUESTION`.
 - **GitHub refused or queued the merge (#18):** say what blocks it; Jira stays
   where it is.
