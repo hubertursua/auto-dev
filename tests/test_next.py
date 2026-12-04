@@ -318,6 +318,7 @@ class NextCase(RunCase):
                              for c in conversation], "reviews": []}
         on_lines = [{"id": int(c["id"]), "user": {"login": c["login"]}, "body": c["body"],
                      "path": c.get("path", "src/sort.ts"), "line": c.get("line", 4),
+                     "in_reply_to_id": c.get("in_reply_to"),
                      "html_url": f"{url}#discussion_r{c['id']}"} for c in lines]
         logins = {c["login"] for c in (*conversation, *lines)}
         access = {login: "write" for login in logins} | dict(access or {})
@@ -9085,6 +9086,21 @@ class HumanAndMainGateTest(NextCase):
         self.next(5)
         self.assertEqual(len([c for c in self.gh_calls() if c["args"][:2] == [
             "pr", "comment"]]), 1)  # never posted twice
+
+    def test_a_reply_to_a_reply_in_a_thread_is_posted_to_the_thread(self):
+        self.open_pr()
+        answer = {"id": "904", "login": "maintainer", "in_reply_to": 902,
+                  "body": "And please name the copy."}
+        self.comments_on_pr(lines=[ON_A_LINE, answer])
+        _, jobs = self.expect("coder")
+        (self.dir / "comments").mkdir(exist_ok=True)
+        (self.dir / "comments" / f"replies-coder-{jobs[0][1]}.md").write_text(
+            "## 904\nThe copy keeps the caller's list as it was.\n")
+        self.answer(*jobs[0], "UNCHANGED", blocked="0", test_changes="none")
+        self.next(5)
+        posts = [c["args"] for c in self.gh_calls() if c["args"][:2] == ["api", "--method"]]
+        self.assertEqual(len(posts), 1, posts)
+        self.assertIn("repos/{owner}/{repo}/pulls/12/comments/902/replies", posts[0])
 
     def test_a_comment_is_given_to_the_coder_once_and_an_edit_reads_as_new(self):
         _, job = self.commented()

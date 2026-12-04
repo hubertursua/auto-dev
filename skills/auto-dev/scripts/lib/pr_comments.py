@@ -21,11 +21,12 @@ The coder answers in its replies file (comments/replies-coder-<n>.md): a line
 `## <comment id>`, then its reply (an answer to a question, or why a comment
 doesn't apply). Once its correction is closed, and any change it made is
 pushed, `next` posts each reply (post()): a reply to a comment on a line in
-that comment's thread, any other as a PR comment that links the one it
-answers. Each ends with MARKER, so the next read skips it, and a line that
-looks like a secret is dropped first. A reply that could not be posted is
-kept in state.json and named at the main gate, never fatal. The coder needs
-no write access to GitHub.
+that comment's thread, any other as a PR comment that links the one it answers
+(a reply to a reply in a thread goes to the thread's first comment, the only
+one GitHub takes replies to). Each ends with MARKER, so the next read skips
+it, and a line that looks like a secret is dropped first. A reply that could
+not be posted is kept in state.json and named at the main gate, never fatal.
+The coder needs no write access to GitHub.
 """
 
 import hashlib
@@ -111,7 +112,10 @@ def fetch(wt, pr):
                           "body": item.get("body") or "",
                           "url": item.get("html_url") or "",
                           "path": item.get("path") or "",
-                          "line": item.get("line") or item.get("original_line")})
+                          "line": item.get("line") or item.get("original_line"),
+                          # A reply in a thread: GitHub takes replies only to
+                          # the thread's first comment.
+                          "thread": str(item.get("in_reply_to_id") or "")})
     return [c for c in found if c["id"]]
 
 
@@ -177,6 +181,8 @@ def read(wt, ad, pr, handled, k):
 
 def summary(item, why=False):
     keep = {k: item.get(k) for k in ("id", "kind", "author", "url", "digest")}
+    if item.get("thread"):
+        keep["thread"] = item["thread"]
     if why:
         keep["why"] = item.get("why")
     return keep
@@ -255,8 +261,9 @@ def post(wt, ad, pr, comments, answers):
         path = folder / f"post-{re.sub(r'[^A-Za-z0-9_-]', '-', cid)}.md"
         if item["kind"] == "line" and cid.isdigit():
             path.write_text(f"{text}\n\n{marker()}\n", encoding="utf-8")
+            top = item.get("thread") or cid  # the thread's first comment
             code, out, err = gh(wt, "api", "--method", "POST",
-                                (LINES % pr) + f"/{cid}/replies", "-F", f"body=@{path}")
+                                (LINES % pr) + f"/{top}/replies", "-F", f"body=@{path}")
         else:
             link = item.get("url") or f"comment {cid}"
             path.write_text(f"In reply to @{item['author']} ({link}):\n\n{text}\n\n"
