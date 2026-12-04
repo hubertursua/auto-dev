@@ -340,6 +340,7 @@ them.
 """
 
 import copy
+import hashlib
 import json
 import re
 import shlex
@@ -3303,6 +3304,13 @@ def open_correction(c):
             # finding): the review judges the evidence; the commit stands.
             return start_pass(c, "after-commit", None, "the correction wrote new "
                               "evidence and changed no code: the review judges it")
+        if reviewed_whole(c) and "contract" in corr and \
+                corr["contract"] != contract_stamp(c):
+            # A condition changed in PLAN.md (a PR comment's, say) with no code:
+            # the review judges every contract change; the commit stands.
+            return start_pass(c, "after-commit", None, "the correction changed the "
+                              "contract (PLAN.md or MANIFEST.md) and no code: the review "
+                              "judges the change")
         mark_committed(c, "the correction changed nothing")
         return None
     if not reviewed_whole(c):
@@ -3311,6 +3319,16 @@ def open_correction(c):
         return None
     return start_pass(c, "after-commit", None, "the correction is made and the gate is "
                       "green: the review checks it before it is committed on top")
+
+
+def contract_stamp(c):
+    """One digest of the contract's diff from its seal now (None when it
+    can't be read): a correction that changed only PLAN.md or MANIFEST.md
+    changes it, though the tree doesn't."""
+    found = contract.digests(c.state, c.ad)
+    if found is None:
+        return None
+    return hashlib.sha256(json.dumps(found, sort_keys=True).encode("utf-8")).hexdigest()
 
 
 def first_of(c, corr):
@@ -3481,6 +3499,8 @@ def start_correction(c, entry, file, spend_id, rule, why="", since=None,
         corr["also"] = also
     if sets:  # what the coder's brief carries besides the file (corr_coder)
         corr["sets"] = sets
+    if c.state.get("contract"):  # the contract as it starts: a change shows (open_correction)
+        corr["contract"] = contract_stamp(c)
     if red:  # a red whole gate's: the run it corrects, to tell progress by
         corr["red"] = {k: red.get(k) for k in ("seq", "failing", "outputs")}
     if found:
@@ -4838,7 +4858,8 @@ def post_replies(c, rnd):
                   if str((brief_entry(c, "coder", r["n"]) or {}).get("sets", {})
                          .get("comments") or "none") != "none"), None)
     if coder and coder["next"] == "UNCHANGED" and unchanged(c) and \
-            refund_round(c.state, f"comments-{rnd['k']}"):
+            corr.get("contract") == (contract_stamp(c) if "contract" in corr else None) \
+            and refund_round(c.state, f"comments-{rnd['k']}"):
         # Answered with replies alone, the code as it was: no fix, no round.
         # The round's comments stay handled, so they are not read again.
         st.add_note(c.state, f"round `comments-{rnd['k']}` given back: the coder "

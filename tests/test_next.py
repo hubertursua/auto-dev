@@ -9117,6 +9117,29 @@ class HumanAndMainGateTest(NextCase):
         self.assertIn("main gate", self.next(5)["QUESTION"])
         self.assertEqual(len(self.state()["phase6"]["comments"]), 2)
 
+    def test_a_condition_changed_for_a_comment_with_no_code_is_reviewed(self):
+        self.open_pr()
+        self.assertTrue(self.state().get("contract"))  # sealed by the tests commit
+        self.comments_on_pr([{"id": "IC_5", "login": "maintainer",
+                              "body": "P2 should place a todo with no date last."}])
+        _, jobs = self.expect("coder")
+        n = jobs[0][1]
+        plan = self.dir / "PLAN.md"
+        text = plan.read_text()
+        old = next(ln for ln in text.splitlines() if ln.startswith(("2. ", "P2. ")))
+        plan.write_text(text.replace(old, old + ", a todo with no date last"))
+        (self.dir / "deviations").mkdir(exist_ok=True)
+        (self.dir / "deviations" / f"coder-{n}.md").write_text(
+            "- condition changed: P2 — PR comment IC_5 by maintainer: a todo can have "
+            "no date\n")
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none", deviations="1")
+        # The tree is unchanged, the contract is not: a pass judges the change
+        # before the main gate.
+        _, rev = self.pass_jobs()
+        self.assertEqual(self.sets(*rev)["scope"], "after-commit")
+        self.assertIn("Condition P2 changed",
+                      (self.dir / "briefs" / f"reviewer-{rev[1]}.md").read_text())
+
     def test_a_reply_to_a_reply_in_a_thread_is_posted_to_the_thread(self):
         self.open_pr()
         answer = {"id": "904", "login": "maintainer", "in_reply_to": 902,

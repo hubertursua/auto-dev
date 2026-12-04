@@ -423,7 +423,10 @@ inventory rows it touches, since line numbers move.
       returns `UNCHANGED` and needs no new verification, and gives its round
       back (the comments stay handled, so they are not read again); a reply
       of `no reply needed` posts nothing. An APPROVED review's text never
-      reaches the coder: the main gate lists who approved. The main gate lists
+      reaches the coder: the main gate lists who approved. A correction that
+      changed the contract (PLAN.md or MANIFEST.md, compared by a stamp of the
+      contract diff taken as it starts) and no code gets an after-commit
+      review pass, as new evidence does, so the reviewer judges it. The main gate lists
       the comments not acted on (count and authors, the others file). The
       triager, its parts, `triage/`, `triage_file`/`checks_file`/`earlier`,
       the `TRIAGED` result, the spec-problem route from a comment (#20 is the
