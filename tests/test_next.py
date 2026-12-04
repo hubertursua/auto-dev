@@ -78,9 +78,17 @@ DEFAULT_KEYS = {"coder": {"deviations": "0"},
 
 
 class NextCase(RunCase):
+    # The gate on the untouched code is green before the plan (the profile's
+    # one check is `true`): set up as `quality-gate --base` leaves it, so a
+    # test starts at the planner. A test of that step sets this false.
+    base_green = True
+
     def setUp(self):
         super().setUp()
         self.assertEqual(self.init().returncode, 0)
+        if self.base_green:
+            r = self.autodev("quality-gate", "--base", "--dir", self.dir)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         acc = self.dir / "acceptance"
         for rel, text in (("PLAN.md", PLAN), ("acceptance/MANIFEST.md", MANIFEST)):
             (self.dir / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -119,12 +127,14 @@ class NextCase(RunCase):
         return out
 
     def raise_from_report(self, out, n):
-        """Run the `budget raise` command a budget stop's report names, for n rounds."""
-        line = next(ln for ln in out["REPORT"] if "budget raise" in ln)
-        command = re.search(r"`([^`]*budget raise[^`]*)`", line).group(1)
-        r = subprocess.run(command.replace("'<n>'", str(n)), shell=True,
-                           capture_output=True, text=True, env=self.env, cwd=self.tmp,
-                           check=False)
+        """At a budget stop, run the AFTER line of its "Add <n> rounds" answer."""
+        label = f"Add {n} round" + ("" if n == 1 else "s")
+        labels = [o["label"] for o in json.loads(out["QUESTION"])["questions"][0]["options"]]
+        self.assertIn(label, labels, json.dumps(out, indent=2))
+        command = next(ln.split(" → ", 1)[1] for ln in out["AFTER"]
+                       if ln.startswith(f'"{label}"'))
+        r = subprocess.run(command, shell=True, capture_output=True, text=True,
+                           env=self.env, cwd=self.tmp, check=False)
         self.assertEqual(r.returncode, 0, command + "\n" + r.stdout + r.stderr)
         self.assertIn("RAISED", r.stdout)
 
@@ -261,6 +271,41 @@ class NextCase(RunCase):
         r = self.autodev("resume", "--repo", self.repo)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("RESUME", r.stdout)
+
+    def fixer_ends(self, out, nxt, instruction="read P2 as the tester did"):
+        """At stop `out`, the user types `instruction`; the fixer returns `nxt`
+        (NEEDS_CONSENT, CANNOT_FIX, or FIXED having changed nothing). Returns
+        what the `next` after it prints."""
+        line = next(ln.split(" → ", 1)[1] for ln in out["AFTER"]
+                    if ln.startswith('"<a typed answer>"'))
+        r = subprocess.run(re.sub(r"'<[^']*>'", f"'{instruction}'", line), shell=True,
+                           capture_output=True, text=True, env=self.env, cwd=self.tmp,
+                           check=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, jobs = self.expect("fixer")
+        n = jobs[0][1]
+        (self.dir / "override" / f"fixer-{n}.md").write_text(
+            "# Fix report\n\n## Instruction\nx\n\n## Changed\nnone\n\n## Proposal\n"
+            + ("Also rewrite P2's check." if nxt == "NEEDS_CONSENT" else "none")
+            + "\n\n## Why not\n"
+            + ("PLAN.md says nothing either way." if nxt == "CANNOT_FIX" else "none") + "\n")
+        self.answer("fixer", n, nxt, fix_report="x", changed="0")
+        return self.next()
+
+    def assert_asked_again_with_the_fixer_s_word(self, out, nxt):
+        """The stop `out` is asked again (not the planner spawned again), with
+        what the fixer said, and Approve for a proposal."""
+        shown = json.dumps(out, indent=2)
+        self.assertEqual(out.get("exit"), 4, shown)
+        self.assertFalse(self.spawned(out), shown)
+        options = [o["label"] for o in json.loads(out["QUESTION"])["questions"][0]["options"]]
+        summary = " ".join(out.get("SUMMARY") or [])
+        if nxt == "NEEDS_CONSENT":
+            self.assertIn("Its proposal is in", summary)
+            self.assertIn("Approve the fixer's proposal", options)
+        else:
+            self.assertIn("could not carry out the instruction", summary)
+            self.assertNotIn("Approve the fixer's proposal", options)
 
     # -------------------------------------------------------------- whole sessions
 
@@ -858,7 +903,7 @@ class PlanTest(NextCase):
         self.assertTrue(self.sets(*jobs[0])["scope"].startswith("ONLY conditions P2"))
         self.assertNotIn("BUDGET", out)  # the other reading costs no round
 
-    def test_a_condition_still_ambiguous_after_the_planner_decided_stops(self):
+    def test_a_condition_still_ambiguous_goes_to_the_planner_again_at_no_round(self):
         self.planned()
         _, jobs = self.expect("acceptance-tester")
         (self.dir / "acceptance" / "AMBIGUOUS.md").write_text("- 2: a / b\n")
@@ -866,15 +911,68 @@ class PlanTest(NextCase):
         self.expect("planner", "REVISED", **{**PLANNED, "reading": "other"})
         _, jobs = self.expect("acceptance-tester")
         self.answer(*jobs[0], "WRITTEN", checks="1", ambiguous="2")  # still two ways
-        out = self.next(4)  # free, but once: no planner/tester loop
-        self.assertIn("still finds condition(s) #P2 reading two ways",
-                      " ".join(out["REPORT"]))
+        out, jobs = self.expect("planner")  # a second decision, not a stop
+        self.assertIn("conditions P2", self.sets(*jobs[0])["ambiguous"])
+        self.assertNotIn("BUDGET", out)
+        self.assertEqual(self.state()["budget"]["spends"], [])
+
+    def test_the_post_plan_gate_shows_a_borderline_plan_s_note(self):
+        self.plan_text = PLAN.replace(
+            "FITS — one field and one sort\n",
+            "FITS — one field and one sort\n"
+            "Borderline: the sort and the storage both change.\n", 1)
+        self.planned(gate=False)
+        out = self.next(5)
+        self.assertIn("post-plan gate", out["QUESTION"])
+        self.assertIn("Size: FITS — one field and one sort Borderline: the sort and the "
+                      "storage both change.", " ".join(out["SUMMARY"]))
+
+    def ambiguous_three_times(self):
+        """The tester finds P2 reading two ways after each of the planner's
+        three decisions: returns the stop `next` prints."""
+        self.planned()
+        _, jobs = self.expect("acceptance-tester")
+        (self.dir / "acceptance" / "AMBIGUOUS.md").write_text("- 2: a / b\n")
+        self.answer(*jobs[0], "WRITTEN", checks="4", ambiguous="2")
+        for _ in range(3):
+            self.expect("planner", "REVISED", **{**PLANNED, "reading": "other"})
+            _, jobs = self.expect("acceptance-tester")
+            self.answer(*jobs[0], "WRITTEN", checks="1", ambiguous="2")  # still two ways
+        return self.next(4)  # free, but three times in a row: the user decides
+
+    def test_a_condition_still_ambiguous_after_three_planner_decisions_stops(self):
+        out = self.ambiguous_three_times()
+        self.assertIn("still finds condition(s) #P2 reading two ways after the planner said "
+                      "3 times", " ".join(out["REPORT"]))
         # The report ends with the key to the codes it uses.
         self.assertEqual(out["REPORT"][-2:], [
             "Codes in this report:",
             "  #P2  The list sorts todos by due date with the earliest first"])
         self.assert_counted(22, "a condition still reads two ways after the planner's "
-                            "decision", 3)
+                            "3 decisions", 3)
+        self.assertEqual(self.state()["budget"]["spends"], [])
+
+    def fix_not_made_at_the_ambiguity_stop(self, nxt):
+        # A fix that changed nothing gives the planner no new decisions: the
+        # stop is asked again, with what the fixer said.
+        out = self.fixer_ends(self.ambiguous_three_times(), nxt)
+        self.assert_asked_again_with_the_fixer_s_word(out, nxt)
+        self.assertIn("still finds condition(s) #P2", " ".join(out["REPORT"]))
+
+    def test_a_fix_the_fixer_cannot_make_at_the_ambiguity_stop_asks_again(self):
+        self.fix_not_made_at_the_ambiguity_stop("CANNOT_FIX")
+
+    def test_a_fixer_s_proposal_at_the_ambiguity_stop_asks_again_with_approve(self):
+        self.fix_not_made_at_the_ambiguity_stop("NEEDS_CONSENT")
+
+    def test_a_retry_at_the_ambiguity_stop_gives_the_planner_its_decisions_again(self):
+        out = self.ambiguous_three_times()
+        self.after(out, "I fixed it myself")
+        # The tester's last result is set aside: it rewrites the checks again
+        # for the planner's last reading, and a fourth decision is the planner's.
+        _, jobs = self.expect("acceptance-tester")
+        self.answer(*jobs[0], "WRITTEN", checks="1", ambiguous="2")
+        self.expect("planner")
 
     def test_an_ambiguous_condition_read_the_tester_s_way_goes_on(self):
         self.planned()
@@ -1373,19 +1471,54 @@ class BuildTest(NextCase):
         self.assertNotIn("BUDGET", out)  # a blocked step's re-dispatch is free
         self.quality_gate()
 
-    def test_a_step_blocked_again_after_the_planner_stops(self):
+    def blocked_again(self, times):
+        """The coder stops a step, the planner decides, `times` times in a row."""
         self.plan_session()
         self.resume()
         _, jobs = self.expect("coder")
-        (self.dir / "blocked" / "coder-1.md").write_text("- step 1: the store has no date type\n")
-        self.answer(*jobs[0], "BLOCKED", blocked="1", test_changes="none")
-        self.expect("planner", "PLAN_REVISED", **PLANNED)
-        _, jobs = self.expect("coder")
-        (self.dir / "blocked" / f"coder-{jobs[0][1]}.md").write_text("- step 2: still no type\n")
-        self.answer(*jobs[0], "BLOCKED", blocked="1", test_changes="none")
-        out = self.next(4)  # once is free; again in the same change, the user decides
+        for k in range(times):
+            (self.dir / "blocked" / f"coder-{jobs[0][1]}.md").write_text(
+                f"- step 1: still no date type ({k})\n")
+            self.answer(*jobs[0], "BLOCKED", blocked="1", test_changes="none")
+            if k < times - 1:
+                out, _ = self.expect("planner", "PLAN_REVISED", **PLANNED)
+                self.assertNotIn("BUDGET", out)
+                _, jobs = self.expect("coder")
+
+    def test_a_step_blocked_again_goes_to_the_planner_again_at_no_round(self):
+        self.blocked_again(2)
+        out, jobs = self.expect("planner")  # a second decision, not a stop
+        self.assertIn("blocked/coder-", self.sets(*jobs[0])["blocked"])
+        self.assertNotIn("BUDGET", out)
+        self.assertEqual(self.state()["budget"]["spends"], [])
+
+    def fix_not_made_at_the_blocked_stop(self, nxt):
+        self.blocked_again(4)
+        out = self.fixer_ends(self.next(4), nxt, "build step 1 without a date type")
+        self.assert_asked_again_with_the_fixer_s_word(out, nxt)
         self.assertIn("stopped a step again", " ".join(out["REPORT"]))
-        self.assert_counted(22, "the coder returned BLOCKED again", 4)
+
+    def test_a_fix_the_fixer_cannot_make_at_the_blocked_stop_asks_again(self):
+        self.fix_not_made_at_the_blocked_stop("CANNOT_FIX")
+
+    def test_a_fixer_s_proposal_at_the_blocked_stop_asks_again_with_approve(self):
+        self.fix_not_made_at_the_blocked_stop("NEEDS_CONSENT")
+
+    def test_a_step_blocked_after_three_planner_decisions_stops(self):
+        self.blocked_again(4)
+        out = self.next(4)  # three decisions in a row are free; then the user decides
+        self.assertIn("stopped a step again after the planner decided 3 times",
+                      " ".join(out["REPORT"]))
+        self.assert_counted(22, "the coder returned BLOCKED again after the planner's 3 "
+                            "decisions", 4)
+        self.assertEqual(self.state()["budget"]["spends"], [])
+        self.after(out, "I fixed it myself")
+        # The coder's last result is set aside: it builds again, and a step it
+        # stops then is the planner's again.
+        _, jobs = self.expect("coder")
+        (self.dir / "blocked" / f"coder-{jobs[0][1]}.md").write_text("- step 1: again\n")
+        self.answer(*jobs[0], "BLOCKED", blocked="1", test_changes="none")
+        self.expect("planner")
 
     def test_phase_5_runs_the_quality_gate_itself_on_the_committed_checks(self):
         self.plan_session()
@@ -1603,7 +1736,8 @@ class BuildTest(NextCase):
         self.expect("coder")
         self.assertNotIn("stopped", self.state()["budget"])
         r = self.autodev("budget", "raise", "--by", "1", "--dir", self.dir)
-        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("later corrections spend the new rounds", r.stdout)  # no stop to lift
 
     def test_the_quality_gate_action_says_test_checks_run_only_on_the_change_s_tests(self):
         self.plan_session()
@@ -2145,6 +2279,10 @@ class ShipTest(NextCase):
         spec = (self.dir / "PLAN.md").read_text()
         context = spec.split("## Context", 1)[1].split("\n## ", 1)[0].strip()
         self.assertIn("### Source: PLAN.md Context\n> " + context.splitlines()[0], sources)
+        # The Size check is a source, so a borderline FITS's `Borderline:` line
+        # (its why) can reach the PR's reviewer.
+        self.assertIn("### Source: PLAN.md Size check\n> FITS", sources)
+        self.assertIn("Size check's Borderline line", mine)
         self.assertIn("### Source: the task\n> ", sources)
         self.assertIn("### Source: this description's Quality gate\n> ", sources)
         self.assertIn("> - A todo can carry a due date", sources)  # a checked requirement
@@ -3373,7 +3511,6 @@ class ShipTest(NextCase):
 
     READY_ANSWERS = ("Mark ready for review", "Fix these first (say what)",
                      "Hold (keep it a draft)", "Stop")
-    ADD_A_ROUND = "Add a round and fix it"
 
     def gate_labels(self, out):
         """The answers the gate's first question in `out` offers, in order."""
@@ -3398,16 +3535,21 @@ class ShipTest(NextCase):
         self.assertIn("ready gate", out["QUESTION"])
         return out
 
-    def test_a_ready_gate_with_a_finding_left_open_for_want_of_a_round_offers_one_more(self):
+    def test_a_ready_gate_with_a_finding_left_open_for_want_of_a_round_says_how_to_add_one(
+            self):
+        # Four answers, AskUserQuestion's limit: rounds are asked for in the
+        # user's words, with the command the SUMMARY names.
         out = self.ready_gate_with_a_finding_left_open()
-        self.assertEqual(self.gate_labels(out), [*self.READY_ANSWERS, self.ADD_A_ROUND])
-        lines = [ln.split(" → ", 1)[1] for ln in out["AFTER"]
-                 if ln.startswith(f'"{self.ADD_A_ROUND}"')]
-        self.assertEqual(len(lines), 1, out["AFTER"])
-        self.assertIn("budget raise --by 1", lines[0])
-        r = subprocess.run(lines[0], shell=True, capture_output=True, text=True,
-                           env=self.env, cwd=self.tmp, check=False)
-        self.assertEqual(r.returncode, 0, lines[0] + "\n" + r.stdout + r.stderr)
+        self.assertEqual(self.gate_labels(out), list(self.READY_ANSWERS))
+        self.assertFalse([ln for ln in out["AFTER"] if "budget raise" in ln], out["AFTER"])
+        lines = [ln for ln in out["SUMMARY"] if "budget raise" in ln]
+        self.assertEqual(len(lines), 1, out["SUMMARY"])
+        self.assertIn("ask for more rounds", lines[0])
+        command = re.search(r"`([^`]*budget raise --by '<n>'[^`]*)`", lines[0]).group(1)
+        self.assertIn(f"--dir {self.dir}", command)
+        r = subprocess.run(command.replace("'<n>'", "1"), shell=True, capture_output=True,
+                           text=True, env=self.env, cwd=self.tmp, check=False)
+        self.assertEqual(r.returncode, 0, command + "\n" + r.stdout + r.stderr)
         self.assertIn("RAISED: 1 of 5 left", r.stdout)
         out = self.next(0)
         shown = json.dumps(out, indent=2)
@@ -3427,11 +3569,14 @@ class ShipTest(NextCase):
         self.assertIn("ready gate", out["QUESTION"])
         self.assertEqual(self.gate_labels(out), list(self.READY_ANSWERS))
         self.assertFalse([ln for ln in out["AFTER"] if "budget raise" in ln], out["AFTER"])
+        self.assertNotIn("budget raise", " ".join(out["SUMMARY"]))  # nothing open for it
+        # Rounds the user asks for anyway are added, for a later correction.
         budget = self.state()["budget"]
         r = self.autodev("budget", "raise", "--by", "1", "--dir", self.dir)
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("not stopped on the budget", r.stdout + r.stderr)
-        self.assertEqual(self.state()["budget"], budget)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("later corrections spend the new rounds", r.stdout)
+        self.assertEqual(self.state()["budget"]["remaining"], budget["remaining"] + 1)
+        self.assertIn("ready gate", self.next(5)["QUESTION"])
 
     def test_once_the_pr_is_marked_ready_a_round_can_not_be_added_for_what_is_open(self):
         out = self.ready_gate_with_a_finding_left_open()
@@ -3441,11 +3586,13 @@ class ShipTest(NextCase):
         self.assertIn("gh pr ready 12", out["ACTION"])
         self.after(out)
         self.assertIn("pr-ready", self.state()["marks"])
-        budget = self.state()["budget"]
         r = self.autodev("budget", "raise", "--by", "1", "--dir", self.dir)
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("not stopped on the budget", r.stdout + r.stderr)
-        self.assertEqual(self.state()["budget"], budget)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("later corrections spend the new rounds", r.stdout)
+        # What was shipped past at the gate stays known: no correction for it.
+        self.assertTrue(self.state()["phase6"]["exhausted"])
+        out = self.next()
+        self.assertNotIn("BUDGET", out, json.dumps(out, indent=2))
 
     def correction_checked_in_the_working_tree(self):
         """Pass 1 leaves must-fix C1 open; the coder's correction stays in the
@@ -3503,6 +3650,555 @@ class ShipTest(NextCase):
         self.assertEqual(self.state()["phase6"]["verified_sha"], earlier)
         self.assertIn("commit: run", out["ACTION"], shown)
         self.assertFalse([ln for ln in out.get("AFTER", []) if "git push" in ln], shown)
+
+
+# The gate's second check in BaseGateFlowTest: red on the untouched code, with
+# the same output on every run until lint-out.txt says otherwise.
+BASE_LINT = {"kind": "lint", "report": "LINT.md",
+             "command": "cat lint-out.txt 2>/dev/null || echo 'src/old.ts: 3 problems'; false"}
+BROKEN_PROFILE = """\
+stack: typescript
+setup: ["echo ready > setup-ran.txt"]
+gate:
+  - { kind: lint, command: "no-such-lint-for-auto-dev --check", report: "LINT.md" }
+  - { kind: test, command: "true", report: "TEST.md" }
+worktree_files: [".env"]
+"""
+FIXED_PROFILE = """\
+stack: typescript
+setup: ["echo ready > setup-ran.txt"]
+gate:
+  - { kind: lint, command: "true", report: "LINT.md" }
+  - { kind: test, command: "true", report: "TEST.md" }
+worktree_files: [".env"]
+"""
+
+
+class BaseGateFlowTest(NextCase):
+    """Before the plan, `next` has the orchestrator run the whole gate once on
+    the untouched code (`quality-gate --base`): green goes on to the plan,
+    each red check is the user's call (fix it in this run, sign it off as red
+    on the base branch, or stop), and a check whose command can't run goes to
+    the profiler first."""
+
+    base_green = False
+    to_body = ShipTest.to_body
+
+    def setUp(self):
+        super().setUp()
+        self.env["AUTO_DEV_PROFILES_DIR"] = str(self.tmp / "profiles")  # never the user's
+
+    def add_check(self, check=None):
+        state = self.state()
+        state["settings"]["gate"].insert(0, dict(check or BASE_LINT))
+        self.write_state(state)
+
+    def base_run(self, expect=0):
+        out = self.next(0)
+        self.assertIn("quality-gate --base", out["ACTION"], json.dumps(out, indent=2))
+        self.assertNotIn("QUESTION", out)
+        r = self.autodev("quality-gate", "--base", "--dir", self.dir)
+        self.assertEqual(r.returncode, expect, r.stdout + r.stderr)
+        self.assertEqual(out["AFTER"], [self.next_cmd()])
+        return r
+
+    def answer_base(self, out, label):
+        self.after(out, label)
+
+    def red_question(self):
+        self.add_check()
+        self.base_run(1)
+        out = self.next(5)
+        self.assertIn("LINT.md", " ".join(out["SUMMARY"]))
+        return out
+
+    def test_a_green_base_run_goes_on_to_the_plan_without_a_question(self):
+        self.base_run(0)
+        self.assertEqual(self.state()["base_gate"]["result"], "GREEN")
+        self.expect("planner")
+
+    def test_a_red_check_is_asked_with_three_answers(self):
+        out = self.red_question()
+        question = json.loads(out["QUESTION"])["questions"]
+        self.assertEqual(len(question), 1)
+        self.assertEqual([o["label"] for o in question[0]["options"]],
+                         ["Fix it in this run", "Sign it off as already red", "Stop"])
+        self.assertIn("src/old.ts: 3 problems", " ".join(out["SUMMARY"]))
+        self.assertIn(f"{self.dir}/base-gate/LINT.md", " ".join(out["SUMMARY"]))
+        for line, choice in zip(out["AFTER"], ("fix", "signoff", "stop")):
+            self.assertIn(f"gate base {choice} --report LINT.md", line)
+        self.assertNotIn("planner", json.dumps(self.state().get("briefs") or []))
+
+    def test_each_red_check_gets_its_own_question(self):
+        self.add_check()
+        self.add_check({**BASE_LINT, "kind": "format", "report": "FORMAT.md"})
+        self.base_run(1)
+        out = self.next(5)
+        self.assertEqual(len(json.loads(out["QUESTION"])["questions"]), 2)
+        self.answer_base(out, "LINT.md: Fix it in this run")
+        out = self.next(5)  # FORMAT.md still waits for an answer
+        self.assertEqual(len(json.loads(out["QUESTION"])["questions"]), 1)
+        self.assertIn("FORMAT.md", out["QUESTION"])
+        self.answer_base(out, "Sign it off as already red")
+        self.expect("planner")
+
+    def test_stop_ends_the_run(self):
+        self.answer_base(self.red_question(), "Stop")
+        out = self.next(4)
+        self.assertEqual(self.state()["phases"]["1"]["status"], "stopped")
+        self.assertIn("stopped", " ".join(out["REPORT"]))
+
+    def test_fix_it_in_this_run_reaches_the_coder_s_brief_and_the_gate_holds_it_red(self):
+        self.answer_base(self.red_question(), "Fix it in this run")
+        self.plan_session()
+        _, jobs = self.expect("coder")
+        brief = (self.dir / "briefs" / f"coder-{jobs[0][1]}.md").read_text()
+        self.assertIn(f"`{BASE_LINT['command']}` (its run there: {self.dir}/base-gate/LINT.md)"
+                      ": the user chose to fix it in this run", brief)
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
+        (self.worktree / "due.ts").write_text("export const due = 1;\n")
+        self.assertIn("quality-gate", self.next(0)["ACTION"])
+        r = self.autodev("quality-gate", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout)  # not fixed: red as usual
+        _, jobs = self.expect("coder")
+        self.assertEqual(self.mode(*jobs[0]), "correction")
+        self.assertIn("lint/LINT.md", self.sets(*jobs[0])["corrections_file"])
+
+    def built_with_sign_off(self, lint_out=None):
+        """Signed off at the base question, then built; the coder's build
+        leaves lint-out.txt holding `lint_out` (the check's output) when given."""
+        self.answer_base(self.red_question(), "Sign it off as already red")
+        self.plan_session()
+        _, jobs = self.expect("coder")
+        brief = (self.dir / "briefs" / f"coder-{jobs[0][1]}.md").read_text()
+        self.assertIn("the user signed it off as red on the base branch", brief)
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
+        (self.worktree / "due.ts").write_text("export const due = 1;\n")
+        if lint_out:
+            (self.worktree / "lint-out.txt").write_text(lint_out)
+        self.assertIn("quality-gate", self.next(0)["ACTION"])
+
+    def test_a_signed_off_check_failing_the_same_way_doesnt_block_and_the_pr_names_it(self):
+        self.built_with_sign_off()
+        r = self.autodev("quality-gate", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout)  # red, the same way as on the base
+        self.enter_stage("ship")
+        _, _, _, body = self.to_body(started=True)
+        self.assertIn(f"`{BASE_LINT['command']}`: failed (red on the base branch before "
+                      "this change, signed off)", body.read_text())
+
+    def test_a_branch_with_commits_of_its_own_says_red_before_this_change(self):
+        self.built_with_sign_off()
+        state = self.state()
+        state["repo"]["ahead"] = 1  # an adopted worktree that held commits of its own
+        self.write_state(state)
+        r = self.autodev("quality-gate", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.enter_stage("ship")
+        _, _, _, body = self.to_body(started=True)
+        self.assertIn(f"`{BASE_LINT['command']}`: failed (red before this change, signed off)",
+                      body.read_text())
+
+    def test_a_signed_off_check_failing_differently_is_red(self):
+        self.built_with_sign_off("src/due.ts: 1 problem\n")
+        r = self.autodev("quality-gate", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        _, jobs = self.expect("coder")
+        self.assertEqual(self.mode(*jobs[0]), "correction")
+        self.assertIn("lint/LINT.md", self.sets(*jobs[0])["corrections_file"])
+
+    def test_a_failure_count_that_rose_is_a_new_failure_the_correction_names(self):
+        # The base run said 3 problems; now it says 7: more failures, not the same.
+        self.built_with_sign_off("src/old.ts: 7 problems\n")
+        r = self.autodev("quality-gate", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(self.state()["gate_runs"][-1]["base_new"],
+                         {"LINT.md": ["src/old.ts: 7 problems"]})
+        _, jobs = self.expect("coder")
+        listed = self.sets(*jobs[0])["corrections_file"]
+        self.assertIn("LINT.md was red on the base branch", listed)
+        self.assertIn("fix only these lines", listed)
+        self.assertIn("src/old.ts: 7 problems", listed)
+
+    def test_a_failure_count_that_fell_still_fails_the_same_way(self):
+        self.built_with_sign_off("src/old.ts: 2 problems\n")
+        r = self.autodev("quality-gate", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(self.state()["gate_runs"][-1]["base_same"], ["LINT.md"])
+        self.enter_stage("ship")
+
+    MANY = tuple(f"src/old{i}.ts: 1 problem" for i in range(25))
+
+    def built_with_many(self, lint_out):
+        """The base run's LINT.md printed 25 lines; the build leaves `lint_out`."""
+        (self.worktree / "lint-out.txt").write_text("\n".join(self.MANY) + "\n")
+        self.sh("git", "add", "lint-out.txt", cwd=self.worktree)
+        self.sh("git", "commit", "-q", "-m", "the lint output on the base", cwd=self.worktree)
+        self.built_with_sign_off("\n".join(lint_out) + "\n")
+        r = self.autodev("quality-gate", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        return self.state()["gate_runs"][-1]
+
+    def test_a_new_failure_above_the_tail_is_red(self):
+        run = self.built_with_many(["src/due.ts: 1 problem", *self.MANY])
+        self.assertEqual(run.get("base_new"), {"LINT.md": ["src/due.ts: 1 problem"]})
+        _, jobs = self.expect("coder")
+        self.assertIn("src/due.ts: 1 problem", self.sets(*jobs[0])["corrections_file"])
+
+    def test_a_fixed_old_failure_still_fails_the_same_way(self):
+        run = self.built_with_many(self.MANY[1:])
+        self.assertEqual(run.get("base_same"), ["LINT.md"])
+        self.enter_stage("ship")
+
+    def test_reordered_output_still_fails_the_same_way(self):
+        run = self.built_with_many(self.MANY[::-1])
+        self.assertEqual(run.get("base_same"), ["LINT.md"])
+        self.enter_stage("ship")
+
+    def test_a_resume_does_not_run_an_unchanged_base_run_again(self):
+        self.base_run(0)
+        self.resume()
+        self.expect("planner")
+
+    def test_a_changed_gate_before_the_plan_runs_it_again(self):
+        self.base_run(0)
+        self.add_check({"kind": "lint", "command": "true", "report": "LINT.md"})
+        self.resume()
+        self.base_run(0)
+        self.expect("planner")
+
+    def test_the_base_run_never_runs_again_once_the_plan_started(self):
+        self.base_run(0)
+        self.expect("planner")
+        self.add_check({"kind": "lint", "command": "true", "report": "LINT.md"})
+        out = self.next(0)
+        self.assertNotIn("quality-gate --base", out.get("ACTION", ""))
+
+    def test_a_base_run_that_never_finishes_stops_after_three_asks(self):
+        for _ in range(3):
+            self.assertIn("quality-gate --base", self.next(0)["ACTION"])
+        out = self.next(4)
+        self.assertIn("no run was recorded", " ".join(out["REPORT"]))
+        r = self.autodev("override", "retry", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.base_run(0)
+
+    def test_gate_base_refuses_an_answer_with_nothing_red(self):
+        self.base_run(0)
+        r = self.autodev("gate", "base", "fix", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("no check is red", r.stdout + r.stderr)
+
+    # -------------------------------------------------------------- a broken command
+
+    def broken(self):
+        """A run whose profile came from a confirmed draft, with a check whose
+        tool isn't there: the base run finds it can't run."""
+        (self.dir / "profile.yml").write_text(BROKEN_PROFILE)
+        (self.dir / "profile-origin.json").write_text(json.dumps({"kind": "draft"}))
+        self.add_check({"kind": "lint", "command": "no-such-lint-for-auto-dev --check",
+                        "report": "LINT.md"})
+        self.base_run(1)
+        self.assertEqual(sorted(self.state()["base_gate"]["broken"]), ["LINT.md"])
+
+    def profiler_fixes(self, draft=FIXED_PROFILE):
+        out = self.next(0)
+        self.assertEqual(out.get("AGENT"), ["auto-dev:profiler"], json.dumps(out, indent=2))
+        n = self.spawned(out)[0][1]
+        brief = (self.dir / "briefs" / f"profiler-{n}.md").read_text()
+        values = dict(ln.split(": ", 1) for ln in brief.splitlines()[1:]
+                      if ": " in ln and not ln.startswith(" "))
+        Path(values["draft_path"]).write_text(draft)
+        Path(values["answer_file"]).write_text(
+            "PROFILE\n...\nEVIDENCE\n- true: package.json:9\nQUESTIONS — the lint tool "
+            "is not installed; the check now runs `true`\n")
+        self.answer("profiler", n, "CONFIRM", draft=values["draft_path"], questions="1")
+        return n, brief
+
+    def test_a_broken_command_goes_to_the_profiler_and_the_user_confirms_its_fix(self):
+        self.broken()
+        _, brief = self.profiler_fixes()
+        self.assertIn("could not run on the untouched code", brief)
+        self.assertIn("no-such-lint-for-auto-dev --check", brief)
+        self.assertIn(f"The run's profile is {self.dir / 'profile.yml'}", brief)
+        out = self.next(5)
+        labels = [o["label"] for o in json.loads(out["QUESTION"])["questions"][0]["options"]]
+        self.assertEqual(labels, ["Use it for this run only", "Change something (tell me what)",
+                                  "Keep the profile as it is", "Stop"])  # no save path
+        self.assertIn("the lint tool is not installed", " ".join(out["SUMMARY"]))
+        self.answer_base(out, "Use it for this run only")
+        out = self.next(0)
+        self.assertIn("confirmed fix", out["ACTION"])
+        self.assertEqual(self.state()["settings"]["gate"][0]["command"], "true")
+        self.assertIn("`true`", (self.dir / "profile.md").read_text())
+        kept = (self.dir / "profile.yml").read_text()  # the run's profile is the fix
+        self.assertNotIn("no-such-lint-for-auto-dev", kept)
+        self.assertIn("LINT.md", kept)
+        self.base_run(0)  # the gate changed: it runs again, green now
+        self.expect("planner")
+
+    def test_a_change_to_the_profiler_s_fix_goes_back_to_it(self):
+        self.broken()
+        self.profiler_fixes()
+        out = self.next(5)
+        line = next(ln for ln in out["AFTER"] if ln.startswith('"Change something'))
+        self.assertIn("gate profile change --reason", line)
+        r = self.autodev("gate", "profile", "change", "--reason", "use npx eslint",
+                         "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, brief = self.profiler_fixes()
+        self.assertIn("asked for this change: use npx eslint", brief)
+        self.assertIn("Use it for this run only", self.next(5)["QUESTION"])  # asked again
+
+    def test_keeping_the_profile_asks_about_the_check_as_red(self):
+        self.broken()
+        self.profiler_fixes()
+        self.answer_base(self.next(5), "Keep the profile as it is")
+        out = self.next(5)
+        self.assertIn("the command could not run: exit 127", " ".join(out["SUMMARY"]))
+        # No code change fixes a command that can't run: sign it off, or stop.
+        self.assertNotIn("gate base fix", " ".join(out["AFTER"]))
+        self.assertIn("gate base signoff --report LINT.md", " ".join(out["AFTER"]))
+        r = self.autodev("gate", "base", "fix", "--report", "LINT.md", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("could not run", r.stdout + r.stderr)
+
+    def test_saving_the_fix_keeps_the_checks_left_out_of_this_run(self):
+        gitconfig = self.tmp / "gitconfig"  # origin looks like GitHub: a save path
+        gitconfig.write_text(f'[url "file://localhost{self.tmp / "origin.git"}"]\n'
+                             "\tinsteadOf = https://github.com/acme/app.git\n")
+        self.env["GIT_CONFIG_GLOBAL"] = str(gitconfig)
+        self.sh("git", "remote", "set-url", "origin", "https://github.com/acme/app.git",
+                cwd=self.repo)
+        r = subprocess.run([sys.executable, str(SCRIPTS / "profile-path.py"), str(self.repo)],
+                           capture_output=True, text=True, env=self.env, check=False)
+        saved = Path(r.stdout.splitlines()[0].split(": ", 1)[1])
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        e2e = '  - { kind: test, command: "e2e-for-auto-dev", report: "E2E.md" }\n'
+        broken = FIXED_PROFILE.replace('command: "true", report: "LINT.md"',
+                                       'command: "no-such-lint-for-auto-dev", '
+                                       'report: "LINT.md"')
+        saved.write_text(broken.replace("worktree_files", e2e + "worktree_files"))
+        (self.dir / "profile-origin.json").write_text(json.dumps(
+            {"kind": "saved", "path": str(saved),
+             "dropped": [{"n": 3, "command": "e2e-for-auto-dev"}]}))
+        self.add_check({"kind": "lint", "command": "no-such-lint-for-auto-dev",
+                        "report": "LINT.md"})
+        self.base_run(1)
+        _, brief = self.profiler_fixes(
+            FIXED_PROFILE.replace("worktree_files", e2e + "worktree_files"))
+        self.assertIn(f"The run's profile is {saved}", brief)
+        self.assertIn("leaves out these checks", brief)
+        out = self.next(5)
+        self.assertIn(f"Save path: {saved}", out["SUMMARY"])
+        self.answer_base(out, "Use it and save it for this repo")
+        self.assertIn("confirmed fix", self.next(0)["ACTION"])
+        text = saved.read_text()
+        self.assertIn("e2e-for-auto-dev", text)  # the saved file keeps it
+        self.assertNotIn("no-such-lint-for-auto-dev", text)
+        self.assertEqual([ch["command"] for ch in self.state()["settings"]["gate"]],
+                         ["true", "true"])  # the run still leaves it out
+        self.base_run(0)
+        self.expect("planner")
+
+    def test_a_fix_that_changes_setup_runs_setup_again_first(self):
+        self.broken()
+        self.profiler_fixes(FIXED_PROFILE.replace("echo ready", "echo again"))
+        self.answer_base(self.next(5), "Use it for this run only")
+        self.assertIn("its setup runs again", self.next(0)["ACTION"])
+        self.assertEqual(self.state()["settings"]["setup"], ["echo again > setup-ran.txt"])
+        out = self.next(0)
+        if "quality-gate --base" not in out["ACTION"]:  # setup still running: it waits
+            out = self.next(0)
+        self.assertIn("quality-gate --base", out["ACTION"], json.dumps(out, indent=2))
+        self.assertEqual(self.state()["phases"]["1"]["status"], "done")
+        self.assertEqual((self.worktree / "setup-ran.txt").read_text().strip(), "again")
+
+    def test_the_base_run_is_refused_once_the_plan_started(self):
+        self.base_run(0)
+        self.expect("planner")
+        r = self.autodev("quality-gate", "--base", "--dir", self.dir)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("the plan has started", r.stdout + r.stderr)
+
+    def test_the_profile_question_shows_the_fix_as_a_diff(self):
+        self.broken()
+        self.profiler_fixes()
+        summary = self.next(5)["SUMMARY"]
+        self.assertIn(f"as a diff against the run's profile {self.dir / 'profile.yml'}",
+                      " ".join(summary))
+        self.assertIn('    -  - { kind: lint, command: "no-such-lint-for-auto-dev --check", '
+                      'report: "LINT.md" }', summary)
+        self.assertIn('    +  - { kind: lint, command: "true", report: "LINT.md" }', summary)
+        self.assertNotIn("The profile with the profiler's fix", " ".join(summary))
+
+    def test_a_stop_answer_is_never_taken_as_accepting_the_fix(self):
+        self.broken()
+        self.profiler_fixes()
+        r = self.autodev("gate", "profile", "stop", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.next(4)  # the run stopped
+        state = self.state()  # even were the run to go on, nothing is accepted
+        state["phases"]["1"]["status"] = "done"
+        self.write_state(state)
+        out = self.next(5)
+        self.assertIn("Use it for this run only", out["QUESTION"])
+        self.assertEqual(self.state()["settings"]["gate"][0]["command"],
+                         "no-such-lint-for-auto-dev --check")
+
+    def test_a_base_stop_answer_is_never_an_answer(self):
+        self.answer_base(self.red_question(), "Stop")
+        state = self.state()
+        state["phases"]["1"]["status"] = "done"
+        self.write_state(state)
+        out = self.next(5)  # asked again: a Stop says nothing of how to treat it
+        self.assertIn("LINT.md", out["QUESTION"])
+
+    def test_an_invalid_draft_twice_asks_about_the_check_as_red(self):
+        self.broken()
+        self.profiler_fixes("gate: not a list\n")
+        _, brief = self.profiler_fixes("gate: not a list\n")  # its retry
+        self.assertIn("is not a valid saved profile", brief)
+        out = self.next(5)
+        self.assertIn("could not fix the profile", " ".join(out["SUMMARY"]))
+        self.assertIn("gate base signoff --report LINT.md", " ".join(out["AFTER"]))
+        self.assertEqual(self.state()["profile_fixes"][-1]["status"], "failed")
+
+    def test_explain_at_the_base_step_writes_nothing(self):
+        before = (self.dir / "state.json").read_text()
+        r = self.autodev("next", "--explain", "--dir", self.dir, "--json")
+        out = json.loads(r.stdout)
+        self.assertIn("quality-gate --base", out["ACTION"])
+        self.assertEqual((self.dir / "state.json").read_text(), before)
+
+    def test_explain_at_a_broken_check_writes_nothing(self):
+        self.broken()
+        before = (self.dir / "state.json").read_text()
+        files = sorted(p.name for p in self.dir.rglob("*"))
+        out = json.loads(self.autodev("next", "--explain", "--dir", self.dir, "--json").stdout)
+        self.assertIn("profiler", out["ACTION"])
+        self.assertEqual((self.dir / "state.json").read_text(), before)
+        self.assertEqual(sorted(p.name for p in self.dir.rglob("*")), files)
+
+    def test_a_fix_it_in_this_run_answer_reaches_the_planner(self):
+        self.answer_base(self.red_question(), "Fix it in this run")
+        _, jobs = self.expect("planner")
+        brief = (self.dir / "briefs" / f"planner-{jobs[0][1]}.md").read_text()
+        self.assertIn("the user chose to fix it in this run", brief)
+
+    def test_a_green_base_tells_the_coder_so(self):
+        self.base_run(0)
+        self.plan_session()
+        _, jobs = self.expect("coder")
+        brief = (self.dir / "briefs" / f"coder-{jobs[0][1]}.md").read_text()
+        self.assertIn("base_red: every check passed there", brief)
+
+    def test_a_check_failing_only_on_the_run_s_own_files_is_not_asked(self):
+        self.add_check({"kind": "format", "report": "FORMAT.md",
+                        "command": "echo '[warn] .auto-dev/PLAN.md'; echo '[warn] Code style "
+                                   "issues found in 1 file.'; false"})
+        self.base_run(1)
+        _, jobs = self.expect("planner")  # no question
+        self.assertIn("only on the run's own files under .auto-dev/",
+                      self.work_log_text())
+        brief = (self.dir / "briefs" / f"planner-{jobs[0][1]}.md").read_text()
+        self.assertIn("it failed only on the run's own files under .auto-dev/", brief)
+
+    def test_a_check_naming_other_files_too_says_which_are_the_run_s(self):
+        self.add_check({"kind": "lint", "report": "LINT.md",
+                        "command": "echo '.auto-dev/state.json: bad'; echo 'src/app.ts: bad';"
+                                   " false"})
+        self.base_run(1)
+        out = self.next(5)
+        self.assertIn("1 of its output lines name the run's own files under .auto-dev/",
+                      " ".join(out["SUMMARY"]))
+
+    def test_a_gate_changed_since_a_kept_profile_goes_to_the_profiler_again(self):
+        self.broken()
+        self.profiler_fixes()
+        self.answer_base(self.next(5), "Keep the profile as it is")
+        self.assertIn("gate base signoff", " ".join(self.next(5)["AFTER"]))
+        state = self.state()  # the gate changes before the plan (another broken command)
+        state["settings"]["gate"][0]["command"] = "no-such-lint-for-auto-dev --strict"
+        self.write_state(state)
+        self.base_run(1)
+        out = self.next(0)
+        self.assertEqual(out.get("AGENT"), ["auto-dev:profiler"], json.dumps(out, indent=2))
+
+    def work_log_text(self):
+        return (self.dir / "WORK_LOG.md").read_text()
+
+    def github_origin(self):
+        """Make the origin look like GitHub, so the repo has a save path (under
+        this test's profiles folder); returns it."""
+        gitconfig = self.tmp / "gitconfig"
+        gitconfig.write_text(f'[url "file://localhost{self.tmp / "origin.git"}"]\n'
+                             "\tinsteadOf = https://github.com/acme/app.git\n")
+        self.env["GIT_CONFIG_GLOBAL"] = str(gitconfig)
+        self.sh("git", "remote", "set-url", "origin", "https://github.com/acme/app.git",
+                cwd=self.repo)
+        r = subprocess.run([sys.executable, str(SCRIPTS / "profile-path.py"), str(self.repo)],
+                           capture_output=True, text=True, env=self.env, check=False)
+        return Path(r.stdout.splitlines()[0].split(": ", 1)[1])
+
+    def test_a_green_base_is_cached_for_the_next_run_on_the_same_commit(self):
+        saved = self.github_origin()
+        self.base_run(0)
+        cache = saved.with_suffix(".base-gate.json")
+        self.assertTrue(cache.is_file())
+        state = self.state()  # a later run on the same commit, gate and setup
+        state.pop("base_gate")
+        self.write_state(state)
+        self.expect("planner")  # nothing run, nothing asked
+        self.assertEqual(self.state()["base_gate"]["cached"], str(cache))
+        self.assertIn("not run again", self.work_log_text())
+
+    def test_a_new_commit_misses_the_cache(self):
+        self.github_origin()
+        self.base_run(0)
+        (self.worktree / "more.ts").write_text("export const more = 1;\n")
+        self.sh("git", "add", "more.ts", cwd=self.worktree)
+        self.sh("git", "commit", "-q", "-m", "more", cwd=self.worktree)
+        state = self.state()
+        state.pop("base_gate")
+        self.write_state(state)
+        self.base_run(0)  # asked again: another commit
+
+    def test_a_fix_that_changes_nothing_runs_nothing_and_asks_about_the_check(self):
+        self.broken()
+        self.profiler_fixes(BROKEN_PROFILE.replace(
+            "worktree_files", "test_notes: \"unit tests only\"\nworktree_files"))
+        self.answer_base(self.next(5), "Use it for this run only")
+        self.assertIn("confirmed fix", self.next(0)["ACTION"])
+        out = self.next(5)  # the gate didn't change: no run, the red-check question
+        self.assertIn("gate base signoff --report LINT.md", " ".join(out["AFTER"]))
+
+
+class BaseGateOverrideTest(NextCase):
+    """A gate from the repo's own .auto-dev.yml: a check whose command can't
+    run there is the repo's to fix, so it goes straight to the red-check
+    question, without the profiler."""
+
+    base_green = False
+
+    def init(self, *extra, **kw):
+        (self.repo / ".auto-dev.yml").write_text(
+            "gate:\n  - { kind: lint, command: \"no-such-lint-for-auto-dev\", "
+            "report: \"LINT.md\" }\n  - { kind: test, command: \"true\", "
+            "report: \"TEST.md\" }\n")
+        return super().init(*extra, **kw)
+
+    def test_a_gate_from_the_repo_s_own_config_skips_the_profiler(self):
+        self.assertEqual(self.state()["settings"]["gate"][0]["command"],
+                         "no-such-lint-for-auto-dev")
+        out = self.next(0)
+        self.assertIn("quality-gate --base", out["ACTION"])
+        r = self.autodev("quality-gate", "--base", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        out = self.next(5)  # no profiler: the gate is the repo's to fix
+        self.assertIn("gate base signoff --report LINT.md", " ".join(out["AFTER"]))
+        self.assertFalse([b for b in self.state().get("briefs") or []
+                          if b["worker"] == "profiler"])
 
 
 class HandCommitTest(NextCase):
@@ -7273,6 +7969,168 @@ class CiTest(NextCase):
         self.assertEqual([x["id"] for x in rounds["spends"]], ["fix-0", "ci-1"])
         self.assertEqual(data["stops"]["by_number"], {"11": 1})
 
+    def budget_stop(self):
+        """Red CI the triager puts on the code, with no round left: the budget
+        stop (#11). Returns what `next` printed."""
+        state = self.state()
+        state["settings"]["ci"] = "github"
+        state["budget"].update(total=1, remaining=0, spends=[
+            {"id": "fix-0", "what": "an earlier correction", "at": state["created"],
+             "seq": 1}])
+        self.write_state(state)
+        checks = [{"name": "test", "state": "FAILURE", "bucket": "fail",
+                   "link": "https://ci/1"}]
+        self.reviewed_pr(extra=[{"args": ["pr", "checks"], "stdout": json.dumps(checks)}])
+        self.next(0)
+        self.autodev("ci-watch", "--dir", self.dir, "--max-wait", "0")
+        _, jobs = self.expect("triager")
+        (self.dir / "triage" / "ci-1.md").write_text("# Required changes\n1. x\n")
+        self.answer(*jobs[0], "CODE", blockers="0", acceptance_checks="0",
+                    triage_file=str(self.dir / "triage" / "ci-1.md"), checks_file="none")
+        return self.next(4)
+
+    def run_after(self, out, label, fill=None):
+        line = next(ln.split(" → ", 1)[1] for ln in out["AFTER"]
+                    if ln.startswith(f'"{label}"'))
+        if fill is not None:
+            line = re.sub(r"'<[^']*>'", "'" + fill + "'", line)
+        return subprocess.run(line, shell=True, capture_output=True, text=True,
+                              env=self.env, cwd=self.tmp, check=False)
+
+    def test_the_budget_stop_asks_how_many_rounds_to_add(self):
+        out = self.budget_stop()
+        shown = json.dumps(out, indent=2)
+        question = json.loads(out["QUESTION"])["questions"][0]
+        self.assertEqual([o["label"] for o in question["options"]],
+                         ["Add 1 round", "Add 2 rounds", "Add 3 rounds", "Leave it stopped"],
+                         shown)
+        self.assertIn("type how to fix it instead", question["question"])
+        after = {ln.split(" → ", 1)[0].strip('"'): ln.split(" → ", 1)[1]
+                 for ln in out["AFTER"]}
+        for n, label in ((1, "Add 1 round"), (2, "Add 2 rounds"), (3, "Add 3 rounds")):
+            self.assertRegex(after[label], rf"budget raise --by {n} --dir ", shown)
+        self.assertIn("budget raise --by '<n>'",
+                      after["<a typed number of rounds, 1 to 10>"])
+        self.assertIn("override fix --text", after["<a typed answer>"])
+        self.assertIn("override leave", after["Leave it stopped"])
+        self.assertNotIn("I fixed it myself", shown)
+        self.assertNotIn("Sign off and go on", shown)
+        self.assertIn("No round of the iteration budget".lower(), question["question"].lower())
+        # Running the step again needs a round: a retry is refused.
+        r = self.autodev("override", "retry", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("lifted by adding rounds", r.stdout + r.stderr)
+        r = self.run_after(out, "Add 3 rounds")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("RAISED: 3 of 4 left", r.stdout)
+        out, jobs = self.expect("coder")
+        self.assertIn("spent `ci-1` (ci correction); 2 of 4 left", out["BUDGET"])
+        self.assertEqual(self.sets(*jobs[0])["corrections_file"],
+                         str(self.dir / "triage" / "ci-1.md"))
+        self.assertNotIn("stop", self.state())
+
+    def test_a_typed_number_of_rounds_at_the_budget_stop_adds_that_many(self):
+        out = self.budget_stop()
+        r = self.run_after(out, "<a typed number of rounds, 1 to 10>", fill="5")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("RAISED: 5 of 6 left", r.stdout)
+        out, _ = self.expect("coder")
+        self.assertIn("spent `ci-1`", out["BUDGET"])
+
+    def test_a_typed_instruction_at_the_budget_stop_goes_to_the_fixer(self):
+        out = self.budget_stop()
+        r = self.run_after(out, "<a typed answer>", fill="drop the failing TODO check")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out, jobs = self.expect("fixer")
+        self.assertNotIn("BUDGET", out)
+        self.assertEqual(self.sets(*jobs[0])["instruction"], "drop the failing TODO check")
+
+    def budget_labels(self, out):
+        return [o["label"] for o in json.loads(out["QUESTION"])["questions"][0]["options"]]
+
+    def test_the_budget_stop_s_report_names_the_whole_raise_command(self):
+        # After "Leave it stopped" the question is gone: the report still says
+        # how to add rounds when the user asks for them later.
+        out = self.budget_stop()
+        line = next(ln for ln in out["REPORT"] if "budget raise" in ln)
+        command = re.search(r"`([^`]*budget raise --by '<n>'[^`]*)`", line).group(1)
+        self.assertIn(f"--dir {self.dir}", command)
+        self.assertIn("autodev.py", command)
+        r = subprocess.run(command.replace("'<n>'", "2"), shell=True, capture_output=True,
+                           text=True, env=self.env, cwd=self.tmp, check=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("RAISED: 2 of 3 left", r.stdout)
+
+    def test_a_fixer_s_proposal_at_the_budget_stop_can_be_approved(self):
+        out = self.fixer_ends(self.budget_stop(), "NEEDS_CONSENT", "drop the TODO check")
+        self.assertEqual(out.get("exit"), 4, json.dumps(out, indent=2))
+        self.assertEqual(self.budget_labels(out), ["Add 1 round", "Add 2 rounds",
+                                                   "Approve the fixer's proposal",
+                                                   "Leave it stopped"])
+        self.assertIn("Its proposal is in", " ".join(out["SUMMARY"]))
+        # A typed 3 still adds three rounds.
+        self.assertIn("budget raise --by '<n>'", " ".join(out["AFTER"]))
+        r = self.run_after(out, "Approve the fixer's proposal")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, jobs = self.expect("fixer")
+        self.assertIn("approved the proposal", self.sets(*jobs[0])["instruction"])
+
+    def test_a_fixer_that_changed_nothing_at_the_budget_stop_is_named_when_it_asks_again(
+            self):
+        out = self.fixer_ends(self.budget_stop(), "FIXED", "drop the TODO check")
+        self.assertEqual(out.get("exit"), 4, json.dumps(out, indent=2))
+        self.assertEqual(self.budget_labels(out)[:3],
+                         ["Add 1 round", "Add 2 rounds", "Add 3 rounds"])
+        self.assertIn("The fixer returned FIXED but changed nothing",
+                      " ".join(out["SUMMARY"]))
+        self.assertNotIn("BUDGET", out)
+
+    def test_a_fixer_that_fixed_it_at_the_budget_stop_has_its_change_checked_at_no_round(
+            self):
+        out = self.budget_stop()
+        r = self.run_after(out, "<a typed answer>", fill="remove the TODO comment")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, jobs = self.expect("fixer")
+        n = jobs[0][1]
+        (self.worktree / "due.ts").write_text("export const due = 2;\n")
+        (self.dir / "override" / f"fixer-{n}.md").write_text(
+            "# Fix report\n\n## Instruction\nx\n\n## Changed\n- `due.ts` — the TODO "
+            "removed\n\n## Proposal\nnone\n\n## Why not\nnone\n")
+        self.answer("fixer", n, "FIXED", fix_report="x", changed="1")
+        out = self.next()
+        shown = json.dumps(out, indent=2)
+        self.assertNotEqual(out.get("exit"), 4, shown)  # not the budget stop again
+        self.assertNotIn("BUDGET", out, shown)
+        self.assertEqual(self.state()["budget"]["remaining"], 0)
+        fix = self.state()["overrides"][-1]
+        self.assertEqual((fix["status"], fix["changed"]), ("fixed", ["due.ts"]))
+
+    def test_rounds_added_after_leave_bring_a_later_budget_stop_s_question_back(self):
+        out = self.budget_stop()
+        self.assertEqual(self.run_after(out, "Leave it stopped").returncode, 0)
+        self.assertNotIn("QUESTION", self.next(4))  # left, for this session
+        r = self.autodev("budget", "raise", "--by", "1", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # The round goes elsewhere, and the budget runs out again: this stop
+        # is asked, not silenced by the earlier leave.
+        r = self.autodev("budget", "spend", "--id", "elsewhere", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = self.next(4)
+        self.assertIn("Add 1 round", self.budget_labels(out), json.dumps(out, indent=2))
+
+    def test_leaving_the_budget_stop_reports_it_without_the_question(self):
+        out = self.budget_stop()
+        r = self.run_after(out, "Leave it stopped")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = self.next(4)
+        self.assertNotIn("QUESTION", out)
+        self.assertIn("leave the run stopped here", " ".join(out["REPORT"]))
+        # Rounds the user asks for later still lift it.
+        r = self.autodev("budget", "raise", "--by", "1", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("it takes the step that stopped", r.stdout)
+        self.expect("coder")
+
     def test_rounds_added_after_the_commit_fix_ci_not_findings_shipped_past(self):
         state = self.state()
         state["settings"]["ci"] = "github"
@@ -7414,6 +8272,54 @@ class CiTest(NextCase):
         self.assertIn("triage/ci-1.md", report)
         self.assertIn("The run stops here", report)
         self.assert_counted(15, "the triager returned INFRA", 6)
+
+    def signed_off_on_the_base(self, command="echo 'src/old.ts: 3 problems'; false"):
+        """The user signed off a LINT.md check as red on the base branch, before
+        the plan (as `gate base signoff` records it)."""
+        state = self.state()
+        base = state["base_gate"]
+        base.update(result="RED", failing=["LINT.md"])
+        base["commands"]["LINT.md"] = command
+        state["gates"].append({"gate": "base", "choice": "signoff", "reason": "",
+                               "reports": ["LINT.md"], "base": base["seq"], "seq": 1,
+                               "at": "2026-01-01T00:00:00+00:00"})
+        self.write_state(state)
+        (self.dir / "base-gate").mkdir(exist_ok=True)
+        (self.dir / "base-gate" / "LINT.md.txt").write_text("src/old.ts: 3 problems\n")
+        return command
+
+    def test_red_ci_names_a_check_signed_off_as_red_on_the_base(self):
+        command = self.signed_off_on_the_base()
+        self.github_ci()
+        checks = [{"name": "lint", "state": "FAILURE", "bucket": "fail",
+                   "link": "https://ci/1"}]
+        self.reviewed_pr(extra=[{"args": ["pr", "checks"], "stdout": json.dumps(checks)}])
+        self.watch(1)
+        _, jobs = self.expect("triager")
+        self.assertIn(f"signed off `{command}` as red on the base branch",
+                      self.sets(*jobs[0])["failing"])
+        self.answer(*jobs[0], "UNKNOWN", blockers="0", acceptance_checks="0",
+                    triage_file="none", checks_file="none")
+        report = " ".join(self.next(4)["REPORT"])
+        self.assertIn(f"signed off `{command}` as red on the base branch", report)
+        self.assertIn("CI that runs them stays red", report)
+
+    def test_a_check_signed_off_on_the_base_doesnt_block_the_whole_rerun(self):
+        self.unwatchable_after_a_gate_that_left_a_check_to_ci()
+        command = self.signed_off_on_the_base()
+        state = self.state()
+        state["settings"]["gate"].insert(0, {"kind": "lint", "command": command,
+                                             "report": "LINT.md"})
+        self.write_state(state)
+        out = self.next(0)
+        self.assertIn("quality-gate", out["ACTION"])
+        r = self.autodev("quality-gate", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)  # LINT.md fails as on the base
+        self.assertEqual(self.state()["gate_runs"][-1]["base_same"], ["LINT.md"])
+        out = self.next(5)
+        self.assertIn("ready gate", out["QUESTION"])
+        self.assertIn("LINT.md failing, red on the base branch before this change, signed "
+                      "off by the user", " ".join(out["SUMMARY"]))
 
     def test_a_secret_ci_failure_stops_and_continue_watches_again(self):
         self.github_ci()
@@ -9753,6 +10659,11 @@ class QuoteTest(RunCase):
         r = self.autodev("resume", "--repo", self.repo)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         out = json.loads(self.autodev("next", "--dir", self.dir, "--json").stdout)
+        base = re.search(r"`([^`]*quality-gate[^`]*)`", out["ACTION"]).group(1)
+        r = subprocess.run(base, shell=True, capture_output=True, text=True,
+                           env=self.env, cwd=self.tmp, check=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)  # the gate on the base
+        out = json.loads(self.autodev("next", "--dir", self.dir, "--json").stdout)
         self.assertTrue(Path(out["BRIEF"][0]).is_file(), out)
         # `next` records the result under the path with a space.
         (self.dir / "returns" / "planner-1.json").write_text(json.dumps(
@@ -10637,7 +11548,7 @@ stack: typescript
 setup: ["echo ready > setup-ran.txt"]
 gate:
   - { kind: test, command: "true", report: "TEST.md" }
-  - { kind: lint, command: "npx eslint .", report: "LINT.md" }
+  - { kind: lint, command: "true eslint .", report: "LINT.md" }
 """
 BOTH_ADOPTED = "check 1: adopted — package.json:9\ncheck 2: adopted — .eslintrc.json:1\n"
 PROFILER_DRAFT = """\
@@ -10803,8 +11714,15 @@ class SetupFlowTest(RunCase):
         self.assertIn(str(ad.parent), out.get("ACTION", ""), shown)
 
     def to_the_planner(self):
-        for _ in range(3):
+        """`next --dir` until it spawns the planner: it waits on setup, then has
+        the gate run on the untouched code (every test gate command is a stub,
+        so it is green) before the plan."""
+        for _ in range(4):
             out = self.next_dir(0)
+            if "quality-gate --base" in out.get("ACTION", ""):
+                r = self.autodev("quality-gate", "--base", "--dir", self.dir)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                continue
             if out.get("AGENT"):
                 self.assertEqual(out["AGENT"], ["auto-dev:planner"], json.dumps(out, indent=2))
                 return out
@@ -10854,7 +11772,7 @@ class SetupFlowTest(RunCase):
     def test_a_saved_profile_sets_up_the_run_after_one_lookup(self):
         self.save_profile()
         out = self.setup_next(expect=0)
-        self.assertIn("npx eslint .", self.lookup_answers(out, BOTH_ADOPTED)["question"])
+        self.assertIn("true eslint .", self.lookup_answers(out, BOTH_ADOPTED)["question"])
         out = self.setup_next(expect=0)
         self.ready(out, self.tmp / "app-add-due-dates-to-todos")
         self.assertEqual(self.state()["branch"], "feat/add-due-dates-to-todos")
@@ -10863,7 +11781,7 @@ class SetupFlowTest(RunCase):
         self.assertEqual(self.profile_line(), f"saved profile {self.saved}")
         profile_md = (self.dir / "profile.md").read_text()
         self.assertIn("| 1 | test | `true` |", profile_md)
-        self.assertIn("| 2 | lint | `npx eslint .` |", profile_md)
+        self.assertIn("| 2 | lint | `true eslint .` |", profile_md)
         self.assertTrue([ln for ln in out.get("SUMMARY", [])
                          if f"Using the saved profile at {self.saved}" in ln],
                         json.dumps(out, indent=2))
@@ -10911,7 +11829,7 @@ class SetupFlowTest(RunCase):
                                     status=status, nxt=nxt)
                 out = self.setup_next(task=task)
                 self.ready(out)
-                self.assertEqual(self.gate(), ["true", "npx eslint ."])
+                self.assertEqual(self.gate(), ["true", "true eslint ."])
                 self.assertNotIn("dropped gate check", self.work_log())
 
     def test_a_check_the_repo_never_adopted_is_left_out_of_this_run(self):
@@ -10920,12 +11838,12 @@ class SetupFlowTest(RunCase):
             "check 2: not adopted — no eslint config or dependency\n"))
         self.ready(out, self.tmp / "app-add-due-dates-to-todos")
         self.assertEqual(self.gate(), ["true"])
-        self.assertEqual(self.profile_line(), f"saved profile {self.saved}, without npx eslint .")
-        self.assertIn(f"dropped gate check npx eslint .: the user left it out of this run; the "
+        self.assertEqual(self.profile_line(), f"saved profile {self.saved}, without true eslint .")
+        self.assertIn(f"dropped gate check true eslint .: the user left it out of this run; the "
                       f"lookup found its tool not adopted (saved profile {self.saved})",
                       self.work_log())
         self.assertTrue([ln for ln in out.get("SUMMARY", [])
-                         if "npx eslint ." in ln and str(self.saved) in ln],
+                         if "true eslint ." in ln and str(self.saved) in ln],
                         json.dumps(out, indent=2))
         self.assertEqual(self.saved.read_text(), SAVED_PROFILE)
 
@@ -10935,13 +11853,13 @@ class SetupFlowTest(RunCase):
                                       "check 2: not adopted — no eslint config\n"
                                       "check 7: not adopted — no such tool\n")
         self.ready(out, self.tmp / "app-add-due-dates-to-todos")
-        self.assertEqual(self.gate(), ["true", "npx eslint ."])
+        self.assertEqual(self.gate(), ["true", "true eslint ."])
         self.assertNotIn("dropped gate check", self.work_log())
 
     def test_a_lookup_answer_in_doubt_drops_no_check(self):
         out = self.with_saved_profile("I could not tell for check 2\n")
         self.ready(out, self.tmp / "app-add-due-dates-to-todos")
-        self.assertEqual(self.gate(), ["true", "npx eslint ."])
+        self.assertEqual(self.gate(), ["true", "true eslint ."])
         self.assertNotIn("dropped gate check", self.work_log())
 
     # -------------------------------------------------------------- researching a profile
@@ -11336,12 +12254,12 @@ class SetupFlowTest(RunCase):
     def test_a_run_without_an_origin_record_retries_with_the_saved_setup(self):
         self.failed_setup()
         (self.dir / "profile-origin.json").unlink()  # as a run made by 5.0
-        self.save_profile(SAVED_PROFILE + '  - { kind: build, command: "make", '
+        self.save_profile(SAVED_PROFILE + '  - { kind: build, command: "true make", '
                                           'report: "BUILD.md" }\n')
         self.autodev("resume", "--repo", self.repo, "--task", self.TASK)
         self.to_the_planner()
         self.assertTrue((self.worktree / "setup-ran.txt").exists())
-        self.assertEqual(self.gate(), ["true", "npx eslint ."])  # the run's own
+        self.assertEqual(self.gate(), ["true", "true eslint ."])  # the run's own
 
     def test_a_draft_the_user_kept_for_the_run_is_retried_from_the_run(self):
         self.answered(self.to_question(), self.OPTIONS[1])
@@ -11417,7 +12335,7 @@ class SetupFlowTest(RunCase):
     # -------------------------------------------------------------- more of setup (corrections)
 
     BAD_DRAFT = 'stack: typescript\nsetup: ["true"]\n'
-    JEST_PROFILE = SAVED_PROFILE.replace('command: "true"', 'command: "npx jest"')
+    JEST_PROFILE = SAVED_PROFILE.replace('command: "true"', 'command: "true jest"')
     NOT_SAVED = r"not (been )?saved"
 
     def profiler_fails(self, out, status="failed"):
@@ -11514,7 +12432,7 @@ class SetupFlowTest(RunCase):
                                       text=self.JEST_PROFILE)
         self.assertEqual(out.get("exit"), 5, json.dumps(out, indent=2))
         summary = out.get("SUMMARY", [])
-        self.assertTrue([ln for ln in summary if "npx jest" in ln and "not adopted" in ln],
+        self.assertTrue([ln for ln in summary if "true jest" in ln and "not adopted" in ln],
                         summary)
         self.assertTrue([ln for ln in summary if str(self.saved) in ln], summary)
         self.assertFalse([ln for ln in summary if "profile.yml" in ln], summary)
@@ -11528,7 +12446,7 @@ class SetupFlowTest(RunCase):
         values = self.lookup_answers(self.setup_next(expect=0), BOTH_ADOPTED)
         self.assertIn("`true`", values["question"])
         self.ready(self.setup_next())
-        self.assertEqual(self.gate(), ["true", "npx eslint ."])
+        self.assertEqual(self.gate(), ["true", "true eslint ."])
 
     def test_each_setup_question_refuses_the_other_s_answers(self):
         self.save_profile()
@@ -11554,9 +12472,9 @@ class SetupFlowTest(RunCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("REFUSED", r.stdout + r.stderr)
         self.ready(self.setup_next())
-        self.assertEqual(self.gate(), ["true", "npx eslint ."])
+        self.assertEqual(self.gate(), ["true", "true eslint ."])
         self.assertEqual(json.loads((self.dir / "profile-origin.json").read_text())["kept"],
-                         [{"n": 2, "command": "npx eslint ."}])
+                         [{"n": 2, "command": "true eslint ."}])
 
     def test_a_gate_answer_given_before_the_saved_file_changed_is_asked_again(self):
         out = self.with_saved_profile("check 1: adopted — package.json:9\n"
@@ -11582,7 +12500,7 @@ class SetupFlowTest(RunCase):
                                                      "check 2: not adopted — no eslint config\n",
                                                      text=self.saved.read_text()))
         self.kept_failed_run(out)
-        self.assertTrue([ln for ln in out["REPORT"] if "npx eslint ." in ln
+        self.assertTrue([ln for ln in out["REPORT"] if "true eslint ." in ln
                          and str(self.saved) in ln], self.report(out))
 
     def test_a_kept_run_s_failed_setup_shows_a_draft_that_was_not_saved(self):
@@ -11709,7 +12627,7 @@ class SetupFlowTest(RunCase):
         self.saved.unlink()
         (self.worktree / flag).write_text("go\n")
         self.resume_to_the_planner()
-        self.assertEqual(self.gate(), ["true", "npx eslint ."])
+        self.assertEqual(self.gate(), ["true", "true eslint ."])
 
     def test_a_saved_profile_unreadable_at_retry_stops_with_the_validator_s_errors(self):
         self.save_profile(SAVED_PROFILE.replace("echo ready > setup-ran.txt", "false"))
@@ -11982,7 +12900,7 @@ class SetupFlowTest(RunCase):
         out = self.at_the_gate_check_question()
         shown = json.dumps(out, indent=2)
         summary = self.summary(out)
-        for part in ("npx eslint .", "no eslint config", str(self.saved)):
+        for part in ("true eslint .", "no eslint config", str(self.saved)):
             self.assertIn(part, summary, shown)
         self.assertEqual(self.options(out), self.GATE_QUESTION_OPTIONS)
         self.assertEqual(len(out["AFTER"]), 3, shown)
@@ -12012,7 +12930,7 @@ class SetupFlowTest(RunCase):
                 self.assertNotEqual(out.get("exit"), 5, json.dumps(out, indent=2))
                 self.assertNotIn("QUESTION", out)
                 self.ready(out)
-                self.assertEqual(self.gate(), ["true", "npx eslint ."])
+                self.assertEqual(self.gate(), ["true", "true eslint ."])
                 self.assertNotIn("dropped gate check", self.work_log())
 
     def test_keep_runs_every_check_and_says_a_failing_one_stops_for_sign_off(self):
@@ -12021,12 +12939,12 @@ class SetupFlowTest(RunCase):
         self.answered(out, "Keep them")
         out = self.setup_next()
         self.ready(out, self.tmp / "app-add-due-dates-to-todos")
-        self.assertEqual(self.gate(), ["true", "npx eslint ."])
+        self.assertEqual(self.gate(), ["true", "true eslint ."])
         self.assertEqual(self.profile_line(), f"saved profile {self.saved}")
-        kept = [ln for ln in out.get("SUMMARY", []) if "npx eslint ." in ln
+        kept = [ln for ln in out.get("SUMMARY", []) if "true eslint ." in ln
                 and "quality gate" in ln.lower() and "sign" in ln.lower()]
         self.assertTrue(kept, json.dumps(out, indent=2))
-        self.assertIn("kept gate check npx eslint .", self.work_log())
+        self.assertIn("kept gate check true eslint .", self.work_log())
         self.assertEqual(self.saved.read_text(), SAVED_PROFILE)
 
     def test_after_keep_a_further_next_points_to_the_run_without_asking(self):
@@ -12048,15 +12966,15 @@ class SetupFlowTest(RunCase):
         shown = json.dumps(out, indent=2)
         self.ready(out, self.tmp / "app-add-due-dates-to-todos")
         self.assertEqual(self.gate(), ["true"])
-        self.assertEqual(self.profile_line(), f"saved profile {self.saved}, without npx eslint .")
-        notes = [ln.split("dropped gate check npx eslint .:", 1)[1]
+        self.assertEqual(self.profile_line(), f"saved profile {self.saved}, without true eslint .")
+        notes = [ln.split("dropped gate check true eslint .:", 1)[1]
                  for ln in self.work_log().splitlines()
-                 if "dropped gate check npx eslint .:" in ln]
+                 if "dropped gate check true eslint .:" in ln]
         self.assertEqual(len(notes), 1, self.work_log())
         self.assertIn("user", notes[0].lower(), self.work_log())
         self.assertRegex(notes[0].lower(), r"\bleft\b.*\bout\b")
         named = [ln for ln in out.get("SUMMARY", [])
-                 if "npx eslint ." in ln and str(self.saved) in ln]
+                 if "true eslint ." in ln and str(self.saved) in ln]
         self.assertTrue(named, shown)
         summary = self.summary(out).lower()
         self.assertRegex(summary, r"unchanged|not changed")
@@ -12082,7 +13000,7 @@ class SetupFlowTest(RunCase):
         self.nothing_set_up_yet()
         self.answered(out, "Keep them")
         self.ready(self.setup_next(), self.tmp / "app-add-due-dates-to-todos")
-        self.assertEqual(self.gate(), ["npx jest", "npx eslint ."])
+        self.assertEqual(self.gate(), ["true jest", "true eslint ."])
 
     def test_leave_out_with_no_test_check_left_is_refused_and_asked_again(self):
         out = self.at_the_gate_check_question(self.JEST_NOT_ADOPTED, text=self.JEST_PROFILE)
@@ -12117,14 +13035,14 @@ class SetupFlowTest(RunCase):
         self.assertRegex(said.lower(), r"no gate[- ]check question")
         values = self.brief(self.setup_next(expect=0), "lookup")
         self.assertIn("`true`", values["question"])
-        self.assertNotIn("npx eslint .", values["question"])
+        self.assertNotIn("true eslint .", values["question"])
         self.nothing_set_up_yet()
 
     # -------------------------------------------------------------- review corrections
 
     GATE_ONLY_OVERRIDE = 'gate:\n  - { kind: test, command: "true", report: "TEST.md" }\n'
     THREE_CHECKS = (SAVED_PROFILE
-                    + '  - { kind: typecheck, command: "npx tsc", report: "TYPES.md" }\n')
+                    + '  - { kind: typecheck, command: "true tsc", report: "TYPES.md" }\n')
     TWO_NOT_ADOPTED = ("check 1: adopted — package.json:9\n"
                        "check 2: not adopted — no eslint config\n"
                        "check 3: not adopted — no typescript dependency\n")
@@ -12163,7 +13081,7 @@ class SetupFlowTest(RunCase):
         out = self.setup_next(expect=5)
         shown = json.dumps(out, indent=2)
         self.assertEqual(self.options(out), self.GATE_QUESTION_OPTIONS, shown)
-        self.assertIn("check 2: `npx eslint .`", self.summary(out), shown)
+        self.assertIn("check 2: `true eslint .`", self.summary(out), shown)
         self.nothing_set_up_yet()
 
     def test_an_auto_dev_yml_setting_only_setup_still_gets_the_lookup_and_question(self):
@@ -12182,22 +13100,22 @@ class SetupFlowTest(RunCase):
         self.answered(out, "Keep them")
         out = self.setup_next()
         self.ready(out)
-        kept = [ln for ln in out.get("SUMMARY", []) if "npx eslint ." in ln]
+        kept = [ln for ln in out.get("SUMMARY", []) if "true eslint ." in ln]
         self.assertEqual(len(kept), 1, json.dumps(out, indent=2))
         self.assertRegex(kept[0].lower(), promise)
 
     def test_one_answer_leaves_out_every_flagged_check(self):
         out = self.at_the_gate_check_question(self.TWO_NOT_ADOPTED, text=self.THREE_CHECKS)
         summary = self.summary(out)
-        for part in ("npx eslint .", "no eslint config", "npx tsc", "no typescript dependency"):
+        for part in ("true eslint .", "no eslint config", "true tsc", "no typescript dependency"):
             self.assertIn(part, summary)
         self.answered(out, "Leave them out of this run")
         self.ready(self.setup_next())
         self.assertEqual(self.gate(), ["true"])
         self.assertEqual(self.profile_line(),
-                         f"saved profile {self.saved}, without npx eslint ., npx tsc")
+                         f"saved profile {self.saved}, without true eslint ., true tsc")
         log = self.work_log()
-        for cmd in ("npx eslint .", "npx tsc"):
+        for cmd in ("true eslint .", "true tsc"):
             self.assertEqual(log.count(f"dropped gate check {cmd}:"), 1, log)
         self.assertEqual(self.saved.read_text(), self.THREE_CHECKS)
 
@@ -12205,12 +13123,12 @@ class SetupFlowTest(RunCase):
         out = self.at_the_gate_check_question(self.TWO_NOT_ADOPTED, text=self.THREE_CHECKS)
         self.answered(out, "Keep them")
         self.ready(self.setup_next())
-        self.assertEqual(self.gate(), ["true", "npx eslint .", "npx tsc"])
+        self.assertEqual(self.gate(), ["true", "true eslint .", "true tsc"])
         log = self.work_log()
-        for cmd in ("npx eslint .", "npx tsc"):
+        for cmd in ("true eslint .", "true tsc"):
             self.assertEqual(log.count(f"kept gate check {cmd}:"), 1, log)
         self.assertEqual(json.loads((self.dir / "profile-origin.json").read_text())["kept"],
-                         [{"n": 2, "command": "npx eslint ."}, {"n": 3, "command": "npx tsc"}])
+                         [{"n": 2, "command": "true eslint ."}, {"n": 3, "command": "true tsc"}])
 
     def test_leaving_out_a_flagged_test_and_lint_check_is_refused_naming_both(self):
         self.at_the_gate_check_question("check 1: not adopted — no jest dependency\n"
@@ -12220,8 +13138,8 @@ class SetupFlowTest(RunCase):
         said = r.stdout + r.stderr
         self.assertEqual(r.returncode, 1, said)
         self.assertIn("REFUSED", said)
-        self.assertIn("npx jest", said)
-        self.assertIn("npx eslint .", said)
+        self.assertIn("true jest", said)
+        self.assertIn("true eslint .", said)
         self.nothing_set_up_yet()
 
     def test_a_long_lookup_reason_is_cut_to_200_characters(self):

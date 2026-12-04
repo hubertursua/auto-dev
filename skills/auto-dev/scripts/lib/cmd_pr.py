@@ -403,16 +403,16 @@ def evidence(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
         body.text("")
     body.text(H_ASSUMPTIONS)
     body.text("<!-- WRITE: the unresolved assumptions from PLAN.md a reviewer should "
-              "sanity-check -->")
+              "sanity-check, and its Size check's Borderline line when it has one -->")
     body.text("")
     body.text(EVIDENCE_CLOSE)
     body.text("")
 
 
 def write_slots(text, ad, task, guidance=()):
-    """pr-write.md: the text the WRITE lines draw on (PLAN.md's Context and
-    Assumptions, the task, and the description's requirements, Quality gate and
-    Review), each line quoted so no heading in it counts, then SLOTS_MARK and
+    """pr-write.md: the text the WRITE lines draw on (PLAN.md's Context,
+    Assumptions and Size check, the task, and the description's requirements,
+    Quality gate and Review), each line quoted so no heading in it counts, then SLOTS_MARK and
     each section of the description that holds a WRITE line, as it stands but
     for the closing attribution: the orchestrator writes them without reading
     the whole description. `guidance`: the written rules for PRs the profile
@@ -432,7 +432,7 @@ def write_slots(text, ad, task, guidance=()):
         spec = art.read(ad / "PLAN.md")
     except art.ArtifactError:
         spec = ""
-    for name in ("Context", "Assumptions"):
+    for name in ("Context", "Assumptions", "Size check"):
         source(f"PLAN.md {name}", art.find_section(spec, name) if spec else None)
     source("the task", task.get("text"))
     ask = (task.get("ask") or "").strip()
@@ -1799,6 +1799,7 @@ def scoped_commands(ad, state):
 
 
 def quality_gate(body, ad, state):
+    base_signed = overrides.base_same(state)
     for check in state["settings"].get("gate", []):
         path = ad / "lint" / check.get("report", "")
         text = path.read_text(encoding="utf-8") if path.is_file() else ""
@@ -1809,6 +1810,8 @@ def quality_gate(body, ad, state):
             body.text(f"- `{command}`: not run before the push; CI runs it")
             continue
         status = "passed" if found["status"] == "pass" else "failed"
+        if status == "failed" and check.get("report") in base_signed:
+            status = f"failed ({overrides.base_label(state)})"
         ran = command
         if found["scope"].startswith(art.SCOPED_PREFIX) and found["command"]:
             ran = found["command"]  # its scoped form, on the change's tests

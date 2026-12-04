@@ -1004,21 +1004,34 @@ class StateCommandsTest(RunCase):
                                   "x").returncode, 2)
         self.assertIn("(0 remaining)", (self.dir / "WORK_LOG.md").read_text())
 
-    def test_budget_raise_only_after_a_budget_stop(self):
+    def test_budget_raise_adds_rounds_any_time_the_user_asks(self):
+        # Not only at a budget stop: the rounds wait for the next correction.
+        for by in ("0", "11"):
+            self.assertEqual(self.cmd("budget", "raise", "--by", by).returncode, 1, by)
+        self.assertEqual(self.cmd("budget", "raise").returncode, 1)
+        budget = self.state()["budget"]
         r = self.cmd("budget", "raise", "--by", "2")
-        self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("not stopped on the budget", r.stderr + r.stdout)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("later corrections spend the new rounds", r.stdout)
+        after = self.state()["budget"]
+        self.assertEqual((after["total"], after["remaining"]),
+                         (budget["total"] + 2, budget["remaining"] + 2))
+        self.assertEqual([x["by"] for x in after["raises"]], [2])
+        self.assertIn("the user raised the iteration budget by 2:",
+                      (self.dir / "WORK_LOG.md").read_text())
+
+    def test_budget_raise_after_a_budget_stop_lifts_it(self):
         state = self.state()
         state["budget"].update(total=2, remaining=0,
                                stopped={"seq": 4, "what": "no round left for a correction"})
         self.write_state(state)
         for by in ("0", "11"):
             self.assertEqual(self.cmd("budget", "raise", "--by", by).returncode, 1, by)
-        self.assertEqual(self.cmd("budget", "raise").returncode, 1)
         self.assertEqual(self.state()["budget"]["remaining"], 0)
         r = self.cmd("budget", "raise", "--by", "3")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("3 of 5 left", r.stdout)
+        self.assertIn("it takes the step that stopped", r.stdout)
         budget = self.state()["budget"]
         self.assertEqual((budget["total"], budget["remaining"]), (5, 3))
         self.assertNotIn("stopped", budget)
@@ -1134,24 +1147,25 @@ class StateCommandsTest(RunCase):
         budget = self.state()["budget"]
         self.assertEqual((budget["total"], budget["remaining"]), (5, 1))
 
-    def test_budget_raise_is_refused_at_a_ready_gate_with_nothing_open_or_once_marked_ready(
+    def test_budget_raise_at_a_ready_gate_with_nothing_open_or_once_marked_ready_only_adds(
             self):
         state = self.state()
         state["budget"].update(total=4, remaining=0)
         state["phase6"] = {"commit_seq": 20, "verified_sha": "0" * 40}
         self.write_state(state)
-        budget = self.state()["budget"]
         r = self.cmd("budget", "raise", "--by", "1")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("not stopped on the budget", r.stdout + r.stderr)
-        self.assertEqual(self.state()["budget"], budget)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("later corrections spend the new rounds", r.stdout)
+        self.assertNotIn("exhausted", self.state()["phase6"])
         self.ready_gate_with_findings_open()
         self.assertEqual(self.cmd("mark", "pr-ready").returncode, 0)
-        budget = self.state()["budget"]
         r = self.cmd("budget", "raise", "--by", "1")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("not stopped on the budget", r.stdout + r.stderr)
-        self.assertEqual(self.state()["budget"], budget)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("later corrections spend the new rounds", r.stdout)
+        # The findings shipped past at the gate stay known; later ones get a round.
+        state = self.state()
+        self.assertIn("exhausted", state["phase6"])
+        self.assertEqual((state["budget"]["total"], state["budget"]["remaining"]), (5, 1))
 
     def test_a_round_added_at_the_ready_gate_clears_its_call_and_is_noted(self):
         self.ready_gate_with_findings_open()
@@ -1164,8 +1178,10 @@ class StateCommandsTest(RunCase):
         log = (self.dir / "WORK_LOG.md").read_text()
         self.assertIn("at the ready-for-review gate", log)
         self.assertIn("review/pass-1/corrections.md", log)
-        # Once cleared, a second raise has no gate call to answer.
-        self.assertEqual(self.cmd("budget", "raise", "--by", "1").returncode, 1)
+        # Once cleared, a second raise has no gate call to answer: it only adds.
+        r = self.cmd("budget", "raise", "--by", "1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("later corrections spend the new rounds", r.stdout)
 
 
 # A PR description and the squash body merge-pr builds from it.
@@ -7267,3 +7283,247 @@ class SetupAnswerTest(RunCase):
         written = [p for p in self.profiles.rglob("*") if p.is_file()] \
             if self.profiles.exists() else []
         self.assertEqual(written, [])
+
+
+class BaseGateTest(RunCase):
+    """`autodev.py quality-gate --base`: every check once, whole, on the
+    untouched code before the plan, recorded as state.json's base_gate."""
+
+    def setUp(self):
+        super().setUp()
+        self.assertEqual(self.init().returncode, 0)
+
+    def set_gate(self, *checks, ci=None):
+        state = self.state()
+        state["settings"]["gate"] = list(checks)
+        if ci:
+            state["settings"]["ci"] = ci
+        self.write_state(state)
+
+    def base(self, expect):
+        r = self.autodev("quality-gate", "--base", "--dir", self.dir)
+        self.assertEqual(r.returncode, expect, r.stdout + r.stderr)
+        return r, self.state()["base_gate"]
+
+    def test_green_records_the_base_run_apart_from_the_gate_runs(self):
+        r, base = self.base(0)
+        self.assertTrue(r.stdout.startswith("GREEN: every check passed on the untouched "
+                                            "code"), r.stdout)
+        self.assertEqual((base["result"], base["failing"], base["broken"]), ("GREEN", [], {}))
+        sys.path.insert(0, str(SCRIPTS))
+        from lib.cmd_gate import gate_key
+        self.assertEqual(base["gate"], gate_key(self.state()))
+        self.assertNotIn("gate_runs", self.state())  # the change loop reads none of it
+        self.assertFalse(list((self.dir / "lint").glob("*.md")))  # no change's report
+        report = (self.dir / "base-gate" / "TEST.md").read_text()
+        self.assertTrue(report.startswith("# TEST — pass"), report)
+        self.assertIn("untouched code", report)
+
+    def test_the_test_check_runs_whole_even_when_ci_is_watched(self):
+        self.set_gate({"kind": "lint", "command": "echo lint ok", "report": "LINT.md"},
+                      {"kind": "test", "command": "echo whole suite; false",
+                       "files": "echo only <files>", "report": "TEST.md"},
+                      ci="github-actions")
+        r, base = self.base(1)
+        self.assertTrue(r.stdout.startswith("RED: 1 of 2 checks failed on the untouched "
+                                            "code"), r.stdout)
+        self.assertEqual(base["failing"], ["TEST.md"])
+        self.assertEqual(base["broken"], {})  # it ran: the code failed it
+        # Its whole output is kept beside the report, for later runs to compare with.
+        self.assertIn("whole suite", (self.dir / "base-gate" / "TEST.md.txt").read_text())
+        self.assertIn("whole suite", (self.dir / "base-gate" / "TEST.md").read_text())
+        self.assertEqual(base["commands"]["TEST.md"], "echo whole suite; false")
+
+    def test_a_command_that_cannot_run_is_broken(self):
+        py = shlex.quote(sys.executable)
+        self.set_gate({"kind": "lint", "command": "no-such-tool-for-auto-dev --check",
+                       "report": "LINT.md"},
+                      {"kind": "format", "command": f"{py} -c 'print(\"usage: fmt [-h] "
+                                                    f"PATH\"); raise SystemExit(2)'",
+                       "report": "FORMAT.md"},
+                      {"kind": "test", "command": "echo 1 failed; false",
+                       "report": "TEST.md"})
+        r, base = self.base(1)
+        self.assertEqual(sorted(base["broken"]), ["FORMAT.md", "LINT.md"])
+        self.assertTrue(base["broken"]["LINT.md"].startswith("exit 127"), base["broken"])
+        self.assertIn("usage:", base["broken"]["FORMAT.md"])
+        self.assertIn("the command could not run: exit 127", r.stdout)
+        self.assertEqual(sorted(base["failing"]), ["FORMAT.md", "LINT.md", "TEST.md"])
+
+    def test_a_usage_line_below_the_first_is_the_code_s_failure(self):
+        self.set_gate({"kind": "test", "report": "TEST.md",
+                       "command": "echo 'test 1 failed:'; echo 'usage: cli [-h]'; false"})
+        _, base = self.base(1)
+        self.assertEqual(base["broken"], {})  # a test's own output, not a broken command
+
+    def test_a_stable_file_a_check_leaves_is_not_a_rewrite(self):
+        self.set_gate({"kind": "test", "command": "echo '<testsuite/>' > junit.xml",
+                       "report": "TEST.md"})
+        r, base = self.base(0)
+        self.assertEqual(base["result"], "GREEN", r.stdout)
+        self.assertFalse((self.worktree / "junit.xml").exists())  # put back
+        self.assertIn("a second run left them as they were",
+                      (self.dir / "base-gate" / "TEST.md").read_text())
+
+    def test_a_file_that_changes_on_every_run_is_red(self):
+        py = shlex.quote(sys.executable)
+        self.set_gate({"kind": "test", "report": "TEST.md",
+                       "command": f"{py} -c 'import os; open(\"out.txt\", \"w\")"
+                                  f".write(os.urandom(8).hex())'"})
+        _, base = self.base(1)
+        self.assertEqual(base["failing"], ["TEST.md"])
+        self.assertFalse((self.worktree / "out.txt").exists())
+        self.assertIn("on every run", (self.dir / "base-gate" / "TEST.md").read_text())
+
+    def test_a_check_failing_only_on_the_run_s_own_files_is_marked(self):
+        self.set_gate({"kind": "format", "report": "FORMAT.md",
+                       "command": "echo 'Checking formatting...'; echo '[warn] .auto-dev/PLAN.md';"
+                                  " echo '[warn] Code style issues found in 1 file.'; false"},
+                      {"kind": "lint", "report": "LINT.md",
+                       "command": "echo '.auto-dev/state.json: bad'; echo 'src/app.ts: bad';"
+                                  " false"},
+                      {"kind": "test", "command": "true", "report": "TEST.md"})
+        r, base = self.base(1)
+        self.assertEqual(base["scratch"], ["FORMAT.md"])
+        self.assertEqual(base["scratch_lines"], {"LINT.md": 1})  # names src/app.ts too
+        self.assertIn("only the run's own files under .auto-dev/", r.stdout)
+
+    def test_only_the_checks_that_changed_run_again(self):
+        self.set_gate({"kind": "lint", "command": "false", "report": "LINT.md"},
+                      {"kind": "test", "command": "true", "report": "TEST.md"})
+        self.base(1)
+        self.set_gate({"kind": "lint", "command": "true", "report": "LINT.md"},
+                      {"kind": "test", "command": "true", "report": "TEST.md"})
+        r = self.autodev("quality-gate", "--base", "--json", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(json.loads(r.stdout)["rerun"], ["LINT.md"])
+        self.assertIn("TEST.md", self.state()["base_gate"]["carried"])
+
+
+    def test_a_check_that_rewrites_the_untouched_code_fails_and_is_put_back(self):
+        self.set_gate({"kind": "format", "command": "echo '// reformatted' >> app.ts",
+                       "report": "FORMAT.md"},
+                      {"kind": "test", "command": "true", "report": "TEST.md"})
+        _, base = self.base(1)
+        self.assertEqual(base["failing"], ["FORMAT.md"])
+        self.assertEqual((self.worktree / "app.ts").read_text(), "export const one = 1;\n")
+        self.assertEqual(self.sh("git", "status", "--porcelain", cwd=self.worktree), "")
+        self.assertIn("they were put back",
+                      (self.dir / "base-gate" / "FORMAT.md").read_text())
+
+    def test_a_changed_setup_runs_every_check_again(self):
+        self.base(0)
+        state = self.state()
+        state["settings"]["setup"] = ["echo again > setup-ran.txt"]
+        self.write_state(state)
+        r = self.autodev("quality-gate", "--base", "--json", "--dir", self.dir)
+        self.assertEqual(json.loads(r.stdout)["rerun"], ["TEST.md"], r.stdout)
+
+    def test_a_new_base_run_replaces_the_last(self):
+        self.set_gate({"kind": "test", "command": "false", "report": "TEST.md"})
+        self.base(1)
+        self.set_gate({"kind": "test", "command": "true", "report": "TEST.md"})
+        _, base = self.base(0)
+        self.assertEqual(base["result"], "GREEN")
+
+
+class BaseGateLibTest(unittest.TestCase):
+    """lib/base_gate.py: what counts as a command that can't run, and what
+    counts as failing the same way as on the base branch."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import base_gate
+        cls.bg = base_gate
+
+    def broken(self, command, *lines, code=1):
+        return self.bg.broken_why(code, list(lines), command)
+
+    def test_exit_126_and_127_are_broken(self):
+        self.assertEqual(self.broken("npx eslint .", code=127), "exit 127")
+        self.assertEqual(self.broken("./lint.sh", code=126), "exit 126")
+
+    def test_the_shell_not_finding_the_check_s_own_executable_is_broken(self):
+        self.assertTrue(self.broken("eslint .", "sh: 1: eslint: not found"))
+        self.assertTrue(self.broken("eslint .", "bash: eslint: command not found"))
+        self.assertTrue(self.broken("eslint .", "zsh:1: command not found: eslint"))
+        self.assertTrue(self.broken("eslint .", "'eslint' is not recognized as an internal or "
+                                                "external command,"))
+        # Another program not found, inside the check's own run, is the code's.
+        self.assertIsNone(self.broken("npm test", "sh: 1: jest: not found"))
+
+    def test_npm_missing_script_is_broken(self):
+        self.assertTrue(self.broken("npm run lint", 'npm ERR! Missing script: "lint"'))
+
+    def test_no_module_named_the_command_s_tool_is_broken(self):
+        self.assertTrue(self.broken("python -m pytest -q",
+                                    "/usr/bin/python: No module named pytest"))
+        self.assertIsNone(self.broken("python -m pytest -q",
+                                      "E   ModuleNotFoundError: No module named 'app.models'"))
+
+    def test_cargo_and_clap_subcommands_are_broken(self):
+        self.assertTrue(self.broken("cargo nextest run", "error: no such subcommand: `nextest`"))
+        self.assertTrue(self.broken("tool check", "error: unrecognized subcommand 'check'"))
+
+    def test_a_missing_gradle_task_is_broken(self):
+        self.assertTrue(self.broken("./gradlew lintKotlin",
+                                    "* What went wrong:",
+                                    "Task 'lintKotlin' not found in root project 'app'."))
+
+    def test_usage_counts_only_as_the_first_line(self):
+        self.assertTrue(self.broken("tool --bad", "", "usage: tool [-h] PATH"))
+        self.assertIsNone(self.broken("tool", "1 failed", "usage: tool [-h] PATH"))
+
+    def test_a_test_s_own_not_found_is_the_code_s_failure(self):
+        self.assertIsNone(self.broken("go test ./...",
+                                      "    handler_test.go:42: GET /users/7: not found",
+                                      "FAIL"))
+
+    BASE = ("src/a.ts:3:1  error  'x' is unused  no-unused-vars",
+            "src/b.ts:9:4  error  missing return  consistent-return",
+            "✖ 2 problems (2 errors, 0 warnings)")
+
+    def test_the_same_failures_have_no_new_line(self):
+        self.assertEqual(self.bg.new_lines(self.BASE, list(self.BASE)), [])
+
+    def test_reordered_output_has_no_new_line(self):
+        self.assertEqual(self.bg.new_lines(self.BASE, self.BASE[::-1]), [])
+
+    def test_positions_timings_and_temp_paths_are_not_new(self):
+        base = ["src/a.ts:3:1 error x", "Done in 1.25s", "at /tmp/abc123/x.js 0xdeadbeef"]
+        now = ["src/a.ts:4:7 error x", "Done in 3.5s", "at /tmp/zzz999/x.js 0x1f2e"]
+        self.assertEqual(self.bg.new_lines(base, now), [])
+
+    def test_a_fixed_old_failure_is_fine(self):
+        now = [self.BASE[1], "✖ 1 problem (1 error, 0 warnings)"]
+        self.assertEqual(self.bg.new_lines(self.BASE, now), [])
+
+    def test_a_new_failure_above_the_tail_is_new(self):
+        now = ["src/c.ts:1:1  error  'y' is unused  no-unused-vars"] + \
+            [f"note {i}" for i in range(30)] + list(self.BASE)
+        base = [f"note {i}" for i in range(30)] + list(self.BASE)
+        self.assertEqual(self.bg.new_lines(base, now),
+                         ["src/c.ts:1:1  error  'y' is unused  no-unused-vars"])
+
+    def test_a_failure_count_that_rose_is_new(self):
+        self.assertEqual(self.bg.new_lines(["Tests: 3 failed, 97 passed"],
+                                           ["Tests: 7 failed, 93 passed"]),
+                         ["Tests: 7 failed, 93 passed"])
+
+    def test_a_failure_count_that_fell_or_a_total_is_not_new(self):
+        self.assertEqual(self.bg.new_lines(["Tests: 3 failed, 97 passed", "Ran 100 tests"],
+                                           ["Tests: 2 failed, 99 passed", "Ran 101 tests"]),
+                         [])
+
+    def test_a_failing_test_with_another_number_is_new(self):
+        self.assertEqual(self.bg.new_lines(["FAIL src/a.test.ts > case 2"],
+                                           ["FAIL src/a.test.ts > case 3"]),
+                         ["FAIL src/a.test.ts > case 3"])
+
+    def test_own_files_counts_the_run_s_scratch_paths(self):
+        self.assertEqual(self.bg.own_files(["[warn] .auto-dev/PLAN.md",
+                                            "[warn] Code style issues found in 1 file."]),
+                         (1, 0))
+        self.assertEqual(self.bg.own_files(["/w/.auto-dev/x.json: bad", "src/a.ts: bad"]),
+                         (1, 1))

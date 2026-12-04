@@ -55,7 +55,7 @@ Every stop is exit 4 with its reason in `REPORT`
   run recorded is #9 too, with no sign-off offered;
 - the coder stopped a step and the planner found the conditions can't be met
   as written (#8), or the coder stopped a step again after the planner's
-  decision (#22);
+  third decision in a row (#22; each decision before it is free);
 - the mutation step of the coder's verification may have left a planted
   change in the source (#10): tell the user not to build on the tree until
   they've checked the paths the coder named.

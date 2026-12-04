@@ -27,7 +27,9 @@ comes next yourself.
 The pipeline:
 
 ```
-Phase 1  Setup   → find or research the repo's profile, create (or adopt) the worktree   (Plan)
+Phase 1  Setup   → find or research the repo's profile, create (or adopt) the worktree,
+                   then you run the whole gate once on the untouched code
+                   (`autodev.py quality-gate --base`, no worker)                  (Plan)
 Phase 2  Plan    → PLAN.md (conditions, size, risk, steps), which the planner
                    reviews itself; then the post-plan gate if it's on            (Plan)
 Phase 3  Tests   → acceptance checks for the approved plan, committed first      (Plan)
@@ -129,7 +131,7 @@ Its exit code says what kind of step it is:
 | 0 | an action | Do it. Spawn each `AGENT` with its `PROMPT` (and its `EFFORT`, rule 3): a single `AGENT` in the foreground (the Agent tool's `run_in_background: false`); several `AGENT` lines go in **one message**, in parallel, and you run `next` again only once every one has returned (not on the first agent's notification). An `ACTION` that starts with `wait`: a worker is still out; spawn nothing, and run `next` once every agent you spawned has returned. Only once every agent the wait names has returned and `next` still names it, run the `next --reissue` command it names; while any of them is still running, never. A command in backticks: run it. Then the `AFTER` lines |
 | 2 | could not run | Tell the user the `ERROR` line and stop. Don't work around it |
 | 3 | the run is complete | Do the `ACTION` if it names a command, then stop |
-| 4 | stop and report | Tell the user every `REPORT` line, their key to the codes included, in your own words if needed (a code you name yourself takes its `#` and a few words: `references/tables.md`, _Codes_). With a `QUESTION`, the user decides how to go on (_A stop_, below); without one, stop. Do nothing more (one exception: more rounds after a budget stop, below) |
+| 4 | stop and report | Tell the user every `REPORT` line, their key to the codes included, in your own words if needed (a code you name yourself takes its `#` and a few words: `references/tables.md`, _Codes_). With a `QUESTION`, the user decides how to go on (_A stop_, below); without one, stop. Do nothing more |
 | 5 | ask the user | Show the `SUMMARY` lines as given, their key to the codes included (when you name a code in your own words, write it with its `#` and put a few words of what it is beside it: `references/tables.md`, _Codes_), then call AskUserQuestion with the `QUESTION` JSON as given, unless `ACTION` says to read the ticket first: then follow it, and ask only when it says to. Run the `AFTER` line whose label matches the answer, filling in any `<…>` with what the user said |
 | 6 | a checkpoint | Run the `AFTER` command, give the user the message it prints, and stop |
 
@@ -179,14 +181,18 @@ for any fact about the code, never the code itself), then run `next`, which
 asks again; when they give an instruction or a pick in the talk, run its
 `AFTER` line. After _Leave it stopped_, stop. Never edit `.auto-dev/` files or
 fix the cause yourself to get past a stop: the override is the way past it
-(`references/tables.md`, _Overriding a stop_). The budget stop has no
-question; when the user asks for more rounds and says how many (right after
-the stop, or as `auto-dev continue with <n> more rounds`), run the `budget
-raise` command its `REPORT` names with their number, then `next`. Never add
-rounds they didn't ask for.
+(`references/tables.md`, _Overriding a stop_). The budget stop's question
+offers _Add 1 round_, _Add 2 rounds_ and _Add 3 rounds_ instead of a retry or
+a sign-off: run the `AFTER` line of their pick, then `next`, which goes on
+from the step that stopped. A typed answer that is only a whole number from 1
+to 10, or a number the user already gave (`auto-dev continue with <n> more
+rounds`), runs the typed-rounds `AFTER` line with that number; any other typed
+answer is the fixer's instruction. Never add rounds the user didn't ask for.
 
 **Never skip a step or run one `next` didn't print**, except the ones in the
-runbook of the stage you are in.
+runbook of the stage you are in, and `budget raise` when the user asks for
+more rounds: run the command a budget stop's `REPORT` or the ready-for-review
+gate's `SUMMARY` names, with their number (1 to 10), then `next`.
 
 ## Spawning a worker
 
@@ -200,7 +206,7 @@ worker's model and tools are fixed by its agent file:
 
 | Worker | Agent type | Model · effort | Turn cap |
 | ------ | ---------- | -------------- | -------- |
-| Profiler (Phase 1, only with no saved profile) | `auto-dev:profiler` | `sonnet` · high | — |
+| Profiler (Phase 1, only with no saved profile, or a gate command that can't run) | `auto-dev:profiler` | `sonnet` · high | — |
 | Planner (Phase 2; settles a step the coder stopped; reconsiders the approach after three review passes with must-fix findings) | `auto-dev:planner` | `opus` · high | — |
 | Acceptance tester (Phase 3; re-points checks after a plan revision changes an entry point) | `auto-dev:acceptance-tester` | `sonnet` · high | 120 |
 | Coder: the build and every correction, each verified by the coder itself | `auto-dev:coder` | `opus` · medium | 250 |

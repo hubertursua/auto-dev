@@ -42,12 +42,13 @@ are yours, besides steps 3–9 below:
   findings it asks one more question per finding (_What each gate option does_
   in `references/tables.md`): run the `mark triage-<ID>` line for each answer.
   Pre-existing code findings (on code the change didn't touch) are listed in
-  its summary with no question: they never block. Then `gh pr ready`, as
-  printed. On `Fix these first (say what)`, run its `AFTER` line with the
-  user's words as they typed them, codes and all, then `next`, which spawns
-  the fixer. When a pass left findings open for want of a round, it also
-  offers `Add a round and fix it`: for that answer run its `AFTER` line (it
-  adds the round), then `next`, which starts the correction.
+  its summary with no question: they never block.
+  Then `gh pr ready`, as printed. On `Fix these first (say what)`, run its
+  `AFTER` line with the user's words as they typed them, codes and all, then
+  `next`, which spawns the fixer. When a pass left findings open for want of
+  a round, its `SUMMARY` names the `budget raise` command: when the user asks
+  for more rounds (in their own words, as the typed answer), run it with their
+  number, then `next`, which starts the correction.
 
 - **The review.** One reviewer reviews each pass, at every risk level: the
   code, its security and the coder's evidence (`SPEC_EVAL.md`, which the coder
@@ -300,9 +301,9 @@ Every stop is exit 4 with its reason in `REPORT`
   A check or condition the coder changed during the build is no stop: the
   ready-for-review gate lists it first.
 - **The budget ran out after the commit (#11):** tell the user each open
-  finding or red check the `REPORT` names, and that they can go on with more
-  rounds if they say how many (`references/tables.md`, _The iteration
-  budget_).
+  finding or red check the `REPORT` names, then ask its `QUESTION`: add 1, 2
+  or 3 rounds (or a number they type, up to 10), tell the fixer what to do
+  instead, or leave it (`references/tables.md`, _The iteration budget_).
 - **Someone pushed to the PR branch (#16):** `next` notices it before a CI
   watch, a push or a gate, as well as at the main gate. Tell the user what the
   `REPORT` says: to ship those commits, they bring them into the worktree with
