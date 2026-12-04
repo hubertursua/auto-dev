@@ -780,8 +780,9 @@ left to correct them, the ready-for-review gate names them and says you can
 open, reviews and commits it, and asks the gate again. (It isn't an answer of
 its own: the gate keeps four, the most a question can offer.) At the
 ready-for-review gate you can also answer **Fix these first** and say what, in
-your own words and by code ("D1 is fine; fix C2"): the fixer does that and
-nothing more, at no round, then the quality gate, a commit and a review pass
+your own words and by code ("D1 is fine; fix C2"): the fixer does that (and
+lists any tooling change beyond your words, which the gate then shows), at no
+round, then the quality gate, a commit and a review pass
 run on the change, and the gate is asked again. What each option does is in
 `skills/auto-dev/references/tables.md`.
 
@@ -864,13 +865,22 @@ the Build stage's gate, and stops when it is still red after that. When
   reason, after the changes it made to the contract, which come first.
 - **A stop asks how to go on.** When the run stops on a result or a worker,
   you answer (any reply other than a pick is an instruction):
-  - **Your instruction:** the fixer agent does what you said, and nothing
-    more. Your words are its consent: it may change the code, or the run's
-    `PLAN.md` or acceptance checks when you name them. If the fix needs
-    more than you said, it changes nothing and asks you to approve its
-    proposal. `record` refuses its report if it leaves out a file it changed,
-    the run's settings in `state.json` included; when its result is anything
-    but `FIXED`, all of it is put back, settings too.
+  - **Your instruction:** the fixer agent does what you said. Your words are
+    its consent: it may change the code, or the run's `PLAN.md` or
+    acceptance checks when you name them. A change the fix needs in the
+    repo's tooling or another module that you didn't name (an ignore entry,
+    a helper it has to adjust), it makes and lists in its report; the
+    ready-for-review gate shows each one for you to accept or have put back,
+    and the PR's overrides list names it. If the fix needs a change to
+    `PLAN.md`, an acceptance check, a dependency (a manifest or lockfile
+    entry, an install) or CI's configuration that you didn't ask for, it
+    changes nothing and asks you to approve its proposal; once you do, a
+    contract change it makes shows with that proposal as its reason.
+    `record` refuses its report if it leaves out a file it changed, the
+    run's settings in `state.json` included, or if its list of changes
+    beyond your words is missing, malformed, or holds one that needed your
+    consent; when its result is anything but `FIXED`, all of it is put back,
+    settings too.
     It edits a check in the worktree, and the pipeline commits that as a new
     tests commit once its fix is recorded; `autodev.py amend-checks` drops,
     adds or renames a check's `MANIFEST.md` rows.
@@ -1373,7 +1383,7 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `spec-problems/` | Phase 6, the reviewer | a condition the reviewer found wrong or missing in `PLAN.md` (`reviewer-<n>.md`), for you to decide |
 | `lookups/` | any phase | lookup answers |
 | `tree/` | `autodev.py record` | a repo file a worker that never changes the repo changed anyway, as the worker left it, before `record` put it back (`tree/<worker>-<n>/<path>`) |
-| `override/` | at a stop or the ready-for-review gate's fix, the fixer and `autodev.py next` | the fixer's report (`fixer-<n>.md`); the run's `PLAN.md` and checks as they were before it ran (`fixer-<n>.before/`), and, when it ended without fixing, the repo files it changed, as it left them, before they were put back (`fixer-<n>.after/`) |
+| `override/` | at a stop or the ready-for-review gate's fix, the fixer and `autodev.py next` | the fixer's report (`fixer-<n>.md`: what it changed, what of that went beyond your words, or its proposal); the run's `PLAN.md` and checks as they were before it ran (`fixer-<n>.before/`), and, when it ended without fixing, the repo files it changed, as it left them, before they were put back (`fixer-<n>.after/`) |
 
 ## Safety
 
@@ -1420,7 +1430,8 @@ Autonomous but bounded:
 - **The contract is yours, and no change to it is silent.** Once the
   checks are committed, the coder (when the build shows a check or a
   condition wrong, or one missing), a plan revision, and you (through the
-  fixer) may change the conditions and the checks. Every difference from the
+  fixer, which never changes them, a dependency or CI beyond your words
+  without asking you first) may change the conditions and the checks. Every difference from the
   sealed copy in `state.json` is listed, with its reasons, for the reviewer
   and at the gates (the ready-for-review gate first, the main gate one made
   since), so nothing merges without you seeing it; a file the comparison

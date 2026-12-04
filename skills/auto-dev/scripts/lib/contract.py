@@ -59,10 +59,11 @@ a moved file's rows at its new path too; a condition line its block only;
 a not-automatable line its Not automatable rows; a plan line its section).
 A planner's, tester's or fixer's: each item it moved (its digest differs
 from the one its brief noted), from its brief, the fixer's the user's
-words. An item shows the reasons whose digest is its current one;
-one changed since its last reason shows "no reason given for the latest
-change", the earlier ones as history. The coder's lines, read leniently
-(`-`, `—` or `:` between the parts, backticks optional):
+words (with its proposal, when they approved one). An item shows the
+reasons whose digest is its current one; one changed since its last
+reason shows "no reason given for the latest change", the earlier ones
+as history. The coder's lines, read leniently (`-`, `—` or `:` between the
+parts, backticks optional):
 
     - check changed: `<path>` :: "<test name>" — <why>     (the name optional)
     - check added: `<path>` — <why>
@@ -603,6 +604,12 @@ def note_job(state, ad, worker, issued, data):
     if worker == "fixer":
         by = f"the fixer #{n}, on the user's words"
         why = str(sets.get("instruction") or "the user's instruction").splitlines()[0]
+        first = issued.get("artifacts_n", n)  # a retry carries on its first's fix
+        fix = next((o for o in state.get("overrides") or []
+                    if o.get("choice") == "fix" and o.get("job") == ["fixer", first]), {})
+        if fix.get("proposal"):  # NEEDS_CONSENT, then the user approved it
+            by = f"the fixer #{n}, on the user's approval of its proposal"
+            why = f"{why}; the proposal they approved: {fix['proposal']}"
     elif worker == "planner":
         direction = str(sets.get("direction") or "")
         by = (f"the planner #{n}, reconsidering the approach" if "reconsider" in direction
@@ -612,7 +619,7 @@ def note_job(state, ad, worker, issued, data):
     else:
         by = f"the acceptance tester #{n}, in {mode or 'its'} mode"
         why = str(sets.get("report") or sets.get("scope") or "its repair")
-    why = " ".join(why.split())[:300]
+    why = " ".join(why.split())[:600 if worker == "fixer" else 300]
     log += [{"key": k, "digest": after.get(k), "by": by, "reason": why} for k in moved]
     if worker == "fixer":
         kept = state.setdefault("contract_kept", [])

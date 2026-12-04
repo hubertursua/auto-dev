@@ -985,9 +985,10 @@ def fixer_summary(fix):
     """What the fixer the user asked for at this stop did, when it did not fix it."""
     status = (fix or {}).get("status")
     if status == "proposed":
-        return [("The fixer needs more than the instruction allows, so it changed "
-                 f"nothing. Its proposal is in {fix['report']} (section Proposal): "
-                 "read it to the user before asking.")]
+        return [("The fixer needs the user's consent for a change to PLAN.md, an "
+                 "acceptance check, a dependency or CI that the instruction does not ask "
+                 f"for, so it changed nothing. Its proposal is in {fix['report']} "
+                 "(section Proposal): read it to the user before asking.")]
     if status == "cannot":
         return [("The fixer could not carry out the instruction and changed "
                  f"nothing; why is in {fix['report']} (section Why not).")]
@@ -1071,6 +1072,7 @@ def fix_step(c):
         return None
     changed = fix_changes(c, brief)
     fix.update({"status": "fixed", "changed": changed,
+                "beyond": fixer_beyond(fix["report"]),
                 "spec_changed": any(p.endswith("/PLAN.md")
                                     for p in changed)})
     stop_ = fix["stop"]
@@ -1108,6 +1110,17 @@ def fix_step(c):
 
 def scratch(c):
     return tree_guard.scratch(c.wt, c.ad) or ".auto-dev"
+
+
+def fixer_beyond(report):
+    """What the fixer changed beyond the user's instruction, from its report's
+    section (`record` read it already): the ready-for-review gate shows each
+    one. A report that can't be read so is exit 2, never an empty list."""
+    try:
+        return overrides.beyond(Path(report).read_text(encoding="utf-8"))
+    except (OSError, overrides.ReportError) as exc:
+        raise Fail(f"cannot read what the fixer changed beyond the instruction in "
+                   f"{report}: {exc}", CANNOT_RUN, "ERROR") from None
 
 
 def fixer_spawn(c, fix):
@@ -2529,6 +2542,11 @@ def gate_question(c, gate, answers, rule):
         seen = {i["key"]: i["digest"] for i in items}
         if c.state.get("contract_seen") != seen:
             c.state["contract_seen"] = seen
+            c.quiet = True
+        # The fixes whose changes beyond the user's words this gate shows.
+        beyond = sorted({k for k, _ in overrides.beyond_items(c.state)})
+        if beyond and c.state.get("beyond_seen") != beyond:
+            c.state["beyond_seen"] = beyond
             c.quiet = True
     options = cmd_review.gate_options(c.state, gate)
     questions = [cmd_review.question("Gate", f"{gate} gate: how do you want to proceed?",

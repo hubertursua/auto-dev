@@ -211,6 +211,28 @@ inventory rows it touches, since line numbers move.
    acceptance checks, dependencies and CI. Changes to the repo's tooling or
    another module it makes and lists in its report, where the ready-for-review
    gate shows them.
+   - As built: FIX_REPORT.md gains `## Beyond the instruction`, one
+     ``- `<path>` — <why>`` line per path the fixer changed that the words
+     didn't name, or `none`. `record` (`cmd_work.beyond_issues`) refuses a
+     `FIXED` report without it, a line not in that form, a path the fixer
+     didn't change, and a path that needed consent
+     (`overrides.needs_consent`): under the run's dir (PLAN.md, MANIFEST.md,
+     its settings), an acceptance check file (MANIFEST.md's rows and the
+     sealed files), a CI configuration path (`.github/workflows/`,
+     `.gitlab-ci.yml`, `.circleci/` and the like), or a lock file (the risk
+     re-check's `lock_file`). Which manifest line names a dependency is the
+     stack's own, so the fixer's instructions name manifests and installs,
+     and the script checks only lock files. `fix_step` keeps the list as the
+     fix's `beyond` (a section it can't read then is exit 2, never none);
+     `overrides.beyond_items` gives the lines: decisions at the
+     ready-for-review gate, which saves `beyond_seen`; at the main gate, a
+     decision for one made since and a check line for the rest; and the PR
+     body's overrides list. With #171: `override approve` keeps the
+     proposal (`proposal` on the fix), and `contract.note_job` shows a
+     contract change the approved fixer made with "the fixer #n, on the
+     user's approval of its proposal" and the proposal as its reason. No
+     spawn on the happy path; off it, a tooling change no longer costs a
+     second fixer spawn and a user turn.
 5. **B7: safe git and CI chores in the scripts.** Everything is re-checked
    after it, none spends a round, and there is still no force-push.
    - When the PR conflicts with its base, the script merges the base; the coder

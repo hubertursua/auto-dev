@@ -391,7 +391,8 @@ def evidence(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
     for line in (review_lines(ad, state, ready) if reviewed else NOT_REVIEWED):
         body.text(line)
     body.text("")
-    overridden = overrides.summary_lines(state)
+    overridden = overrides.summary_lines(state) + [
+        line for _, line in overrides.beyond_items(state, "the user's")]
     if overridden:
         body.text(H_OVERRIDES)
         body.text("The run stopped at these steps, and the user chose how it went on:")

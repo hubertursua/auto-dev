@@ -284,7 +284,8 @@ class NextCase(RunCase):
         _, jobs = self.expect("fixer")
         n = jobs[0][1]
         (self.dir / "override" / f"fixer-{n}.md").write_text(
-            "# Fix report\n\n## Instruction\nx\n\n## Changed\nnone\n\n## Proposal\n"
+            "# Fix report\n\n## Instruction\nx\n\n## Changed\nnone\n\n"
+            "## Beyond the instruction\nnone\n\n## Proposal\n"
             + ("Also rewrite P2's check." if nxt == "NEEDS_CONSENT" else "none")
             + "\n\n## Why not\n"
             + ("PLAN.md says nothing either way." if nxt == "CANNOT_FIX" else "none") + "\n")
@@ -2465,6 +2466,36 @@ class ShipTest(NextCase):
         self.assertIn("ready gate", out["QUESTION"])
         self.assertIn("Budget exhausted", " ".join(out["SUMMARY"]))
 
+    def test_the_main_gate_shows_a_fixer_s_change_beyond_the_instruction(self):
+        # One the ready-for-review gate showed is listed as seen; one made
+        # since (a fix at a later stop) is the user's to decide here.
+        self.open_pr()
+        state = self.state()
+        k = len(state.get("overrides") or [])
+
+        def fix(n, name):
+            return {"k": n, "choice": "fix", "status": "fixed", "text": "guard the sort",
+                    "stop": {"kind": "ready-gate", "rule": "x", "retry": {}},
+                    "gate": "ready", "seq": 1, "at": "2026-01-01T00:00:00Z",
+                    "changed": [f"tools/{name}.txt"],
+                    "beyond": [{"path": f"tools/{name}.txt", "why": f"the {name} one"}]}
+
+        state["overrides"] = [*(state.get("overrides") or []), fix(k + 1, "seen"),
+                              fix(k + 2, "since")]
+        state["beyond_seen"] = [k + 1]
+        self.write_state(state)
+        out = self.next(5)
+        self.assertIn("main gate", out["QUESTION"])
+        summary = "\n".join(out["SUMMARY"])
+        line = ("The fixer changed `tools/{0}.txt` beyond your instruction (at the "
+                'ready-for-review gate: "guard the sort"): the {0} one')
+        self.assertIn("Made since the ready-for-review gate: " + line.format("since"),
+                      summary.split("\nChecks:")[0])
+        self.assertIn(line.format("seen") + " (you saw it at the ready-for-review gate)",
+                      summary)
+        self.assertNotIn("Made since the ready-for-review gate: " + line.format("seen"),
+                         summary)
+
     def test_a_ticket_already_in_progress_still_moves_to_in_review(self):
         self.open_pr()
         state = self.state()
@@ -2879,7 +2910,8 @@ class ShipTest(NextCase):
         plan.write_text(plan.read_text().replace(", a todo with no date last", ""))
         report = self.dir / "override" / f"fixer-{fixer[1]}.md"
         report.write_text("# Fix report\n\n## Instruction\nx\n\n## Changed\n"
-                          "- `.auto-dev/PLAN.md` — P2 as it was\n\n## Proposal\nnone"
+                          "- `.auto-dev/PLAN.md` — P2 as it was\n\n"
+                          "## Beyond the instruction\nnone\n\n## Proposal\nnone"
                           "\n\n## Why not\nnone\n")
         left = self.state()["budget"]["remaining"]
         self.answer(*fixer, "FIXED", fix_report=str(report), changed="1")
@@ -2919,7 +2951,8 @@ class ShipTest(NextCase):
         (self.worktree / "src" / "due.acceptance.test.ts").write_text("test")
         report = self.dir / "override" / f"fixer-{fixer[1]}.md"
         report.write_text("# Fix report\n\n## Instruction\nx\n\n## Changed\n"
-                          "- `src/due.acceptance.test.ts` — put back\n\n## Proposal\nnone"
+                          "- `src/due.acceptance.test.ts` — put back\n\n"
+                          "## Beyond the instruction\nnone\n\n## Proposal\nnone"
                           "\n\n## Why not\nnone\n")
         self.answer(*fixer, "FIXED", fix_report=str(report), changed="1")
         out, _, _ = self.verify_again()  # the check changed: the coder verifies
@@ -8478,7 +8511,7 @@ class CiTest(NextCase):
         (self.worktree / "due.ts").write_text("export const due = 2;\n")
         (self.dir / "override" / f"fixer-{n}.md").write_text(
             "# Fix report\n\n## Instruction\nx\n\n## Changed\n- `due.ts` — the TODO "
-            "removed\n\n## Proposal\nnone\n\n## Why not\nnone\n")
+            "removed\n\n## Beyond the instruction\nnone\n\n## Proposal\nnone\n\n## Why not\nnone\n")
         self.answer("fixer", n, "FIXED", fix_report="x", changed="1")
         out = self.next()
         shown = json.dumps(out, indent=2)
@@ -10199,7 +10232,8 @@ class MovedHeadTest(NextCase):
         (self.worktree / "src" / "due.acceptance.test.ts").write_text("test, rewritten")
         report = self.dir / "override" / f"fixer-{fixer[1]}.md"
         report.write_text("# Fix report\n\n## Instruction\nx\n\n## Changed\n"
-                          "- `src/due.acceptance.test.ts` — rewritten\n\n## Proposal\nnone"
+                          "- `src/due.acceptance.test.ts` — rewritten\n\n"
+                          "## Beyond the instruction\nnone\n\n## Proposal\nnone"
                           "\n\n## Why not\nnone\n")
         self.answer(*fixer, "FIXED", fix_report=str(report), changed="1")
         # Records the fix and commits it as a tests commit; the coder verifies
@@ -10868,7 +10902,8 @@ class BaseMergeTest(NextCase):
         (self.worktree / check).write_text("test\ntest, tightened\n")
         (self.dir / "override" / f"fixer-{n}.md").write_text(
             f"# Fix report\n\n## Instruction\nx\n\n## Changed\n- `due.ts` — the base's "
-            f"value\n- `{check}` — tightened\n\n## Proposal\nnone\n\n## Why not\nnone\n")
+            f"value\n- `{check}` — tightened\n\n"
+            f"## Beyond the instruction\nnone\n\n## Proposal\nnone\n\n## Why not\nnone\n")
         self.answer("fixer", n, "FIXED", fix_report="x", changed="2")
         for _ in range(6):
             out = self.verified_if_asked(self.next(0))
@@ -11863,9 +11898,10 @@ class OverrideCase(NextCase):
         self.assertEqual(self.sets(*jobs[0])["instruction"], instruction)
         return jobs[0]
 
-    def report(self, n, changed="none", proposal="none", why="none"):
+    def report(self, n, changed="none", proposal="none", why="none", beyond="none"):
         path = self.dir / "override" / f"fixer-{n}.md"
         path.write_text(f"# Fix report\n\n## Instruction\nx\n\n## Changed\n{changed}\n\n"
+                        f"## Beyond the instruction\n{beyond}\n\n"
                         f"## Proposal\n{proposal}\n\n## Why not\n{why}\n")
         return path
 
@@ -12057,6 +12093,9 @@ class OverrideTest(OverrideCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         _, jobs = self.expect("fixer")
         self.assertIn("approved the proposal", self.sets(*jobs[0])["instruction"])
+        # The reason its contract changes are shown with (lib/contract.py).
+        self.assertEqual(self.state()["overrides"][-1]["proposal"],
+                         "Also change the sort comparator in src/sort.ts.")
 
     def test_a_fixer_edit_to_a_check_is_committed_as_a_tests_commit(self):
         # The fixer edits a committed check at the user's instruction: once its
@@ -12507,6 +12546,70 @@ class OverrideShipTest(OverrideCase):
         self.assertIn("Fixed at the user's instruction at the ready-for-review gate: fix "
                       "C1 after all", " ".join(out["SUMMARY"]))
 
+    def test_a_change_beyond_the_instruction_is_made_and_shown_at_the_gates(self):
+        # The fix needs a tooling file the user's words don't name: the fixer
+        # makes it and lists it, with no NEEDS_CONSENT round trip; the
+        # ready-for-review gate asks about it, and the PR body names it.
+        self.at_the_ready_gate()
+        r = self.autodev("gate", "ready", "fix", "--reason", "guard the sort",
+                         "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, jobs = self.expect("fixer")
+        n = jobs[0][1]
+        (self.worktree / "src").mkdir(exist_ok=True)
+        (self.worktree / "src" / "sort.ts").write_text("guarded\n")
+        (self.worktree / "tools").mkdir(exist_ok=True)
+        (self.worktree / "tools" / "lint-ignore.txt").write_text("dist/\n")
+        report = self.report(n, changed="- `src/sort.ts` — the guard\n"
+                             "- `tools/lint-ignore.txt` — beyond the instruction",
+                             beyond="- `tools/lint-ignore.txt` — the guard's build output "
+                                    "is not linted")
+        self.answer("fixer", n, "FIXED", fix_report=str(report), changed="2")
+        self.quality_gate()
+        fix = self.state()["overrides"][-1]
+        self.assertEqual(fix["status"], "fixed")
+        self.assertEqual(fix["beyond"], [{"path": "tools/lint-ignore.txt",
+                                          "why": "the guard's build output is not linted"}])
+        self.review_clean()
+        self.assertIn("commit: run", self.next(0)["ACTION"])
+        r = self.autodev("commit", "--message", "fix: guard the sort", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = self.next(0)
+        self.sh("git", "push", "-q", "origin", "HEAD", cwd=self.worktree)
+        self.after(out)
+        self.refresh_body()
+        line = ("The fixer changed `tools/lint-ignore.txt` beyond {} instruction (at the "
+                'ready-for-review gate: "guard the sort"): the guard\'s build output is not '
+                "linted")
+        self.assertIn(line.format("the user's"), self.published())
+        out = self.next(5)
+        self.assertIn("ready gate", out["QUESTION"])
+        summary = "\n".join(out["SUMMARY"])
+        decide = summary.split("\nChecks:")[0]  # what needs the user's decision
+        self.assertIn(line.format("your"), decide)
+        self.assertEqual(self.state()["beyond_seen"], [fix["k"]])
+
+    def test_a_beyond_section_that_can_t_be_read_when_settled_stops_with_exit_2(self):
+        # `record` read it; should the report change before `next` settles
+        # the fix, the change beyond the instruction is never read as none.
+        self.at_the_ready_gate()
+        self.autodev("gate", "ready", "fix", "--reason", "guard the sort", "--dir", self.dir)
+        _, jobs = self.expect("fixer")
+        n = jobs[0][1]
+        (self.worktree / "tools").mkdir(exist_ok=True)
+        (self.worktree / "tools" / "lint-ignore.txt").write_text("dist/\n")
+        report = self.report(n, changed="- `tools/lint-ignore.txt` — the guard",
+                             beyond="- `tools/lint-ignore.txt` — not linted")
+        self.answer("fixer", n, "FIXED", fix_report="x", changed="1")
+        r = self.autodev("record", "fixer", str(n), "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        report.write_text(report.read_text().replace("- `tools/lint-ignore.txt` — not linted",
+                                                     "the lint ignore file"))
+        r = self.autodev("next", "--dir", self.dir, "--json")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("beyond the instruction", r.stdout + r.stderr)
+        self.assertEqual(self.state()["overrides"][-1]["status"], "open")
+
     def test_a_fix_that_changed_nothing_asks_the_gate_again_with_no_pass(self):
         self.at_the_ready_gate()
         self.autodev("gate", "ready", "fix", "--reason", "tidy the sort", "--dir", self.dir)
@@ -12551,7 +12654,8 @@ class OverrideShipTest(OverrideCase):
         self.assertIn("ready gate", out["QUESTION"])
         summary = "\n".join(out["SUMMARY"])
         self.assertIn('The fix you asked for here ("rewrite the sort") was not made: the '
-                      "fixer needs more than your words allow", summary)
+                      "fixer needs your consent for a change to PLAN.md, an acceptance check, a "
+                      "dependency or CI, and proposes it", summary)
         self.assertEqual(self.state()["overrides"][-1]["status"], "proposed")
 
     def test_fix_these_first_needs_the_user_s_words(self):

@@ -15,14 +15,19 @@ saves which step stopped in state.json. Each command here answers that
 question; it is refused when `next` did not just stop on such a step.
 
     fix      The user said how to fix it. `next` spawns the fixer with their
-             words, the instruction it may act on and nothing more. Once it
-             returns FIXED, the step that stopped runs again (no round), and
-             whatever depends on what the fixer changed runs again too. A fixer
-             that needs more than the instruction allows returns
+             words, the instruction it acts on. Once it returns FIXED, the
+             step that stopped runs again (no round), and whatever depends on
+             what the fixer changed runs again too. A change the fix needs
+             in the repo's tooling or another module, which the words did not
+             name, the fixer makes and lists in its report (Beyond the
+             instruction), and the ready-for-review gate shows it. A fixer
+             whose fix needs a change to PLAN.md, an acceptance check, a
+             dependency or CI the words did not ask for returns
              NEEDS_CONSENT: it changes nothing, and the stop's question then
              offers its proposal.
     approve  The user approved the fixer's proposal: the fixer runs again,
-             told to do what it proposed.
+             told to do what it proposed. Its contract changes are shown with
+             the proposal as their reason.
     retry    The user fixed the cause themselves: the step that stopped runs
              again (no round). Not at the budget stop, which adding rounds
              (`budget raise`) or a fix lifts.
@@ -45,9 +50,11 @@ Exit codes:
 """
 
 import hashlib
+import re
 import shutil
 from pathlib import Path
 
+from . import artifacts as art
 from . import state as st
 from .output import FAILED, Fail, emit
 
@@ -57,6 +64,18 @@ CHOICES = ("fix", "approve", "retry", "signoff", "talk", "leave")
 # nothing on purpose (NEEDS_CONSENT, CANNOT_FIX) or fails.
 WATCHED = ("PLAN.md", "acceptance")
 FIX_DIR = "override"
+# The fixer's report section for what it changed that the instruction did not
+# ask for (the repo's tooling, another module): one "- `<path>` — <why>" line
+# each, or `none`. It makes those itself, and the ready-for-review gate shows
+# them; the rest needs the user's consent (NEEDS_CONSENT): PLAN.md, an
+# acceptance check, a dependency or CI.
+BEYOND = "Beyond the instruction"
+BEYOND_RE = re.compile(r"^\s*[-*]\s+`([^`]+)`\s*(?:[—–:]|-{1,2})\s*(\S.*)$")
+# Where CI reads its configuration, in the CI systems auto-dev knows of:
+# a change there needs the user's consent. A directory ends in `/`.
+CI_PATHS = (".github/workflows/", ".github/actions/", ".gitlab-ci.yml", ".circleci/",
+            "azure-pipelines.yml", ".travis.yml", "bitbucket-pipelines.yml",
+            "Jenkinsfile", ".buildkite/")
 
 
 def add_arguments(parser, name=None):
@@ -126,6 +145,7 @@ def main(args):
         if args.text.strip():
             text += f"\nThe user added: {args.text.strip()}"
         key = {**(fix.get("key") or {}), **key}
+        proposal = report_section(fix.get("report"), "Proposal")
     seq = st.seq(state)
     entry = {"k": len(state.get("overrides") or []) + 1, "choice": choice, "text": text,
              "stop": stop, "seq": seq, "at": st.now()}
@@ -139,6 +159,8 @@ def main(args):
         entry["choice"], entry["status"] = "fix", "open"
         if choice == "approve":
             entry["approved"] = True
+            if proposal:  # the reason its contract changes are shown with
+                entry["proposal"] = proposal
         st.add_note(state, f"override at the stop ({label}): the user asked for a fix: "
                     f"{text.splitlines()[0]}")
         after = "run `next`: it spawns the fixer with the user's instruction"
@@ -430,4 +452,90 @@ def summary_lines(state):
         elif o["choice"] == "retry":
             out.append(f"Run again after the user fixed the cause at a stop ({what})"
                        + (f": {first}" if first else ""))
+    return out
+
+
+# ---------------------------------------------------------------- beyond the instruction
+
+class ReportError(Exception):
+    """A fixer report's section that can't be read as its template says."""
+
+
+def report_section(path, name, width=300):
+    """A fixer report's section `name` as one line, at most `width` characters;
+    "" when there is none, or it says `none`."""
+    try:
+        text = Path(path).read_text(encoding="utf-8") if path else ""
+    except OSError:
+        return ""
+    body = " ".join((art.find_section(text, name) or "").split())
+    if body.strip("`*_ ").lower() in ("", "none"):
+        return ""
+    return body if len(body) <= width else body[:width - 1] + "…"
+
+
+def beyond(text):
+    """The fixer report's `## Beyond the instruction` section: [{path, why}],
+    [] when it says `none`. A missing or empty section, or a line that is not
+    one path in backticks and why, raises ReportError: what the fixer did
+    beyond the user's words is never read as nothing."""
+    body = art.find_section(text, BEYOND)
+    if body is None:
+        raise ReportError(f"no `## {BEYOND}` section (write `none` in it when every "
+                          "change you made is one the instruction asked for)")
+    lines = [ln for ln in body.splitlines()
+             if ln.strip() and not ln.strip().startswith("<!--")]
+    if len(lines) == 1 and lines[0].strip().strip("`*_ ").lower() == "none":
+        return []
+    if not lines:
+        raise ReportError(f"`## {BEYOND}` is empty: write `none`, or one line per path")
+    out = []
+    for line in lines:
+        m = BEYOND_RE.match(line)
+        if m is None:
+            raise ReportError(f"`## {BEYOND}` line \"{line.strip()}\" is not "
+                              "\"- `<path>` — <what you changed, and why the fix needs "
+                              "it>\", one path per line")
+        out.append({"path": m.group(1).strip(), "why": " ".join(m.group(2).split())})
+    return out
+
+
+def needs_consent(path, scratch=".auto-dev", checks=()):
+    """Why a change to `path` (relative to the worktree) needs the user's
+    consent, or None. The run's own files (PLAN.md, the acceptance checks'
+    MANIFEST.md, its settings) and the acceptance check files are the
+    contract; CI's configuration and a dependency lock file are the repo's
+    CI and dependencies. Which line of a dependency manifest names a
+    dependency is the stack's own, so the fixer is told about those, and
+    only lock files are checked here."""
+    from .cmd_next import lock_file  # the risk re-check's rule; no import cycle
+    p = path.strip()
+    if p.startswith("./"):
+        p = p[2:]
+    if p == scratch or p.startswith(scratch.rstrip("/") + "/"):
+        return "it is one of the run's own files (PLAN.md, an acceptance check or a setting)"
+    if p in checks:
+        return "it is an acceptance check file"
+    if any(p == c or (c.endswith("/") and p.startswith(c)) for c in CI_PATHS):
+        return "it is the repo's CI configuration"
+    if lock_file(p):
+        return "it is a dependency lock file: the change changes a dependency"
+    return None
+
+
+def beyond_items(state, whose="your"):
+    """[(k, line)]: each change a fixer made beyond the user's instruction, for
+    the gates (`whose` "your") and the PR body ("the user's"), with the fix it
+    was made in (its key `k`)."""
+    out = []
+    for o in fixes(state):
+        if o.get("status") != "fixed":
+            continue
+        where = ("at the ready-for-review gate" if o.get("gate") == "ready"
+                 else f"at a stop ({o['stop'].get('rule') or 'a stop'})")
+        first = (o.get("text") or "").strip().splitlines()[0] if o.get("text") else ""
+        for b in o.get("beyond") or []:
+            line = (f"The fixer changed `{b['path']}` beyond {whose} instruction "
+                    f"({where}: \"{first}\"): {b['why']}")
+            out.append((o["k"], line))
     return out

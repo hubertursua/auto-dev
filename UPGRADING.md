@@ -254,6 +254,24 @@ longer used).
   `tools/compare-metrics.py`'s CI triage rows). If you linked the agents by
   hand (*Install without the plugin* in `README.md`), remove the stale
   `triager.md` link.
+- **The fixer asks first only for the contract, dependencies and CI.** A
+  change the fix needs in the repo's tooling or another module that your words
+  didn't name, the fixer now makes instead of returning `NEEDS_CONSENT`, and
+  lists it in its report's new `## Beyond the instruction` section (one
+  ``- `<path>` — <why>`` line each, or `none`). The ready-for-review gate
+  shows each one among what needs your decision (the main gate one made
+  since, and the rest as seen), and the PR description's overrides list
+  names it; state.json's fix entry keeps it as `beyond`, and `beyond_seen`
+  the fixes that gate showed. `NEEDS_CONSENT` is left for a change to
+  PLAN.md, an acceptance check, a dependency (a manifest or lockfile entry,
+  an install) or CI's configuration the words don't ask for. `record`
+  refuses a `FIXED` report without that section, with a line not in that
+  form, naming a path the fixer didn't change, or naming one that needed
+  consent (the run's own files, an acceptance check file, a CI configuration
+  path, a lock file); `next` exits 2 when it can't read the section as it
+  settles the fix. Once you approve a proposal, the contract changes the
+  fixer makes show with the proposal as their reason (`override approve`
+  keeps it as the fix's `proposal`).
 - **Instructions on demand.** The coder's and the acceptance tester's
   instructions for one mode, or for a step a setting turns off (the running-app
   pass, the runs on the old code, mutation), are in

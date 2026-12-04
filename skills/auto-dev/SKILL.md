@@ -185,7 +185,9 @@ their words, then `next`, which spawns the fixer to do exactly that. For a
 pick, run its `AFTER` line, then `next`: _I fixed it myself_ runs the step
 that stopped again; _Sign off and go on_ (offered only where it is safe)
 accepts the result; _Approve the fixer's proposal_ lets the fixer do what it
-proposed. _Let's talk it through_: discuss the stop with the user (a `lookup`
+proposed (it asks first only for a change to PLAN.md, an acceptance check, a
+dependency or CI; a tooling change beyond the user's words it makes, and the
+ready-for-review gate lists it). _Let's talk it through_: discuss the stop with the user (a `lookup`
 for any fact about the code, never the code itself), then run `next`, which
 asks again; when they give an instruction or a pick in the talk, run its
 `AFTER` line. After _Leave it stopped_, stop. Never edit `.auto-dev/` files or
