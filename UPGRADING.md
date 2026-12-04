@@ -143,8 +143,12 @@ longer used).
   _Leave it stopped_; `override retry` is refused there. `autodev.py budget
   raise` is accepted whenever you ask for rounds, not only at a budget stop or
   the ready-for-review gate: any other time the rounds wait for the next
-  correction (`RAISED` then says so). Its REPORT no longer names the `budget
-  raise` command.
+  correction (`RAISED` then says so). A raise after _Leave it stopped_ ends
+  that leave, so a later budget stop asks again. The ready-for-review gate no
+  longer offers _Add a round and fix it_ (a fifth answer, over
+  AskUserQuestion's limit of four): when a pass left findings open for want
+  of a round, its SUMMARY names the `budget raise` command, which the
+  orchestrator runs when you ask for rounds in your own words.
 - **Instructions on demand.** The coder's and the acceptance tester's
   instructions for one mode, or for a step a setting turns off (the running-app
   pass, the runs on the old code, mutation), are in

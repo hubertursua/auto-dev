@@ -182,13 +182,15 @@ fix the cause yourself to get past a stop: the override is the way past it
 (`references/tables.md`, _Overriding a stop_). The budget stop's question
 offers _Add 1 round_, _Add 2 rounds_ and _Add 3 rounds_ instead of a retry or
 a sign-off: run the `AFTER` line of their pick, then `next`, which goes on
-from the step that stopped. A typed number of rounds (up to 10), or one the
-user already gave (`auto-dev continue with <n> more rounds`), runs the
-typed-rounds `AFTER` line with that number. `budget raise` works whenever the
-user asks for rounds; never add rounds they didn't ask for.
+from the step that stopped. A typed answer that is only a whole number from 1
+to 10, or a number the user already gave (`auto-dev continue with <n> more
+rounds`), runs the typed-rounds `AFTER` line with that number; any other typed
+answer is the fixer's instruction. Never add rounds the user didn't ask for.
 
 **Never skip a step or run one `next` didn't print**, except the ones in the
-runbook of the stage you are in.
+runbook of the stage you are in, and `budget raise` when the user asks for
+more rounds: run the command a budget stop's `REPORT` or the ready-for-review
+gate's `SUMMARY` names, with their number (1 to 10), then `next`.
 
 ## Spawning a worker
 

@@ -37,8 +37,9 @@ are yours, besides steps 3–9 below:
   Then `gh pr ready`, as printed. On `Fix these first (say what)`, run its
   `AFTER` line with the user's words as they typed them, codes and all, then
   `next`, which spawns the fixer. When a pass left findings open for want of
-  a round, it also offers `Add a round and fix it`: for that answer run its
-  `AFTER` line (it adds the round), then `next`, which starts the correction.
+  a round, its `SUMMARY` names the `budget raise` command: when the user asks
+  for more rounds (in their own words, as the typed answer), run it with their
+  number, then `next`, which starts the correction.
 
 - **The review.** One reviewer reviews each pass, at every risk level: the
   code, its security and the coder's evidence (`SPEC_EVAL.md`, which the coder

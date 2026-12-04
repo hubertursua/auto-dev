@@ -690,9 +690,10 @@ made).
 Declining is safe at every gate: `Stop` ends the run; `Hold`, at the
 open-the-PR, ready-for-review and main gates, pauses it so you can resume later. Both leave the branch, the worktree and every artifact on
 disk. When a review pass left must-fix findings open because no round was
-left to correct them, the ready-for-review gate names them and offers a fourth
-answer, **Add a round and fix it**: it adds one round to the budget, the run
-corrects what is open, reviews and commits it, and asks the gate again. At the
+left to correct them, the ready-for-review gate names them and says you can
+**ask for more rounds** in your own words: the run adds them, corrects what is
+open, reviews and commits it, and asks the gate again. (It isn't an answer of
+its own: the gate keeps four, the most a question can offer.) At the
 ready-for-review gate you can also answer **Fix these first** and say what, in
 your own words and by code ("D1 is fine; fix C2"): the fixer does that and
 nothing more, at no round, then the quality gate, a commit and a review pass

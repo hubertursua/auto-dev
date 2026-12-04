@@ -276,6 +276,41 @@ class NextCase(RunCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("RESUME", r.stdout)
 
+    def fixer_ends(self, out, nxt, instruction="read P2 as the tester did"):
+        """At stop `out`, the user types `instruction`; the fixer returns `nxt`
+        (NEEDS_CONSENT, CANNOT_FIX, or FIXED having changed nothing). Returns
+        what the `next` after it prints."""
+        line = next(ln.split(" → ", 1)[1] for ln in out["AFTER"]
+                    if ln.startswith('"<a typed answer>"'))
+        r = subprocess.run(re.sub(r"'<[^']*>'", f"'{instruction}'", line), shell=True,
+                           capture_output=True, text=True, env=self.env, cwd=self.tmp,
+                           check=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, jobs = self.expect("fixer")
+        n = jobs[0][1]
+        (self.dir / "override" / f"fixer-{n}.md").write_text(
+            "# Fix report\n\n## Instruction\nx\n\n## Changed\nnone\n\n## Proposal\n"
+            + ("Also rewrite P2's check." if nxt == "NEEDS_CONSENT" else "none")
+            + "\n\n## Why not\n"
+            + ("PLAN.md says nothing either way." if nxt == "CANNOT_FIX" else "none") + "\n")
+        self.answer("fixer", n, nxt, fix_report="x", changed="0")
+        return self.next()
+
+    def assert_asked_again_with_the_fixer_s_word(self, out, nxt):
+        """The stop `out` is asked again (not the planner spawned again), with
+        what the fixer said, and Approve for a proposal."""
+        shown = json.dumps(out, indent=2)
+        self.assertEqual(out.get("exit"), 4, shown)
+        self.assertFalse(self.spawned(out), shown)
+        options = [o["label"] for o in json.loads(out["QUESTION"])["questions"][0]["options"]]
+        summary = " ".join(out.get("SUMMARY") or [])
+        if nxt == "NEEDS_CONSENT":
+            self.assertIn("Its proposal is in", summary)
+            self.assertIn("Approve the fixer's proposal", options)
+        else:
+            self.assertIn("could not carry out the instruction", summary)
+            self.assertNotIn("Approve the fixer's proposal", options)
+
     # -------------------------------------------------------------- whole sessions
 
     def planned(self, gate=True):
@@ -885,6 +920,17 @@ class PlanTest(NextCase):
         self.assertNotIn("BUDGET", out)
         self.assertEqual(self.state()["budget"]["spends"], [])
 
+    def test_the_post_plan_gate_shows_a_borderline_plan_s_note(self):
+        self.plan_text = PLAN.replace(
+            "FITS — one field and one sort\n",
+            "FITS — one field and one sort\n"
+            "Borderline: the sort and the storage both change.\n", 1)
+        self.planned(gate=False)
+        out = self.next(5)
+        self.assertIn("post-plan gate", out["QUESTION"])
+        self.assertIn("Size: FITS — one field and one sort Borderline: the sort and the "
+                      "storage both change.", " ".join(out["SUMMARY"]))
+
     def ambiguous_three_times(self):
         """The tester finds P2 reading two ways after each of the planner's
         three decisions: returns the stop `next` prints."""
@@ -909,6 +955,19 @@ class PlanTest(NextCase):
         self.assert_counted(22, "a condition still reads two ways after the planner's "
                             "3 decisions", 3)
         self.assertEqual(self.state()["budget"]["spends"], [])
+
+    def fix_not_made_at_the_ambiguity_stop(self, nxt):
+        # A fix that changed nothing gives the planner no new decisions: the
+        # stop is asked again, with what the fixer said.
+        out = self.fixer_ends(self.ambiguous_three_times(), nxt)
+        self.assert_asked_again_with_the_fixer_s_word(out, nxt)
+        self.assertIn("still finds condition(s) #P2", " ".join(out["REPORT"]))
+
+    def test_a_fix_the_fixer_cannot_make_at_the_ambiguity_stop_asks_again(self):
+        self.fix_not_made_at_the_ambiguity_stop("CANNOT_FIX")
+
+    def test_a_fixer_s_proposal_at_the_ambiguity_stop_asks_again_with_approve(self):
+        self.fix_not_made_at_the_ambiguity_stop("NEEDS_CONSENT")
 
     def test_a_retry_at_the_ambiguity_stop_gives_the_planner_its_decisions_again(self):
         out = self.ambiguous_three_times()
@@ -1436,6 +1495,18 @@ class BuildTest(NextCase):
         self.assertIn("blocked/coder-", self.sets(*jobs[0])["blocked"])
         self.assertNotIn("BUDGET", out)
         self.assertEqual(self.state()["budget"]["spends"], [])
+
+    def fix_not_made_at_the_blocked_stop(self, nxt):
+        self.blocked_again(4)
+        out = self.fixer_ends(self.next(4), nxt, "build step 1 without a date type")
+        self.assert_asked_again_with_the_fixer_s_word(out, nxt)
+        self.assertIn("stopped a step again", " ".join(out["REPORT"]))
+
+    def test_a_fix_the_fixer_cannot_make_at_the_blocked_stop_asks_again(self):
+        self.fix_not_made_at_the_blocked_stop("CANNOT_FIX")
+
+    def test_a_fixer_s_proposal_at_the_blocked_stop_asks_again_with_approve(self):
+        self.fix_not_made_at_the_blocked_stop("NEEDS_CONSENT")
 
     def test_a_step_blocked_after_three_planner_decisions_stops(self):
         self.blocked_again(4)
@@ -2210,7 +2281,8 @@ class ShipTest(NextCase):
         spec = (self.dir / "PLAN.md").read_text()
         context = spec.split("## Context", 1)[1].split("\n## ", 1)[0].strip()
         self.assertIn("### Source: PLAN.md Context\n> " + context.splitlines()[0], sources)
-        # A borderline FITS says why there, for the PR's reviewer.
+        # The Size check is a source, so a borderline FITS's `Borderline:` line
+        # (its why) can reach the PR's reviewer.
         self.assertIn("### Source: PLAN.md Size check\n> FITS", sources)
         self.assertIn("Size check's Borderline line", mine)
         self.assertIn("### Source: the task\n> ", sources)
@@ -3228,7 +3300,6 @@ class ShipTest(NextCase):
 
     READY_ANSWERS = ("Mark ready for review", "Fix these first (say what)",
                      "Hold (keep it a draft)", "Stop")
-    ADD_A_ROUND = "Add a round and fix it"
 
     def gate_labels(self, out):
         """The answers the gate's first question in `out` offers, in order."""
@@ -3253,16 +3324,21 @@ class ShipTest(NextCase):
         self.assertIn("ready gate", out["QUESTION"])
         return out
 
-    def test_a_ready_gate_with_a_finding_left_open_for_want_of_a_round_offers_one_more(self):
+    def test_a_ready_gate_with_a_finding_left_open_for_want_of_a_round_says_how_to_add_one(
+            self):
+        # Four answers, AskUserQuestion's limit: rounds are asked for in the
+        # user's words, with the command the SUMMARY names.
         out = self.ready_gate_with_a_finding_left_open()
-        self.assertEqual(self.gate_labels(out), [*self.READY_ANSWERS, self.ADD_A_ROUND])
-        lines = [ln.split(" → ", 1)[1] for ln in out["AFTER"]
-                 if ln.startswith(f'"{self.ADD_A_ROUND}"')]
-        self.assertEqual(len(lines), 1, out["AFTER"])
-        self.assertIn("budget raise --by 1", lines[0])
-        r = subprocess.run(lines[0], shell=True, capture_output=True, text=True,
-                           env=self.env, cwd=self.tmp, check=False)
-        self.assertEqual(r.returncode, 0, lines[0] + "\n" + r.stdout + r.stderr)
+        self.assertEqual(self.gate_labels(out), list(self.READY_ANSWERS))
+        self.assertFalse([ln for ln in out["AFTER"] if "budget raise" in ln], out["AFTER"])
+        lines = [ln for ln in out["SUMMARY"] if "budget raise" in ln]
+        self.assertEqual(len(lines), 1, out["SUMMARY"])
+        self.assertIn("ask for more rounds", lines[0])
+        command = re.search(r"`([^`]*budget raise --by '<n>'[^`]*)`", lines[0]).group(1)
+        self.assertIn(f"--dir {self.dir}", command)
+        r = subprocess.run(command.replace("'<n>'", "1"), shell=True, capture_output=True,
+                           text=True, env=self.env, cwd=self.tmp, check=False)
+        self.assertEqual(r.returncode, 0, command + "\n" + r.stdout + r.stderr)
         self.assertIn("RAISED: 1 of 5 left", r.stdout)
         out = self.next(0)
         shown = json.dumps(out, indent=2)
@@ -3282,6 +3358,7 @@ class ShipTest(NextCase):
         self.assertIn("ready gate", out["QUESTION"])
         self.assertEqual(self.gate_labels(out), list(self.READY_ANSWERS))
         self.assertFalse([ln for ln in out["AFTER"] if "budget raise" in ln], out["AFTER"])
+        self.assertNotIn("budget raise", " ".join(out["SUMMARY"]))  # nothing open for it
         # Rounds the user asks for anyway are added, for a later correction.
         budget = self.state()["budget"]
         r = self.autodev("budget", "raise", "--by", "1", "--dir", self.dir)
@@ -7748,6 +7825,79 @@ class CiTest(NextCase):
         out, jobs = self.expect("fixer")
         self.assertNotIn("BUDGET", out)
         self.assertEqual(self.sets(*jobs[0])["instruction"], "drop the failing TODO check")
+
+    def budget_labels(self, out):
+        return [o["label"] for o in json.loads(out["QUESTION"])["questions"][0]["options"]]
+
+    def test_the_budget_stop_s_report_names_the_whole_raise_command(self):
+        # After "Leave it stopped" the question is gone: the report still says
+        # how to add rounds when the user asks for them later.
+        out = self.budget_stop()
+        line = next(ln for ln in out["REPORT"] if "budget raise" in ln)
+        command = re.search(r"`([^`]*budget raise --by '<n>'[^`]*)`", line).group(1)
+        self.assertIn(f"--dir {self.dir}", command)
+        self.assertIn("autodev.py", command)
+        r = subprocess.run(command.replace("'<n>'", "2"), shell=True, capture_output=True,
+                           text=True, env=self.env, cwd=self.tmp, check=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("RAISED: 2 of 3 left", r.stdout)
+
+    def test_a_fixer_s_proposal_at_the_budget_stop_can_be_approved(self):
+        out = self.fixer_ends(self.budget_stop(), "NEEDS_CONSENT", "drop the TODO check")
+        self.assertEqual(out.get("exit"), 4, json.dumps(out, indent=2))
+        self.assertEqual(self.budget_labels(out), ["Add 1 round", "Add 2 rounds",
+                                                   "Approve the fixer's proposal",
+                                                   "Leave it stopped"])
+        self.assertIn("Its proposal is in", " ".join(out["SUMMARY"]))
+        # A typed 3 still adds three rounds.
+        self.assertIn("budget raise --by '<n>'", " ".join(out["AFTER"]))
+        r = self.run_after(out, "Approve the fixer's proposal")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, jobs = self.expect("fixer")
+        self.assertIn("approved the proposal", self.sets(*jobs[0])["instruction"])
+
+    def test_a_fixer_that_changed_nothing_at_the_budget_stop_is_named_when_it_asks_again(
+            self):
+        out = self.fixer_ends(self.budget_stop(), "FIXED", "drop the TODO check")
+        self.assertEqual(out.get("exit"), 4, json.dumps(out, indent=2))
+        self.assertEqual(self.budget_labels(out)[:3],
+                         ["Add 1 round", "Add 2 rounds", "Add 3 rounds"])
+        self.assertIn("The fixer returned FIXED but changed nothing",
+                      " ".join(out["SUMMARY"]))
+        self.assertNotIn("BUDGET", out)
+
+    def test_a_fixer_that_fixed_it_at_the_budget_stop_has_its_change_checked_at_no_round(
+            self):
+        out = self.budget_stop()
+        r = self.run_after(out, "<a typed answer>", fill="remove the TODO comment")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, jobs = self.expect("fixer")
+        n = jobs[0][1]
+        (self.worktree / "due.ts").write_text("export const due = 2;\n")
+        (self.dir / "override" / f"fixer-{n}.md").write_text(
+            "# Fix report\n\n## Instruction\nx\n\n## Changed\n- `due.ts` — the TODO "
+            "removed\n\n## Proposal\nnone\n\n## Why not\nnone\n")
+        self.answer("fixer", n, "FIXED", fix_report="x", changed="1")
+        out = self.next()
+        shown = json.dumps(out, indent=2)
+        self.assertNotEqual(out.get("exit"), 4, shown)  # not the budget stop again
+        self.assertNotIn("BUDGET", out, shown)
+        self.assertEqual(self.state()["budget"]["remaining"], 0)
+        fix = self.state()["overrides"][-1]
+        self.assertEqual((fix["status"], fix["changed"]), ("fixed", ["due.ts"]))
+
+    def test_rounds_added_after_leave_bring_a_later_budget_stop_s_question_back(self):
+        out = self.budget_stop()
+        self.assertEqual(self.run_after(out, "Leave it stopped").returncode, 0)
+        self.assertNotIn("QUESTION", self.next(4))  # left, for this session
+        r = self.autodev("budget", "raise", "--by", "1", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # The round goes elsewhere, and the budget runs out again: this stop
+        # is asked, not silenced by the earlier leave.
+        r = self.autodev("budget", "spend", "--id", "elsewhere", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = self.next(4)
+        self.assertIn("Add 1 round", self.budget_labels(out), json.dumps(out, indent=2))
 
     def test_leaving_the_budget_stop_reports_it_without_the_question(self):
         out = self.budget_stop()

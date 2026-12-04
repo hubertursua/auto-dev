@@ -144,8 +144,8 @@ ways up to three planner decisions in a row each; more is a stop. With
 none left, `next` stops and asks how many rounds to add (1, 2 or 3, or a
 typed number up to 10, each a `budget raise`), except a correction in Phase 6
 before the PR is marked ready: what is open goes to the ready-for-review gate
-instead, which then offers "Add a round and fix it" (`budget raise --by 1`):
-the next `next` spends that round on the correction for what is open.
+instead, whose summary says how the user adds rounds there (`budget raise`):
+the next `next` spends one on the correction for what is open.
 
 A correction the review pass checked in the working tree and the user then
 committed (and pushed) by hand leaves `commit` nothing to commit: when HEAD
@@ -750,9 +750,10 @@ def exhausted(c, what, extra=""):
     c.dirty = True
     return stop([f"The iteration budget is used up ({c.state['budget']['total']} "
                  f"rounds): {what}." + (f" {extra}" if extra else ""),
-                 ("Rounds the user adds go on from this step, which spends one of them; "
-                  "or a fixer does what they type instead, or they leave the run here "
-                  "(the worktree stays)."),
+                 ("Rounds the user adds go on from this step, which spends one of them: "
+                  f"`{c.cmd('budget', 'raise', '--by', '<n>')}` with their number (1 to "
+                  "10), whenever they ask, then `next`. Or a fixer does what they type "
+                  "instead, or they leave the run here (the worktree stays)."),
                  f"State and artifacts: {c.ad}"], f"the budget is used up: {what}",
                 retry={}, kind="budget",
                 no_signoff="what is open needs a round, or the fix you type", number=11)
@@ -811,7 +812,7 @@ def stop_point(c, result):
         c.quiet = True
     last = overrides.latest(c.state)
     if last and last["choice"] == "leave" and last["seq"] > c.resumed() and \
-            last["stop"].get("rule") == rule:
+            last["stop"].get("rule") == rule and not raised_since(c, last["seq"]):
         result["REPORT"] = report + [
             ("The user chose to leave the run stopped here; the worktree stays. A new "
              "session (`auto-dev continue`) asks again how to go on.")]
@@ -819,11 +820,23 @@ def stop_point(c, result):
     return ask_at_stop(c, result, entry, last)
 
 
+def raised_since(c, seq):
+    """Whether the user added rounds (`budget raise`) after event `seq`: a
+    "Leave it stopped" before it no longer holds, so a later budget stop asks
+    again."""
+    return any(r.get("seq", 0) > seq for r in c.state["budget"].get("raises") or [])
+
+
 def ask_at_stop(c, result, entry, last):
     fix = last if last and last["choice"] == "fix" and \
         last["stop"].get("rule") == entry["rule"] else None
     summary = fixer_summary(fix)
     if entry.get("kind") == "budget":
+        if fix and fix.get("status") == "fixed" and not fix.get("changed"):
+            summary.append("The fixer returned FIXED but changed nothing, so what is open "
+                           "is still open and still needs a round"
+                           + (f" (its report: {fix['report']})" if fix.get("report") else "")
+                           + ".")
         return ask_for_rounds(c, result, summary,
                               proposed=(fix or {}).get("status") == "proposed")
     status = (fix or {}).get("status")
@@ -901,11 +914,12 @@ def ask_for_rounds(c, result, summary, proposed=False):
                             for label, text, _ in picks]}
     result.update({
         "ACTION": ("tell the user the REPORT lines (and SUMMARY), then ask QUESTION with "
-                   "AskUserQuestion. A typed answer (Other) that is a number of rounds runs "
-                   f'the "{TYPED_ROUNDS}" AFTER line with that number; any other typed '
-                   f'answer is the user\'s instruction for the fixer: run the "{TYPED}" '
-                   "AFTER line with their words. Otherwise run the AFTER line for their "
-                   'pick. Then run `next`, except after "Leave it stopped": stop there '
+                   "AskUserQuestion. A typed answer (Other) that is only a whole number "
+                   f'from 1 to 10 runs the "{TYPED_ROUNDS}" AFTER line with that number '
+                   "(if `budget raise` refuses it, ask again); any other typed answer is "
+                   f'the user\'s instruction for the fixer: run the "{TYPED}" AFTER line '
+                   "with their words. Otherwise run the AFTER line for their pick. Then "
+                   'run `next`, except after "Leave it stopped": stop there '
                    f"({FILL})"),
         "SUMMARY": summary, "QUESTION": json.dumps({"questions": [question]}),
         "AFTER": [f'"{label}" → {command}' for label, _, command in picks[:-1]]
@@ -2793,10 +2807,14 @@ def questioned(tester):
 
 def decisions_since(c, start, rule):
     """Where the planner's decisions in a row start counting (PLAN_DECISIONS):
-    `start`, or the user's last retry or fix at the stop `rule` names, after
-    which the planner gets its decisions again."""
+    `start`, or the user's last retry, or a fix the fixer carried out, at the
+    stop `rule` names, after which the planner gets its decisions again. A fix
+    that ended proposed, cannot or failed changed nothing: the stop asks
+    again, with what the fixer said."""
     answered = [o.get("done_seq", o["seq"]) for o in c.state.get("overrides") or []
-                if o["choice"] in ("retry", "fix") and o["stop"].get("rule") == rule]
+                if o["stop"].get("rule") == rule and (
+                    o["choice"] == "retry"
+                    or (o["choice"] == "fix" and o.get("status") == "fixed"))]
     return max([start] + answered)
 
 
@@ -3418,7 +3436,7 @@ def spent_before(c, p):
     ready-for-review gate: its open findings go to that gate. After it, that
     covers only the passes the user marked the PR ready with: once they add
     rounds, a later pass's findings get their correction. A round added at
-    the gate ("Add a round and fix it") clears phase6.exhausted, so the pass's
+    the gate (`budget raise`) clears phase6.exhausted, so the pass's
     findings get their correction then."""
     ready = marked_ready(c)
     return bool(c.p6.get("exhausted")) and (ready is None or p["seq"] < ready.get("seq", 0))
@@ -3855,17 +3873,29 @@ def open_pr_gate(c):
 
 
 def ready_gate(c):
-    return gate_question(c, "ready", {
+    result = gate_question(c, "ready", {
         "Mark ready for review": c.cmd("gate", "ready", "proceed"),
         # The user's words as typed (D2, C1 and all): `gate` records a key to the codes.
         "Fix these first (say what)":
             c.cmd("gate", "ready", "fix", "--reason", "<what the user wants fixed>"),
         "Hold (keep it a draft)": c.cmd("gate", "ready", "hold", "--reason", "<why>"),
-        "Stop": c.cmd("gate", "ready", "stop", "--reason", "<why>"),
-        # Offered only when a pass left findings open for want of a round
-        # (cmd_review.gate_options); `budget raise` lifts that at this gate.
-        cmd_review.ADD_ROUND: c.cmd("budget", "raise", "--by", "1")},
+        "Stop": c.cmd("gate", "ready", "stop", "--reason", "<why>")},
         "the reviews have settled on the draft: the ready-for-review gate")
+    if result.get("code") == NEXT_ASK and c.p6.get("exhausted") and not marked_ready(c):
+        # A pass's findings left open for want of a round: rounds the user asks
+        # for here (in their own words) clear that, and the next `next` starts
+        # their correction. Not an answer of its own: the gate has four.
+        summary = list(result.get("SUMMARY") or [])
+        at = next((i for i, ln in enumerate(summary) if ln.startswith("Codes in")),
+                  len(summary))
+        summary.insert(at, ("To fix what is open before the PR leaves draft, the user can "
+                            "ask for more rounds: run `"
+                            + c.cmd("budget", "raise", "--by", "<n>")
+                            + "` with their number (1 to 10), then `next`, which starts "
+                            "the correction (one round), then a review pass and the "
+                            "commit, and asks this gate again."))
+        result["SUMMARY"] = summary
+    return result
 
 
 def last_asked(c):
