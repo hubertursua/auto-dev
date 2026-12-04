@@ -9660,7 +9660,7 @@ class HumanAndMainGateTest(NextCase):
         sets = self.sets(*jobs[0])
         self.assertIn("the user kept PLAN.md as written for: P2", sets["spec_kept"])
         brief = (self.dir / "briefs" / f"coder-{jobs[0][1]}.md").read_text()
-        self.assertIn("reply that the user kept it as written", brief)
+        self.assertIn("reply that the user kept it as\n  written", brief)
         for n in coders:  # the build's coder was never told: no comments then
             self.assertNotIn("spec_kept", self.sets("coder", n))
 
