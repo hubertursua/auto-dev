@@ -90,7 +90,7 @@ from collections import Counter
 from pathlib import Path
 
 from . import artifacts as art
-from . import cmd_run, overrides
+from . import cmd_run, contract, overrides
 from . import state as st
 from .cmd_ship import (  # shared with the ship steps
     ARTIFACTS,
@@ -142,6 +142,7 @@ H_ACCEPTANCE, H_GATE, H_REVIEW = ("### Acceptance conditions", "### Quality gate
 H_PERSON, H_CHANGES, H_STRENGTH = ("#### Checks for a person", "#### Changes to tests",
                                    "#### Test strength")
 H_OVERRIDES, H_ASSUMPTIONS = "### Overrides by the user", "### Assumptions to check"
+H_CONTRACT = "#### Changes to the contract"
 NOT_REVIEWED = [("Not reviewed yet. This draft opened as soon as the build passed its "
                  "checks, so CI runs"),
                 ("while the review runs; this section is updated when it "
@@ -378,7 +379,7 @@ def evidence(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
     body.text(EVIDENCE_OPEN)
     body.text(H_ACCEPTANCE)
     if ev is None:
-        not_verified(body, conditions, rows, url, sha, wt)
+        not_verified(body, conditions, rows, url, sha, wt, contract_items(state, ad))
     else:
         verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows, ev,
                  old, cut, running)
@@ -985,6 +986,10 @@ def clean(text, worktree):
 # A repaired check's test line, and the sentence under "How this was checked"
 # that goes with it: said only when a test line below says so.
 CORRECTED = "it was wrong and was corrected, so it never ran on the old code"
+# A check the coder added with a condition during the build, and one it
+# changed (lib/contract.py): what its test line says about the old code.
+ADDED_CHECK = "it never ran on the old code"
+CHANGED_CHECK = "changed during the build, see _Changes to tests_"
 CORRECTED_LATER = ("A test later found wrong was corrected by a separate step and is "
                    "marked as corrected below.")
 
@@ -1024,8 +1029,19 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
         "Verdict", "").strip().lower() == "manual"]
     person = person_checks(manual, na_rows, ev, conditions)
     unseen = not_running_list(conditions, verdicts, waived)
-    for line in acceptance_summary(state, conditions, verdicts, ev, person, unseen):
+    # The contract's changes, from the diff against the sealed copy
+    # (lib/contract.py), as the gates show them: the check files changed,
+    # removed or added under Changes to tests and beside each check, a
+    # condition added or changed beside it.
+    diff = contract_items(state, ad)
+    changes = [i for i in diff if i["kind"] in contract.FILE_KINDS]
+    excused = [r for r in ev["integrity"] if contract.excuses(r, diff)]
+    for line in acceptance_summary(state, conditions, verdicts, ev, person, unseen,
+                                   changes, excused):
         body.text(line)
+    if diff:
+        body.text(f"- **Changes to the contract:** {plural(len(diff), 'change')} since the "
+                  "tests were written, each listed with its reason in the details")
     body.text("")
     body.text(DETAILS_OUTER.format(what="how each requirement was checked, with the "
                                    "tests and their output"))
@@ -1041,7 +1057,16 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
                   "tests for new behavior")
         body.text("failed. They were committed on their own before the code. The agent "
                   "writing the")
-        body.text("code could not change them and had to make them pass as written.")
+        if any(i["kind"] != contract.FILE_ADDED for i in changes):
+            body.text("code had to make them pass; test files holding them were changed "
+                      "during the build,")
+            body.text("each shown with its reason under _Changes to tests_.")
+        else:
+            body.text("code could not change them and had to make them pass as written.")
+        if any(i["kind"] == contract.FILE_ADDED for i in diff):
+            body.text("A requirement added during the build has a test added with it, which "
+                      "never ran")
+            body.text("on the old code; each is marked so below.")
         shown = {c["id"] for c in conditions if (verdicts.get(c["id"]) or {}).get(
             "Verdict", "").strip().lower() != "manual"}
         if any(repaired(r) for r in rows if r["#"].strip() in shown):
@@ -1066,7 +1091,8 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
             continue
         condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha,
                         (running or {}).get(cond["id"]), cond["id"] in waived,
-                        (state.get("settings") or {}).get(APP_OUTPUT) is not False)
+                        (state.get("settings") or {}).get(APP_OUTPUT) is not False,
+                        diff)
     body.text("")
     body.text(H_PERSON)
     if person:
@@ -1082,8 +1108,9 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
         for line in unseen:
             body.text(line)
         body.text("")
+    contract_section(body, diff)
     body.text(H_CHANGES)
-    quoted_lines(body, test_changes(ev, url, sha, cut, wt))
+    quoted_lines(body, test_changes(ev, url, sha, cut, wt, changes, excused))
     body.text("")
     body.text(H_STRENGTH)
     quoted_lines(body, test_strength(ev, state))
@@ -1110,9 +1137,12 @@ def plural(n, word):
     return f"{n} {word}" + ("" if n == 1 else "s")
 
 
-def acceptance_summary(state, conditions, verdicts, ev, person, unseen):
+def acceptance_summary(state, conditions, verdicts, ev, person, unseen, changes=(),
+                       excused=()):
     """The lines shown above the folded details: counts only, so nothing a
-    worker wrote is in them."""
+    worker wrote is in them. `changes`: the checks changed or removed during
+    the build, which count among the changes to tests in place of the audit's
+    findings on them (`excused`)."""
     tally = Counter((verdicts.get(c["id"]) or {}).get("Verdict", "unmet").strip().lower()
                     for c in conditions)
     parts = [f"{tally['met']} of {len(conditions)} met"]
@@ -1131,8 +1161,9 @@ def acceptance_summary(state, conditions, verdicts, ev, person, unseen):
     if shown:
         lines.append("- **Not verified against the running system:** "
                      + plural(shown, "requirement") + ", each with the reason in the details")
-    flagged = len(ev["integrity"])
-    unjustified = sum(1 for r in ev["integrity"]
+    integrity = [r for r in ev["integrity"] if r not in excused]
+    flagged = len(integrity) + len(changes)
+    unjustified = sum(1 for r in integrity
                       if r.get("Judgment", "").strip().lower() != "justified")
     lines.append("- **Changes to tests:** " + (
         "none" if not flagged else plural(flagged, "change") + " to look at"
@@ -1149,9 +1180,42 @@ def acceptance_summary(state, conditions, verdicts, ev, person, unseen):
     return lines
 
 
-def not_verified(body, conditions, rows, url, sha, wt):
+def contract_items(state, ad):
+    """The contract's changes since the seal, with their reasons
+    (lib/contract.py); a comparison that can't be read is exit 2, never no
+    change."""
+    try:
+        return contract.with_reasons(state, ad)
+    except contract.ContractError as exc:
+        raise Fail(f"cannot compare the contract with the sealed copy: {exc}",
+                   CANNOT_RUN, "ERROR") from None
+
+
+def contract_section(body, items):
+    """Changes to the contract: every change the gates list, each with its
+    reasons and its changed lines (bounded), in the workers' own words, so
+    inside a quoted region."""
+    body.text(H_CONTRACT)
+    if not items:
+        body.text("None: the requirements and their tests are as they were before the "
+                  "code was written.")
+        body.text("")
+        return
+    lines = []
+    for i in items:
+        lines.append(f"- {contract.describe(i)}{contract.because(i)}")
+        shown, hidden = contract.bounded(i)
+        if shown:
+            lines += ["", "  ```diff"] + [f"  {h}" for h in shown] + (
+                [f"  … {hidden} more changed lines"] if hidden else []) + ["  ```", ""]
+    quoted_lines(body, lines)
+    body.text("")
+
+
+def not_verified(body, conditions, rows, url, sha, wt, items=()):
     """The acceptance section with no SPEC_EVAL.md yet: each
-    condition is listed unchecked, with the tests committed for it."""
+    condition is listed unchecked, with the tests committed for it, and the
+    contract's changes since the seal."""
     body.text(f"- **Requirements:** {plural(len(conditions), 'requirement')}, not verified "
               "yet; the details list the tests written for each")
     body.text("")
@@ -1174,6 +1238,7 @@ def not_verified(body, conditions, rows, url, sha, wt):
                       f"({link(url, sha, path, test_line(wt, path, name))})")
         body.unquote(start)
     body.text("")
+    contract_section(body, list(items))
     for heading in (H_PERSON, H_CHANGES, H_STRENGTH):
         body.text(heading)
         body.text("Not checked yet: the coder's results fill this in.")
@@ -1183,7 +1248,7 @@ def not_verified(body, conditions, rows, url, sha, wt):
 
 
 def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha, running=None,
-                    waived=False, show_output=True):
+                    waived=False, show_output=True, diff=()):
     checks = [r for r in rows if r["#"].strip() == cond["id"]]
     plain = (row or {}).get("In plain words", "").strip() if row else ""
     # The coder's own words (`In plain words`) go inside the quoted region:
@@ -1200,6 +1265,18 @@ def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha, running=No
         body.text(f"  {plain or 'see the output below'}")
     if row:
         body.text(f"  {level_line(cond, row, waived)}")
+    # The workers' own words, inside the quoted region: a condition added or
+    # changed during the build says why, and what it read before.
+    mine = next((i for i in diff if i["kind"] in (contract.CONDITION_ADDED,
+                                                   contract.CONDITION_CHANGED)
+                 and i["id"] == cond["id"]), None)
+    if mine is not None:
+        why = contract.because(mine)[3:]
+        if mine["kind"] == contract.CONDITION_ADDED:
+            body.text(f"  Added during the build: {why}")
+        else:
+            was = mine["old"].splitlines()[0] if mine["old"] else ""
+            body.text(f"  Changed during the build: {why}. It read: {was}")
     base_run = parse_runs(art.condition_path(ad / "acceptance" / "base-run", cond["id"], ".txt"))
     for check in checks:
         cell = check["Check (path :: test name)"]
@@ -1207,14 +1284,20 @@ def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha, running=No
         name = cell.split("::", 1)[-1].strip().strip('"')
         line = test_line(wt, path, name)
         base = check.get("Base run", "").strip()
-        if repaired(check):
+        lead = "Test written before the code"
+        if any(i["kind"] == contract.FILE_ADDED and i["path"] == path for i in diff):
+            lead, old = "Test added during the build", ADDED_CHECK
+        elif repaired(check):
             old = CORRECTED
         elif check.get("Kind", "").strip() == "pass-to-pass":
             old = "old code: passed: it guards behavior that must not change"
         else:
             old = f"old code: {base}"
+        if any(i["kind"] in (contract.FILE_CHANGED, contract.FILE_MOVED)
+               and path in (i["path"], i.get("to")) for i in diff):
+            old += f"; {CHANGED_CHECK}"
         now = "passes" if verdict == "met" else "see below"
-        body.text(f"  Test written before the code: [`{path}` › {name}]"
+        body.text(f"  {lead}: [`{path}` › {name}]"
                   f"({link(url, sha, path, line)}) — {old} · now: {now}")
     runs = []
     if base_run and base_run[0].get("Command") and not base_run[0]["Command"].startswith(
@@ -1614,12 +1697,40 @@ def quoted_lines(body, lines):
     body.text(QUOTE_CLOSE)
 
 
-def test_changes(ev, url, sha, cut, wt):
-    if not ev["integrity"]:
+def test_changes(ev, url, sha, cut, wt, changes=(), excused=()):
+    """Changes to tests: each acceptance check file changed, removed or added
+    during the build (`changes`, from the diff against the approved
+    contract), with its reason and its changed lines (bounded), then the
+    audit's findings, less those on such a file (`excused`)."""
+    rows = [r for r in ev["integrity"] if r not in excused]
+    if not rows and not changes:
         return [("No existing test was deleted, skipped or weakened, and every new test "
                 "checks something.")]
     lines = []
-    for row in ev["integrity"]:
+    for change in changes:
+        path = change.get("to") or change["path"]
+        removed = change["kind"] in (contract.FILE_REMOVED, contract.FILE_MISSING)
+        target = link(url, cut if removed else sha, path)
+        # The same reasons, flag and lines the contract section shows.
+        reasons = change.get("reasons") or []
+        why = ("because " + contract.said(reasons) if reasons and not change.get("again")
+               else contract.because(change)[len(" — "):])
+        tests = ("a file of tests" if change.get("check", True)
+                 else "a file written with the tests")
+        what = {contract.FILE_CHANGED: f"{tests} written before the code, changed "
+                                       "during the build",
+                contract.FILE_REMOVED: f"{tests} written before the code, removed "
+                                       "during the build",
+                contract.FILE_MOVED: f"{tests} written before the code, moved here "
+                                     f"from `{change['path']}` during the build",
+                contract.FILE_MISSING: "a file of tests MANIFEST.md names, missing",
+                contract.FILE_ADDED: f"{tests} added during the build"}[change["kind"]]
+        lines.append(f"- [`{path}`]({target}): {what} — {why}")
+        shown, hidden = contract.bounded(change)
+        if shown:
+            lines += ["", "  ```diff"] + [f"  {h}" for h in shown] + (
+                [f"  … {hidden} more changed lines"] if hidden else []) + ["  ```", ""]
+    for row in rows:
         loc = row.get("Location", "").strip("` ")
         path, _, line = loc.partition(":")
         old = line.startswith("-")

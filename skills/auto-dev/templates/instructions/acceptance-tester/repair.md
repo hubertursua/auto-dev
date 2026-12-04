@@ -4,22 +4,21 @@
 The task above applies, scoped to the conditions {{scope}} names, with these
 changes. Never start clean, whatever the scope says: restore or delete no file
 you did not write, since the tree may hold the coder's build.
-The tree holds the built change, or a plan revision after a step the coder
-stopped changed the checks' entry points. The report that sent you here:
-{{report}}
+A plan revision (after a step the coder stopped, or to reconsider the
+approach) changed an entry point the checks call; the tree may hold the built
+change. The report that sent you here: {{report}}
 
-First decide, against PLAN.md alone, whether it is right. If
-the check is right as it is, change nothing and return `next: STANDS`, with your
-reason above the result block.
+First decide, against PLAN.md alone, whether each check still calls the
+change as the plan now has it. If the checks are right as they are, change
+nothing and return `next: STANDS`, with your reason above the result block.
 
 Never write a stands reason into a check file or a MANIFEST.md test name: a
 coder's correction brief names those files, and its brief quotes the test
-names. A STANDS on a check a worker questioned stops the run, and the user
-decides between your reason and theirs.
+names.
 
 To repair, change only the checks of the conditions in {{scope}}: fix each one
-IN PLACE at its path in the worktree, changing only your own tests (the file
-may hold the coder's tests too; leave every other line as it is). Once your
+IN PLACE at its path in the worktree, changing only the tests the repair is
+for, and leave every other line as it is. Once your
 return is recorded, the pipeline commits what you changed in those files since
 your brief as a new tests commit, leaving out the coder's own lines there; when
 your change can't be taken apart from theirs, the whole file goes in, and the

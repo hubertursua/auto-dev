@@ -17,8 +17,11 @@ Follow **The loop** in `SKILL.md` until `next` exits 3, 4 or 6. `next` names
 each worker to spawn. The coder builds from the plan, runs the quality gate to
 green, and then verifies its own work in the same job: it runs the acceptance
 checks, its own probes, the mutation check and, with a run recipe, one pass
-against the running app, and writes `SPEC_EVAL.md`. When the risk re-check
-raises the tier after the build, `next` spawns the coder once more in verify
+against the running app, and writes `SPEC_EVAL.md`. A check or a condition
+the build shows wrong, or a condition missing, it changes or adds itself,
+with its reason (`agents/coder.md`, _Changing the contract_): the run does
+not stop for it, and the ready-for-review gate lists each change first. When
+the risk re-check raises the tier after the build, `next` spawns the coder once more in verify
 mode, to extend its mutation check to the high-risk cap (the code is
 unchanged, so its other evidence stands); spawn it as named. The
 steps that are yours:

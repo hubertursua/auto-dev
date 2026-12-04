@@ -29,9 +29,18 @@ are yours, besides steps 3–9 below:
   names (fetch the base, merge it in the worktree, resolve, push). You never
   merge or edit the code: you only run `next`, which re-checks a head pushed
   from the worktree that the run didn't make.
-- **The ready-for-review gate (exit 5).** With pre-existing security findings
-  it asks one more question per finding (_What each gate option does_ in
-  `references/tables.md`): run the `mark triage-<ID>` line for each answer.
+- **The ready-for-review gate (exit 5).** Its summary lists first each change
+  to the contract since the checks were sealed, in this order: the sealed copy
+  edited (or, for a run whose checks were committed before the seal, a note
+  that its changes can't be shown); a condition changed, added or removed;
+  other lines of the Conditions sections; PLAN.md's Context or Assumptions
+  changed; `Risk:` or `Review effort:` lowered; a sealed file changed, moved,
+  removed, missing or added; a MANIFEST.md row changed, added or removed; a
+  Not automatable row added or removed; each with the reasons given for it as
+  it is now, or "no reason given": the user accepts it by going on, or has it
+  put back with `Fix these first`, naming it. With pre-existing security
+  findings it asks one more question per finding (_What each gate option does_
+  in `references/tables.md`): run the `mark triage-<ID>` line for each answer.
   Pre-existing code findings (on code the change didn't touch) are listed in
   its summary with no question: they never block.
   Then `gh pr ready`, as printed. On `Fix these first (say what)`, run its
@@ -238,6 +247,8 @@ When `next` asks for it, write this for the user, filling every line from
 
 **Assumptions:** <the ones a reviewer should know about>
 
+**Contract changes:** <each change to the contract since the checks were sealed, as the gate summaries list them (the sealed copy edited (or, for a run whose checks were committed before the seal, a note that its changes can't be shown); a condition changed, added or removed; other lines of the Conditions sections; PLAN.md's Context or Assumptions changed; `Risk:` or `Review effort:` lowered; a sealed file changed, moved, removed, missing or added; a MANIFEST.md row changed, added or removed; a Not automatable row added or removed), with its reasons or "no reason given", and whether the user kept it or had it put back — or "none">
+
 **Deviations from the plan:** <each step the coder built differently from the plan, and why, as the gate summaries list them — or "none">
 
 **Overrides by the user:** <each sign-off, fix and retry the user chose at a stop or the ready-for-review gate, as the ready-for-review gate summary's `Signed off by the user` / `Fixed at the user's instruction` / `Run again after the user fixed the cause` lines name them — or "none">
@@ -285,9 +296,10 @@ Every stop is exit 4 with its reason in `REPORT`
 - **The mutation step of the coder's verification may have left a change in the
   source (#10):** tell the user not to build on the tree until they've checked
   the paths named.
-- **A worker found a criterion wrong or missing (#20), or the acceptance
-  tester ruled a check right that the review or a PR comment called wrong
-  (#21):** tell the user each item the `REPORT` names, and ask how to go on.
+- **The reviewer or a PR comment found a criterion wrong or missing
+  (#20):** tell the user each item the `REPORT` names, and ask how to go on.
+  A check or condition the coder changed during the build is no stop: the
+  ready-for-review gate lists it first.
 - **The budget ran out after the commit (#11):** tell the user each open
   finding or red check the `REPORT` names, then ask its `QUESTION`: add 1, 2
   or 3 rounds (or a number they type, up to 10), tell the fixer what to do
