@@ -59,9 +59,11 @@ file exists and isn't recorded yet is recorded as `autodev.py record` would
 (one it can't accept is refused, its issues saved for the retry), so spawned
 workers need no `record` call. A brief with no result file is waited for
 while its worker may still be running: the ACTION starts with `wait`, names
-it, and spawns nothing. Run `next` only once every agent of the last spawn
-returned; `next --reissue` sends such a brief out again, and is for when
-every agent the wait names returned without writing its result file. In a
+it, and spawns nothing. Once the plugin's hook has recorded its agent
+stopping, it is no longer waited for: `next` acts on it at once. Run `next`
+only once every agent of the last spawn returned; `next --reissue` sends
+such a brief out again, and is for when every agent the wait names returned
+without writing its result file. In a
 run it re-sends the same brief; before the run exists (--repo) it writes the
 brief again under a new number.
 
@@ -136,6 +138,20 @@ so the same step works whether the job goes to that worker or to a fresh
 spawn. Either way it is one spawn: a brief in state.json, counted like any
 other.
 
+The same CONTINUE line heals a worker before a re-spawn or a stop
+(`continue_workers` on). A brief sent out in this session whose agent the
+plugin's hook saw stop with no result file (or that `record` refused as
+MISSING) is sent out again, the same brief, as an ask to that agent to write
+its result file from the work it did: a PROMPT that a fresh spawn reads as the
+whole job. It counts as an attempt in metrics.json, not toward the three
+spawns; once per send, so a second miss is re-spawned as below. Setup's
+workers (the profiler before the run exists) are never asked. A worker that
+returned `blocked` twice running on the same job (never a lookup, the fixer
+or the reviewer) is sent it back once, as a new brief whose previous_issues
+says to find another way past what blocked it, offered to the worker that
+returned the second when it is of this session, else to a fresh spawn (after
+a checkpoint); a third `blocked` stops (stop 6).
+
 One iteration budget of rounds covers the run: each fix loop (the correction
 after a review pass, red CI folded into it, a PR comment's, or red CI's alone)
 spends one.
@@ -163,7 +179,8 @@ Output lines (only the ones that apply):
               message, in parallel); its BRIEF, PROMPT and (for the
               reviewer) EFFORT follow it
     CONTINUE: after an AGENT whose job is a follow-up the worker that did an
-              earlier job of this session may take, that job,
+              earlier job of this session may take (or the same job, to
+              ask its agent for the result file it didn't write), that job,
               `<worker>-<n>`, with ` (agent <id>)` when the plugin's hook
               recorded its agent id: send the PROMPT to that worker; when it
               can't be reached, spawn the AGENT with the same PROMPT. In
@@ -265,7 +282,9 @@ fixer's FIXED), once 3 hours have passed, or with `--reissue`; while any
 brief is waited for, nothing is re-issued. One `next` refused is re-issued
 as a new brief that carries the refused issues (as `brief --retry <n>`
 writes). Spawned three times with no usable result, it stops; a brief that
-stop ended is no longer waited for, so the stop is asked again. A worker whose
+stop ended is no longer waited for, so the stop is asked again. Before each
+re-issue, a worker of this session that the hook saw stop with no result file
+is asked once to write it (above). A worker whose
 agent file caps its turns (`maxTurns`: the coder, the acceptance tester) and
 that ended with no result file is instead re-issued once as a new brief whose
 previous_issues keeps the issues its last brief carried and tells it to keep
@@ -293,6 +312,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -434,6 +454,7 @@ class Ctx:
         self.probing = False
         self.peeked = {}
         self.prev_stopped = None  # the budget stop the last `next` saved, if any
+        self.token_cache = None  # the plugin hook's tokens lines, read once (stopped_agent)
         if not self.readonly:  # a run started before 5.3: its files under their codes
             for name in art.rename_legacy_files(self.ad):
                 st.add_note(self.state, f"renamed {name} (conditions are named by code "
@@ -584,6 +605,12 @@ def spawn_many(c, jobs, rule, budget=None):
         entry = {"worker": worker, "n": n} if c.readonly else c.state["briefs"][-1]
         earlier = earlier_job(c, worker) if (worker, mode) in FOLLOW_UPS and \
             not reconsidering(c, worker, mode, sets) else None
+        back = sent_back_to(c, worker, mode)
+        if back is not None:
+            # Blocked twice running: the job goes back once, offered to the
+            # worker that returned the second one (write_brief marks the
+            # brief sent_back), before stop 6 (not_ok).
+            earlier = back
         token, prompt = follow_up(c, entry, earlier, path)
         agents.append(job_agent or f"auto-dev:{worker}")
         briefs_.append(str(path))
@@ -632,6 +659,46 @@ def may_continue(c, earlier):
     if earlier is None or c.state["settings"].get("continue_workers", True) is False:
         return False
     return issued(earlier)[1] >= session_start(c)
+
+
+def was_sent_back(c, rec):
+    """Whether result `rec`'s job was the one send-back of a job blocked twice
+    (cmd_work.write_brief marks it), or a retry of it (`record` refused it, or
+    it was a capped worker's re-spawn)."""
+    seen, at = set(), brief_entry(c, rec["worker"], rec["n"])
+    while at is not None and at["n"] not in seen:
+        if at.get("sent_back"):
+            return True
+        seen.add(at["n"])
+        at = brief_entry(c, rec["worker"], at["retry"]) if at.get("retry") is not None \
+            else None
+    return False
+
+
+def send_back(c, rec):
+    """The brief entry of result `rec`, the second `blocked` running on its
+    job (cmd_work.blocked_twice: never a lookup, the fixer or the reviewer),
+    when the job goes back once more before stop 6: `continue_workers` is on
+    and `rec`'s job was not itself the one sent back. Otherwise None. The step
+    spawns the job again, with BLOCKED_AGAIN; spawn_many offers it to `rec`'s
+    worker when that worker was sent out in this session (follow_up), and
+    otherwise it goes to a fresh spawn (after a checkpoint, say)."""
+    if c.state["settings"].get("continue_workers", True) is False:
+        return None
+    if not cmd_work.blocked_twice(c.state, rec["worker"], rec.get("mode")):
+        return None
+    if was_sent_back(c, rec):
+        return None
+    return brief_entry(c, rec["worker"], rec["n"])
+
+
+def sent_back_to(c, worker, mode):
+    """The brief entry of the job a spawn of `worker` in `mode` goes back to
+    (send_back), when its two newest results are blocked; otherwise None."""
+    if not cmd_work.blocked_twice(c.state, worker, mode):
+        return None
+    latest = c.last(worker, mode=mode, ok=False, after=c.resumed())
+    return send_back(c, latest) if latest is not None else None
 
 
 def agent_of(c, job_):
@@ -1381,11 +1448,14 @@ def in_flight(c, b):
     """Whether open brief `b`'s worker may still be running: sent out in this
     session, after the latest retry that lifted a stop, less than
     IN_FLIGHT_HOURS ago, with no result file, not refused, and not ended by the
-    "spawned 3 times" stop."""
+    "spawned 3 times" stop, and the plugin's hook has not seen its agent stop
+    since the send (stopped_agent)."""
     if (c.ad / "returns" / f"{b['worker']}-{b['n']}.json").exists():
         return False
     if cmd_work.job(b["worker"], b["n"]) in c.state.get("refused", {}):
         return False
+    if stopped_agent(c, b):
+        return False  # it ended with no result file: no need to wait or --reissue
     at, seq = issued(b)
     if b.get("stopped_seq", 0) > seq:
         return False
@@ -1430,8 +1500,8 @@ def wait_for(c, out):
         "may still be running. Spawn "
         "nothing; once every agent you spawned has returned, run `next`. Run "
         f"`{c.cmd('next', '--reissue')}` only once every agent this wait names has "
-        "returned and `next` still names it (it wrote no result file): it sends that "
-        "brief out again",
+        "returned and `next` still names it (it wrote no result file, and the "
+        "plugin's hook did not record it stopping): it sends that brief out again",
         "a brief sent out in this session has no result yet: its worker may still "
         "be running")
 
@@ -1510,7 +1580,14 @@ def pending_briefs(c):
     with no result file may have run out of turns mid-job: it is sent out once
     as a new brief whose previous_issues tells it to keep its earlier edits and
     finish (cmd_work.NO_RESULT_RETRY); a second miss since the last resume or
-    lifting retry stops the run (stop 7)."""
+    lifting retry stops the run (stop 7).
+
+    Before any of that, a worker sent out in this session whose agent the
+    plugin's hook saw stop with no result file is asked once, by a CONTINUE
+    line to that agent, to write it from the work it already did (nudge_agent,
+    cmd_work.nudge_prompt): the same brief, sent out again without a new
+    spawn's count toward the three. Only when that also ends with no result
+    file is it re-spawned as above."""
     done = {(e["worker"], e["n"]) for e in c.state.get("log", [])}
     issued_ = c.state.get("briefs", [])
     open_ = [b for b in issued_ if (b["worker"], b["n"]) not in done
@@ -1522,8 +1599,11 @@ def pending_briefs(c):
         if out:
             return wait_for(c, out)
     refused = c.state.get("refused", {})
+    nudges = [nudge_agent(c, b) for b in open_]
     replaced = list(open_)  # the brief each one sent out now replaces, or itself
     for i, b in enumerate(open_):
+        if nudges[i]:
+            continue  # asked to write its result first: stamped below
         tries = b.get("emitted", 1) + 1
         cap = None if cmd_work.job(b["worker"], b["n"]) in refused else \
             briefs.max_turns(b["worker"])
@@ -1561,6 +1641,7 @@ def pending_briefs(c):
             b["emitted"] = tries
             b["resent"] = b.get("resent", 0) + 1  # a spawn of its own (metrics.json)
             b["issued_at"], b["issued_seq"] = st.now(), c.seq()
+            b["issued_t"] = time.time()  # to the fraction: nudge_agent's lines
             # When each send went out: one attempt each in metrics.json.
             b.setdefault("resends", []).append(b["issued_at"])
             c.state.pop("asked", None)  # a gate asked before is timed anew
@@ -1568,29 +1649,94 @@ def pending_briefs(c):
             # brief file, the start of this spawn (`run gate`'s attempt count).
             cmd_work.fresh_tree(c.state, b)
         c.dirty = True
+    for b, agent in zip(open_, nudges):
+        if agent and not c.readonly:
+            nudged(c, b)
     agents = [f"auto-dev:{b['worker']}" for b in open_]
     paths = [c.ad / "briefs" / f"{b['worker']}-{b['n']}.md" for b in open_]
     # A refused job's and a capped worker's new brief may go to the worker
-    # that did the job it replaces; a brief sent out again as it is, never.
-    offers = [follow_up(c, b, old if b is not old else None, p)
-              for b, old, p in zip(open_, replaced, paths)]
-    return spawn_lines(agents, [str(p) for p in paths], [p for _, p in offers],
-                       "a brief was issued and its result is not recorded yet: "
-                       "spawn it again",
+    # that did the job it replaces; a brief sent out again as it is, never,
+    # except to ask the agent that ended without a result file to write it.
+    offers = [(f"{cmd_work.job(b['worker'], b['n'])} (agent {agent})",
+               cmd_work.nudge_prompt(p, b["worker"], b["n"],
+                                     c.ad / "returns" / f"{b['worker']}-{b['n']}.json"))
+              if agent else follow_up(c, b, old if b is not old else None, p)
+              for b, old, p, agent in zip(open_, replaced, paths, nudges)]
+    rule = ("a worker sent out in this session ended with no result file: its agent "
+            "is asked once to write it before it is spawned again" if any(nudges) else
+            "a brief was issued and its result is not recorded yet: spawn it again")
+    return spawn_lines(agents, [str(p) for p in paths], [p for _, p in offers], rule,
                        efforts=[effort_for(c, b["worker"]) for b in open_],
                        continues=[t for t, _ in offers])
+
+
+def nudge_agent(c, b):
+    """The agent id to ask to write open brief `b`'s missing result file before
+    it is spawned again, or "". Only when `continue_workers` is on and `b` was
+    last sent out in this session (may_continue), that send was not itself
+    the ask (one per send), the plugin's hook saw that send's agent stop
+    (a tokens line for its job since the send, naming the agent), and `record`
+    refused it, if at all, only for the missing file (MISSING)."""
+    job_ = cmd_work.job(b["worker"], b["n"])
+    issues = c.state.get("refused", {}).get(job_)
+    if issues is not None and not all(str(i).startswith(cmd_work.NO_RESULT)
+                                      for i in issues):
+        return ""  # refused for what it wrote: its retry carries the issues
+    if b.get("nudged_seq") == issued(b)[1] or not may_continue(c, b):
+        return ""
+    if (c.ad / "returns" / f"{job_}.json").exists():
+        return ""
+    return stopped_agent(c, b)
+
+
+def stopped_agent(c, b):
+    """The agent id of brief `b`'s latest send that the plugin's hook saw stop
+    (a tokens line for its job since the send, naming the agent), or "". A
+    send again stamps its time to the fraction (`issued_t`): a line the agent
+    before it wrote in the same second is not this send's."""
+    at = issued(b)[0]
+    since = b.get("issued_t") or metrics.epoch(at)
+    if not isinstance(since, (int, float)):
+        return ""
+    if c.token_cache is None:
+        c.token_cache = metrics.token_lines(c.state)
+    job_ = cmd_work.job(b["worker"], b["n"])
+    found = [line["agent"] for line in c.token_cache
+             if line["job"] == job_ and line["t"] >= since
+             and isinstance(line.get("agent"), str) and line["agent"]]
+    return found[-1] if found else ""
+
+
+def nudged(c, b):
+    """Stamp open brief `b` as sent out again to ask its agent for the result
+    file (nudge_agent): waited for as any send, the ask kept in `nudges` for
+    metrics.json (an attempt of its own, offered to the agent it asked), and a
+    MISSING refusal cleared, so the file it writes is recorded."""
+    at = st.now()
+    b.setdefault("nudges", []).append({"at": at, "after": len(b.get("resends") or [])})
+    b["issued_at"], b["issued_seq"], b["issued_t"] = at, c.seq(), time.time()
+    b["nudged_seq"] = b["issued_seq"]
+    if c.state.get("refused", {}).pop(cmd_work.job(b["worker"], b["n"]), None) is not None \
+            and (b.get("ended") or {}).get("token") == "MISSING":
+        b.pop("ended")  # the send before it ends at this ask, with no result
+    c.state.pop("asked", None)  # a gate asked before is timed anew
+    c.dirty = True
 
 
 def not_ok(c):
     """A worker that stopped on purpose twice running, or failed twice running,
     stops the run; the first time, the step spawns it again (a blocked one is
-    told why in its brief's previous_issues).
+    told why in its brief's previous_issues). A second `blocked` running is
+    first sent back once (send_back: the step spawns the job again, told to
+    find another way, offered with a CONTINUE line to the worker that returned
+    it when that worker is of this session); a third stops. With
+    `continue_workers` off, or for a lookup, the second stops.
 
     Only results since the last `resume` count: once the user has fixed the
     cause and resumed, the step spawns the worker again."""
     # A pass's reviewer is re-spawned by review_step.
     log = [e for e in c.log if e.get("seq", 0) > c.resumed()
-           and e["worker"] not in ("fixer", "reviewer")]
+           and e["worker"] not in cmd_work.OWN_STOPS]
     if not log:
         return None
     latest = log[-1]
@@ -1601,7 +1747,14 @@ def not_ok(c):
     twice = len(same) >= 2 and same[-2].get("status") != "ok"
     if twice:
         statuses = {latest["status"], same[-2].get("status")}
-        why = ("stopped on purpose twice running" if statuses == {"blocked"} else
+        if statuses == {"blocked"} and send_back(c, latest) is not None:
+            # Sent back once to the worker that returned it, told to find
+            # another way (cmd_work.BLOCKED_AGAIN): the step spawns it again.
+            return None
+        why = ("stopped on purpose three times running, the last after the job was "
+               "sent back to find another way" if statuses == {"blocked"} and
+               was_sent_back(c, latest) else
+               "stopped on purpose twice running" if statuses == {"blocked"} else
                "failed twice running" if statuses == {"failed"} else
                "did not return ok twice running")
         return stop([(f"{latest['worker']} #{latest['n']} {why}. Tell the user what it "

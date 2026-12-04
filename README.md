@@ -130,8 +130,11 @@ short brief of what changed; when it can't reach that worker, a fresh spawn
 gets the whole brief. A judge's later look (the reviewer, the acceptance
 tester ruling on its own check), and the planner's revision that
 reconsiders the approach after three review passes, is always a fresh worker; only a retry of its own job, refused or
-cut off at its turn cap, goes back to it. `continue_workers: false` in
-`.auto-dev.yml` turns this off. It doesn't choose the order of steps either:
+cut off at its turn cap, goes back to it. The same channel heals a worker
+before it is replaced or the run stops: one that ended without its result
+file is asked to write it, and one blocked twice running is sent the job back
+once (see _Safety_ and _Models and effort_). `continue_workers: false` in `.auto-dev.yml` turns all
+of this off. It doesn't choose the order of steps either:
 it runs `autodev.py next`, does the one action printed, and runs it again. It
 doesn't judge the build or write correction briefs; the workers that found a
 problem write those, and the orchestrator passes them on unedited. It never
@@ -493,9 +496,9 @@ so a worker costs no extra orchestrator turn; a refused one goes back to the sam
 worker, which fixes the listed issues in what it wrote rather than redoing the
 job. `next` never sends a brief out twice while its worker may still be
 running: it answers wait until the result is there, and sends the brief out
-again only in a new session, after a retry at a stop, after 3 hours, or when
-the orchestrator says every agent it waits for returned without a result
-(`next --reissue`). A lone worker is spawned in the foreground. `next` ends a long
+again only in a new session, after a retry at a stop, after 3 hours, when
+the plugin's hook recorded the agent stopping, or when the orchestrator says
+every agent it waits for returned without a result (`next --reissue`). A lone worker is spawned in the foreground. `next` ends a long
 session at a **checkpoint** after 80 recorded events (about 35 workers;
 `checkpoint_events` in `.auto-dev.yml` changes it). There it writes
 `.auto-dev/HANDOFF.md` and stops; start a fresh session and say `auto-dev
@@ -1142,7 +1145,7 @@ The keys most runs touch:
 | `pr_guidance` | files with the written rules for commits and PRs, read before writing them (the repo's first, then your own; here only paths inside the repo, your own go in your saved profile) |
 | `pr_review.inline_comments` | post the open and advisory review findings on the PR, once the reviews settle |
 | `checkpoint_events` | events one session records before it checkpoints (default 80) |
-| `continue_workers` | whether a follow-up job goes to the worker that did the job before it, in the same session (default `true`; `false` sends every job to a fresh spawn; see *Agent hierarchy*) |
+| `continue_workers` | whether a follow-up job goes to the worker that did the job before it, in the same session, and a worker is asked again for a missing result or sent a job it was blocked on twice (default `true`; `false` sends every job to a fresh spawn and stops on a second `blocked`; see *Agent hierarchy* and *Safety*) |
 | `jira.states` | the board's state names for In Progress, In Review and Done |
 
 It can also set any profile key (`setup`, `gate`, `test_notes`, …) to override
@@ -1260,8 +1263,15 @@ retune a worker, edit the `model:` / `effort:` (or `maxTurns:`) frontmatter in
 
 The coder and the acceptance tester cap their turns (`maxTurns`), so a spawn
 that loops stops instead of running on. A capped spawn stopped at its cap
-writes no result file; `next` then sends it out once more, told to keep its
-edits and finish (see _Safety_).
+writes no result file; `next` first asks it to write one, then sends it out
+once more, told to keep its edits and finish (see _Safety_).
+
+Any worker that ends without its result file is asked for it first, by a
+message to that same agent, before it is spawned again, when three things
+hold: the plugin is installed (its hook records which agent stopped, and
+when), the worker was sent out in this session, and `continue_workers` is on.
+The ask comes on the `next` right after the worker returns. Setup's workers
+(the profiler, before the run exists) are never asked.
 
 The reviewer's effort is set per run: this is how review depth follows risk,
 rather than by adding reviewers. The planner writes a `Review effort:` line in
@@ -1332,13 +1342,24 @@ Autonomous but bounded:
   too: after three review passes in a row each found must-fix issues, the
   next correction first goes to the planner to reconsider the approach,
   instead of asking the coder for one more patch.
+- **A worker is asked again before it is replaced or the run stops.** A
+  worker sent out in this session that ends without writing its result file
+  is first asked, by a message to that same agent, to write it from the work
+  it already did (when the plugin's hook saw that agent stop; see _Models and
+  effort_). A worker that returns `blocked` twice running on the same job is
+  sent the job back once, told to find another way past what stopped it (a
+  refused command through `autodev.py run`, or another tool): to that same
+  worker in this session, or to a fresh one after a checkpoint. A third
+  `blocked` stops the run and asks you, and so does a lookup's second. With
+  `continue_workers: false`, neither happens.
 - **A capped worker gets one more go.** The coder (250 turns) and the
   acceptance tester (120) cap their turns, so a spawn that loops ends. One
-  that ends without writing its result file is sent out once more, as a new
-  brief that tells it to keep the edits its earlier spawn made and finish (in
-  the same session, to that same worker, whose turn count starts again on the
-  new job); a second miss stops the run and asks you. Any other worker that
-  returns no result is sent the same brief again, up to three spawns.
+  that ends without writing its result file, and didn't write it when asked,
+  is sent out once more, as a new brief that tells it to keep the edits its
+  earlier spawn made and finish (in the same session, to that same worker,
+  whose turn count starts again on the new job); a second miss stops the run
+  and asks you. Any other worker that returns no result is sent the same brief
+  again, up to three spawns.
 - **The contract is yours, and no change to it is silent.** Once the
   checks are committed, the coder (when the build shows a check or a
   condition wrong, or one missing), a plan revision, and you (through the

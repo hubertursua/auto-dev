@@ -1178,7 +1178,7 @@ class PlanTest(NextCase):
         # Recorded again, planner-1 keeps its place: the same gate is asked.
         self.assertIn("post-plan gate", self.next(5)["QUESTION"])
 
-    def test_a_worker_blocked_once_is_spawned_again_and_twice_stops(self):
+    def test_a_worker_blocked_once_is_spawned_again_then_sent_back_then_stops(self):
         _, jobs = self.expect("planner")
         self.answer(*jobs[0], "", status="blocked")
         _, jobs = self.expect("planner")  # once: spawned again, told why
@@ -1186,14 +1186,17 @@ class PlanTest(NextCase):
         brief = (self.dir / "briefs" / "planner-2.md").read_text()
         self.assertIn("returned `blocked`", brief)
         self.answer(*jobs[0], "", status="blocked")
-        self.assertIn("stopped on purpose twice running",
+        _, jobs = self.expect("planner")  # twice: sent back once (SelfHealTest)
+        self.assertEqual(jobs, [("planner", 3)])
+        self.answer(*jobs[0], "", status="blocked")
+        self.assertIn("stopped on purpose three times running",
                       " ".join(self.next(4)["REPORT"]))
         self.assertEqual(self.next(4)["exit"], 4)
         self.resume()
         _, jobs = self.expect("planner")
-        self.assertEqual(jobs, [("planner", 3)])
+        self.assertEqual(jobs, [("planner", 4)])
         self.assertNotIn("returned `blocked`",  # after a resume, a fresh brief
-                         (self.dir / "briefs" / "planner-3.md").read_text())
+                         (self.dir / "briefs" / "planner-4.md").read_text())
 
     def test_failed_then_blocked_stops_too(self):
         # Mixed non-ok results must not re-spawn a worker forever.
@@ -5782,6 +5785,351 @@ class ContinueTest(NextCase):
         judges = {"reviewer", "triager", "fixer", "lookup"}
         self.assertFalse({w for w, _ in cmd_next.FOLLOW_UPS} & judges)
         self.assertNotIn(("acceptance-tester", "repair"), cmd_next.FOLLOW_UPS)
+
+
+class SelfHealTest(NextCase):
+    """Before a re-spawn or a stop, a worker sent out in this session is asked
+    again by message: one that ended with no result file, to write it; one
+    blocked twice running, to find another way."""
+    USAGE = ("input", 1), ("output", 2), ("cache_read", 30), ("cache_write", 4)
+
+    def stopped(self, job, agent, ago=0, used=None):
+        """The plugin's hook, as the worker of `job` stops: a tokens line
+        naming its agent, `ago` seconds back."""
+        sys.path.insert(0, str(SCRIPTS))
+        try:
+            from lib import metrics as metrics_lib
+        finally:
+            sys.path.remove(str(SCRIPTS))
+        state = self.state()
+        saved = os.environ.get("AUTO_DEV_METRICS_DIR")
+        os.environ["AUTO_DEV_METRICS_DIR"] = self.env["AUTO_DEV_METRICS_DIR"]
+        try:
+            path = metrics_lib.tokens_path(state)
+        finally:
+            if saved is None:
+                del os.environ["AUTO_DEV_METRICS_DIR"]
+            else:
+                os.environ["AUTO_DEV_METRICS_DIR"] = saved
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a") as fh:
+            fh.write(json.dumps({"run": metrics_lib.run_key(state["artifact_dir"]),
+                                 "job": job, "session": "s", "agent": agent,
+                                 "at": time.time() - ago,
+                                 "usage": used or dict(self.USAGE)}) + "\n")
+
+    def entry(self, worker, n):
+        return next(b for b in self.state()["briefs"]
+                    if b["worker"] == worker and b["n"] == n)
+
+    def missed(self, worker="planner", n=1):
+        """`worker` #`n` was sent out a little while ago and its agent stopped
+        with no result file: the hook saw it, so `next` doesn't wait for it."""
+        self.sent_out_ago(worker, n, seconds=20)
+        self.stopped(f"{worker}-{n}", "a1", ago=10)
+
+    def assert_nudged(self, out, worker="planner", n=1, agent="a1"):
+        shown = json.dumps(out, indent=2)
+        self.assertEqual(out.get("exit"), 0, shown)
+        self.assertEqual(self.spawned(out), [(worker, n)], shown)  # the same brief
+        self.assertEqual(out.get("CONTINUE"), [f"{worker}-{n} (agent {agent})"], shown)
+        prompt = out["PROMPT"][0]
+        self.assertTrue(prompt.startswith(f"Your brief is at {out['BRIEF'][0]}. "), prompt)
+        self.assertIn(f"you ended without writing your result file "
+                      f"{self.dir}/returns/{worker}-{n}.json: write it now", prompt)
+        self.assertIn("Don't redo the job", prompt)
+        self.assertIn("Otherwise read the brief first", prompt)
+        self.assertIn(f"send the PROMPT to the worker that did {worker}-{n}", out["ACTION"])
+        self.assertNotIn(".continue.md", prompt)  # the same job: no short brief
+
+    def assert_plain_resend(self, out, worker="planner", n=1):
+        shown = json.dumps(out, indent=2)
+        self.assertEqual(out.get("exit"), 0, shown)
+        self.assertEqual(self.spawned(out), [(worker, n)], shown)
+        self.assertNotIn("CONTINUE", out, shown)
+        self.assertEqual(out["PROMPT"], [f"Your brief is at {out['BRIEF'][0]}. Read it first."],
+                         shown)
+
+    # ------------------------------------------------------ a missing result
+
+    def test_a_missing_result_is_asked_for_before_the_worker_is_spawned_again(self):
+        self.expect("planner")
+        self.assert_waits_for(self.next(0), "planner #1")  # no line yet: may be running
+        self.missed()
+        out = self.next(0)  # right after the Agent tool returned: no --reissue
+        self.assert_nudged(out)
+        self.assertEqual(self.brief_files(), ["planner-1.md"])  # no new brief
+        entry = self.entry("planner", 1)
+        self.assertEqual(len(entry["nudges"]), 1)
+        self.assertEqual(entry["nudged_seq"], entry["issued_seq"])
+        self.assertNotIn("resent", entry)  # not a send toward the three
+        self.assert_waits_for(self.next(0), "planner #1")  # out again
+        # It wrote its result: recorded as the job's, and the run goes on.
+        (self.dir / "PLAN.md").write_text(self.plan_text)
+        self.answer("planner", 1, "FITS", **PLANNED)
+        out = self.next(5)
+        self.assertEqual(out["RECORDED"], ["planner-1: ok FITS"])
+
+    def test_an_ask_that_brings_no_result_leads_to_today_s_re_spawn(self):
+        self.expect("planner")
+        self.missed()
+        self.assert_nudged(self.next(0))
+        self.assert_waits_for(self.next(0), "planner #1")  # the ask is out
+        self.stopped("planner-1", "a1")  # it stopped again, still with no file
+        self.assert_plain_resend(self.next(0))
+        self.assertEqual(self.entry("planner", 1)["resent"], 1)
+        # The fresh spawn ends with no file too: its own agent is asked first.
+        self.stopped("planner-1", "a2")
+        self.assert_nudged(self.next(0), agent="a2")
+        self.stopped("planner-1", "a2")
+        self.assert_plain_resend(self.next(0))  # the third spawn
+        self.stopped("planner-1", "a3")
+        self.assert_nudged(self.next(0), agent="a3")
+        out = self.next_reissue(4)  # asks are not spawns toward the three
+        self.assertIn("spawned 3 times", " ".join(out["REPORT"]))
+
+    def test_with_no_agent_the_hook_saw_stop_it_is_spawned_again_at_once(self):
+        self.expect("planner")
+        self.stopped("planner-1", "a1", ago=3600)  # a line from before this send
+        self.assert_waits_for(self.next(0), "planner #1")
+        self.assert_plain_resend(self.next_reissue(0))
+
+    def test_a_brief_from_an_earlier_session_is_spawned_again_without_asking(self):
+        self.expect("planner")
+        self.stopped("planner-1", "a1")
+        self.resume()
+        self.assert_plain_resend(self.next(0))
+
+    def test_continue_workers_false_keeps_today_s_re_spawn(self):
+        state = self.state()
+        state["settings"]["continue_workers"] = False
+        self.write_state(state)
+        self.expect("planner")
+        self.missed()
+        self.assert_plain_resend(self.next(0))  # not waited for: the hook saw it stop
+
+    def test_explain_shows_the_ask_and_writes_nothing(self):
+        self.expect("planner")
+        self.missed()
+        before = (self.dir / "state.json").read_text()
+        r = self.autodev("next", "--explain", "--dir", self.dir, "--json")
+        out = json.loads(r.stdout)
+        self.assertEqual(out["CONTINUE"], ["planner-1 (agent a1)"])
+        self.assertEqual((self.dir / "state.json").read_text(), before)
+
+    def test_a_record_refused_as_missing_is_asked_for_and_then_recorded(self):
+        self.expect("planner")
+        self.missed()
+        r = self.autodev("record", "planner", "1", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("MISSING", r.stdout)
+        out = self.next(0)  # asked at once
+        self.assert_nudged(out)
+        self.assertNotIn("planner-1", self.state().get("refused", {}))
+        self.assertNotIn("ended", self.entry("planner", 1))  # the ask's attempt is open
+        (self.dir / "PLAN.md").write_text(self.plan_text)
+        self.answer("planner", 1, "FITS", **PLANNED)
+        self.assertEqual(self.next(5)["RECORDED"], ["planner-1: ok FITS"])
+
+    def test_a_refused_result_is_not_asked_for_even_when_the_hook_saw_it_stop(self):
+        for bad in ("not json", None):  # MALFORMED, then MISMATCH (no `risk`)
+            with self.subTest(bad=bad):
+                self.setUp()
+                self.expect("planner")
+                self.missed()
+                path = self.dir / "returns" / "planner-1.json"
+                if bad:
+                    path.write_text(bad)
+                else:
+                    self.answer("planner", 1, "FITS", reading="none",
+                                entry_points_changed="no")
+                out = self.next(0, refused_ok=True)
+                self.assertTrue([ln for ln in out["RECORDED"] if "refused" in ln], out)
+                self.assertEqual(self.spawned(out), [("planner", 2)])  # the retry brief
+                self.assertEqual(out["CONTINUE"], ["planner-1 (agent a1)"])
+                self.assertIn("read only", out["PROMPT"][0])  # the retry, not the ask
+                self.assertNotIn("nudges", self.entry("planner", 1))
+
+    def test_a_capped_worker_is_asked_first_then_sent_once_more_to_finish(self):
+        self.planned()
+        self.expect("acceptance-tester")
+        self.missed("acceptance-tester")
+        self.assert_nudged(self.next(0), "acceptance-tester")
+        self.stopped("acceptance-tester-1", "a1")
+        self.assert_sent_once_more_to_finish("acceptance-tester", self.next())
+        self.stopped("acceptance-tester-2", "a2")
+        self.assert_nudged(self.next(0), "acceptance-tester", 2, "a2")
+        self.stopped("acceptance-tester-2", "a2")
+        self.assert_stopped_after_two_misses("acceptance-tester", r"acceptance[ -]tester",
+                                             120, self.next())
+
+    def test_an_ask_is_an_attempt_of_the_same_brief_in_metrics(self):
+        # metrics.json gives a line to the latest send stamped (to the second)
+        # no later than it: each line here is a second before the next send.
+        self.expect("planner")
+        self.missed()
+        self.assert_nudged(self.next(0))
+        self.stopped("planner-1", "a1", used={k: v * 2 for k, v in self.USAGE})
+        time.sleep(1.1)
+        self.assert_plain_resend(self.next_reissue(0))
+        self.stopped("planner-1", "a2")
+        time.sleep(1.1)
+        self.assert_nudged(self.next_reissue(0), agent="a2")
+        self.stopped("planner-1", "a9")  # not reached: a fresh spawn took it
+        time.sleep(1.1)
+        self.assert_plain_resend(self.next_reissue(0))
+        self.next_reissue(4)
+        data = json.loads((self.dir / "metrics.json").read_text())
+        listed = [(a["attempt"], a["continues"], a["continued"], a["outcome"])
+                  for a in data["spawns"]["list"] if a["worker"] == "planner"]
+        self.assertEqual(listed, [(1, None, None, "no result"),
+                                  (2, "planner-1", True, "no result"),
+                                  (3, None, None, "no result"),
+                                  (4, "planner-1", False, "no result"),
+                                  (5, None, None, "stopped")])
+        tokens = [a["tokens"] for a in data["spawns"]["list"] if a["worker"] == "planner"]
+        self.assertEqual(tokens[1], {**dict(self.USAGE), "total": 37})  # what the ask added
+        self.assertEqual(data["spawns"]["by_worker"], {"planner": 5})
+        self.assertEqual(data["spawns"]["continued"],
+                         {"offered": 2, "continued": 1, "fresh": 1})
+
+    # ------------------------------------------------------ blocked twice
+
+    def blocked(self, n):
+        self.answer("planner", n, "", status="blocked")
+
+    def test_a_second_blocked_goes_back_to_that_worker_and_a_third_stops(self):
+        _, jobs = self.expect("planner")
+        self.blocked(1)
+        out, jobs = self.expect("planner")  # once: spawned again, told why
+        self.assertEqual(jobs, [("planner", 2)])
+        self.assertNotIn("CONTINUE", out)
+        self.blocked(2)
+        out, jobs = self.expect("planner")  # twice: sent back to planner #2's worker
+        self.assertEqual(jobs, [("planner", 3)])
+        self.assertEqual(out["CONTINUE"], ["planner-2"])
+        self.assertTrue(self.entry("planner", 3)["sent_back"])
+        note = self.previous_issues("planner", 3)
+        self.assertIn("The last two spawns for this job returned `blocked`", note)
+        self.assertIn("find another way", note)
+        self.assertIn("`autodev.py run`", note)
+        short = (self.dir / "briefs" / "planner-3.continue.md").read_text()
+        self.assertIn("previous_issues: The last two spawns", short)
+        self.blocked(3)
+        out = self.next(4)
+        self.assertIn("stopped on purpose three times running", " ".join(out["REPORT"]))
+        self.assertTrue(out.get("QUESTION"), json.dumps(out, indent=2))
+        self.assert_counted(6, "a worker returned status blocked", 2)
+        self.assertFalse((self.dir / "briefs" / "planner-4.md").exists())
+        self.resume()  # the stop is lifted as before: a fresh brief
+        _, jobs = self.expect("planner")
+        self.assertEqual(jobs, [("planner", 4)])
+        self.assertEqual(self.previous_issues("planner", 4), "none")
+
+    def test_a_refused_retry_of_the_job_sent_back_is_not_sent_back_again(self):
+        self.expect("planner")
+        self.blocked(1)
+        self.expect("planner")
+        self.blocked(2)
+        self.expect("planner")  # planner #3, sent back
+        self.answer("planner", 3, "FITS", reading="none", entry_points_changed="no")
+        out = self.next(0, refused_ok=True)  # no `risk`: refused, and briefed again
+        self.assertEqual(self.spawned(out), [("planner", 4)])
+        self.blocked(4)
+        self.assertIn("stopped on purpose three times running",
+                      " ".join(self.next(4)["REPORT"]))
+
+    def test_a_job_sent_back_that_returns_ok_goes_on(self):
+        self.expect("planner")
+        self.blocked(1)
+        self.expect("planner")
+        self.blocked(2)
+        self.expect("planner", "FITS", **PLANNED)
+        self.assertIn("post-plan gate", self.next(5)["QUESTION"])
+
+    def test_with_continue_workers_off_a_second_blocked_stops(self):
+        state = self.state()
+        state["settings"]["continue_workers"] = False
+        self.write_state(state)
+        self.expect("planner")
+        self.blocked(1)
+        self.expect("planner")
+        self.blocked(2)
+        self.assertIn("stopped on purpose twice running", " ".join(self.next(4)["REPORT"]))
+        self.assertFalse((self.dir / "briefs" / "planner-3.md").exists())
+
+    def test_after_a_checkpoint_the_job_goes_back_to_a_fresh_spawn(self):
+        self.expect("planner")
+        self.blocked(1)
+        self.expect("planner")
+        self.blocked(2)
+        state = self.state()
+        state["checkpoint_seq"] = state["events"] + 1  # its worker is gone
+        self.write_state(state)
+        out, jobs = self.expect("planner")
+        self.assertEqual(jobs, [("planner", 3)])
+        self.assertNotIn("CONTINUE", out)  # never to a worker of an earlier session
+        self.assertTrue(self.entry("planner", 3)["sent_back"])
+        self.assertIn("The last two spawns for this job returned `blocked`",
+                      self.previous_issues("planner", 3))
+        self.blocked(3)
+        self.assertIn("stopped on purpose three times running",
+                      " ".join(self.next(4)["REPORT"]))
+
+    def test_a_job_sent_back_that_ends_with_no_result_file_is_asked_for_it(self):
+        self.expect("planner")
+        self.blocked(1)
+        self.expect("planner")
+        self.blocked(2)
+        self.expect("planner")  # planner #3, sent back
+        self.missed("planner", 3)
+        self.assert_nudged(self.next(0), "planner", 3)
+        self.stopped("planner-3", "a1")
+        self.assert_plain_resend(self.next(0), "planner", 3)  # the same brief again
+        self.assertTrue(self.entry("planner", 3)["sent_back"])
+        self.blocked(3)
+        self.assertIn("stopped on purpose three times running",
+                      " ".join(self.next(4)["REPORT"]))
+
+    def test_a_lookup_blocked_twice_stops_as_before(self):
+        # No step spawns a lookup again (the orchestrator briefs each one), so
+        # it is never sent back: its second blocked is stop 6.
+        self.expect("planner", "FITS", **PLANNED)
+        for n in (1, 2):
+            r = self.autodev("brief", "lookup", "--set", "question=where is the guard?",
+                             "--dir", self.dir)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertNotIn("The last two spawns", self.previous_issues("lookup", n))
+            self.answer("lookup", n, "", status="blocked", answer_file="none")
+            out = self.next()
+            if n == 1:
+                self.assertIn("post-plan gate", out["QUESTION"])
+        self.assertEqual(out["exit"], 4, json.dumps(out, indent=2))
+        self.assertIn("lookup #2 stopped on purpose twice running", " ".join(out["REPORT"]))
+        self.assert_counted(6, "a worker returned status blocked", 2)
+
+    def test_a_reviewer_or_fixer_result_between_keeps_the_blocked_streak(self):
+        self.expect("planner")
+        self.blocked(1)
+        self.expect("planner")
+        self.blocked(2)
+        state = self.state()  # a fixer's result, recorded in between
+        state["log"].append({"worker": "fixer", "n": 9, "mode": None, "sets": {},
+                             "status": "ok", "next": "FIXED", "data": {},
+                             "seq": state["log"][-1]["seq"] + 1})
+        self.write_state(state)
+        _, jobs = self.expect("planner")
+        self.assertTrue(self.entry(*jobs[0])["sent_back"])
+        self.blocked(jobs[0][1])
+        self.assertIn("stopped on purpose three times running",
+                      " ".join(self.next(4)["REPORT"]))
+
+    def test_failed_and_blocked_still_stop_at_the_second(self):
+        self.expect("planner")
+        self.answer("planner", 1, "", status="failed")
+        self.expect("planner")
+        self.blocked(2)
+        self.assertIn("did not return ok twice running", " ".join(self.next(4)["REPORT"]))
 
 
 class PublishTest(NextCase):

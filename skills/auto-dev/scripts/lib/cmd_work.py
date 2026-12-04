@@ -577,15 +577,59 @@ BLOCKED_ONCE = ("Your last spawn for this job returned `blocked`, and the run sp
                 "for a reason a new attempt can't fix, and say what it is.")
 
 
+# A worker blocked twice running on the same job is sent back once, to the
+# worker that returned the second one (cmd_next.not_ok), before stop 6.
+BLOCKED_AGAIN = ("The last two spawns for this job returned `blocked`. The run sends "
+                 "it back once more before it stops and asks the user. If you returned "
+                 "the last one, the reason you gave above its result block still "
+                 "stands, so don't try the same thing again: find another way to do "
+                 "the step. For a command "
+                 "that was refused, use the form your instructions give for it "
+                 "(`autodev.py run` where they name it), write it out in full (literal "
+                 "paths, `git -C <path>`, no shell variable or `$(…)`), or use another "
+                 "tool (Read, Grep or Glob rather than a shell command); then do the "
+                 "job. If a person denied the call, return `blocked` at once. Return "
+                 "`blocked` again only when no other way exists, and say what you "
+                 "tried.")
+# Workers whose own step handles a second blocked or failed return: not_ok
+# leaves them out, and so does reading a blocked streak (blocked_last).
+OWN_STOPS = ("fixer", "reviewer")
+# Never sent back: OWN_STOPS, and the lookup, which no step spawns again (the
+# orchestrator briefs each one itself), so a second blocked stops (stop 6).
+NEVER_SENT_BACK = OWN_STOPS + ("lookup",)
+
+
+def streak_log(state, worker):
+    """The log since the last resume or lifting retry that a blocked streak of
+    `worker` reads: without OWN_STOPS' results (their own steps handle them),
+    unless `worker` is one."""
+    lifted = max(state.get("resumed_seq", 0), state.get("lifted_seq", 0))
+    return [e for e in sorted((e for e in state.get("log") or [] if not e.get("aside")),
+                              key=lambda e: e.get("seq", 0))
+            if e.get("seq", 0) > lifted
+            and (e.get("worker") == worker or e.get("worker") not in OWN_STOPS)]
+
+
 def blocked_last(state, worker, mode=None):
     """Whether the newest result since the last resume is this worker's (in
-    `mode`), blocked. The same worker's results in another mode are skipped."""
-    lifted = max(state.get("resumed_seq", 0), state.get("lifted_seq", 0))
-    log = [e for e in state.get("log") or []
-           if e.get("seq", 0) > lifted
-           and not (e.get("worker") == worker and e.get("mode") != mode)]
+    `mode`), blocked. The same worker's results in another mode are skipped,
+    and so are OWN_STOPS' (streak_log)."""
+    log = [e for e in streak_log(state, worker)
+           if not (e.get("worker") == worker and e.get("mode") != mode)]
     return bool(log) and log[-1].get("worker") == worker and \
         log[-1].get("status") == "blocked"
+
+
+def blocked_twice(state, worker, mode=None):
+    """Whether this worker's two newest results in `mode` since the last
+    resume are both blocked, the newest being the newest result (blocked_last):
+    the job then goes back once more (BLOCKED_AGAIN), to the worker that
+    returned it when it can be reached. Never for NEVER_SENT_BACK."""
+    if worker in NEVER_SENT_BACK or not blocked_last(state, worker, mode):
+        return False
+    same = [e for e in streak_log(state, worker)
+            if e.get("worker") == worker and e.get("mode") == mode]
+    return len(same) >= 2 and same[-2].get("status") == "blocked"
 
 
 REFUSED_RETRY = ("`record` refused your last return for this job, and the files you wrote "
@@ -675,6 +719,18 @@ def prompt_for(path, since=None, earlier=None):
             "changed since that job's brief. Otherwise read the brief first.")
 
 
+def nudge_prompt(path, worker, n, result):
+    """The prompt that asks the worker of job <worker>-<n>, which ended without
+    writing its result file `result`, to write it now (cmd_next.pending_briefs).
+    It names the job's brief, so the plugin's hook counts its tokens to that
+    job, and a fresh spawn that gets it instead does the job from the brief."""
+    return (f"Your brief is at {path}. If you did {worker} #{n} earlier in this "
+            f"conversation, you ended without writing your result file {result}: write "
+            "it now, with any other file your instructions say to write with it that "
+            "is missing, from the work you already did. Don't redo the job. Otherwise "
+            "read the brief first.")
+
+
 def since_path(ad, worker, n):
     """Where write_since puts the short brief of job <worker>-<n>: beside its
     brief, under a name next_number never counts."""
@@ -755,7 +811,8 @@ def write_brief(state, where, worker, mode, given, retry=None, note=None):
         else:
             carried = previous = saved_issues(state, worker, retry)
             if previous is None and blocked_last(state, worker, mode):
-                carried = previous = BLOCKED_ONCE
+                carried = previous = BLOCKED_AGAIN if blocked_twice(state, worker, mode) \
+                    else BLOCKED_ONCE
     needed = briefs.slots(worker, mode)
     values, missing = {}, []
     for slot in sorted(needed):
@@ -797,6 +854,9 @@ def write_brief(state, where, worker, mode, given, retry=None, note=None):
             # A capped re-spawn of this brief carries them on (`note`).
             entry["carried"] = carried
         watch_spec(state, ad, worker, retry, entry)
+        if previous == BLOCKED_AGAIN:
+            # The one send-back of a job blocked twice: a third blocked stops.
+            entry["sent_back"] = True
         if retry is None and worker in CONTRACT_WORKERS:
             # How the contract differs from the sealed copy now: its result
             # is credited with what it moves from here (lib/contract.py).
