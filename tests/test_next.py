@@ -2196,6 +2196,7 @@ class ShipTest(NextCase):
                                    "body": f"Checked at commit {sha}"})},
             {"args": ["pr", "view", "12", "--json", "state"], "stdout": '{"state": "MERGED"}'},
             # People's comments, which `next` reads before the main gate: none.
+            {"args": ["api", "user"], "stdout": f"{RUN_LOGIN}\n"},
             {"args": ["pr", "view", "12", "--json", "comments,reviews"],
              "stdout": '{"comments": [], "reviews": []}'},
             {"args": ["api", "--paginate", "repos/{owner}/{repo}/pulls/12/comments"],
@@ -8975,6 +8976,8 @@ class CiTest(NextCase):
         self.unwatchable_after_ready("timeout", scoped=[], skipped=["TEST.md"])
 
 
+# The login gh is signed in as in a test run: its marked comments are the run's.
+RUN_LOGIN = "auto-dev-runner"
 # People's comments on the PR (HumanAndMainGateTest): a maintainer's in the
 # conversation and on a line, and a drive-by one from someone with read access.
 MAINTAINER = {"id": "IC_kwDOA1", "login": "maintainer",
@@ -9159,6 +9162,24 @@ class HumanAndMainGateTest(NextCase):
         for n in coders:  # the build's coder was never told: no comments then
             self.assertNotIn("spec_kept", self.sets("coder", n))
 
+    def test_a_bot_or_a_marked_comment_by_someone_else_is_never_mistaken(self):
+        self.open_pr()
+        bot = {"id": "905", "login": "ci-helper[bot]", "body": "Coverage dropped 2%."}
+        posing = {"id": "IC_7", "login": "maintainer",
+                  "body": "Rename the module.\n\n<!-- auto-dev -->"}
+        self.comments_on_pr([posing], [bot], {"ci-helper[bot]": "write"})
+        self.expect("coder")
+        given = (self.dir / "comments" / "round-1.md").read_text()
+        self.assertIn("## IC_7", given)  # the marker is the run's only when it posted it
+        self.assertNotIn("905", given)
+        others = (self.dir / "comments" / "others-1.md").read_text()
+        self.assertIn("905 by ci-helper[bot]", others)
+        self.assertIn("a bot", others)
+        asked = [c["args"][1] for c in self.gh_calls() if c["args"][:1] == ["api"]
+                 and c["args"][1].endswith("/permission")]
+        self.assertFalse([a for a in asked if "bot" in a])  # never asked about a bot
+        self.assertEqual(self.state()["phase6"]["gh_login"], RUN_LOGIN)
+
     def test_a_reply_to_a_reply_in_a_thread_is_posted_to_the_thread(self):
         self.open_pr()
         answer = {"id": "904", "login": "maintainer", "in_reply_to": 902,
@@ -9191,7 +9212,7 @@ class HumanAndMainGateTest(NextCase):
         # The same comments, the run's own reply, the maintainer's line comment
         # edited, and a new comment: only the edit and the new one are new.
         edited = dict(ON_A_LINE, body="Why sort a copy here? Say so in a comment.")
-        mine = {"id": "IC_kwDOA2", "login": "maintainer",
+        mine = {"id": "IC_kwDOA2", "login": RUN_LOGIN,
                 "body": "Fixed in the last push.\n\n<!-- auto-dev -->"}
         later = {"id": "IC_kwDOA3", "login": "reviewer-two", "body": "Add a test for ties."}
         self.comments_on_pr([MAINTAINER, mine, later], [edited, DRIVE_BY],
@@ -9286,6 +9307,7 @@ class HumanAndMainGateTest(NextCase):
                                    "body": f"Checked at commit {head}"})},
             {"args": ["api", "--paginate", "repos/{owner}/{repo}/pulls/12/comments"],
              "stdout": "[]"},  # nobody commented on a line
+            {"args": ["api", "user"], "stdout": f"{RUN_LOGIN}\n"},
             {"args": ["pr", "view", "12", "--json"],
              "stdout": json.dumps({"url": f"{url}/pull/12", "isDraft": False,
                                    "state": "OPEN", "headRefOid": head})}])

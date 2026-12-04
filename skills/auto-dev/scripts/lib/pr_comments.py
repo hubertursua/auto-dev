@@ -4,14 +4,16 @@ Before the main gate, `next` reads what people said on the PR (read()): the
 conversation's comments and reviews (`gh pr view <pr> --json
 comments,reviews`) and the review comments on its lines (`gh api --paginate
 repos/{owner}/{repo}/pulls/<pr>/comments`). It skips the pipeline's own posts
-(they hold cmd_pr.MARKER), a review with no text (its line comments are read
-on their own), and a comment an earlier round already gave the coder, as it
-read then (a comment edited since reads as new).
+(they hold cmd_pr.MARKER and are by the login gh is signed in as; anyone
+else's marked comment is read like any other), a review with no text (its
+line comments are read on their own), and a comment an earlier round already
+gave the coder, as it read then (a comment edited since reads as new).
 
 Who may steer the change is the script's decision, never a worker's. For each
 author it asks GitHub whether they may write to the repository (`gh api
 repos/{owner}/{repo}/collaborators/<login>/permission`: `admin` or `write`,
-which is what GitHub reports for maintain too). A comment from such a person
+which is what GitHub reports for maintain too); a bot never counts. A
+comment from such a person
 is actionable: it goes to the coder, whole, in comments/round-<k>.md. Every
 other comment (no write access, or access that could not be read, a bot's
 say) is listed in comments/others-<k>.md by author and link only, for the
@@ -98,8 +100,11 @@ def fetch(wt, pr):
     found = []
     for kind, key in (("comment", "comments"), ("review", "reviews")):
         for item in info.get(key) or []:
+            author = item.get("author") or {}
             found.append({"id": str(item.get("id") or ""), "kind": kind,
-                          "author": (item.get("author") or {}).get("login") or "",
+                          "author": author.get("login") or "",
+                          "bot": bool(author.get("is_bot")
+                                      or author.get("__typename") == "Bot"),
                           "body": item.get("body") or "", "url": item.get("url") or "",
                           "state": item.get("state") or ""})
     code, out, err = gh(wt, "api", "--paginate", LINES % pr)
@@ -111,8 +116,10 @@ def fetch(wt, pr):
         raise cannot(f"PR #{pr}'s review comments (no JSON)", code, out, err) from None
     for page in pages:
         for item in page if isinstance(page, list) else []:
+            user = item.get("user") or {}
             found.append({"id": str(item.get("id") or ""), "kind": "line",
-                          "author": (item.get("user") or {}).get("login") or "",
+                          "author": user.get("login") or "",
+                          "bot": user.get("type") == "Bot",
                           "body": item.get("body") or "",
                           "url": item.get("html_url") or "",
                           "path": item.get("path") or "",
@@ -146,19 +153,40 @@ def write_access(wt, login, cache):
     return answer
 
 
-def read(wt, ad, pr, handled, k):
+def login(wt):
+    """The login gh is signed in as: whose comments are the run's own. Raises
+    Fail (could not run) when gh can't say, so no one's marked comment is
+    taken for the run's."""
+    code, out, err = gh(wt, "api", "user", "--jq", ".login")
+    name = (out or "").strip() if code == 0 else ""
+    if not name or "\n" in name:
+        raise cannot("the login it is signed in as", code, out, err)
+    return name
+
+
+def is_bot(item):
+    """A bot's comment: GitHub says so (REST `user.type`, gh's `is_bot`), or
+    its login is an app's (`<name>[bot]`)."""
+    return bool(item.get("bot")) or str(item.get("author") or "").endswith("[bot]")
+
+
+def read(wt, ad, pr, handled, k, me):
     """Read PR `pr`'s comments as round <k>: {"k", "actionable": [...],
     "others": [...]}, each comment's id, kind, author, url and digest (an
     other with why it is not acted on), and "file" / "others_file" when
     there are any: comments/round-<k>.md (the actionable ones, whole, for the
     coder) and comments/others-<k>.md (the rest, by author and link).
-    `handled` is {id: digest} of the comments earlier rounds gave the coder.
+    `handled` is {id: digest} of the comments earlier rounds gave the coder;
+    `me` is the login gh is signed in as, whose comments that end with
+    MARKER are the run's own posts (anyone else's are read as any comment).
+    A bot's comment never counts as from someone with write access.
     An approving review's text goes to "approvals", never to the coder."""
     mine = marker()
     cache, actionable, others, approvals = {}, [], [], []
     for item in fetch(wt, pr):
         body = item["body"]
-        if mine in body or (item["kind"] == "review" and not body.strip()):
+        if (mine in body and item["author"] == me) or \
+                (item["kind"] == "review" and not body.strip()):
             continue
         item["digest"] = digest(body)
         if handled.get(item["id"]) == item["digest"]:
@@ -168,7 +196,8 @@ def read(wt, ad, pr, handled, k):
             # never a round of the coder's.
             approvals.append(summary(item))
             continue
-        ok, why = write_access(wt, item["author"], cache)
+        ok, why = (False, "a bot") if is_bot(item) else \
+            write_access(wt, item["author"], cache)
         if ok:
             actionable.append(item)
         else:

@@ -4822,7 +4822,9 @@ def read_comments(c, rounds):
             for item in r.get("actionable") or []:
                 handled[item["id"]] = item.get("digest")
     k = len(rounds) + 1
-    found = pr_comments.read(c.wt, c.ad, c.p6.get("pr"), handled, k)
+    if not c.p6.get("gh_login"):  # whose marked comments are the run's own
+        c.p6["gh_login"] = pr_comments.login(c.wt)
+    found = pr_comments.read(c.wt, c.ad, c.p6.get("pr"), handled, k, c.p6["gh_login"])
     found["seq"] = c.seq()
     c.p6.setdefault("comments", []).append(found)
     acted, others = len(found["actionable"]), len(found["others"])
