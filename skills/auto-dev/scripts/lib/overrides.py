@@ -73,13 +73,28 @@ BEYOND = "Beyond the instruction"
 BEYOND_RE = re.compile(r"^\s*[-*]\s+`([^`]+)`\s*(?:[—–:]|-{1,2})\s*(\S.*)$")
 NONE_RE = re.compile(r"^\s*(?:[-*]\s+)?[`*_]*none[`*_]*\s*[.!]?\s*$", re.IGNORECASE)
 # Dependency lock files by the names package managers give them: `*.lock`
-# and `*.lockb`, `*-lock.json` and `*-lock.yaml`, `*.lockfile`, and a few
-# that are named otherwise. Stricter than the risk re-check's rule
-# (cmd_next.LOCK_FILE_RE), which only leaves files out of a count: here a
-# match makes the fixer ask first, so `src/lock.ts` must not match.
+# and `*.lockb`, `*-lock.json` and `*-lock.yaml`, `*.lockfile`, pinned
+# requirement and constraint lists, and a few that are named otherwise.
+# Stricter than the risk re-check's rule (cmd_next.LOCK_FILE_RE), which only
+# leaves files out of a count: here a match makes the fixer ask first, so
+# `src/lock.ts` must not match.
 LOCKFILE_RE = re.compile(
     r"(\.lockb?|\.lockfile|-lock\.(json|ya?ml)|^go\.sum|^npm-shrinkwrap\.json"
-    r"|^packages\.lock\.json|^Package\.resolved)$", re.IGNORECASE)
+    r"|^packages\.lock\.json|^Package\.resolved|^Cartfile\.resolved"
+    r"|^\.terraform\.lock\.hcl|^(requirements|constraints)[\w.-]*\.txt)$", re.IGNORECASE)
+# Dependency manifests, across stacks, by name: a change to one may add or
+# change a dependency, or only a script in it (tooling), which no script can
+# tell apart. So a manifest is never refused beyond the instruction; every
+# one a fix changed is shown at the gates as a dependency manifest changed.
+MANIFEST_NAMES = frozenset((
+    "package.json", "deno.json", "deno.jsonc", "pyproject.toml", "setup.py", "setup.cfg",
+    "Pipfile", "environment.yml", "environment.yaml", "go.mod", "Cargo.toml", "pom.xml",
+    "build.gradle", "build.gradle.kts", "build.sbt", "Directory.Packages.props",
+    "packages.config", "Gemfile", "mix.exs", "rebar.config", "composer.json",
+    "Package.swift", "Podfile", "Cartfile", "pubspec.yaml", "deps.edn", "project.clj",
+    "stack.yaml", "cpanfile", "DESCRIPTION", "Project.toml", "vcpkg.json",
+    "conanfile.txt", "conanfile.py", "elm.json", "shard.yml", "dune-project"))
+MANIFEST_RE = re.compile(r"\.(csproj|fsproj|vbproj|gemspec|cabal|opam|nimble)$", re.IGNORECASE)
 # Where CI reads its configuration, in the CI systems auto-dev knows of:
 # a change there needs the user's consent. A directory ends in `/`.
 CI_PATHS = (".github/workflows/", ".github/actions/", ".gitlab-ci.yml", ".circleci/",
@@ -532,6 +547,12 @@ def lock_file(path):
     return bool(LOCKFILE_RE.search(Path(path).name))
 
 
+def manifest_file(path):
+    """Whether `path` is a dependency manifest (MANIFEST_NAMES, MANIFEST_RE)."""
+    name = Path(path).name
+    return name in MANIFEST_NAMES or bool(MANIFEST_RE.search(name))
+
+
 def needs_consent(path, scratch=".auto-dev", checks=()):
     """Why a change to `path` (relative to the worktree) needs the user's
     consent, or None. The run's own files (PLAN.md, the acceptance checks'
@@ -558,9 +579,10 @@ def needs_consent(path, scratch=".auto-dev", checks=()):
 def beyond_items(state, whose="your", live=None):
     """[(k, line)] for the gates (`whose` "your") and the PR body ("the
     user's"), with the fix each was made in (its key `k`): each change a
-    fixer made beyond the user's instruction, then each change it made at
-    their instruction to CI's configuration, a lock file or `.auto-dev.yml`
-    (`consented`), which the script can't tell were asked for. With `live`
+    fixer made beyond the user's instruction, then each dependency manifest
+    it changed and each change it made at their instruction to CI's
+    configuration, a lock file or `.auto-dev.yml` (`consented`), which the
+    script can't tell were asked for. With `live`
     (the paths the branch's change holds now), one no longer in it (put back
     since, by the user or a later fix) is left out."""
     out = []
@@ -570,11 +592,11 @@ def beyond_items(state, whose="your", live=None):
         where = ("at the ready-for-review gate" if o.get("gate") == "ready"
                  else f"at a stop ({o['stop'].get('rule') or 'a stop'})")
         first = (o.get("text") or "").strip().splitlines()[0] if o.get("text") else ""
-        made = [(b, "beyond") for b in o.get("beyond") or []] + [
-            (b, "at") for b in o.get("consented") or []]
+        made = [(b, f" beyond {whose} instruction") for b in o.get("beyond") or []] + [
+            (b, "") for b in o.get("consented") or []]
         for b, how in made:
             if live is None or b["path"] in live:
-                line = (f"The fixer changed `{b['path']}` {how} {whose} instruction "
-                        f"({where}: \"{first}\"): {b['why']}")
+                line = (f"The fixer changed `{b['path']}`{how} ({where}: \"{first}\"): "
+                        f"{b['why']}")
                 out.append((o["k"], line))
     return out

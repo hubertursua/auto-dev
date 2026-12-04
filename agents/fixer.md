@@ -156,7 +156,8 @@ The user's instruction:
    a path that needed the user's consent (the run's files, an acceptance
    check, CI's configuration, `.auto-dev.yml`, a dependency lockfile). A
    change to CI's configuration, `.auto-dev.yml` or a lockfile that the
-   instruction asked for goes under Changed only; the gates show it too.
+   instruction asked for goes under Changed only; the gates show it too, and
+   every dependency manifest you changed, wherever you list it.
 
 ## Result
 

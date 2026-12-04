@@ -881,7 +881,9 @@ the Build stage's gate, and stops when it is still red after that. When
     to approve its proposal; once you approve it at a stop, a contract
     change it makes shows with that proposal as its reason. A change to CI's
     configuration, a lockfile or `.auto-dev.yml` it made at your words is
-    shown at the gate too.
+    shown at the gate too, and so is every dependency manifest it changed
+    (a manifest also holds scripts, so the script shows one rather than
+    refusing it).
     `record` refuses its report if it leaves out a file it changed, the
     run's settings in `state.json` included, or if its list of changes
     beyond your words is missing, malformed, or holds one that needed your
@@ -1436,8 +1438,10 @@ Autonomous but bounded:
 - **The contract is yours, and no change to it is silent.** Once the
   checks are committed, the coder (when the build shows a check or a
   condition wrong, or one missing), a plan revision, and you (through the
-  fixer, which never changes them, a dependency or CI beyond your words
-  without asking you first) may change the conditions and the checks. Every difference from the
+  fixer, which asks you first before it changes them, CI's configuration or
+  a lock file beyond your words, and shows you every dependency manifest it
+  changed, since a manifest also holds scripts) may change the conditions
+  and the checks. Every difference from the
   sealed copy in `state.json` is listed, with its reasons, for the reviewer
   and at the gates (the ready-for-review gate first, the main gate one made
   since), so nothing merges without you seeing it; a file the comparison

@@ -1114,11 +1114,13 @@ def scratch(c):
 
 
 def consented(c, changed, beyond):
-    """[{path, why}]: what the fixer changed in CI's configuration, a lock file
-    or `.auto-dev.yml` and did not list as beyond the instruction, so made at
-    the user's words, which the script can't read: the gates show each one.
-    The contract's own changes (the run's files, the check files) are shown
-    as contract changes instead."""
+    """[{path, why}]: what the fixer changed that the gates show beside its
+    list beyond the instruction: each dependency manifest it changed, listed
+    beyond the instruction or not (a new dependency or only a script: no
+    script can tell), and each change to CI's configuration, a lock file or
+    `.auto-dev.yml` it did not list there, so made at the user's words, which
+    the script can't read. The contract's own changes (PLAN.md, the check
+    files) are shown as contract changes instead."""
     try:
         checks = cmd_work.check_paths(c.state, c.ad)
     except art.ArtifactError as exc:
@@ -1127,7 +1129,12 @@ def consented(c, changed, beyond):
     listed = {b["path"] for b in beyond}
     out = []
     for path in changed:
-        if path in listed or path in checks or path.startswith(scratch(c) + "/"):
+        if path in checks or path.startswith(scratch(c) + "/"):
+            continue
+        if overrides.manifest_file(path):
+            out.append({"path": path, "why": "a dependency manifest changed"})
+            continue
+        if path in listed:
             continue
         why = overrides.needs_consent(path, scratch(c), checks)
         if why:

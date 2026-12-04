@@ -2196,10 +2196,31 @@ class FixerBeyondRecordTest(WorkCase):
         sys.path.insert(0, str(SCRIPTS))
         from lib import overrides
         for name in ("yarn.lock", "Cargo.lock", "package-lock.json", "pnpm-lock.yaml",
-                     "go.sum", "bun.lockb", "gradle.lockfile", "sub/poetry.lock"):
+                     "go.sum", "bun.lockb", "gradle.lockfile", "sub/poetry.lock",
+                     "requirements.txt", "requirements-dev.txt", "constraints.txt",
+                     ".terraform.lock.hcl", "Cartfile.resolved"):
             self.assertTrue(overrides.lock_file(name), name)
-        for name in ("src/lock.ts", "lock/index.ts", "src/utils/file-lock.go", "locks.md"):
+            self.assertIn("lock file", overrides.needs_consent(name))
+        for name in ("src/lock.ts", "lock/index.ts", "src/utils/file-lock.go", "locks.md",
+                     "docs/requirements.md", "my-requirements.txt"):
             self.assertFalse(overrides.lock_file(name), name)
+
+    def test_a_dependency_manifest_is_one_by_name_across_stacks(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import overrides
+        for name in ("package.json", "deno.json", "pyproject.toml", "setup.py", "setup.cfg",
+                     "Pipfile", "environment.yml", "go.mod", "Cargo.toml", "pom.xml",
+                     "build.gradle", "build.gradle.kts", "build.sbt",
+                     "Directory.Packages.props", "packages.config", "app/App.csproj",
+                     "Lib.fsproj", "Gemfile", "x.gemspec", "mix.exs", "rebar.config",
+                     "composer.json", "Package.swift", "Podfile", "Cartfile",
+                     "pubspec.yaml", "deps.edn", "project.clj", "stack.yaml", "x.cabal",
+                     "cpanfile", "Project.toml", "vcpkg.json", "conanfile.txt", "elm.json",
+                     "shard.yml", "x.opam", "dune-project", "sub/package.json"):
+            self.assertTrue(overrides.manifest_file(name), name)
+            self.assertIsNone(overrides.needs_consent(name), name)  # shown, not refused
+        for name in ("src/package.ts", "docs/pom.md", "tsconfig.json", "Makefile"):
+            self.assertFalse(overrides.manifest_file(name), name)
 
     def test_a_report_with_no_beyond_section_is_refused(self):
         r = self.fixed({"due.ts": "export const due = 2;\n"}, None)

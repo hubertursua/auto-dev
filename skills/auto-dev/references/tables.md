@@ -235,8 +235,10 @@ naming it, and the fixer puts it back as sealed, which drops it from the list
 coder changing it again as a must-fix). No script refuses a contract change. The main gate asks about a change made since as its first
 decision. After the coder's deviations, the gate lists each change a fixer
 made beyond the user's words (the repo's tooling, another module), with its
-reason, and each change to CI's configuration, a lock file or
-`.auto-dev.yml` it made at their words, for the user to accept or have put
+reason, each dependency manifest it changed (listed beyond their words or
+not: a manifest also holds scripts, so it is shown, never refused), and each
+change to CI's configuration, a lock file or `.auto-dev.yml` it made at
+their words, for the user to accept or have put
 back with Fix these first (one no longer in the branch's change drops out);
 the main gate asks about one made since, and lists the rest as seen. It lists
 each pre-existing code finding (on code the change didn't touch) with no

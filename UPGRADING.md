@@ -267,7 +267,9 @@ longer used).
   check, a dependency (a manifest or lockfile entry, an install), CI's
   configuration or `.auto-dev.yml` the words don't ask for. A change to CI's
   configuration, a lock file or `.auto-dev.yml` the fixer made at your words
-  is shown the same way (the fix's `consented`). `record` refuses a `FIXED`
+  is shown the same way (the fix's `consented`), and so is every dependency
+  manifest it changed, beyond your words or not (a manifest also holds
+  scripts, so it is shown, never refused). `record` refuses a `FIXED`
   report without that section, with a line not in that form, naming a path
   the fixer didn't change, or naming one that needed consent (the run's own
   files, an acceptance check file, `.auto-dev.yml`, a CI configuration path,

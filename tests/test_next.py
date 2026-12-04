@@ -12103,6 +12103,28 @@ class OverrideTest(OverrideCase):
         self.assertEqual(self.state()["overrides"][-1]["proposal"],
                          "Also change the sort comparator in src/sort.ts.")
 
+    def test_a_dependency_manifest_the_fixer_changed_is_shown_either_way(self):
+        # A manifest may gain a dependency or only a script: never refused
+        # beyond the instruction, always shown, listed there or not.
+        out, _ = self.red_gate()
+        n = self.fix(out, "make the date sort stable")[1]
+        (self.worktree / "package.json").write_text('{"dependencies": {"x": "1"}}\n')
+        (self.worktree / "sub").mkdir(exist_ok=True)
+        (self.worktree / "sub" / "pyproject.toml").write_text("[project]\n")
+        self.report(n, changed="- `package.json` — x\n- `sub/pyproject.toml` — y",
+                    beyond="- `sub/pyproject.toml` — the sort's test script")
+        self.answer("fixer", n, "FIXED", fix_report="x", changed="2")
+        self.quality_gate()
+        fix = self.state()["overrides"][-1]
+        self.assertEqual(fix["status"], "fixed")
+        self.assertEqual(fix["consented"], [
+            {"path": "package.json", "why": "a dependency manifest changed"},
+            {"path": "sub/pyproject.toml", "why": "a dependency manifest changed"}])
+        lines = [line for _, line in self.overrides().beyond_items(self.state())]
+        self.assertTrue(any(ln.startswith("The fixer changed `package.json` (at a stop")
+                            and ln.endswith("): a dependency manifest changed")
+                            for ln in lines), lines)
+
     def test_a_fixer_edit_to_a_check_is_committed_as_a_tests_commit(self):
         # The fixer edits a committed check at the user's instruction: once its
         # FIXED is recorded, `next` commits the file as a new tests commit, the
@@ -12608,7 +12630,7 @@ class OverrideShipTest(OverrideCase):
         where = '(at the ready-for-review gate: "guard the sort, and run the sort job in CI")'
         line = ("The fixer changed `tools/lint-ignore.txt` beyond {} instruction "
                 + where + ": the guard's build output is not linted")
-        ci = ("The fixer changed `.gitlab-ci.yml` at your instruction " + where
+        ci = ("The fixer changed `.gitlab-ci.yml` " + where
               + ": it is the repo's CI configuration")
         self.assertIn(line.format("the user's"), self.published())
         decide = "\n".join(out["SUMMARY"]).split("\nChecks:")[0]
