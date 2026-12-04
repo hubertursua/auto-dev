@@ -8215,16 +8215,39 @@ class CiTest(NextCase):
         # Nothing re-runs CI: no gh call but the watch's reads.
         self.assertFalse([c for c in self.gh_calls() if c["args"][:2] == ["run", "rerun"]])
 
+    def test_the_needs_a_person_stop_names_the_summary_of_the_coder_that_read_ci(self):
+        self.red_ci()
+        _, jobs = self.expect("coder")
+        (self.dir / "ci").mkdir(exist_ok=True)
+        (self.dir / "ci" / f"coder-{jobs[0][1]}.md").write_text(
+            "- test: flaky — needs a person: it passed on the run before\n")
+        self.answer(*jobs[0], "UNCHANGED", blocked="0", test_changes="none")
+        self.next(4)
+        # A later coder job of the same correction (a verify-mode one), with
+        # no CI in its brief: the stop still names the first one's summary.
+        state = self.state()
+        later = jobs[0][1] + 1
+        seq = state["events"] + 1
+        state["briefs"].append({"worker": "coder", "n": later, "mode": "verify",
+                                "sets": {"what_changed": "x"}, "seq": seq,
+                                "at": state["created"]})
+        state["log"].append({"worker": "coder", "n": later, "mode": "verify",
+                             "status": "ok", "next": "BUILT", "seq": seq, "data": {}})
+        self.write_state(state)
+        report = " ".join(self.next(4)["REPORT"])
+        self.assertIn(f"ci/coder-{jobs[0][1]}.md", report)
+        self.assertNotIn(f"ci/coder-{later}.md", report)
+
     def test_a_ci_fix_whose_pass_finds_more_is_corrected_and_keeps_its_round(self):
         self.red_ci()
-        out, jobs = self.expect("coder")
+        _, jobs = self.expect("coder")
         ci = self.ci_id()
         (self.worktree / "sort.ts").write_text("export const sort = 1;\n")
         self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
         self.quality_gate()
         _, rev = self.pass_jobs()
         self.reviewer_returns(rev, OPEN_REVIEW)
-        out, jobs = self.expect("coder")  # the review's correction, not stop #15
+        _, jobs = self.expect("coder")  # the review's correction, not stop #15
         self.assertEqual(self.sets(*jobs[0]).get("failing", "none"), "none")
         self.assertIn(ci, [x["id"] for x in self.state()["budget"]["spends"]])
         self.assertNotIn("needs a person", json.dumps(self.state().get("notes", [])))

@@ -4402,6 +4402,16 @@ def ci_step(c, sha):
 CI_LINES = 20  # lines of the coder's CI summary a stop's report quotes
 
 
+def ci_coder(c, corr):
+    """The number of the last coder job correction `corr` briefed with red
+    CI (`failing` in its sets): the one whose summary says why. Not a later
+    coder of the same correction (a verify-mode one, say), which wrote none."""
+    found = [b["n"] for b in c.state.get("briefs") or []
+             if b["worker"] == "coder" and b.get("seq", 0) >= corr["seq"]
+             and str((b.get("sets") or {}).get("failing") or "none").strip() != "none"]
+    return found[-1] if found else None
+
+
 def needs_person(c, ci, corr, red):
     """Stop #15: CI is red and the coder's correction for it changed nothing,
     so a person is needed. The report quotes the coder's own summary
@@ -4411,8 +4421,8 @@ def needs_person(c, ci, corr, red):
         st.add_note(c.state, f"round `{ci_spend(ci)}` given back: the CI correction "
                     "changed nothing")
         c.dirty = True
-    coder = c.last("coder", after=corr["seq"])
-    path = c.ad / "ci" / f"coder-{coder['n']}.md" if coder else None
+    coder = ci_coder(c, corr)
+    path = c.ad / "ci" / f"coder-{coder}.md" if coder else None
     try:
         said = [ln.strip()[:300] for ln in path.read_text(encoding="utf-8").splitlines()
                 if ln.strip() and not ln.startswith("#")] if path else []
