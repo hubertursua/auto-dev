@@ -3207,6 +3207,29 @@ class ShipTest(NextCase):
         self.assertEqual(self.state()["phase6"]["pr"], 12)
         self.assertNotIn("trust me", self.published())
 
+    def test_a_second_wording_refusal_stops_and_points_at_pr_write_md(self):
+        self.to_body()
+        self.fill_write("Details in .auto-dev/PLAN.md.")
+        for refusal in (1, 2):
+            r = self.autodev("pr", "publish", "--dir", self.dir)
+            self.assertIn("PROBLEMS", r.stdout)
+            if refusal == 1:
+                self.assertIn(str(self.dir / "pr-write.md"), self.next(0)["ACTION"])
+        report = " ".join(self.next(4)["REPORT"])  # the write pass is spent
+        self.assertIn("names a .auto-dev/ path", report)
+        self.assertIn(f"are in {self.dir / 'pr-write.md'}", report)
+        self.assertNotIn(str(self.dir / "pr-body.md"), report)  # the script's, not to edit
+
+    def test_a_lost_pr_write_md_is_written_again_with_the_description(self):
+        self.to_body()
+        (self.dir / "pr-write.md").unlink()
+        out = self.next(0)
+        self.assertTrue((self.dir / "pr-write.md").exists())
+        self.assertIn(f"fill in {self.dir / 'pr-write.md'}", out["ACTION"])
+        self.fill_write()
+        self.after(out)
+        self.assertEqual(self.state()["phase6"]["pr"], 12)
+
     def edit_body(self):
         """Edit pr-body.md, the script's text, and have `pr publish` refuse it."""
         body = self.dir / "pr-body.md"
