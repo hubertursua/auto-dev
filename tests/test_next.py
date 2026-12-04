@@ -98,6 +98,22 @@ class NextCase(RunCase):
 
     # -------------------------------------------------------------- driving
 
+    WRITE_MARK = "<!-- auto-dev: the sections you write start here; keep this line -->"
+
+    def fill_write(self, fill="Todos can carry a due date."):
+        """Write pr-write.md as the orchestrator does: each WRITE line below its
+        mark replaced with `fill` (pr-body.md is the script's, never edited)."""
+        write = self.dir / "pr-write.md"
+        sources, mine = write.read_text().split(self.WRITE_MARK)
+        write.write_text(sources + self.WRITE_MARK + re.sub(r"<!-- WRITE: .*?-->", fill, mine))
+
+    def written(self, text, fill="Todos can carry a due date."):
+        """`text`, a generated description, with its WRITE lines filled in, in a
+        file of its own: the finished description `pr-body --check` lints."""
+        path = self.dir / "written.md"
+        path.write_text(re.sub(r"<!-- WRITE: .*?-->", fill, text))
+        return path
+
     # A coder's BUILT carries its evidence: SPEC_EVAL.md on the tree as the
     # result is recorded (the next `next`), written then, since a test may
     # still write the coder's code after answering it. A test that writes its
@@ -2241,12 +2257,11 @@ class ShipTest(NextCase):
 
     def draft_pr(self, extra=(), first=(), answers=(), started=False):
         """Run S3 to the published draft PR, before any review; returns (sha, url)."""
-        sha, url, out, body = self.to_body(extra, first, answers, started)
-        text = body.read_text()
+        sha, url, out, _body = self.to_body(extra, first, answers, started)
         r = self.autodev("pr", "publish", "--dir", self.dir)
         self.assertEqual(r.returncode, 1)  # the Summary is not written yet
         self.assertIn("WRITE", r.stderr)
-        body.write_text(re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.", text))
+        self.fill_write()
         self.after(out)
         self.assertEqual(self.state()["phase6"]["pr"], 12)
         return sha, url
@@ -2362,19 +2377,6 @@ class ShipTest(NextCase):
         self.assertTrue(sent.endswith("Generated with [Claude Code]"
                                       "(https://claude.com/claude-code)\n<!-- auto-dev -->\n"))
 
-    def test_a_section_written_in_pr_body_md_stands(self):
-        _, _, out, body = self.to_body()
-        body.write_text(body.read_text().replace(
-            "## Summary\n<!-- WRITE:", "## Summary\nBy hand.\n<!-- gone:", 1).replace(
-            "<!-- gone: what changed and why, 2–4 sentences, drawn from PLAN.md's "
-            "Context -->", "", 1))
-        self.write_slots(*self.slots("From the slots."))
-        self.after(out)
-        sent = self.published()
-        self.assertIn("## Summary\nBy hand.", sent)
-        self.assertNotIn("## Summary\nFrom the slots.", sent)
-        self.assertIn("### Assumptions to check\nFrom the slots.", sent)
-
     def test_a_heading_in_the_task_text_never_reaches_the_description(self):
         _, _, out, _ = self.to_body()
         state = self.state()
@@ -2419,13 +2421,6 @@ class ShipTest(NextCase):
         # The write step `next` goes back to says what was refused.
         self.assertIn("refused the last one", self.next(0)["ACTION"])
         self.assertEqual(self.state()["phase6"]["publish_attempt"]["result"], "unwritten")
-
-    def test_a_body_with_no_pr_write_md_is_named_as_before(self):
-        _, _, _, body = self.to_body()
-        (self.dir / "pr-write.md").unlink()  # as a description generated before 4.17
-        out = self.next(0)
-        self.assertIn(f"fill in the PR body {body}", out["ACTION"])
-        self.assertNotIn("pr-write.md", out["ACTION"])
 
     def test_no_budget_for_a_review_fix_goes_to_the_ready_gate(self):
         self.draft_pr()
@@ -2890,9 +2885,7 @@ class ShipTest(NextCase):
         self.after(out)
         out = self.next(0)
         self.assertIn("pr publish", out["ACTION"])
-        body = self.dir / "pr-body.md"
-        body.write_text(re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.",
-                               body.read_text()))
+        self.fill_write()
         sha = self.state()["phase6"]["verified_sha"]
         gh = json.loads((self.tmp / "gh.json").read_text())
         url = "https://github.com/acme/app"
@@ -3131,10 +3124,9 @@ class ShipTest(NextCase):
         self.assert_counted(14, "the commit failed", 6)
 
     def test_gh_failing_at_publish_is_not_a_refusal(self):
-        _sha, _url, _out, body = self.to_body(first=[
+        _sha, _url, _out, _body = self.to_body(first=[
             {"args": ["pr", "create"], "stderr": "HTTP 502: Bad Gateway", "exit": 1}])
-        body.write_text(re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.",
-                               body.read_text()))
+        self.fill_write()
         r = self.autodev("pr", "publish", "--dir", self.dir)
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertNotIn("publish_attempt", self.state()["phase6"])
@@ -3153,8 +3145,7 @@ class ShipTest(NextCase):
         state = self.state()
         state["settings"]["checkpoint_events"] = 1000
         self.write_state(state)
-        body.write_text(re.sub(r"<!-- WRITE: .*?-->", "Details in .auto-dev/PLAN.md.",
-                               body.read_text()))
+        self.fill_write("Details in .auto-dev/PLAN.md.")
         r = self.autodev("pr", "publish", "--dir", self.dir)
         self.assertIn("PROBLEMS", r.stdout)
         out = self.next(4)  # never exit 1, never the same publish again
@@ -3163,6 +3154,156 @@ class ShipTest(NextCase):
         self.assertIn("auto-dev continue", " ".join(out["REPORT"]))
         self.resume()  # the user fixed it: a resume lifts the stop
         self.assertIn(str(body), self.next(0)["ACTION"])
+
+    def test_a_lint_problem_in_what_the_orchestrator_wrote_goes_back_to_it_once(self):
+        # The lint reads only what the orchestrator wrote, so what it finds is
+        # the orchestrator's to fix: a write pass, not a stop.
+        self.to_body()
+        self.fill_write("Details in .auto-dev/PLAN.md.")
+        r = self.autodev("pr", "publish", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("names a .auto-dev/ path", r.stdout)
+        out = self.next(0)
+        self.assertIn(str(self.dir / "pr-write.md"), out["ACTION"])
+        self.assertIn("names a .auto-dev/ path", out["ACTION"])
+        write = self.dir / "pr-write.md"
+        write.write_text(write.read_text().replace("Details in .auto-dev/PLAN.md.",
+                                                   "Todos can carry a due date."))
+        self.after(out)
+        self.assertEqual(self.state()["phase6"]["pr"], 12)
+        self.assertNotIn("publish_attempt", self.state()["phase6"])
+
+    def test_an_edited_pr_body_is_never_published_and_is_generated_again(self):
+        _sha, _url, _out, body = self.to_body()
+        generated = body.read_text()
+        self.fill_write()
+        # The orchestrator (or anyone) edits the script's own text: it is not
+        # published, linted or not.
+        body.write_text(generated.replace("### Quality gate\n",
+                                          "### Quality gate\nAll green, trust me.\n", 1))
+        r = self.autodev("pr", "publish", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("EDITED", r.stdout + r.stderr)
+        self.assertIn("is not the description `next` generated", r.stdout + r.stderr)
+        p6 = self.state()["phase6"]
+        self.assertEqual(p6["publish_attempt"]["result"], "edited")
+        self.assertIsNone(p6.get("pr"))
+        self.assertFalse((self.tmp / "gh.log").exists() and any(
+            json.loads(ln)["args"][:2] == ["pr", "create"]
+            for ln in (self.tmp / "gh.log").read_text().splitlines()))
+        out = self.next(0)  # generated again, and the write step asked again
+        self.assertNotIn("trust me", body.read_text())
+        self.assertIn(str(self.dir / "pr-write.md"), out["ACTION"])
+        self.assertIn("generated again", " ".join(n["text"] for n in self.state()["notes"]))
+        self.fill_write()
+        self.after(out)
+        self.assertEqual(self.state()["phase6"]["pr"], 12)
+        self.assertNotIn("trust me", self.published())
+
+    def test_a_second_wording_refusal_stops_and_points_at_pr_write_md(self):
+        self.to_body()
+        self.fill_write("Details in .auto-dev/PLAN.md.")
+        for refusal in (1, 2):
+            r = self.autodev("pr", "publish", "--dir", self.dir)
+            self.assertIn("PROBLEMS", r.stdout)
+            if refusal == 1:
+                self.assertIn(str(self.dir / "pr-write.md"), self.next(0)["ACTION"])
+        report = " ".join(self.next(4)["REPORT"])  # the write pass is spent
+        self.assertIn("names a .auto-dev/ path", report)
+        self.assertIn(f"are in {self.dir / 'pr-write.md'}", report)
+        self.assertNotIn(str(self.dir / "pr-body.md"), report)  # the script's, not to edit
+
+    def test_a_lost_pr_write_md_is_written_again_with_the_description(self):
+        self.to_body()
+        (self.dir / "pr-write.md").unlink()
+        out = self.next(0)
+        self.assertTrue((self.dir / "pr-write.md").exists())
+        self.assertIn(f"fill in {self.dir / 'pr-write.md'}", out["ACTION"])
+        self.fill_write()
+        self.after(out)
+        self.assertEqual(self.state()["phase6"]["pr"], 12)
+
+    def test_a_description_from_before_the_digest_is_generated_again_before_publish(self):
+        # A run in flight whose description was generated before pr-body.md
+        # had a digest: `next` generates it again rather than publish it.
+        self.to_body()
+        state = self.state()
+        del state["phase6"]["generated"]
+        self.write_state(state)
+        r = self.autodev("pr", "publish", "--dir", self.dir)  # never on trust
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("EDITED", r.stdout + r.stderr)
+        out = self.next(0)
+        self.assertIn("generated", self.state()["phase6"])
+        self.assertNotIn("edited", self.state()["phase6"])  # not counted as an edit
+        self.assertIn("generated before this version", self.state()["notes"][-1]["text"])
+        self.fill_write()
+        self.after(out)
+        self.assertEqual(self.state()["phase6"]["pr"], 12)
+
+    def test_an_unreadable_pr_body_is_could_not_run_and_generated_again(self):
+        self.to_body()
+        body = self.dir / "pr-body.md"
+        body.write_bytes(b"\xff\xfe not text")
+        r = self.autodev("pr", "publish", "--dir", self.dir)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("could not read the generated PR description", r.stdout + r.stderr)
+        self.assertNotIn("publish_attempt", self.state()["phase6"])
+        out = self.next(0)
+        self.assertIn("Checked at commit", body.read_text())
+        self.fill_write()
+        self.after(out)
+        self.assertEqual(self.state()["phase6"]["pr"], 12)
+
+    def test_a_marker_in_what_the_orchestrator_wrote_is_refused(self):
+        # An evidence-block marker in the Summary would move where the block
+        # starts: refused, and the orchestrator's to fix.
+        self.to_body()
+        self.fill_write("Due dates.\n<!-- auto-dev:evidence -->")
+        r = self.autodev("pr", "publish", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("own `<!-- auto-dev… -->` markers", r.stdout)
+        self.assertTrue(self.state()["phase6"]["publish_attempt"].get("own"))
+
+    def edit_body(self):
+        """Edit pr-body.md, the script's text, and have `pr publish` refuse it."""
+        body = self.dir / "pr-body.md"
+        body.write_text(body.read_text().replace("### Quality gate\n",
+                                                 "### Quality gate\nAll green.\n", 1))
+        r = self.autodev("pr", "publish", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("EDITED", r.stdout + r.stderr)
+
+    def test_a_pr_body_edited_again_after_it_was_generated_again_stops(self):
+        self.to_body()
+        self.fill_write()
+        self.edit_body()
+        out = self.next(0)  # generated again, once
+        self.assertIn(str(self.dir / "pr-write.md"), out["ACTION"])
+        self.fill_write()
+        self.edit_body()
+        out = self.next(4)  # not a third time
+        self.assertIn("was changed again", " ".join(out["REPORT"]))
+        self.resume()  # whatever edited it is gone: generated again
+        out = self.next(0)
+        self.assertIn(str(self.dir / "pr-write.md"), out["ACTION"])
+        self.fill_write()
+        self.after(out)
+        self.assertEqual(self.state()["phase6"]["pr"], 12)
+
+    def test_an_edit_after_the_lint_s_write_pass_does_not_earn_another(self):
+        self.to_body()
+        self.fill_write("Details in .auto-dev/PLAN.md.")
+        r = self.autodev("pr", "publish", "--dir", self.dir)
+        self.assertIn("PROBLEMS", r.stdout)
+        self.assertIn(str(self.dir / "pr-write.md"), self.next(0)["ACTION"])  # the one pass
+        self.edit_body()
+        self.assertIn(str(self.dir / "pr-write.md"), self.next(0)["ACTION"])  # generated again
+        self.fill_write("Details in .auto-dev/PLAN.md.")
+        r = self.autodev("pr", "publish", "--dir", self.dir)
+        self.assertIn("PROBLEMS", r.stdout)
+        out = self.next(4)  # the write pass was spent: a stop, not a loop
+        self.assertIn("names a .auto-dev/ path", " ".join(out["REPORT"]))
 
     def merge_ready(self, first=()):
         sha, _ = self.open_pr(first=first)
@@ -3186,7 +3327,7 @@ class ShipTest(NextCase):
         body = self.dir / "pr-body.md"
         text = body.read_text()
         self.assertIn("Follow-up for a separate PR: session token not rotated", text)
-        body.write_text(re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.", text))
+        body = self.written(text)
         r = self.lib("pr-body", "--check", body, "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
@@ -4937,16 +5078,17 @@ class LeanTest(NextCase):
         self.solo()
         out = self.next(0)
         self.assertIn("pr publish", out["ACTION"], json.dumps(out, indent=2))
-        body = self.dir / "pr-body.md"
-        good = body.read_text()
-        body.write_text(good.replace("### Quality gate\n", "### Quality gate\nSee "
-                                     ".auto-dev/lint/TEST.md.\n", 1))
-        r = self.publish_refused()
-        self.assertIn("names a .auto-dev/ path", r.stdout)
+        gh = json.loads((self.tmp / "gh.json").read_text())
+        self.script_gh([{"args": ["pr", "view", "12", "--json", "body"],
+                         "stdout": json.dumps({"body": self.published()})},
+                        {"args": ["pr", "edit", "12"], "exit": 1, "times": 1,
+                         "stderr": "HTTP 422: Validation Failed"}] + gh)
+        r = self.autodev("pr", "publish", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("GitHub did not take the PR", r.stdout + r.stderr)
         out = self.next(4)
         self.assertIn("`pr publish` refused the PR description", " ".join(out["REPORT"]))
-        body.write_text(good)
-        r = self.autodev("override", "retry", "--text", "I fixed the description", "--dir",
+        r = self.autodev("override", "retry", "--text", "GitHub works again", "--dir",
                          self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.refresh_body()  # `next` asks for the publish again, as the stop said
@@ -6244,6 +6386,49 @@ class PublishTest(NextCase):
         lines = " ".join(cmd_pr.review_lines(self.dir, self.state()))
         self.assertIn("Code review (one reviewer)", lines)
 
+    def test_generate_holds_its_own_words_to_the_lint_s_rules(self):
+        # The lint reads only what the orchestrator wrote, so generate checks
+        # what it writes itself: a breach outside what it quotes is a bug,
+        # could not run (exit 2), never published.
+        sha = self.sh("git", "rev-parse", "HEAD", cwd=self.worktree).strip()
+        state = self.state()
+        state["phase6"]["verified_sha"] = sha
+        self.write_state(state)
+        cmd_pr = self.cmd_pr()
+        from lib import state as st
+        from lib.output import Fail
+        real = cmd_pr.NOT_REVIEWED
+        self.addCleanup(setattr, cmd_pr, "NOT_REVIEWED", real)
+        cmd_pr.NOT_REVIEWED = ["Not reviewed yet: the held-out checks run later."]
+        with self.assertRaises(Fail) as raised:
+            cmd_pr.generate(st.load(self.dir), self.dir, sha, reviewed=False)
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("uses a pipeline term: held-out", str(raised.exception))
+        self.assertFalse((self.dir / "pr-body.md").exists())
+        cmd_pr.NOT_REVIEWED = real
+        cmd_pr.generate(st.load(self.dir), self.dir, sha, reviewed=False)
+        self.assertTrue((self.dir / "pr-body.md").exists())
+
+    def test_only_lines_neither_generated_nor_on_the_pr_are_the_orchestrator_s(self):
+        cmd_pr = self.cmd_pr()
+        quoted = "A worker's words naming P1."
+        generated = ("## Summary\n<!-- WRITE: x -->\n\n## Verification\n"
+                     + self.evidence(quoted, person="- [ ] **A check**"))
+        text = generated.replace("<!-- WRITE: x -->", f"Adds due dates.\n{quoted}").replace(
+            "<!-- WRITE: y -->", "Due dates are UTC.").replace("- [ ]", "- [x]")
+        # A generated line copied into a section of its own is the
+        # orchestrator's; a ticked box is no edit.
+        everywhere, block = cmd_pr.by_hand(text, generated)
+        self.assertEqual(everywhere.split("\n"), ["Adds due dates.", quoted,
+                                                  "Due dates are UTC."])
+        self.assertEqual(block, "Due dates are UTC.")
+        # A generated line edited is the orchestrator's too.
+        edited = text.replace(f"### Review\n{quoted}", "### Review\nNow naming P2.")
+        self.assertEqual(cmd_pr.by_hand(edited, generated)[1].split("\n"),
+                         ["Now naming P2.", "Due dates are UTC."])
+        # What the live description already holds is not.
+        self.assertEqual(cmd_pr.by_hand(text, generated, live=text), ("", ""))
+
     def test_a_refresh_keeps_a_checklist_a_person_edited_on_github(self):
         cmd_pr = self.cmd_pr()
         from lib.cmd_ship import lint_body
@@ -6318,6 +6503,7 @@ class PublishTest(NextCase):
                       "<!-- auto-dev:quoted -->", text)
         self.assertIn("expecting the S1 check passes", text)
         written = re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.", text)
+        body = self.dir / "written.md"  # pr-body.md stays as generated
         body.write_text(written)
         r = self.lib("pr-body", "--check", body, "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -6366,6 +6552,7 @@ class PublishTest(NextCase):
         text = body.read_text()
         self.assertIn("[warn] .auto-dev/PLAN.md", text)
         written = re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.", text)
+        body = self.dir / "written.md"  # pr-body.md stays as generated
         body.write_text(written)
         r = self.lib("pr-body", "--check", body, "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -6452,6 +6639,7 @@ class PublishTest(NextCase):
         self.assertIn("1 problem that had to be fixed", text)
         self.assertIn("- `true --ignore .auto-dev/`: passed", text)
         written = re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.", text)
+        body = self.dir / "written.md"  # pr-body.md stays as generated
         body.write_text(written)
         r = self.lib("pr-body", "--check", body, "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -6485,7 +6673,7 @@ class PublishTest(NextCase):
         self.assertEqual(still, [("  - Still open: sorting crashed on a todo with no due "
                                   "date. (`src/sort.ts:4`); shipped at the user's call at "
                                   "the ready-for-review gate")])
-        body.write_text(re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.", text))
+        body = self.written(text)
         r = self.lib("pr-body", "--check", body, "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
@@ -6644,7 +6832,7 @@ class PublishTest(NextCase):
         # no scratch path outside what is quoted, and the lint passes.
         self.assertNotIn(".auto-dev/", block)
         body = self.dir / "pr-body.md"
-        body.write_text(re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.", text))
+        body = self.written(text)
         r = self.lib("pr-body", "--check", body, "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         # A run on other code is not this change's evidence: only this tree's shows.
@@ -6707,9 +6895,7 @@ class PublishTest(NextCase):
         return self.level_body(cell="running system")
 
     def lints(self, text):
-        body = self.dir / "pr-body.md"
-        body.write_text(re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.", text))
-        return self.lib("pr-body", "--check", body, "--dir", self.dir)
+        return self.lib("pr-body", "--check", self.written(text), "--dir", self.dir)
 
     def test_output_from_the_app_never_leaves_its_code_fence(self):
         hostile = ["```", "</details>", "@octocat ping", "# Heading",
@@ -7014,8 +7200,7 @@ class PublishTest(NextCase):
         # A transcript from before `app do` noted each file's hash.
         ran = self.app_ran(files=[("list.png", self.PNG)], hashes={})
         text = self.level_body(cell="running system")
-        body = self.dir / "pr-body.md"
-        body.write_text(re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.", text))
+        body = self.written(text)
 
         def lint():
             return self.lib("pr-body", "--check", body, "--dir", self.dir)
@@ -7220,7 +7405,7 @@ class PublishTest(NextCase):
         # Both conditions are still ticked: a change to confirm is no failure.
         self.assertIn("- [x] **A todo can carry a due date", text)
         body = self.dir / "pr-body.md"
-        body.write_text(re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.", text))
+        body = self.written(text)
         r = self.lib("pr-body", "--check", body, "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
@@ -7230,6 +7415,7 @@ class PublishTest(NextCase):
                                verify="end-to-end")
         body = self.dir / "pr-body.md"
         written = re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.", text)
+        body = self.dir / "written.md"  # pr-body.md stays as generated
         body.write_text(written)
         r = self.lib("pr-body", "--check", body, "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -7366,8 +7552,8 @@ class PublishTest(NextCase):
         self.assertEqual(len(notes), 1, comment[:3000])
         self.assertIn("limit", notes[0])
 
-    def test_cut_regions_stay_exempt_and_each_block_is_moved_once(self):
-        from lib.cmd_ship import unquoted
+    def test_cut_regions_stay_cuttable_and_each_block_is_moved_once(self):
+        from lib.cmd_ship import QUOTED_RE
         wide = " the step ran and passed;" * 10
         short = [f"short {i:04d} ok" for i in range(1, 31)]
         long = [f"long {i:04d} ok:{wide}" for i in range(1, 1201)]
@@ -7377,7 +7563,9 @@ class PublishTest(NextCase):
         self.assertEqual([label for label, _ in moved], ["`check one`: passed",
                                                          "`check two`: passed"])
         self.assertEqual(moved[0][1], [("Output:", long)])  # the full output, not the cut
-        prose = unquoted(cut, digests)
+        # Each region the cut rewrote is trusted, so a later cut may cut it again.
+        prose = QUOTED_RE.sub(lambda m: "" if hashlib.sha256(m.group(0).encode()).hexdigest()
+                              in digests else m.group(0), cut)
         self.assertNotIn("short 0030 ok", prose)
         self.assertNotIn("output in the comment", prose)
         self.assertIn("Due dates sort the list", prose)
@@ -7540,10 +7728,9 @@ class PublishTest(NextCase):
         scoped = ("- `echo some src/b.test.ts tests/a.test.ts tests/held-out-split.test.ts`: "
                   "passed (the change's tests; CI runs the whole check)")
         self.assertIn(scoped, text)
-        sys.path.insert(0, str(SCRIPTS))
-        from lib.cmd_ship import lint_body
-        problems = lint_body(text, self.state())
-        self.assertFalse([p for p in problems if "pipeline term" in p], problems)
+        r = self.lib("pr-body", "--check", self.written(text), "--dir", self.dir)
+        self.assertNotIn("pipeline term", r.stdout + r.stderr)
+        self.assertNotIn("EDITED", r.stdout + r.stderr)
 
     def test_the_pr_body_shows_a_whole_run_as_before_when_ci_is_not_watched(self):
         text = self.gate_on_the_change("none", ("lint", "unit", "checks"))
@@ -7875,23 +8062,27 @@ class TicketTest(NextCase):
         text = body.read_text()
         self.assertIn("## Checklist\n- [ ] I added tests\n- [ ] Docs updated\n"
                       "<!-- WRITE: tick each box", text)
-        text = re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.", text)
-        body.write_text(text.replace("- [ ] Docs updated", "- [x] Docs updated if needed"))
-        r = self.lib("pr-body", "--check", body, "--dir", self.dir)
+        reworded = self.written(text.replace("- [ ] Docs updated",
+                                             "- [x] Docs updated if needed"))
+        r = self.lib("pr-body", "--check", reworded, "--dir", self.dir)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("keep the PR template's items", r.stdout)
+        self.fill_write()
+        write = self.dir / "pr-write.md"
+        filled = write.read_text()
+        write.write_text(filled.replace("- [ ] Docs updated", "- [x] Docs updated if needed"))
         r = self.autodev("pr", "publish", "--dir", self.dir)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("keep the PR template's items", r.stdout)
         self.assertIsNone(self.state()["phase6"].get("pr"))
-        body.write_text(text.replace("- [ ] I added tests", "- [x] I added tests"))
+        write.write_text(filled.replace("- [ ] I added tests", "- [x] I added tests"))
         r = self.autodev("pr", "publish", "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.state()["phase6"]["pr"], 12)
 
     def checklist_on_open_pr(self, live):
         """A reworded checklist published to an open PR whose description is `live`."""
-        _, _, _, body = self.to_body(first=[
+        self.to_body(first=[
             {"args": ["pr", "list"], "stdout": '[{"number": 12}]'},
             {"args": ["pr", "view", "12", "--json", "body"],
              "stdout": json.dumps({"body": live})},
@@ -7900,9 +8091,10 @@ class TicketTest(NextCase):
             "## Checklist\n- [ ] Docs updated\n")
         r = self.lib("pr-body", "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        text = re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.",
-                      body.read_text())
-        body.write_text(text.replace("- [ ] Docs updated", "- [x] Docs in the wiki"))
+        self.fill_write()
+        write = self.dir / "pr-write.md"
+        write.write_text(write.read_text().replace("- [ ] Docs updated",
+                                                   "- [x] Docs in the wiki"))
         return self.autodev("pr", "publish", "--dir", self.dir)
 
     def test_a_person_s_edits_to_a_live_checklist_stand(self):
@@ -7917,6 +8109,63 @@ class TicketTest(NextCase):
         r = self.checklist_on_open_pr("")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("keep the PR template's items", r.stdout)
+
+    def test_a_form_problem_stops_and_only_the_wording_goes_back_to_the_write_step(self):
+        # A checklist reworded is a form problem: the run stops, as before,
+        # rather than spend a write pass on the wrong reason.
+        _, _, out, _ = self.to_body()
+        (self.worktree / "pull_request_template.md").write_text(
+            "## Checklist\n- [ ] Docs updated\n")
+        r = self.lib("pr-body", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.fill_write()
+        write = self.dir / "pr-write.md"
+        write.write_text(write.read_text().replace("- [ ] Docs updated", "- [x] Docs in the wiki"))
+        r = self.autodev("pr", "publish", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertNotIn("own", self.state()["phase6"]["publish_attempt"])
+        out = self.next(4)
+        self.assertIn("keep the PR template's items", " ".join(out["REPORT"]))
+        # So does evidence the description cites that is gone, whatever else it
+        # found: a refusal the wording checks didn't make alone.
+        self.resume()
+        state = self.state()
+        state["phase6"]["publish_attempt"] = {
+            "result": "problems", "seq": state.get("events", 0) + 5,
+            "problems": ["names a .auto-dev/ path, which nobody else can open",
+                         "the evidence for condition 1: list.png is gone"]}
+        self.write_state(state)
+        self.assertIn("list.png is gone", " ".join(self.next(4)["REPORT"]))
+
+    def test_text_the_script_wrote_is_never_refused_by_the_lint(self):
+        # The repo's template names the scratch folder: its words are the
+        # script's (copied from the template), kept and ticked, never refused.
+        # The same words written by the orchestrator still are.
+        _, _, _, body = self.to_body()
+        (self.worktree / "pull_request_template.md").write_text(
+            "## Checklist\n- [ ] Nothing under .auto-dev/ is committed\n")
+        r = self.lib("pr-body", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("- [ ] Nothing under .auto-dev/ is committed", body.read_text())
+        self.fill_write("Nothing under .auto-dev/ is committed.")
+        r = self.autodev("pr", "publish", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("names a .auto-dev/ path", r.stdout)
+        write = self.dir / "pr-write.md"
+        write.write_text(write.read_text().replace(
+            "Nothing under .auto-dev/ is committed.", "Todos can carry a due date.").replace(
+            "- [ ] Nothing under", "- [x] Nothing under"))
+        r = self.autodev("pr", "publish", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("- [x] Nothing under .auto-dev/ is committed", self.published())
+
+    def test_what_the_pr_already_shows_is_not_linted_again(self):
+        # A person's words on GitHub are public already: refusing the refresh
+        # would hide nothing, and only stop the run.
+        r = self.checklist_on_open_pr("## Summary\nBy hand: password=hunter2222\n\n"
+                                      "## Checklist\n- [x] Docs updated in the wiki\n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("By hand: password=hunter2222", self.published())
 
     def test_the_ticket_is_linked_in_the_summary(self):
         self.open_pr()
@@ -8172,11 +8421,10 @@ class InlineCommentsTest(NextCase):
         self.assertIn("`app.ts:40`", comment)
 
     def test_the_publish_output_says_how_findings_were_posted(self):
-        _sha, _url, _out, body = self.to_body(extra=[
+        _sha, _url, _out, _body = self.to_body(extra=[
             {"args": ["api", "--method", "POST"], "stdout": "{}"},
             {"args": ["pr", "comment"], "stdout": "https://x/pull/12#issuecomment-5\n"}])
-        body.write_text(re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.",
-                               body.read_text()))
+        self.fill_write()
         r = self.autodev("pr", "publish", "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("posted", r.stdout)  # the draft opens before any review
@@ -9387,8 +9635,7 @@ class HumanAndMainGateTest(NextCase):
         out = self.next(0)
         body = self.dir / "pr-body.md"
         self.assertIn(f"Checked at commit {head}", body.read_text())
-        body.write_text(re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.",
-                               body.read_text()))
+        self.fill_write()
         self.after(out)
         out = self.next(0)
         self.assertIn("pr publish", out["ACTION"])
@@ -9548,10 +9795,6 @@ class OutsidePushTest(NextCase):
                 self.sh("git", "push", "-q", "-u", "origin", "HEAD", cwd=self.worktree)
                 self.after(out)
             elif "pr publish" in action + " ".join(out.get("AFTER", [])):
-                body = self.dir / "pr-body.md"
-                if body.exists():
-                    body.write_text(re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.",
-                                           body.read_text()))
                 write = self.dir / "pr-write.md"
                 if write.exists() and ShipTest.MARK in write.read_text():
                     sources, mine = write.read_text().split(ShipTest.MARK)
@@ -10048,8 +10291,7 @@ class MovedHeadTest(NextCase):
         out = self.next(0)
         body = self.dir / "pr-body.md"
         self.assertIn(str(body), out["ACTION"], json.dumps(out, indent=2))
-        body.write_text(re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.",
-                               body.read_text()))
+        self.fill_write()
         self.after(out)
         self.pass_must_fix()  # the first pass, after the re-check's commit
         out = self.next(0)
@@ -12772,9 +13014,9 @@ class OverrideShipTest(OverrideCase):
     def test_a_fix_before_the_first_review_still_gets_the_whole_change_reviewed(self):
         # Committed, then a stop before the first review pass (the draft's
         # description refused), and a fix that changes the code.
-        _sha, _url, _out, body = self.to_body()
+        _sha, _url, _out, _body = self.to_body()
         state = self.state()
-        state["phase6"]["publish_attempt"] = {"result": "problems", "problems": ["x"],
+        state["phase6"]["publish_attempt"] = {"result": "refused", "problems": ["x"],
                                               "seq": state.get("events", 0) + 5}
         self.write_state(state)
         n = self.fix(self.next(4), "rename the helper")[1]
@@ -12790,8 +13032,7 @@ class OverrideShipTest(OverrideCase):
         self.sh("git", "push", "-q", "origin", "HEAD", cwd=self.worktree)
         self.after(out)
         out = self.next(0)  # the draft's description, for the new commit
-        body.write_text(re.sub(r"<!-- WRITE: .*?-->", "Todos can carry a due date.",
-                               body.read_text()))
+        self.fill_write()
         sha = self.state()["phase6"]["verified_sha"]
         gh = json.loads((self.tmp / "gh.json").read_text())
         self.script_gh([{"args": ["pr", "view", "12", "--json", "number,url,body"],

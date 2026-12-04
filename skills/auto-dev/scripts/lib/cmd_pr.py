@@ -23,7 +23,18 @@ template's testing heading, the profile's `pr_body.evidence_heading`, or
    (the summary, the Assumptions to check, any section the repo's PR
    template adds and the boxes of its checklist are yours to write), or
    while its lint
-   (cmd_ship.lint_body) finds a problem. The lint also checks the evidence
+   (cmd_ship.lint_body) finds a problem. The lint's wording checks (no
+   `.auto-dev/` path, no path from this machine, nothing that looks like a
+   secret; in the evidence block, no run ID, pipeline term or evidence tier)
+   read only what the orchestrator wrote: the lines of the finished
+   description that are neither pr-body.md's, as generated, nor already on
+   the PR (by_hand, lined up in order with difflib). What the script wrote or
+   quotes (the workers', the reviews' and the user's words, test names,
+   commands and output, condition titles) is never refused; generate holds
+   its own words to the same rules (own_prose_problems: a breach is exit 2).
+   pr-body.md itself is the script's: it must still be the text generated
+   (its digest is in state.json, `phase6.generated`), else nothing is published (EDITED) and
+   `next` generates it again. The lint also checks the evidence
    the description shows from the running application (what `autodev.py app`
    recorded for each condition SPEC_EVAL.md says was exercised there): each
    such condition still has a valid observation on the tree the report
@@ -55,9 +66,14 @@ template's testing heading, the profile's `pr_body.evidence_heading`, or
  - Everything it posts ends with the line `<!-- auto-dev -->`, so `next`
    knows the pipeline wrote it when it reads people's comments.
  - Then it reads the PR back and checks it names the verified commit.
- - A refusal (exit 1) is recorded in state.json as `publish_attempt`, so `next`
-   stops and shows what was wrong instead of asking to publish again (a
-   `resume` lifts that stop). gh failing before GitHub answered (signed out,
+ - A refusal (exit 1) is recorded in state.json as `publish_attempt`. `next`
+   sends a WRITE line left, a section of pr-write.md it can't place or a lint
+   refusal only the wording checks made (`own` in the attempt: all in what the
+   orchestrator wrote) back to the write step once,
+   generates an edited pr-body.md again (once per commit: edited again, it
+   stops), and otherwise stops and shows what
+   was wrong instead of asking to publish again (a `resume` lifts that
+   stop). gh failing before GitHub answered (signed out,
    offline, a 5xx) is exit 2 and is not recorded: run it again once gh works.
 
  - With `pr_review.inline_comments: true` in .auto-dev.yml, the first publish
@@ -74,13 +90,16 @@ Exit codes:
        when output was cut to fit)
     1  refused: a WRITE line is left; pr-write.md lost its mark line, or a
        heading in it is not one it was written with, or leaves a section
-       unwritten; the lint failed (evidence from the running application
-       that is missing, changed or for other code included); the title is
-       still its `<title>` placeholder; or GitHub did not take it
-    2  could not run (no state, no description generated yet, gh missing, signed
-       out or offline, or the PR could not be read back)
+       unwritten; the lint failed (in what the orchestrator wrote, or
+       evidence from the running application that is missing, changed or
+       for other code); pr-body.md is not the text generated (EDITED); the
+       title is still its `<title>` placeholder; or GitHub did not take it
+    2  could not run (no state, no description generated yet or pr-body.md
+       unreadable, gh missing, signed out or offline, or the PR could not be
+       read back)
 """
 
+import difflib
 import hashlib
 import json
 import os
@@ -154,8 +173,8 @@ MARKER = "<!-- auto-dev -->"
 # Around what a description quotes word for word (test names, commands, their
 # output, and what the workers wrote: the coder's Expected line, plain words
 # and reasons, each check for a person, the reviews' reasons and open findings):
-# what the lint skips inside a region generate() wrote is listed at QUOTED_RE
-# in cmd_ship.
+# `pr publish` cuts output only inside a region generate() wrote (QUOTED_RE in
+# cmd_ship). The lint reads none of what generate() wrote (by_hand).
 # The opening marker ends the line before the quote, so it doesn't split the
 # list item's paragraph on GitHub.
 QUOTE_OPEN, QUOTE_CLOSE = "<!-- auto-dev:quoted -->", "  <!-- /auto-dev:quoted -->"
@@ -334,22 +353,24 @@ def generate(state, ad, sha, reviewed=True, ready=True):
     body.text(MARKER)
     text, comment = fit(body, sha)
     text, comment = clean(text, wt), clean(comment, wt)
+    # The lint no longer reads this text (by_hand), so generate holds its own
+    # words to the rules: a breach is a bug here, never published.
+    wrong = own_prose_problems(text, state, conditions, ad, wt)
+    if wrong:
+        raise Fail("the PR description generate wrote breaks its own wording rules "
+                   "outside what it quotes (a bug in auto-dev; nothing was written): "
+                   + "; ".join(wrong), CANNOT_RUN, "ERROR")
     from .cmd_ship import quoted_digests
+    # The output blocks `pr publish` may cut to fit (cut_output).
     state.setdefault("phase6", {})["quoted"] = sorted(quoted_digests(text))
+    # What this function wrote, word for word: `pr publish` lints only the
+    # lines of the finished description that are not this text (by_hand), and
+    # refuses a pr-body.md that is no longer it (read_generated).
+    state["phase6"]["generated"] = digest(text)
+    state["phase6"].pop("verbatim", None)  # what the lint skipped before 6.0
     # The evidence files the description was generated from: `pr publish`
     # refuses once they are no longer these (evidence_problems).
     state["phase6"]["evidence"] = evidence_stamp(running)
-    # What generate copies word for word outside a region, as it shows it: a
-    # checkbox's title (PLAN.md's own words, kept outside so ticking it leaves
-    # the region whole) and each gate command (a scoped check's as its report
-    # holds it, on the change's test files), as clean() left it in the text.
-    # The lint skips each one.
-    copied = {f"**{t}**" for c in conditions for t in (c["text"], c["edge"]) if t} | \
-        {f"`{cmd_run.with_args(g['command'], ())}`"
-         for g in state["settings"].get("gate", [])} | \
-        {f"`{ran}`" for ran in scoped_commands(ad, state)}
-    state["phase6"]["verbatim"] = sorted(
-        {s for s in (clean(x, wt) for x in copied) if s.strip("*`") and s in text})
     # The headings pr-write.md is written with: splice takes no others.
     state["phase6"]["slots"] = [h or PREAMBLE for h, b in split_sections(text)
                                 if WRITE_RE.search(b)]
@@ -370,12 +391,51 @@ def generate(state, ad, sha, reviewed=True, ready=True):
     return path
 
 
+def own_prose_problems(text, state, conditions, ad, wt):
+    """What the lint's wording checks (cmd_ship.wording_problems) find in the
+    words generate() writes itself: its evidence block without the regions it
+    quotes word for word (the workers', the reviews' and the user's words, test
+    names, commands and output) and without what it copies from elsewhere as
+    it stands (each condition's title and edge, each gate command and the
+    scoped form a lint report holds, the base branch's name). The rest of the
+    description is the repo's template, the WRITE lines and the ticket link."""
+    from .cmd_ship import QUOTED_RE, wording_problems
+    found = EVIDENCE_RE.search(text)
+    if not found:
+        return []
+    prose = QUOTED_RE.sub("", found.group(0))
+    copied = {f"**{t}**" for c in conditions for t in (c["text"], c["edge"]) if t} | \
+        {f"`{cmd_run.with_args(g['command'], ())}`"
+         for g in state["settings"].get("gate", [])} | \
+        {f"`{ran}`" for ran in scoped_commands(ad, state)} | \
+        {f"`{state['repo'].get('base', '')}`"}
+    for part in sorted({clean(x, wt) for x in copied}, key=len, reverse=True):
+        if part.strip("*`"):
+            prose = prose.replace(part, " ")
+    return wording_problems(prose, prose, state)
+
+
+def scoped_commands(ad, state):
+    """The command each gate check run on the change's tests ran, as its lint
+    report holds it (quality_gate shows it in place of the profile's)."""
+    out = []
+    for check in state["settings"].get("gate", []):
+        path = ad / "lint" / check.get("report", "")
+        if not path.is_file():
+            continue
+        found = art.lint_report(path)
+        if found["status"] != "skipped" and found["command"] and \
+                found["scope"].startswith(art.SCOPED_PREFIX):
+            out.append(found["command"])
+    return out
+
+
 def evidence(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows, ev, old,
              cut, running, reviewed, ready):
     """The evidence block: the same in every repo, between EVIDENCE_OPEN and
     EVIDENCE_CLOSE, under whichever heading the description gives it. `pr
-    publish` replaces it whole on a refresh (merge_live); the lint's wording
-    checks read only it (cmd_ship.lint_body)."""
+    publish` replaces it whole on a refresh (merge_live); the lint's ID, term
+    and tier checks read only what the orchestrator wrote in it (cmd_ship.lint_body)."""
     body.text(EVIDENCE_OPEN)
     body.text(H_ACCEPTANCE)
     if ev is None:
@@ -469,8 +529,8 @@ def write_slots(text, ad, task, guidance=()):
 def splice_written(text, ad, slots=None):
     """The description with each section pr-write.md holds below SLOTS_MARK put
     in place of the section of the same heading (in order, when a heading
-    repeats) that still holds a WRITE line; one already written in pr-body.md
-    by hand stands. Refused (UNWRITTEN, so the
+    repeats) that holds a WRITE line (`pr publish` takes pr-body.md only as
+    generate() wrote it: read_generated). Refused (UNWRITTEN, so the
     orchestrator fixes pr-write.md) when the mark line is gone, text sits
     between it and the first heading, a heading there is not one pr-write.md
     was written with (`slots`, saved by generate), or a section still holding
@@ -556,6 +616,7 @@ SUMMARY_WRITE = ("<!-- WRITE: what changed and why, 2–4 sentences, drawn from 
                  "Context -->")
 HEADING_RE = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$")
 BOX_RE = re.compile(r"^\s*[-*] \[[ xX]\]\s+")
+BOX_MARK_RE = re.compile(r"^(\s*[-*] )\[[ xX]\]")
 COMMENT_RE = re.compile(r"<!--(.*?)-->", re.DOTALL)
 FENCE_RE = re.compile(r"^\s{0,3}(```|~~~)")
 HINT_LIMIT = 200
@@ -777,9 +838,9 @@ def cut_output(text, sha, digests):
     is, until it fits; then, if every block is cut and it is still over, the
     longest are replaced whole by the line saying they are in the output
     comment. `moved` is [(label, the block's full runs)] in the order cut, for
-    the comment. `digests` gains each rewritten region's digest, so the lint
-    still skips what it quotes. A text still over the limit comes back as far as
-    it was cut: the lint refuses it."""
+    the comment. `digests` gains each rewritten region's digest, so a later
+    cut may cut it again. A text still over the limit comes back as far as it
+    was cut: the lint refuses it."""
     trusted, moved, trimmed, whole = set(digests), [], 0, 0
     short = sha[:12]
     note = TRIMMED_NOTE.format(tail=TAIL, short=short)
@@ -1263,8 +1324,8 @@ def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha, running=No
                     waived=False, show_output=True, diff=()):
     checks = [r for r in rows if r["#"].strip() == cond["id"]]
     plain = (row or {}).get("In plain words", "").strip() if row else ""
-    # The coder's own words (`In plain words`) go inside the quoted region:
-    # they may name a condition ID, and the lint would refuse them there.
+    # The coder's own words (`In plain words`) go inside the quoted region,
+    # quoted as it wrote them.
     if verdict == "met":
         body.text(f"- [x] **{cond['text']}**")
         start = body.quote()
@@ -1700,7 +1761,8 @@ def person_checks(manual, na_rows, ev, conditions):
 def quoted_lines(body, lines):
     """Lines that carry the coder's own words (its reasons, which may name a
     condition or finding ID), inside a quoted region. The marker gets its own
-    line: on the heading above, it would hide the heading from the lint."""
+    line: on the heading above, it would hide the heading from the lint's
+    strict-heading check."""
     if not lines:
         return
     body.text(QUOTE_OPEN)
@@ -1795,21 +1857,6 @@ def mutation_counts(ev):
     return caught + counts.get("survived", 0), caught
 
 
-def scoped_commands(ad, state):
-    """The command each gate check run on the change's tests ran, as its lint
-    report holds it (quality_gate shows it in place of the profile's)."""
-    out = []
-    for check in state["settings"].get("gate", []):
-        path = ad / "lint" / check.get("report", "")
-        if not path.is_file():
-            continue
-        found = art.lint_report(path)
-        if found["status"] != "skipped" and found["command"] and \
-                found["scope"].startswith(art.SCOPED_PREFIX):
-            out.append(found["command"])
-    return out
-
-
 def quality_gate(body, ad, state):
     base_signed = overrides.base_same(state)
     for check in state["settings"].get("gate", []):
@@ -1868,7 +1915,7 @@ def review_lines(ad, state, ready=True):
         opened, fixed = (counts.groups() if counts else ("0", "0"))
         total = int(opened) + int(fixed)
         # The reviewers' words (the confidence reason, each open finding) are
-        # quoted: they may name a finding ID, which the lint refuses elsewhere.
+        # quoted, as they wrote them: they may name a finding ID.
         problems = "problem" if total == 1 else "problems"
         lead = f"{reason}. " if reason else ""
         out += [f"- {label} — confidence {level.group(1) if level else 'unknown'}: "
@@ -2013,15 +2060,18 @@ def publish(args):
         raise
 
 
-def note_attempt(args, state, token, problems):
-    """Record a refused publish, for `next` (it stops on it)."""
+def note_attempt(args, state, token, problems, own=False):
+    """Record a refused publish, for `next`. `own`: every problem is in what
+    the orchestrator wrote (the lint's wording checks), so `next` sends it back
+    to the write step once; any other refusal stops."""
     state.setdefault("phase6", {})["publish_attempt"] = {
-        "result": token.lower(), "problems": problems, "seq": st.seq(state)}
+        "result": token.lower(), "problems": problems, "seq": st.seq(state),
+        **({"own": True} if own else {})}
     st.save(args.dir, state)
 
 
 def publish_body(args, state):
-    from .cmd_ship import lint_body
+    from .cmd_ship import lint_parts
     p6 = state.setdefault("phase6", {})
     wt, ad = state["worktree"], Path(state["artifact_dir"])
     sha, body = p6.get("verified_sha"), p6.get("body") or {}
@@ -2029,7 +2079,8 @@ def publish_body(args, state):
         raise Fail("no description generated for the verified commit: run "
                    "`autodev.py next`", CANNOT_RUN, "ERROR")
     path = Path(body["path"])
-    text = splice_written(path.read_text(encoding="utf-8"), ad, p6.get("slots"))
+    generated = read_generated(state, path)
+    text = splice_written(generated, ad, p6.get("slots"))
     pr = p6.get("pr") or existing_pr(wt, state["branch"])
     live = ""
     if pr:
@@ -2046,14 +2097,18 @@ def publish_body(args, state):
         raise Fail(f"{where} still holds a `<!-- WRITE: ... -->` line: replace each one "
                    "(the summary, the Assumptions to check, a section or checklist the repo's PR "
                    "template adds) first", FAILED, "UNWRITTEN")
+    # Only what the orchestrator wrote is held to the lint's wording checks:
+    # not what generate() wrote, nor what the PR already shows.
+    own = by_hand(text, generated, live)
     # The sections written since generate() fit it can take it over the limit:
     # cut the output it quotes, and trust the regions the cut rewrote.
     text, moved, digests, (trimmed, whole) = cut_output(text, sha, p6.get("quoted", []))
     p6["quoted"] = sorted(digests)
     # Once the PR has a description, its checklist is the live one: edits stand.
-    problems = lint_body(text, state, checklist=not live.strip())
+    form, wording = lint_parts(text, state, checklist=not live.strip(), own=own)
+    problems = form + wording
     if problems:
-        note_attempt(args, state, "PROBLEMS", problems)
+        note_attempt(args, state, "PROBLEMS", problems, own=not form)
         emit(args.json, "PROBLEMS", f"{len(problems)} problem(s); nothing published",
              problem=problems)
         return FAILED
@@ -2114,6 +2169,65 @@ def publish_body(args, state):
     emit(args.json, "PUBLISHED", f"PR #{pr}", url=live.get("url", ""), commit=sha,
          inline_comments=inline, output_cut=cut)
     return 0
+
+
+def read_generated(state, path):
+    """pr-body.md as generate() wrote it. Refused (EDITED, which `next` answers
+    by generating it again) once it is no longer that text, or with no digest
+    of it in state.json (a description generated before 6.0): the orchestrator
+    writes only pr-write.md, and an edit of the script's own text is never
+    published, linted or not. Could not run (exit 2) when it can't be read."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise Fail(f"could not read the generated PR description {path}: {exc}. Run "
+                   "`autodev.py next`, which generates it again", CANNOT_RUN,
+                   "ERROR") from None
+    if digest(text) != (state.get("phase6") or {}).get("generated"):
+        raise Fail(f"{path} is not the description `next` generated (it was edited, or "
+                   "generated by an older version): nothing was published. Run "
+                   f"`autodev.py next`, which generates it again; write only in "
+                   f"{Path(path).parent / WRITE_FILE}", FAILED, "EDITED")
+    return text
+
+
+def body_edited(state, path):
+    """Whether the description generated last is not pr-body.md as it stands
+    (read_generated would refuse it): `next` generates it again."""
+    try:
+        read_generated(state, path)
+    except Fail:
+        return True
+    return False
+
+
+def by_hand(text, generated, live=""):
+    """(everywhere, inside the evidence block): the lines of `text`, the
+    finished description, that are neither generate()'s (`generated`) nor the
+    live description's (`live`, already on the PR), each joined by newlines:
+    what the orchestrator wrote in pr-write.md, which the lint's wording
+    checks read (cmd_ship.lint_body). A line counts as generated or live only
+    where it lines up with that text, in order (difflib), so a generated line
+    the orchestrator edited, or copied into a section of its own, is its own;
+    a box ticked or unticked is no edit (a checklist item keeps its words)."""
+    lines = text.split("\n")
+    mine = [True] * len(lines)
+
+    def boxes_open(part):
+        return [BOX_MARK_RE.sub(r"\1[ ]", ln) for ln in part.split("\n")]
+    shown = boxes_open(text)
+    for other in (generated, live):
+        if not other:
+            continue
+        matcher = difflib.SequenceMatcher(None, boxes_open(other), shown, autojunk=False)
+        for match in matcher.get_matching_blocks():
+            mine[match.b:match.b + match.size] = [False] * match.size
+    found = EVIDENCE_RE.search(text)
+    first = text.count("\n", 0, found.start()) if found else len(lines)
+    last = text.count("\n", 0, found.end()) if found else -1
+    return ("\n".join(ln for ln, m in zip(lines, mine) if m),
+            "\n".join(ln for i, (ln, m) in enumerate(zip(lines, mine))
+                      if m and first <= i <= last))
 
 
 # ---------------------------------------------------------------- inline findings

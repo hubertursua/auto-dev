@@ -139,7 +139,11 @@ again, which observes the running application anew; when it fails again after
 that, a sign-off publishes the description with those conditions marked as
 not verified against the running system. A description generated for an open
 PR is published before the run goes on: one `pr publish` refused, or never ran
-on, is asked for again.
+on, is asked for again. The lint's wording checks read only what the
+orchestrator wrote, so a refusal they alone made, like a WRITE line left, goes
+back to the write step once; a form problem stops; a
+pr-body.md that is no longer the text generated is generated again, once per
+commit (edited again, it stops), and keeps a write pass already spent.
 
 A follow-up job that builds on a worker's own last one may go to that worker
 rather than a fresh one (`continue_workers`, on unless .auto-dev.yml sets it
@@ -4288,42 +4292,82 @@ def body_step(c, sha):
                       "the description again and publishes it.")],
                     "the running-system evidence keeps changing", retry={"lift": True},
                     no_signoff="nothing says which evidence is the run's", number=None)
+    # pr-body.md is the script's: one edited by hand (or generated before 6.0,
+    # with no digest) is generated again, never published. Edited a second
+    # time for the same commit (since a resume or a retry), it stops: generating
+    # it again would only be edited again.
+    edited = bool(body) and cmd_pr.body_edited(c.state, body.get("path", ""))
+    hand = edited and "generated" in c.p6  # an edit, not a description from before 6.0
+    # The sections the orchestrator writes, gone: generated again with it.
+    lost = bool(body) and not (Path(body.get("path", "")).parent / "pr-write.md").exists()
+    last = c.p6.get("edited") or {}
+    if hand and last.get("sha") == sha and last.get("seq", 0) > c.resumed():
+        return stop([(f"{body.get('path')} was changed again after `next` generated it "
+                      "again: it is the script's, and nothing was published. The "
+                      "orchestrator writes only "
+                      f"{Path(body.get('path', '')).parent / 'pr-write.md'}. Tell the "
+                      "user, and find what edits the file."),
+                     ("Once nothing edits it, `auto-dev continue` generates the "
+                      "description again and publishes it.")],
+                    "pr-body.md keeps being edited", retry={"lift": True},
+                    no_signoff="the script's text is never published edited", number=None)
     if body.get("sha") != sha or body.get("reviewed") != reviewed or \
             bool(body.get("ready")) != ready or triage_seq(c) > body.get("seq", 0) or \
-            reported_again(c, body) or moved:
+            reported_again(c, body) or moved or edited or lost:
         c.would("generate the PR description for the verified commit",
-                "the commit is pushed: the PR opens next" if reviewed is None else
+                "pr-body.md is not the text generated: it is generated again" if edited
+                else "pr-write.md is gone: the description is generated again" if lost
+                else "the commit is pushed: the PR opens next" if reviewed is None else
                 "the reviews have settled: the PR's description gets them")
+        if hand:
+            st.add_note(c.state, f"{body.get('path')} was not the text generated (edited "
+                        "by hand?): generated again; the orchestrator writes only "
+                        "pr-write.md")
+        elif edited:
+            st.add_note(c.state, f"{body.get('path')} was generated before this version "
+                        "(it has no digest): generated again")
         path = cmd_pr.generate(c.state, c.ad, sha, reviewed=reviewed is not None,
                                ready=ready)
+        # Generated again over an edit, for the same commit: the write pass it
+        # already had (S30's once) stays spent.
+        kept = {"rewrite": body["rewrite"]} if hand and body.get("sha") == sha and \
+            "rewrite" in body else {}
         body = {"sha": sha, "path": str(path), "seq": c.seq(), "reviewed": reviewed,
                 "ready": ready, "report": cmd_work.digest(c.ad / "SPEC_EVAL.md"),
-                **({"evidence_moved": True} if again else {})}
+                **({"evidence_moved": True} if again else {}), **kept}
+        if hand:
+            c.p6["edited"] = {"sha": sha, "seq": c.seq()}
         c.p6["body"] = body
         c.dirty = True
     attempt = c.p6.get("publish_attempt")
     if attempt and attempt["seq"] > max(body["seq"], c.resumed()):
-        # A WRITE line left (or a title left as its placeholder) goes back to
-        # the write step once; anything else stops.
-        if attempt["result"] != "unwritten" or \
+        # A WRITE line left (or a title left as its placeholder), or a lint
+        # problem found only by the wording checks on the lines the
+        # orchestrator wrote (cmd_pr.by_hand), goes back to the write step
+        # once: it is the orchestrator's to fix in pr-write.md. Anything else
+        # stops: a form problem (on an open PR, pr-write.md reaches only the
+        # Assumptions to check), the evidence, GitHub, an edit.
+        writable = attempt["result"] == "unwritten" or \
+            (attempt["result"] == "problems" and attempt.get("own"))
+        if not writable or \
                 body.get("rewrite", attempt["seq"]) != attempt["seq"]:
             return stop([(f"`pr publish` refused the PR description "
                           f"({attempt['result']}). Tell the user what it found:"),
                          *attempt.get("problems", []),
-                         (f"The description is {body['path']}"
-                          + (f", and the sections the orchestrator writes are in "
-                             f"{Path(body['path']).parent / 'pr-write.md'}"
-                             if (Path(body['path']).parent / 'pr-write.md').exists()
-                             else "")
-                          + ". Once the cause is fixed (the description edited, or "
-                          "GitHub working again), `auto-dev continue` publishes it "
-                          "again.")],
+                         (f"The sections the orchestrator writes are in "
+                          f"{Path(body['path']).parent / 'pr-write.md'} (the rest of the "
+                          "description is the script's, never edited). Once the cause "
+                          "is fixed (those sections corrected, or GitHub working "
+                          "again), `auto-dev continue` publishes it again.")],
                         "pr publish was refused", retry={"lift": True},
                         no_signoff="the PR description must pass its checks", number=None)
         if "rewrite" not in body:
             body["rewrite"] = attempt["seq"]
             c.dirty = True
-        return write_body(c, body, "the description still holds a WRITE line",
+        return write_body(c, body, "the description still holds a WRITE line"
+                          if attempt["result"] == "unwritten" else
+                          "the lint found a problem in what the orchestrator wrote: "
+                          + "; ".join(attempt.get("problems", [])),
                           refused=attempt.get("problems"))
     if c.p6.get("pr") and (body.get("published_seq") or 0) < body["seq"]:
         return action(f"publish the refreshed PR body: run `{c.cmd('pr', 'publish')}`",
@@ -4415,10 +4459,11 @@ def evidence_stop(c, problems, bad):
 
 
 def write_body(c, body, rule, refused=None):
+    # pr-write.md is always there: body_step generates the description again
+    # when it is gone.
     slots = Path(body["path"]).parent / "pr-write.md"
     target = (f"{slots}, the sections you write of the PR body {body['path']} "
-              "(don't read that file: pr publish puts them in)" if slots.exists() else
-              f"the PR body {body['path']}")
+              "(don't read or edit that file: pr publish puts them in)")
     settings = c.state.get("settings") or {}
     form = str(settings.get("pr_title_format") or "").strip()
     # The PR is opened with a title of its own when the repo's convention for

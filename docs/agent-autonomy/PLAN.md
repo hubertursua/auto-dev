@@ -395,6 +395,46 @@ inventory rows it touches, since line numbers move.
      none; `n/a` in `next` is none.
 8. **C10: the PR body's lint checks only what the orchestrator writes.** Text
    `pr generate` produces or quotes is never refused by `pr publish`.
+   - As built: generate records the sha256 of `pr-body.md` as written
+     (`phase6.generated`), and `pr publish` takes it only while it is that
+     text; an edited `pr-body.md` (or one from before this change, with no
+     digest) is refused (`EDITED`, exit 1), and `next` generates it again,
+     with a note, before the write step; edited again for the same commit
+     (since a resume or retry) it stops (`phase6.edited`), and a write pass
+     already spent carries over to the description generated again. The lint's wording checks (a
+     `.auto-dev/` path, the worktree's or home path, a secret anywhere; a run
+     ID, pipeline term or evidence tier inside the evidence block) read only
+     what the orchestrator wrote: the lines of the finished description,
+     before the output cut, that line up (difflib, in order, a box's tick
+     ignored) with neither `pr-body.md` nor the live description already on
+     the PR (`cmd_pr.by_hand`). A generated line the orchestrator edits or
+     copies into its own section is its own; text already on the PR (a
+     person's edit on GitHub) is not linted again. The form checks (length,
+     evidence block and strict headings, `Checked at commit`, the attribution,
+     the not-verified lines and list, the template checklist's items, the
+     running-app evidence) still read the whole description: untouched
+     generated text always passes them. The quoted-region and `verbatim`
+     exemptions are gone from the lint (`phase6.verbatim` is dropped; the
+     quoted digests stay, for the output cut). They moved into generate
+     itself (`own_prose_problems`): its evidence block, without the regions
+     it quotes and what it copies as it stands (condition titles and edges,
+     gate commands and their scoped forms, the base branch), is held to the
+     wording checks, and a breach is exit 2 (a bug, never written). The rest
+     of the description is the repo's template, so it isn't checked there. A refusal only the wording
+     checks made (`publish_attempt.own`), like a WRITE line left, now goes
+     back to the write step once (S30) before it stops; a form problem (the
+     evidence included) stops as before, since on an open PR `pr-write.md`
+     reaches only the Assumptions to check. The length check still counts the whole description,
+     since GitHub's limit does; generated text that can't fit with every
+     output block moved already fails at generate (`TOO-LONG`), so at publish
+     only text written since (or on GitHub) takes it over. A line holding one
+     of the description's own markers (`<!-- auto-dev…`) in what the
+     orchestrator wrote is refused (it would move the evidence block's or a
+     quoted region's bounds). Limit: a live description from before 5.3 has
+     its Assumptions moved into the evidence block by `merge_live`; those
+     moved lines may not line up with the live text in order, so they can be
+     read as the orchestrator's and linted. No 6.0 run publishes over such a
+     description except an old PR it adopts.
 9. **D11: contract questions at the ready-for-review gate.** The coder's
    changes to checks and conditions (item 3), a spec problem the reviewer
    raises, and the planner's chosen reading of an ambiguous condition become

@@ -156,14 +156,16 @@ ID_DEF_RE = re.compile(rf"^\s*\|\s*({ID_FORM})\s*\||^#+\s*({ID_FORM})\b|"
 ID_SOURCES = ("PLAN.md", "acceptance/MANIFEST.md", "SPEC_EVAL.md", "CODE_REVIEW.md",
               "SECURITY_REVIEW.md")
 ID_USE_RE = re.compile(rf"(?<![\w/.-])({ID_FORM})(?![\w-])")
-# A region the PR description quotes word for word (cmd_pr.QUOTE_OPEN). Its
-# test names, commands and output, and the workers' words, may carry an ID or a
-# .auto-dev/ path the lint would refuse, and nobody may edit them, so the ID,
-# .auto-dev/ path, term and tier checks skip a region generate() recorded
-# (phase6.quoted holds each one's digest), and each title or command it copied
-# outside one (phase6.verbatim). The other checks still run.
+# A region the PR description quotes word for word (cmd_pr.QUOTE_OPEN): its
+# test names, commands and output, and the workers' words. `pr publish` cuts
+# the output blocks only in a region generate() recorded (phase6.quoted holds
+# each one's digest). The lint reads none of what generate() wrote
+# (cmd_pr.by_hand), quoted or not.
 QUOTED_RE = re.compile(r"<!-- auto-dev:quoted -->\n.*?^ *<!-- /auto-dev:quoted -->$",
                        re.MULTILINE | re.DOTALL)
+# A marker of the description's own (cmd_pr: the evidence block's, a quoted
+# region's, the closing `<!-- auto-dev -->`), which the orchestrator never writes.
+MARKER_LINE_RE = re.compile(r"<!--\s*/?auto-dev\b")
 # How the acceptance section of a draft opened with no evidence starts
 # (cmd_pr.not_verified writes it).
 NOT_VERIFIED_YET = "Not verified yet. The tests for these requirements"
@@ -871,31 +873,44 @@ def note_merge(args, state, result):
     st.save(args.dir, state)
 
 
-def lint_body(text, state, checklist=True):
-    """The problems in a PR description, which `pr publish` refuses.
+def lint_body(text, state, checklist=True, own=None):
+    """The problems in a PR description, which `pr publish` refuses: its form
+    problems, then its wording problems (lint_parts)."""
+    form, wording = lint_parts(text, state, checklist, own)
+    return form + wording
 
-    Everywhere: over 60,000 characters (`pr publish` cuts the quoted command
-    output first, so only text written by hand is left to shorten), the
-    attribution line missing, a `.auto-dev/` path, an absolute worktree or
-    home path, or something that looks like a secret; and, with
-    `checklist`, a checklist from the repo's PR template that lost its items
-    (off once the PR is open, where a person may have edited it on GitHub).
-    In the evidence block only (cmd_pr.evidence, between its markers; the
-    rest of the description is the repo's form): the block missing, a
-    strict heading missing, `Checked at commit <sha>` not naming the verified
-    commit, one of the run's own condition, finding or mutant IDs,
-    "held-out" / "fail-to-pass" / "pass-to-pass", an evidence tier used as
-    one; or lacking the "Not verified against the running system" line
-    generate wrote for a condition SPEC_EVAL.md's Level column marks so, or
-    that condition's item in the list of the same name; or citing evidence
-    from the running application that is no longer there
+
+def lint_parts(text, state, checklist=True, own=None):
+    """(form problems, wording problems) in a PR description.
+
+    `own` is (everywhere, inside the evidence block): the text the
+    orchestrator wrote, which `pr publish` reads off the finished description
+    as the lines that are neither generate()'s nor already on the PR
+    (cmd_pr.by_hand); None holds the whole description to the wording checks.
+    The wording checks read only that text, so what generate() wrote or quotes
+    (the workers', the reviews' and the user's words, test names, commands and
+    their output, condition titles) is never refused. They find, anywhere in
+    it, a `.auto-dev/` path, an absolute worktree or home path, or something
+    that looks like a secret; and inside the evidence block (the Assumptions
+    to check), one of the run's own condition, finding or mutant IDs,
+    "held-out" / "fail-to-pass" / "pass-to-pass", or an evidence tier used as
+    one.
+
+    The whole description is checked for its form, which only an edit can
+    break: over 60,000 characters (`pr publish` cuts the quoted command output
+    first, so only text written by hand is left to shorten), the attribution
+    line missing; with `checklist`, a checklist from the repo's PR template
+    that lost its items (off once the PR is open, where a person may have
+    edited it on GitHub); and in the evidence block (cmd_pr.evidence, between
+    its markers; the rest of the description is the repo's form): the block
+    missing, a strict heading missing, `Checked at commit <sha>` not naming
+    the verified commit; lacking the "Not verified against the running
+    system" line generate wrote for a condition SPEC_EVAL.md's Level column
+    marks so, or that condition's item in the list of the same name; or
+    citing evidence from the running application that is no longer there
     (cmd_pr.evidence_problems: a condition the report says was exercised with
     no valid `autodev.py app` observation on the report's tree, an output or
-    listed file gone or changed since the description was generated).
-    The ID, `.auto-dev/` path, term and tier checks skip what generate quoted
-    word for word between `<!-- auto-dev:quoted -->` markers, and the
-    condition titles and gate commands it copies; a quoted region edited
-    since is checked like the rest."""
+    listed file gone or changed since the description was generated)."""
     from .cmd_pr import EVIDENCE_RE, NOT_RUNNING_HEADING, checklist_problems, evidence_problems
     problems = []
     if len(text) > BODY_LIMIT:
@@ -922,31 +937,14 @@ def lint_body(text, state, checklist=True):
     elif checked and verified and not verified.startswith(checked.group(1)):
         problems.append(f"`Checked at commit {checked.group(1)}` is not the verified "
                         f"commit {verified}")
-
-    def prose(part):
-        part = unquoted(part, p6.get("quoted", []))
-        for copied in p6.get("verbatim", []):
-            part = part.replace(copied, " ")
-        return part
-    if ARTIFACTS in prose(text):
-        problems.append("names a .auto-dev/ path, which nobody else can open")
-    words = prose(block)
-    own = run_ids(state.get("artifact_dir"))
-    ids = sorted({m.group(1) for m in ID_USE_RE.finditer(words)} & own)
-    if ids:
-        problems.append(f"uses a condition or finding ID: {', '.join(ids[:5])}")
-    for pattern, what in ((TERMS_RE, "a pipeline term"),
-                          (TIER_RE, "an evidence tier")):
-        hits = sorted({m.group(0) for m in pattern.finditer(words)})
-        if hits:
-            problems.append(f"uses {what}: {', '.join(hits[:5])}")
-    for path, what, whole in ((state["worktree"], "the worktree's absolute path", True),
-                              (os.path.expanduser("~"), "a home directory", False)):
-        if path_shown(text, path, whole):
-            problems.append(f"shows {what}; replace it with `.` or `~`")
-    secrets = looks_secret(text)
-    if secrets:
-        problems.append(f"{len(secrets)} line(s) look like a secret; drop them")
+    mine, words = own if own is not None else (text, block)
+    wording = wording_problems(mine, words, state)
+    # One of the description's own markers in what the orchestrator wrote
+    # would move where the script finds a region (the evidence block's start
+    # or end, a quoted region, the closing line).
+    if own is not None and MARKER_LINE_RE.search(mine):
+        wording.append("holds one of the description's own `<!-- auto-dev… -->` markers: "
+                       "drop it")
     # A description written with no evidence yet lists no verdict.
     # Each line as generate writes it: the words elsewhere (a summary
     # sentence, a reason) don't stand in for a condition's own line.
@@ -969,6 +967,33 @@ def lint_body(text, state, checklist=True):
         problems += evidence_problems(state, state["artifact_dir"])
     if checklist:
         problems += checklist_problems(text, state["worktree"], state.get("settings"))
+    return problems, wording
+
+
+def wording_problems(mine, words, state):
+    """What lint_parts' wording checks find: in `mine` (anywhere), a
+    `.auto-dev/` path, the worktree's or a home path, something that looks
+    like a secret; in `words` (inside the evidence block), one of the run's
+    own IDs, a pipeline term or an evidence tier."""
+    problems = []
+    if ARTIFACTS in mine:
+        problems.append("names a .auto-dev/ path, which nobody else can open")
+    ids = sorted({m.group(1) for m in ID_USE_RE.finditer(words)}
+                 & run_ids(state.get("artifact_dir")))
+    if ids:
+        problems.append(f"uses a condition or finding ID: {', '.join(ids[:5])}")
+    for pattern, what in ((TERMS_RE, "a pipeline term"),
+                          (TIER_RE, "an evidence tier")):
+        hits = sorted({m.group(0) for m in pattern.finditer(words)})
+        if hits:
+            problems.append(f"uses {what}: {', '.join(hits[:5])}")
+    for path, what, whole in ((state["worktree"], "the worktree's absolute path", True),
+                              (os.path.expanduser("~"), "a home directory", False)):
+        if path_shown(mine, path, whole):
+            problems.append(f"shows {what}; replace it with `.` or `~`")
+    secrets = looks_secret(mine)
+    if secrets:
+        problems.append(f"{len(secrets)} line(s) look like a secret; drop them")
     return problems
 
 
@@ -997,14 +1022,6 @@ def quoted_digests(text):
     """The digest of each quoted region in a description generate() wrote."""
     return {hashlib.sha256(m.group(0).encode()).hexdigest()
             for m in QUOTED_RE.finditer(text)}
-
-
-def unquoted(text, digests):
-    """`text` without the quoted regions generate() wrote; a region edited since,
-    or one it did not write, stays and is linted like the rest."""
-    known = set(digests)
-    return QUOTED_RE.sub(lambda m: "" if hashlib.sha256(m.group(0).encode()).hexdigest()
-                         in known else m.group(0), text)
 
 
 def run_ids(artifact_dir):
