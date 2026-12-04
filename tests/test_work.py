@@ -4079,6 +4079,19 @@ class CheckArtifactTest(WorkCase):
         self.assertEqual(self.check("review/pass-1/corrections.md", "Fix the build\n")
                          .returncode, 1)
 
+    def test_a_required_changes_file_may_leave_its_heading_out(self):
+        # Its entries are what the coder acts on; the heading is form (R40).
+        for text in ("1. Guard the sort in src/sort.ts\n", "None.\n",
+                     "# required changes\n1. Guard the sort in src/sort.ts\n"):
+            with self.subTest(text=text):
+                r = self.check("review/security-corrections.md", text)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for text in ("", "# Required changes\n", "Guard the sort\n"):
+            with self.subTest(text=text):
+                r = self.check("review/security-corrections.md", text)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("no numbered entry, and not `None.`", r.stdout)
+
     def test_reports(self):
         review = (FIXTURES / "CODE_REVIEW.md").read_text().format(tree="0" * 40)
         self.assertEqual(self.check("CODE_REVIEW.md", review).returncode, 0)
