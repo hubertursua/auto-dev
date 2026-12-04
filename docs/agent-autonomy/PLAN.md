@@ -233,9 +233,11 @@ inventory rows it touches, since line numbers move.
      read then is exit 2, never none), and as `consented` each manifest it
      changed and each changed CI, lock-file or `.auto-dev.yml` path listed
      under Changed only (made at
-     the user's words, which no script can read). `overrides.beyond_items`
-     gives the lines, leaving out a path no longer in the branch's change
-     (put back since): decisions at the ready-for-review gate, which saves
+     the user's words, which no script can read), and a change to the run's
+     settings (`setting_changes`: each setting's old and new value, shown
+     whatever the branch's change holds). `overrides.beyond_items` gives the
+     lines, leaving out a path no longer in the branch's change (put back
+     since): decisions at the ready-for-review gate, which saves
      `beyond_seen`; at the main gate, a decision for one made since and a
      check line for the rest; and the PR body, in a list of their own after
      the overrides. With #171: `override approve` keeps the proposal
