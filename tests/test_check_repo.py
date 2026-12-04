@@ -501,10 +501,13 @@ class CheckRepoTest(unittest.TestCase):
         self.assertIsNotNone(found, f"{path} has no `## {heading}`")
         return found.group(0)
 
-    def test_the_docs_name_the_add_a_round_answer_and_the_capped_re_spawn(self):
-        label = "Add a round and fix it"
-        self.assertTrue(label in self.section("README.md", "Human gates & integrations"),
-                        f"README.md's Human gates & integrations doesn't name {label!r}")
+    def test_the_docs_say_how_to_add_rounds_at_the_ready_gate_and_the_capped_re_spawn(self):
+        # The ready gate keeps four answers (AskUserQuestion's limit): rounds
+        # to fix what a pass left open are asked for in the user's words.
+        gone = "Add a round and fix it"
+        gates = self.section("README.md", "Human gates & integrations")
+        self.assertIn("ask for more rounds", gates)
+        self.assertNotIn(gone, gates)
         safety = self.section("README.md", "Safety")
         for words in ("250", "120", "result file", "edits"):
             self.assertTrue(words in safety, f"README.md's Safety doesn't say {words!r}")
@@ -513,29 +516,31 @@ class CheckRepoTest(unittest.TestCase):
                             f"README.md's Safety doesn't name {worker!r}")
         tables = "skills/auto-dev/references/tables.md"
         options = self.section(tables, "What each gate option does").splitlines()
-        rows = [i for i, ln in enumerate(options) if ln.startswith("|") and label in ln]
-        self.assertEqual(len(rows), 1, "no single gate-option row for " + label)
-        self.assertIn("budget raise --by 1", options[rows[0]])
+        self.assertFalse([ln for ln in options if gone in ln])
+        rows = [i for i, ln in enumerate(options) if ln.startswith("|")
+                and "budget raise --by <n>" in ln]
+        self.assertEqual(len(rows), 1, "no single gate-option row for more rounds")
         gate = next(ln for ln in reversed(options[:rows[0] + 1])
                     if ln.startswith("|") and ln.split("|")[1].strip())
         self.assertTrue(gate.split("|")[1].strip().startswith("Ready for review"), gate)
-        self.assertTrue(label in self.section(tables, "The iteration budget"),
-                        f"{tables}'s iteration budget doesn't name {label!r}")
+        budget = self.section(tables, "The iteration budget")
+        self.assertIn("budget raise", budget)
+        self.assertNotIn(gone, budget)
         stop_7 = next(ln for ln in self.section(tables, "Stop conditions").splitlines()
                       if ln.startswith("| 7 |"))
         self.assertIn("twice", stop_7)
         self.assertRegex(stop_7, r"(?i)\bturn")
 
-    def test_the_evals_expect_the_fourth_answer_and_cover_answering_it_and_a_hand_commit(
+    def test_the_evals_expect_four_ready_answers_and_cover_more_rounds_and_a_hand_commit(
             self):
-        label = "Add a round and fix it"
         evals = json.loads((ROOT_DIR / "skills" / "auto-dev" / "evals" / "evals.json")
                            .read_text(encoding="utf-8"))["evals"]
+        self.assertNotIn("Add a round and fix it", json.dumps(evals))
         eight = next(e for e in evals if e["id"] == 8)
-        self.assertTrue([x for x in eight["expectations"] if label in x],
-                        eight["expectations"])
+        self.assertTrue([x for x in eight["expectations"] if "exactly four answers" in x
+                         and "budget raise" in x], eight["expectations"])
         new = [e for e in evals if e["id"] > 45]  # 45 was the last before this change
-        answered = [e for e in new if label in json.dumps(e)]
+        answered = [e for e in new if "budget raise --by 1" in json.dumps(e)]
         self.assertTrue(answered, [e["id"] for e in new])
         by_hand = [e for e in new if e not in answered and re.search(
             r"(?i)commit\w*[^.]*\bby hand\b|\bby hand\b[^.]*commit|git commit",

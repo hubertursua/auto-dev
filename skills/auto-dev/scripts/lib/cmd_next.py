@@ -66,11 +66,11 @@ run it re-sends the same brief; before the run exists (--repo) it writes the
 brief again under a new number.
 
 It does the mechanical steps itself rather than asking you to: it writes the
-brief of the worker to spawn, spends a round of the budget before a plan
-revision or a correction, checks the acceptance tester's manifest and commits
-its checks as their own commit (again after a repair, or a fix that edited a
-check file), has the orchestrator run the quality gate as a script (no
-worker) before anything is pushed, re-checks the risk tier from the diff,
+brief of the worker to spawn, spends a round of the budget before a
+correction (a plan revision spends none), checks the acceptance tester's
+manifest and commits its checks as their own commit (again after a repair, or
+a fix that edited a check file), has the orchestrator run the quality gate as
+a script (no worker) before anything is pushed, re-checks the risk tier from the diff,
 takes the review snapshot, and generates the PR body.
 
 The coder verifies its own work before it returns a build or a correction:
@@ -139,12 +139,13 @@ after a review pass, red CI folded into it, a PR comment's, or red CI's alone)
 spends one.
 Everything else is free but bounded: the tester goes once more for gaps, a
 red quality gate up to two coder corrections (the second only when the
-first changed what fails), a BLOCKED step one planner decision; more is a
-stop. With
-none left, `next` stops, except a correction in Phase 6 before the PR is marked
-ready: what is open goes to the ready-for-review gate instead, which then
-offers "Add a round and fix it" (`budget raise --by 1`): the next `next` spends
-that round on the correction for what is open.
+first changed what fails), a BLOCKED step and a condition that reads two
+ways up to three planner decisions in a row each; more is a stop. With
+none left, `next` stops and asks how many rounds to add (1, 2 or 3, or a
+typed number up to 10, each a `budget raise`), except a correction in Phase 6
+before the PR is marked ready: what is open goes to the ready-for-review gate
+instead, whose summary says how the user adds rounds there (`budget raise`):
+the next `next` spends one on the correction for what is open.
 
 A correction the review pass checked in the working tree and the user then
 committed (and pushed) by hand leaves `commit` nothing to commit: when HEAD
@@ -271,15 +272,16 @@ lists its earlier spawn wrote); ending with no result file again, since the
 last resume or lifting retry, stops (stop 7). A stop on a
 worker (blocked, failed twice, never returned) is lifted by `resume`: the
 next session spawns that worker again. A stop on a result (a red quality gate, an impossible spec)
-comes back until the user overrides it. Every stop but the budget's, a gate's
+comes back until the user overrides it. Every stop but a gate's
 Stop, a setup stop (before the run exists, or a failed setup) and a merge of
 unknown outcome prints a QUESTION and is
 saved as state["stop"]: `autodev.py override` records the answer (the fixer
 with the user's instruction, a retry, a sign-off where the stop allows one,
 talk, leave), and the next `next` acts on it, running only the step that
-stopped again, at no round. The budget used up stays until the user adds
-rounds with `autodev.py budget raise --by <n>`: the next `next` takes the
-step that stopped, spending one of them.
+stopped again, at no round. The budget stop's question offers rounds to add
+instead of a retry or a sign-off: once the user adds them (`autodev.py budget
+raise --by <n>`), the next `next` takes the step that stopped, spending one of
+them.
 """
 
 import copy
@@ -333,6 +335,13 @@ HIGH_RISK_EFFORT = "xhigh"
 # Review passes in a row that each found must-fix issues, after which the next
 # correction goes to the planner first (reconsider_due).
 REVIEW_PASSES = 3
+# The planner's decisions in a row on one kind of question (a condition that
+# reads two ways, a step the coder stopped), each free, before the user decides
+# (decisions_since): a loop between two workers ends with the user.
+PLAN_DECISIONS = 3
+AMBIGUOUS_RULE = ("a condition still reads two ways after the planner's "
+                  f"{PLAN_DECISIONS} decisions")
+BLOCKED_RULE = f"the coder returned BLOCKED again after the planner's {PLAN_DECISIONS} decisions"
 # A brief sent out this long ago with no result is sent out again unasked: a
 # backstop for a worker lost without a notification.
 IN_FLIGHT_HOURS = 3
@@ -741,10 +750,13 @@ def exhausted(c, what, extra=""):
     c.dirty = True
     return stop([f"The iteration budget is used up ({c.state['budget']['total']} "
                  f"rounds): {what}." + (f" {extra}" if extra else ""),
-                 ("The user can add rounds and go on from this step: run "
-                  f"`{c.cmd('budget', 'raise', '--by', '<n>')}` with the number they "
-                  "give, then `next`. Or they leave the run here; the worktree stays."),
-                 f"State and artifacts: {c.ad}"], f"the budget is used up: {what}", number=11)
+                 ("Rounds the user adds go on from this step, which spends one of them: "
+                  f"`{c.cmd('budget', 'raise', '--by', '<n>')}` with their number (1 to "
+                  "10), whenever they ask, then `next`. Or a fixer does what they type "
+                  "instead, or they leave the run here (the worktree stays)."),
+                 f"State and artifacts: {c.ad}"], f"the budget is used up: {what}",
+                retry={}, kind="budget",
+                no_signoff="what is open needs a round, or the fix you type", number=11)
 
 
 # ---------------------------------------------------------------- overriding a stop
@@ -773,6 +785,15 @@ STOP_OPTIONS = {
 TYPED = "<a typed answer>"
 
 
+# The budget stop's answers (#11): rounds to add, each with its own AFTER line.
+ADD_ROUNDS = (1, 2, 3)
+TYPED_ROUNDS = "<a typed number of rounds, 1 to 10>"
+
+
+def add_rounds_label(n):
+    return f"Add {n} round" + ("" if n == 1 else "s")
+
+
 def stop_point(c, result):
     """Save a stop the user can override as state["stop"] and ask how to go
     on; any other step clears the saved stop."""
@@ -791,7 +812,7 @@ def stop_point(c, result):
         c.quiet = True
     last = overrides.latest(c.state)
     if last and last["choice"] == "leave" and last["seq"] > c.resumed() and \
-            last["stop"].get("rule") == rule:
+            last["stop"].get("rule") == rule and not raised_since(c, last["seq"]):
         result["REPORT"] = report + [
             ("The user chose to leave the run stopped here; the worktree stays. A new "
              "session (`auto-dev continue`) asks again how to go on.")]
@@ -799,22 +820,26 @@ def stop_point(c, result):
     return ask_at_stop(c, result, entry, last)
 
 
+def raised_since(c, seq):
+    """Whether the user added rounds (`budget raise`) after event `seq`: a
+    "Leave it stopped" before it no longer holds, so a later budget stop asks
+    again."""
+    return any(r.get("seq", 0) > seq for r in c.state["budget"].get("raises") or [])
+
+
 def ask_at_stop(c, result, entry, last):
     fix = last if last and last["choice"] == "fix" and \
         last["stop"].get("rule") == entry["rule"] else None
-    summary = []
+    summary = fixer_summary(fix)
+    if entry.get("kind") == "budget":
+        if fix and fix.get("status") == "fixed" and not fix.get("changed"):
+            summary.append("The fixer returned FIXED but changed nothing, so what is open "
+                           "is still open and still needs a round"
+                           + (f" (its report: {fix['report']})" if fix.get("report") else "")
+                           + ".")
+        return ask_for_rounds(c, result, summary,
+                              proposed=(fix or {}).get("status") == "proposed")
     status = (fix or {}).get("status")
-    if status == "proposed":
-        summary.append("The fixer needs more than the instruction allows, so it changed "
-                       f"nothing. Its proposal is in {fix['report']} (section Proposal): "
-                       "read it to the user before asking.")
-    elif status == "cannot":
-        summary.append("The fixer could not carry out the instruction and changed "
-                       f"nothing; why is in {fix['report']} (section Why not).")
-    elif status == "failed":
-        summary.append("The fixer did not finish" + (
-            f"; what it changed was put back ({', '.join(fix['undone'])})"
-            if fix.get("undone") else "") + ". What it said is in its reply.")
     keys = ["approve" if status == "proposed" else "retry"]
     if entry.get("signoff"):
         keys.append("signoff")
@@ -844,6 +869,64 @@ def ask_at_stop(c, result, entry, last):
         "AFTER": [f'"{TYPED}" → ' + c.cmd("override", "fix", "--text",
                                             "<what the user said>")]
                  + [f'"{STOP_OPTIONS[k][0]}" → {commands[k]}' for k in keys]})
+    return result
+
+
+def fixer_summary(fix):
+    """What the fixer the user asked for at this stop did, when it did not fix it."""
+    status = (fix or {}).get("status")
+    if status == "proposed":
+        return [("The fixer needs more than the instruction allows, so it changed "
+                 f"nothing. Its proposal is in {fix['report']} (section Proposal): "
+                 "read it to the user before asking.")]
+    if status == "cannot":
+        return [("The fixer could not carry out the instruction and changed "
+                 f"nothing; why is in {fix['report']} (section Why not).")]
+    if status == "failed":
+        return ["The fixer did not finish" + (
+            f"; what it changed was put back ({', '.join(fix['undone'])})"
+            if fix.get("undone") else "") + ". What it said is in its reply."]
+    return []
+
+
+def ask_for_rounds(c, result, summary, proposed=False):
+    """The budget stop's question (#11): add 1, 2 or 3 rounds (a typed number
+    up to 10 too), each a `budget raise`, after which `next` takes the step
+    that stopped; a typed instruction for the fixer instead; or leave it.
+    AskUserQuestion takes four options: when the fixer proposed something,
+    approving it takes the place of "Add 3 rounds" (a typed 3 still adds
+    them)."""
+    picks = [(add_rounds_label(n),
+              (f"Adds {n} round{'' if n == 1 else 's'} to the budget; the run goes on "
+               "from the step that stopped, spending one."),
+              c.cmd("budget", "raise", "--by", str(n)))
+             for n in (ADD_ROUNDS[:-1] if proposed else ADD_ROUNDS)]
+    if proposed:
+        picks.append((*STOP_OPTIONS["approve"], c.cmd("override", "approve")))
+    picks.append((*STOP_OPTIONS["leave"], c.cmd("override", "leave")))
+    question = {"question": ("The run stopped: no round of the iteration budget is left. "
+                             "Pick how many rounds to add (the run goes on from the step "
+                             "that stopped), or type how to fix it instead (a fixer agent "
+                             "does exactly that, and nothing more), or a number of rounds "
+                             "up to 10:"),
+                "header": "Budget", "multiSelect": False,
+                "options": [{"label": label, "description": text}
+                            for label, text, _ in picks]}
+    result.update({
+        "ACTION": ("tell the user the REPORT lines (and SUMMARY), then ask QUESTION with "
+                   "AskUserQuestion. A typed answer (Other) that is only a whole number "
+                   f'from 1 to 10 runs the "{TYPED_ROUNDS}" AFTER line with that number '
+                   "(if `budget raise` refuses it, ask again); any other typed answer is "
+                   f'the user\'s instruction for the fixer: run the "{TYPED}" AFTER line '
+                   "with their words. Otherwise run the AFTER line for their pick. Then "
+                   'run `next`, except after "Leave it stopped": stop there '
+                   f"({FILL})"),
+        "SUMMARY": summary, "QUESTION": json.dumps({"questions": [question]}),
+        "AFTER": [f'"{label}" → {command}' for label, _, command in picks[:-1]]
+                 + [f'"{TYPED_ROUNDS}" → ' + c.cmd("budget", "raise", "--by", "<n>"),
+                    f'"{TYPED}" → ' + c.cmd("override", "fix", "--text",
+                                            "<what the user said>"),
+                    f'"{picks[-1][0]}" → {picks[-1][2]}']})
     return result
 
 
@@ -2080,22 +2163,23 @@ def acceptance_step(c, after):
         ambiguous = ", ".join(art.condition_id(x) for x in ambiguous.split(",") if x.strip())
         planner = next((r for r in c.recs("planner", after=tester["seq"], mode="revise")
                         if r.get("sets", {}).get("ambiguous")), None)
-        decided = [r for r in c.recs("planner", after=after, before=tester["seq"],
-                                     mode="revise") if r.get("sets", {}).get("ambiguous")]
-        if planner is None and decided:  # the planner decided once: no second loop
+        decided = [r for r in c.recs("planner", after=decisions_since(c, after, AMBIGUOUS_RULE),
+                                     before=tester["seq"], mode="revise")
+                   if r.get("sets", {}).get("ambiguous")]
+        if planner is None and len(decided) >= PLAN_DECISIONS:  # no endless loop
             return stop([(f"The acceptance tester still finds condition(s) {ambiguous} "
-                          "reading two ways after the planner said which reading is "
-                          f"meant. Tell the user both readings ({c.ad}/acceptance/"
-                          f"AMBIGUOUS.md) and the planner's choice ({c.ad}/PLAN.md).")],
-                        "a condition still reads two ways after the planner's decision",
-                        retry={"aside": [job_of(tester)]},
+                          f"reading two ways after the planner said {PLAN_DECISIONS} times "
+                          f"which reading is meant. Tell the user both readings ({c.ad}/"
+                          f"acceptance/AMBIGUOUS.md) and the planner's choice ({c.ad}/"
+                          "PLAN.md).")],
+                        AMBIGUOUS_RULE, retry={"aside": [job_of(tester)]},
                         no_signoff="a check of an ambiguous condition tests a guess", number=22)
         if planner is None:
             return spawn(c, "planner", "revise", {
                 "ambiguous": f"conditions {ambiguous}; both readings, one line each, are "
                              f"in {c.ad}/acceptance/AMBIGUOUS.md"},
                 rule="the acceptance tester found a condition that reads two ways: "
-                     "the planner decides which is meant")
+                     "the planner decides which is meant (no round)")
         if planner["data"].get("reading") == "other":
             return spawn(c, "acceptance-tester", "write", {
                 "scope": f"ONLY conditions {ambiguous}: PLAN.md now says which reading "
@@ -2721,6 +2805,19 @@ def questioned(tester):
     return tester.get("mode") == "repair" and scope != ENTRY_POINT_SCOPE
 
 
+def decisions_since(c, start, rule):
+    """Where the planner's decisions in a row start counting (PLAN_DECISIONS):
+    `start`, or the user's last retry, or a fix the fixer carried out, at the
+    stop `rule` names, after which the planner gets its decisions again. A fix
+    that ended proposed, cannot or failed changed nothing: the stop asks
+    again, with what the fixer said."""
+    answered = [o.get("done_seq", o["seq"]) for o in c.state.get("overrides") or []
+                if o["stop"].get("rule") == rule and (
+                    o["choice"] == "retry"
+                    or (o["choice"] == "fix" and o.get("status") == "fixed"))]
+    return max([start] + answered)
+
+
 def coder_correction(c, corrections_file, budget, rule):
     return spawn(c, "coder", "correction", {"corrections_file": corrections_file},
                  rule=rule, budget=budget)
@@ -2728,20 +2825,22 @@ def coder_correction(c, corrections_file, budget, rule):
 
 def blocked_step(c, coder, start):
     """The coder stopped steps: the planner decides; then the coder again, at no
-    round. Stopped again after that, in the same change: the user decides."""
+    round. Stopped again after that, in the same change, the planner decides
+    again, up to PLAN_DECISIONS times in a row; then the user decides."""
     planner = c.last("planner", after=coder["seq"], mode="blocked")
-    if planner is None and c.last("planner", after=start, before=coder["seq"],
-                                  mode="blocked"):
+    decided = c.recs("planner", after=decisions_since(c, start, BLOCKED_RULE),
+                     before=coder["seq"], mode="blocked")
+    if planner is None and len(decided) >= PLAN_DECISIONS:
         listed = c.ad / "blocked" / f"coder-{coder['n']}.md"
-        return stop([("The coder stopped a step again after the planner's decision on "
-                      f"the first. Tell the user the steps it stopped ({listed}) and what "
-                      f"the planner decided ({c.ad}/PLAN.md).")],
-                    "the coder returned BLOCKED again", retry={"aside": [job_of(coder)]},
+        return stop([("The coder stopped a step again after the planner decided "
+                      f"{PLAN_DECISIONS} times. Tell the user the steps it stopped "
+                      f"({listed}) and what the planner decided ({c.ad}/PLAN.md).")],
+                    BLOCKED_RULE, retry={"aside": [job_of(coder)]},
                     no_signoff="the stopped steps aren't built", number=22)
     if planner is None:
         listed = c.ad / "blocked" / f"coder-{coder['n']}.md"
         return spawn(c, "planner", "blocked", {"blocked": f"the steps listed in {listed}"},
-                     rule="the coder returned BLOCKED: the planner decides why")
+                     rule="the coder returned BLOCKED: the planner decides why (no round)")
     if planner["next"] == "SPEC_IMPOSSIBLE":
         return stop([("The planner judged the spec impossible to meet as written. Tell "
                      f"the user its reasons (its reply, and {c.ad}/PLAN.md).")],
@@ -3337,7 +3436,7 @@ def spent_before(c, p):
     ready-for-review gate: its open findings go to that gate. After it, that
     covers only the passes the user marked the PR ready with: once they add
     rounds, a later pass's findings get their correction. A round added at
-    the gate ("Add a round and fix it") clears phase6.exhausted, so the pass's
+    the gate (`budget raise`) clears phase6.exhausted, so the pass's
     findings get their correction then."""
     ready = marked_ready(c)
     return bool(c.p6.get("exhausted")) and (ready is None or p["seq"] < ready.get("seq", 0))
@@ -3774,17 +3873,29 @@ def open_pr_gate(c):
 
 
 def ready_gate(c):
-    return gate_question(c, "ready", {
+    result = gate_question(c, "ready", {
         "Mark ready for review": c.cmd("gate", "ready", "proceed"),
         # The user's words as typed (D2, C1 and all): `gate` records a key to the codes.
         "Fix these first (say what)":
             c.cmd("gate", "ready", "fix", "--reason", "<what the user wants fixed>"),
         "Hold (keep it a draft)": c.cmd("gate", "ready", "hold", "--reason", "<why>"),
-        "Stop": c.cmd("gate", "ready", "stop", "--reason", "<why>"),
-        # Offered only when a pass left findings open for want of a round
-        # (cmd_review.gate_options); `budget raise` lifts that at this gate.
-        cmd_review.ADD_ROUND: c.cmd("budget", "raise", "--by", "1")},
+        "Stop": c.cmd("gate", "ready", "stop", "--reason", "<why>")},
         "the reviews have settled on the draft: the ready-for-review gate")
+    if result.get("code") == NEXT_ASK and c.p6.get("exhausted") and not marked_ready(c):
+        # A pass's findings left open for want of a round: rounds the user asks
+        # for here (in their own words) clear that, and the next `next` starts
+        # their correction. Not an answer of its own: the gate has four.
+        summary = list(result.get("SUMMARY") or [])
+        at = next((i for i, ln in enumerate(summary) if ln.startswith("Codes in")),
+                  len(summary))
+        summary.insert(at, ("To fix what is open before the PR leaves draft, the user can "
+                            "ask for more rounds: run `"
+                            + c.cmd("budget", "raise", "--by", "<n>")
+                            + "` with their number (1 to 10), then `next`, which starts "
+                            "the correction (one round), then a review pass and the "
+                            "commit, and asks this gate again."))
+        result["SUMMARY"] = summary
+    return result
 
 
 def last_asked(c):

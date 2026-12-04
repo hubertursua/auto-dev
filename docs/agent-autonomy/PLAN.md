@@ -222,6 +222,33 @@ inventory rows it touches, since line numbers move.
 10. **D12: size, revision and budget.** A borderline task is FITS with a note,
     not OVERSIZED; a second plan revision costs no round; the budget stop offers
     "+1 / +2 / +3 rounds" as answers.
+    - As built: OVERSIZED only when the task clearly holds several independent
+      deliverables or subsystems; a borderline FITS carries a `Borderline:`
+      line in PLAN.md's Size check, which the post-plan gate shows and `pr
+      generate` hands the orchestrator as a source for the PR's assumptions to
+      check. No plan revision spent a round already (the module docstring
+      said otherwise); the reconsider revision rides on its correction's
+      round. A condition that reads two ways and a step the coder stopped now
+      get up to three planner decisions in a row each (`PLAN_DECISIONS`)
+      before stop 22, and the user's retry, or a fix the fixer carried out,
+      starts the count again (a fix that ended proposed, cannot or failed
+      doesn't: the stop asks again with what the fixer said); this also
+      covers item 6's BLOCKED bullet. Three ambiguity cycles cost up to three
+      planner and three tester spawns, all at no round; three BLOCKED cycles
+      up to three planner and three coder spawns. "Revise plan" at the
+      post-plan gate was already unlimited (the user asks each time). The
+      budget stop (11) is an overridable stop with its own question: Add 1 /
+      2 / 3 rounds (`budget raise --by <n>`), a typed number up to 10, a typed
+      fixer instruction, Leave it stopped (four options, AskUserQuestion's
+      limit, so no "Let's talk it through"); `override retry` is refused
+      there. Its REPORT names the whole `budget raise` command, for after
+      "Leave it stopped", and a raise ends that leave, so a later budget stop
+      asks again. `budget raise` (R50) is accepted any time; outside a budget
+      stop or the ready gate's call the rounds wait for the next correction.
+      The ready gate's fifth answer, "Add a round and fix it", is gone (over
+      AskUserQuestion's four): its SUMMARY names the `budget raise` command,
+      run when the user asks for rounds in their own words. The default
+      budget stays 4.
 
 11. **E13: the coder runs any test.** Drop the rules on which tests it may run
     and when (`coder.md`'s scoped-only lines, never the whole suite). The brief

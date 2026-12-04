@@ -54,8 +54,9 @@ steps it shouldn't have.
    Never lower the tier you wrote.
 6. **Size and order.** The change fits one PR, and the steps run in an order
    where each can be built and tested before the next. Reorder steps that
-   don't. If the change no longer fits one PR, set the Size check to OVERSIZED
-   as your instructions say.
+   don't. If the change clearly holds several independent deliverables or
+   subsystems, set the Size check to OVERSIZED as your instructions say; if it
+   is only borderline, it stays FITS, with its `Borderline:` line saying why.
 
 Then return. Your result's `next` and `risk` describe PLAN.md as it stands
 after this review.
