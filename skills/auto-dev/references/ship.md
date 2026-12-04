@@ -162,7 +162,8 @@ Edit `pr-write.md` below its line `<!-- auto-dev: the
 sections you write start here; keep this line -->`, never `pr-body.md`, and
 don't read `pr-body.md`: `pr publish` puts each of your sections into it by
 heading, and refuses when a heading is changed, missing or added (start no
-line of an answer with `#`).
+line of an answer with `#`). `pr-body.md` is the script's: `pr publish`
+refuses one that is no longer the text `next` generated.
 Each section holds a line like `<!-- WRITE: ... -->`: always one for the
 summary and one for the Assumptions to check, and one for each section of the
 repo's PR template the script couldn't fill, or whose checklist is yours to
@@ -193,16 +194,19 @@ heading; keep this line -->`, which stands for a heading: keep it too.
   line): replace `<title>` as you do a commit subject. Otherwise the PR is
   titled with the commit's subject.
 
-Inside the evidence block (your Assumptions to check included): no condition
-IDs (`P1`), no finding IDs, no words like "held-out" or "fail-to-pass", and no
-evidence tiers. Everywhere: no `.auto-dev/` paths, no path from this machine,
-nothing that looks like a secret. What the description quotes word for word
-(test names, commands and their output, and what the workers wrote: the
-coder's plain words and reasons, each check for a person, and the reviews'
-reasons and open findings, between the `<!-- auto-dev:quoted -->` markers),
-and each condition title and gate command it copies, is exempt from the ID,
-`.auto-dev/` path, term and tier checks; it is not in
-`pr-write.md`, and not yours to edit. That includes each requirement's
+In what you write, `pr publish`'s lint refuses: in the Assumptions to check
+(inside the evidence block), condition IDs (`P1`), finding IDs, words like
+"held-out" or "fail-to-pass", and evidence tiers; in every section, a
+`.auto-dev/` path, a path from this machine, or anything that looks like a
+secret. It reads only your words: the lines of the finished description that
+are neither the script's (`pr-body.md` as generated) nor already on the PR. A
+box you tick is no edit, and a line of the script's you change, or copy
+into your section, is yours. What the script wrote or quotes (test names,
+commands and their output, and what the workers and the user wrote: the
+coder's plain words and reasons, each check for a person, the reviews'
+reasons and open findings, your overrides, between the `<!-- auto-dev:quoted -->`
+markers; condition titles; the template's own text) is never refused; it is
+not in `pr-write.md`, and not yours to edit. That includes each requirement's
 "Against the running application" lines (the command run, what was expected,
 its exit code and output, with any credential in them replaced by
 `<redacted>`, or neither the command nor the output when the profile sets
@@ -213,7 +217,8 @@ the follow-ups the user sent to a separate PR at the ready-for-review gate are
 listed in the description once `next` publishes it again.
 On a refresh `pr publish` replaces only the evidence block: everything around
 it, written by you or edited on GitHub, stands, and so do the Assumptions to
-check once written and a box a person ticked under _Checks for a person_.
+check once written and a box a person ticked under _Checks for a person_;
+none of it is linted again, since the PR shows it already.
 `pr publish` ends everything it posts with `<!-- auto-dev -->` (so does
 `next`, for the coder's replies), which tells `next` to skip it when it reads
 people's comments; never post on the PR yourself. A description over
@@ -225,7 +230,7 @@ Then run the `AFTER` line, `autodev.py pr publish`:
 | Exit | Do |
 |---|---|
 | 0 | published: run `next`. A failure to post the review findings (its `inline_comments` line) is saved; `next`'s final-report step names it |
-| 1 | IF it names a WRITE line or a problem in a section you wrote, fix them in `pr-write.md` and run it again. IF the title is still `<title>`, run `next`: it asks for it once more. IF it names evidence from the running application (gone, changed or for other code), run `next`, which stops and asks the user how to go on. ELSE tell the user what it printed and stop |
+| 1 | IF it names a WRITE line or a problem in a section you wrote, fix them in `pr-write.md` and run it again. IF the title is still `<title>`, run `next`: it asks for it once more. IF it says `pr-body.md` is not the description `next` generated (`EDITED`), run `next`: it generates the description again and asks you to write your sections again. IF it names evidence from the running application (gone, changed or for other code), run `next`, which stops and asks the user how to go on. ELSE tell the user what it printed and stop |
 | 2 | tell the user the error and stop |
 
 ## 6. Jira

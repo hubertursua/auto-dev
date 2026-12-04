@@ -395,6 +395,30 @@ inventory rows it touches, since line numbers move.
      none; `n/a` in `next` is none.
 8. **C10: the PR body's lint checks only what the orchestrator writes.** Text
    `pr generate` produces or quotes is never refused by `pr publish`.
+   - As built: generate records the sha256 of `pr-body.md` as written
+     (`phase6.generated`), and `pr publish` takes it only while it is that
+     text; an edited `pr-body.md` (or one from before this change, with no
+     digest) is refused (`EDITED`, exit 1), and `next` generates it again,
+     with a note, before the write step. The lint's wording checks (a
+     `.auto-dev/` path, the worktree's or home path, a secret anywhere; a run
+     ID, pipeline term or evidence tier inside the evidence block) read only
+     what the orchestrator wrote: the lines of the finished description,
+     before the output cut, that line up (difflib, in order, a box's tick
+     ignored) with neither `pr-body.md` nor the live description already on
+     the PR (`cmd_pr.by_hand`). A generated line the orchestrator edits or
+     copies into its own section is its own; text already on the PR (a
+     person's edit on GitHub) is not linted again. The form checks (length,
+     evidence block and strict headings, `Checked at commit`, the attribution,
+     the not-verified lines and list, the template checklist's items, the
+     running-app evidence) still read the whole description: untouched
+     generated text always passes them. The quoted-region and `verbatim`
+     exemptions are gone from the lint (`phase6.verbatim` is dropped; the
+     quoted digests stay, for the output cut). A lint problem (`problems`),
+     like a WRITE line left, now goes back to the write step once (S30)
+     before it stops. The length check still counts the whole description,
+     since GitHub's limit does; generated text that can't fit with every
+     output block moved already fails at generate (`TOO-LONG`), so at publish
+     only text written since (or on GitHub) takes it over.
 9. **D11: contract questions at the ready-for-review gate.** The coder's
    changes to checks and conditions (item 3), a spec problem the reviewer
    raises, and the planner's chosen reading of an ambiguous condition become

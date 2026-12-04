@@ -333,6 +333,24 @@ longer used).
   before this change that returns the dropped keys is recorded with them,
   and they are ignored; an older planner's `risk` is overridden by PLAN.md's
   `Risk:` line, with a note when they differ.
+- **The PR description's lint reads only what the orchestrator wrote.**
+  `pr publish` never refuses text the script generated or quotes (the
+  workers', the reviews' and your words, test names, commands and output,
+  condition titles, the PR template's own text): its wording checks (a
+  `.auto-dev/` path, a path from this machine, something that looks like a
+  secret; a run ID, pipeline term or evidence tier in the Assumptions to
+  check) read only the lines of the finished description that are neither
+  `pr-body.md` as generated nor already on the PR. A box ticked is no edit;
+  a generated line the orchestrator changed or copied into its own section
+  is its own. What a person wrote on GitHub is no longer linted on a
+  refresh. `pr-body.md` is the script's: `next` records its digest
+  (`phase6.generated` in state.json), and `pr publish` refuses one edited
+  since (`EDITED`, exit 1) and `next` generates it again; the orchestrator
+  writes only `pr-write.md`, as before (a section written in `pr-body.md` by
+  hand no longer stands). A lint problem now goes back to the write step
+  once, like a WRITE line left, before the run stops. `phase6.verbatim` is
+  gone. A 6.0 run in flight resumes: a description generated before this
+  change has no digest, so `next` generates it again before its publish.
 - **Instructions on demand.** The coder's and the acceptance tester's
   instructions for one mode, or for a step a setting turns off (the running-app
   pass, the runs on the old code, mutation), are in

@@ -810,11 +810,15 @@ run on the change, and the gate is asked again. What each option does is in
   the quality gate, the reviews, your overrides, the assumptions to check and
   the commit they were checked at) under the template's testing heading, or
   the heading the profile names, else under `## Verification`, and the
-  closing `Generated with Claude Code` line. Only
-  the evidence block is held to auto-dev's wording checks (no internal IDs or
-  pipeline terms); the whole description is checked for secrets and local
-  paths, and a refresh replaces only the evidence block, so what you edit on
-  GitHub stays. The commit subject and the PR title follow the repo's
+  closing `Generated with Claude Code` line. Only what the orchestrator writes
+  is held to auto-dev's wording checks: no secrets or local paths anywhere in
+  it, and no internal IDs or pipeline terms in the assumptions to check. What
+  the script generated or quotes (the workers', the reviews' and your words,
+  test names, commands and their output) is never refused, and the script's
+  own text can't be edited: `pr publish` refuses a `pr-body.md` that is no
+  longer what was generated, and the run generates it again. A refresh
+  replaces only the evidence block, so what you edit on GitHub stays, and it
+  isn't checked again. The commit subject and the PR title follow the repo's
   conventions the profile recorded (`commit_format`, `pr_title_format`), and
   the written rules it names (`pr_guidance`: the repo's CLAUDE.md,
   CONTRIBUTING and the like, then your own commit or PR skill, read as
@@ -1391,7 +1395,7 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `SPEC_EVAL.md`, `evidence/` | Phases 4–6, the coder, at the end of every build, correction and verification | the coder's evidence: its verdicts, with the level each condition was checked at and the behavior changes no condition asked for, and what it ran: `verify prep`'s audit, change set, acceptance run, its exit code and starting tree (`evidence/integrity.txt`, `changes.diff`, `acceptance.txt`, `prep.json`, `tree-start.txt`) and one evidence file per condition (`evidence/<id>.txt`, such as `evidence/P1.txt`); its probes' runs on the old code (`evidence/old-code/`); the mutants it chose (`evidence/mutation-set.json`) and runs this time (`mutants.json`); and the files `autodev.py mutants` writes and keeps across verifications (`mutation-*`, `mutate.*`). The reviewer judges it |
 | `evidence/running/` | `autodev.py app` (for the coder's running-system pass) | the running-system pass, written by the script (`check-artifact` cross-checks it against the recipe and the session's files before it accepts a `running system` level): `transcript.jsonl` (one JSON line per command the recipe ran and per `app do`: the command, its exit code, the time, the tree hash and its last output lines; an `app do` line also names the condition, the expectation written before it ran and any file it left), each command's whole output (`s<k>/`), a folder per condition for files such as a screenshot (`<id>/`, such as `P1/`), the session's state (`session.json`), and a tracked file that changed while the app was up, as it was left, before `app down` put it back (`tree/s<k>/`). The PR description's "against the running application" lines are generated from these files, which `next` and `pr publish` check before anything is published; nothing here is committed or uploaded |
 | `review/`, `CODE_REVIEW.md`, `SECURITY_REVIEW.md` | Phase 6 | the reviewer's calls on its own findings (`review/pass-<n>/JUDGMENT.md`), the code review built from them (with the report as it stood before the pass, `CODE_REVIEW.before.md`, and the pre-existing findings listed for you), the security review, and the review's required changes for the coder (`review/pass-<n>/corrections.md`, `review/security-corrections.md`) |
-| `pr-body.md`, `pr-write.md`, `pr-output-comment.md` | Phase 6 | the generated PR description; the sections of it the orchestrator writes (the summary, the Assumptions to check, a template section), with the text they draw on and the written rules to read first, which `pr publish` puts into the description; and output moved out of it when too long |
+| `pr-body.md`, `pr-write.md`, `pr-output-comment.md` | Phase 6 | the generated PR description (the script's: its digest is in `state.json`, and `pr publish` refuses it once edited); the sections of it the orchestrator writes (the summary, the Assumptions to check, a template section), with the text they draw on and the written rules to read first, which `pr publish` puts into the description; and output moved out of it when too long |
 | `ci/` | Phase 6, the coder | its summary of red CI, one line per red check: what failed, in its own words, and whether the change caused it or a person is needed (`coder-<n>.md`); stop #15 names it, for you to read |
 | `comments/` | Phase 6, `next` and the coder | the PR's comments `next` gives the coder (`round-<k>.md`: those from people with write access, whole), the rest listed by author and link for you (`others-<k>.md`), the coder's replies (`replies-coder-<n>.md`), and each reply as `next` posted it (`post-<id>.md`) |
 | `contract/` | `autodev.py`, when a brief or a gate needs it | `diff.md`: every change to the contract since the checks were sealed, each with its reasons and its whole unified diff, which the reviewer reads |

@@ -139,7 +139,9 @@ again, which observes the running application anew; when it fails again after
 that, a sign-off publishes the description with those conditions marked as
 not verified against the running system. A description generated for an open
 PR is published before the run goes on: one `pr publish` refused, or never ran
-on, is asked for again.
+on, is asked for again. The lint reads only what the orchestrator wrote, so a
+lint problem, like a WRITE line left, goes back to the write step once; a
+pr-body.md that is no longer the text generated is generated again.
 
 A follow-up job that builds on a worker's own last one may go to that worker
 rather than a fresh one (`continue_workers`, on unless .auto-dev.yml sets it
@@ -4288,12 +4290,20 @@ def body_step(c, sha):
                       "the description again and publishes it.")],
                     "the running-system evidence keeps changing", retry={"lift": True},
                     no_signoff="nothing says which evidence is the run's", number=None)
+    # pr-body.md is the script's: one edited by hand (or generated before 6.0,
+    # with no digest) is generated again, never published.
+    edited = bool(body) and cmd_pr.body_edited(c.state, body.get("path", ""))
     if body.get("sha") != sha or body.get("reviewed") != reviewed or \
             bool(body.get("ready")) != ready or triage_seq(c) > body.get("seq", 0) or \
-            reported_again(c, body) or moved:
+            reported_again(c, body) or moved or edited:
         c.would("generate the PR description for the verified commit",
-                "the commit is pushed: the PR opens next" if reviewed is None else
+                "pr-body.md is not the text generated: it is generated again" if edited
+                else "the commit is pushed: the PR opens next" if reviewed is None else
                 "the reviews have settled: the PR's description gets them")
+        if edited:
+            st.add_note(c.state, f"{body.get('path')} was not the text generated (edited "
+                        "by hand?): generated again; the orchestrator writes only "
+                        "pr-write.md")
         path = cmd_pr.generate(c.state, c.ad, sha, reviewed=reviewed is not None,
                                ready=ready)
         body = {"sha": sha, "path": str(path), "seq": c.seq(), "reviewed": reviewed,
@@ -4303,9 +4313,11 @@ def body_step(c, sha):
         c.dirty = True
     attempt = c.p6.get("publish_attempt")
     if attempt and attempt["seq"] > max(body["seq"], c.resumed()):
-        # A WRITE line left (or a title left as its placeholder) goes back to
-        # the write step once; anything else stops.
-        if attempt["result"] != "unwritten" or \
+        # A WRITE line left (or a title left as its placeholder), or a lint
+        # problem, goes back to the write step once: the lint reads only what
+        # the orchestrator wrote (cmd_pr.by_hand), so it is the orchestrator's
+        # to fix. Anything else stops.
+        if attempt["result"] not in ("unwritten", "problems") or \
                 body.get("rewrite", attempt["seq"]) != attempt["seq"]:
             return stop([(f"`pr publish` refused the PR description "
                           f"({attempt['result']}). Tell the user what it found:"),
@@ -4323,7 +4335,9 @@ def body_step(c, sha):
         if "rewrite" not in body:
             body["rewrite"] = attempt["seq"]
             c.dirty = True
-        return write_body(c, body, "the description still holds a WRITE line",
+        return write_body(c, body, "the description still holds a WRITE line"
+                          if attempt["result"] == "unwritten" else
+                          "the lint found a problem in the sections the orchestrator wrote",
                           refused=attempt.get("problems"))
     if c.p6.get("pr") and (body.get("published_seq") or 0) < body["seq"]:
         return action(f"publish the refreshed PR body: run `{c.cmd('pr', 'publish')}`",
