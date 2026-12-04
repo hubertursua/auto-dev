@@ -2472,29 +2472,35 @@ class ShipTest(NextCase):
         self.open_pr()
         state = self.state()
         k = len(state.get("overrides") or [])
+        # Two paths the change holds (one put back would not be shown).
+        seen, since = sorted(set(subprocess.run(
+            ["git", "-C", str(self.worktree), "diff", "--name-only",
+             state["repo"]["base"]], capture_output=True, text=True,
+            check=True).stdout.split()))[:2]
 
-        def fix(n, name):
+        def fix(n, path, name):
             return {"k": n, "choice": "fix", "status": "fixed", "text": "guard the sort",
                     "stop": {"kind": "ready-gate", "rule": "x", "retry": {}},
                     "gate": "ready", "seq": 1, "at": "2026-01-01T00:00:00Z",
-                    "changed": [f"tools/{name}.txt"],
-                    "beyond": [{"path": f"tools/{name}.txt", "why": f"the {name} one"}]}
+                    "changed": [path], "beyond": [{"path": path, "why": f"the {name} one"}]}
 
-        state["overrides"] = [*(state.get("overrides") or []), fix(k + 1, "seen"),
-                              fix(k + 2, "since")]
+        state["overrides"] = [*(state.get("overrides") or []), fix(k + 1, seen, "seen"),
+                              fix(k + 2, since, "since"),
+                              fix(k + 3, "tools/gone.txt", "gone")]
         state["beyond_seen"] = [k + 1]
         self.write_state(state)
         out = self.next(5)
         self.assertIn("main gate", out["QUESTION"])
         summary = "\n".join(out["SUMMARY"])
-        line = ("The fixer changed `tools/{0}.txt` beyond your instruction (at the "
-                'ready-for-review gate: "guard the sort"): the {0} one')
-        self.assertIn("Made since the ready-for-review gate: " + line.format("since"),
+        line = ("The fixer changed `{0}` beyond your instruction (at the "
+                'ready-for-review gate: "guard the sort"): the {1} one')
+        self.assertIn("Made since the ready-for-review gate: " + line.format(since, "since"),
                       summary.split("\nChecks:")[0])
-        self.assertIn(line.format("seen") + " (you saw it at the ready-for-review gate)",
+        self.assertIn(line.format(seen, "seen") + " (you saw it at the ready-for-review gate)",
                       summary)
-        self.assertNotIn("Made since the ready-for-review gate: " + line.format("seen"),
-                         summary)
+        self.assertNotIn("Made since the ready-for-review gate: "
+                         + line.format(seen, "seen"), summary)
+        self.assertNotIn("`tools/gone.txt` beyond", summary)  # put back: not in the change
 
     def test_a_ticket_already_in_progress_still_moves_to_in_review(self):
         self.open_pr()
@@ -12546,48 +12552,77 @@ class OverrideShipTest(OverrideCase):
         self.assertIn("Fixed at the user's instruction at the ready-for-review gate: fix "
                       "C1 after all", " ".join(out["SUMMARY"]))
 
-    def test_a_change_beyond_the_instruction_is_made_and_shown_at_the_gates(self):
-        # The fix needs a tooling file the user's words don't name: the fixer
-        # makes it and lists it, with no NEEDS_CONSENT round trip; the
-        # ready-for-review gate asks about it, and the PR body names it.
-        self.at_the_ready_gate()
-        r = self.autodev("gate", "ready", "fix", "--reason", "guard the sort",
-                         "--dir", self.dir)
+    def fixed_at_the_gate(self, words, files, changed, beyond="none"):
+        """At the ready-for-review gate the user asks for `words`; the fixer
+        writes `files` ({path: text, or None to delete}), reports `changed`
+        and `beyond`, and the change is gated, reviewed, committed and pushed.
+        Returns the gate asked again."""
+        r = self.autodev("gate", "ready", "fix", "--reason", words, "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         _, jobs = self.expect("fixer")
         n = jobs[0][1]
-        (self.worktree / "src").mkdir(exist_ok=True)
-        (self.worktree / "src" / "sort.ts").write_text("guarded\n")
-        (self.worktree / "tools").mkdir(exist_ok=True)
-        (self.worktree / "tools" / "lint-ignore.txt").write_text("dist/\n")
-        report = self.report(n, changed="- `src/sort.ts` — the guard\n"
-                             "- `tools/lint-ignore.txt` — beyond the instruction",
-                             beyond="- `tools/lint-ignore.txt` — the guard's build output "
-                                    "is not linted")
-        self.answer("fixer", n, "FIXED", fix_report=str(report), changed="2")
+        for rel, text in files.items():
+            path = self.worktree / rel
+            if text is None:
+                path.unlink()
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+        report = self.report(n, changed=changed, beyond=beyond)
+        self.answer("fixer", n, "FIXED", fix_report=str(report), changed=str(len(files)))
         self.quality_gate()
-        fix = self.state()["overrides"][-1]
-        self.assertEqual(fix["status"], "fixed")
-        self.assertEqual(fix["beyond"], [{"path": "tools/lint-ignore.txt",
-                                          "why": "the guard's build output is not linted"}])
+        self.assertEqual(self.state()["overrides"][-1]["status"], "fixed")
         self.review_clean()
         self.assertIn("commit: run", self.next(0)["ACTION"])
-        r = self.autodev("commit", "--message", "fix: guard the sort", "--dir", self.dir)
+        r = self.autodev("commit", "--message", "fix: as the user asked", "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         out = self.next(0)
         self.sh("git", "push", "-q", "origin", "HEAD", cwd=self.worktree)
         self.after(out)
         self.refresh_body()
-        line = ("The fixer changed `tools/lint-ignore.txt` beyond {} instruction (at the "
-                'ready-for-review gate: "guard the sort"): the guard\'s build output is not '
-                "linted")
-        self.assertIn(line.format("the user's"), self.published())
         out = self.next(5)
         self.assertIn("ready gate", out["QUESTION"])
-        summary = "\n".join(out["SUMMARY"])
-        decide = summary.split("\nChecks:")[0]  # what needs the user's decision
+        return out
+
+    def test_a_change_beyond_the_instruction_is_made_and_shown_at_the_gates(self):
+        # The fix needs a tooling file the user's words don't name: the fixer
+        # makes it and lists it, with no NEEDS_CONSENT round trip; the
+        # ready-for-review gate asks about it, and the PR body names it. A
+        # CI file it changed and listed only under Changed (at the user's
+        # words, which the script can't read) is shown too. Once the user
+        # has the tooling change put back, it is gone from the gate.
+        self.at_the_ready_gate()
+        out = self.fixed_at_the_gate(
+            "guard the sort, and run the sort job in CI",
+            {"src/sort.ts": "guarded\n", "tools/lint-ignore.txt": "dist/\n",
+             ".gitlab-ci.yml": "sort: {}\n"},
+            "- `src/sort.ts` — the guard\n- `.gitlab-ci.yml` — the sort job\n"
+            "- `tools/lint-ignore.txt` — beyond the instruction",
+            beyond="- `./tools/lint-ignore.txt` — the guard's build output\n"
+                   "  is not linted")
+        fix = self.state()["overrides"][-1]
+        self.assertEqual(fix["beyond"], [{"path": "tools/lint-ignore.txt",
+                                          "why": "the guard's build output is not linted"}])
+        self.assertEqual(fix["consented"], [{"path": ".gitlab-ci.yml",
+                                             "why": "it is the repo's CI configuration"}])
+        where = '(at the ready-for-review gate: "guard the sort, and run the sort job in CI")'
+        line = ("The fixer changed `tools/lint-ignore.txt` beyond {} instruction "
+                + where + ": the guard's build output is not linted")
+        ci = ("The fixer changed `.gitlab-ci.yml` at your instruction " + where
+              + ": it is the repo's CI configuration")
+        self.assertIn(line.format("the user's"), self.published())
+        decide = "\n".join(out["SUMMARY"]).split("\nChecks:")[0]
         self.assertIn(line.format("your"), decide)
+        self.assertIn(ci, decide)
         self.assertEqual(self.state()["beyond_seen"], [fix["k"]])
+        # Put back: no longer in the change, so no longer shown.
+        out = self.fixed_at_the_gate("put tools/lint-ignore.txt back",
+                                     {"tools/lint-ignore.txt": None},
+                                     "- `tools/lint-ignore.txt` — removed")
+        summary = "\n".join(out["SUMMARY"])
+        self.assertNotIn("tools/lint-ignore.txt` beyond", summary)
+        self.assertIn(ci, summary)
+        self.assertNotIn("tools/lint-ignore.txt` beyond", self.published())
 
     def test_a_beyond_section_that_can_t_be_read_when_settled_stops_with_exit_2(self):
         # `record` read it; should the report change before `next` settles

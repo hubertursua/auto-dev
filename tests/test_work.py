@@ -2172,6 +2172,35 @@ class FixerBeyondRecordTest(WorkCase):
                        "- `tools/lint-ignore.txt` — ignore the build output the fix writes")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_none_and_a_wrapped_reason_and_a_dotted_path_read_as_written(self):
+        for body in ("- none", "None.", "**none**"):
+            r = self.fixed({"due.ts": "export const due = 2;\n"}, body)
+            self.assertEqual(r.returncode, 0, (body, r.stdout + r.stderr))
+        r = self.fixed({"tools/lint-ignore.txt": "dist/\n"},
+                       "- `./tools/lint-ignore.txt` — ignore the build output\n"
+                       "  the fix writes")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import overrides
+        self.assertEqual(overrides.beyond(
+            "## Beyond the instruction\n- `./tools/a.txt` — one\n  two\n- `b.ts`: three\n"),
+            [{"path": "tools/a.txt", "why": "one two"}, {"path": "b.ts", "why": "three"}])
+
+    def test_another_module_named_lock_is_no_lock_file(self):
+        # Only a package manager's lock file names a dependency change: a
+        # source file with `lock` in its name is another module.
+        r = self.fixed({"src/lock.ts": "x\n", "src/utils/file-lock.ts": "x\n"},
+                       "- `src/lock.ts` — the guard takes the lock\n"
+                       "- `src/utils/file-lock.ts` — the lock helper")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import overrides
+        for name in ("yarn.lock", "Cargo.lock", "package-lock.json", "pnpm-lock.yaml",
+                     "go.sum", "bun.lockb", "gradle.lockfile", "sub/poetry.lock"):
+            self.assertTrue(overrides.lock_file(name), name)
+        for name in ("src/lock.ts", "lock/index.ts", "src/utils/file-lock.go", "locks.md"):
+            self.assertFalse(overrides.lock_file(name), name)
+
     def test_a_report_with_no_beyond_section_is_refused(self):
         r = self.fixed({"due.ts": "export const due = 2;\n"}, None)
         self.assertEqual(r.returncode, 1, r.stdout)
@@ -2193,6 +2222,7 @@ class FixerBeyondRecordTest(WorkCase):
         cases = {".github/workflows/ci.yml": "CI configuration",
                  ".gitlab-ci.yml": "CI configuration",
                  "package-lock.json": "dependency lock file",
+                 ".auto-dev.yml": "auto-dev configuration",
                  "src/due.acceptance.test.ts": "acceptance check file"}
         for rel, why in cases.items():
             r = self.fixed({rel: "changed\n"}, f"- `{rel}` — the fix needs it")

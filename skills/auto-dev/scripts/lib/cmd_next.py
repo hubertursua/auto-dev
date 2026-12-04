@@ -880,7 +880,7 @@ def exhausted(c, what, extra=""):
 
 STOP_OPTIONS = {
     "approve": ("Approve the fixer's proposal",
-                "The fixer runs again and does what it proposed, nothing more."),
+                "The fixer runs again and does what it proposed."),
     "retry": ("I fixed it myself",
               "Only the step that stopped runs again, at no round."),
     "signoff": ("Sign off and go on",
@@ -961,8 +961,8 @@ def ask_at_stop(c, result, entry, last):
         "leave": c.cmd("override", "leave"),
     }
     question = {"question": ("The run stopped: " + entry["rule"] + ". Type how to fix it "
-                             "(a fixer agent does exactly that, and nothing more), or pick "
-                             "one:"),
+                             "(a fixer agent does that, and lists anything else it changes), or "
+                             "pick one:"),
                 "header": "Stopped", "multiSelect": False,
                 "options": [{"label": STOP_OPTIONS[k][0], "description": STOP_OPTIONS[k][1]}
                             for k in keys]}
@@ -1017,8 +1017,8 @@ def ask_for_rounds(c, result, summary, proposed=False):
     question = {"question": ("The run stopped: no round of the iteration budget is left. "
                              "Pick how many rounds to add (the run goes on from the step "
                              "that stopped), or type how to fix it instead (a fixer agent "
-                             "does exactly that, and nothing more), or a number of rounds "
-                             "up to 10:"),
+                             "does that, and lists anything else it changes), or a number of "
+                             "rounds up to 10:"),
                 "header": "Budget", "multiSelect": False,
                 "options": [{"label": label, "description": text}
                             for label, text, _ in picks]}
@@ -1071,8 +1071,9 @@ def fix_step(c):
                     f"{rec.get('next') or ''}: nothing it changed stays; the stop asks again")
         return None
     changed = fix_changes(c, brief)
-    fix.update({"status": "fixed", "changed": changed,
-                "beyond": fixer_beyond(fix["report"]),
+    beyond = fixer_beyond(fix["report"])
+    fix.update({"status": "fixed", "changed": changed, "beyond": beyond,
+                "consented": consented(c, changed, beyond),
                 "spec_changed": any(p.endswith("/PLAN.md")
                                     for p in changed)})
     stop_ = fix["stop"]
@@ -1112,6 +1113,28 @@ def scratch(c):
     return tree_guard.scratch(c.wt, c.ad) or ".auto-dev"
 
 
+def consented(c, changed, beyond):
+    """[{path, why}]: what the fixer changed in CI's configuration, a lock file
+    or `.auto-dev.yml` and did not list as beyond the instruction, so made at
+    the user's words, which the script can't read: the gates show each one.
+    The contract's own changes (the run's files, the check files) are shown
+    as contract changes instead."""
+    try:
+        checks = cmd_work.check_paths(c.state, c.ad)
+    except art.ArtifactError as exc:
+        raise Fail(f"can't tell which files are acceptance checks: {exc}", CANNOT_RUN,
+                   "ERROR") from None
+    listed = {b["path"] for b in beyond}
+    out = []
+    for path in changed:
+        if path in listed or path in checks or path.startswith(scratch(c) + "/"):
+            continue
+        why = overrides.needs_consent(path, scratch(c), checks)
+        if why:
+            out.append({"path": path, "why": why})
+    return out
+
+
 def fixer_beyond(report):
     """What the fixer changed beyond the user's instruction, from its report's
     section (`record` read it already): the ready-for-review gate shows each
@@ -1135,7 +1158,9 @@ def fixer_spawn(c, fix):
     result = spawn(c, "fixer", sets={
         "instruction": cmd_review.gate_view.key_text(fix["text"], fix.get("key")),
         "stopped": "\n".join(why)},
-        rule="the user said how to fix the stop: the fixer does that, and nothing more "
+        rule="the user said how to fix the stop: the fixer does that, listing any "
+             "tooling or other-module change beyond it, and asks first for the plan, a "
+             "check, a dependency or CI "
              "(no round)")
     fix["job"] = ["fixer", c.state["briefs"][-1]["n"]]
     c.dirty = True
@@ -2544,7 +2569,8 @@ def gate_question(c, gate, answers, rule):
             c.state["contract_seen"] = seen
             c.quiet = True
         # The fixes whose changes beyond the user's words this gate shows.
-        beyond = sorted({k for k, _ in overrides.beyond_items(c.state)})
+        beyond = sorted({k for k, _ in overrides.beyond_items(
+            c.state, live=set(cmd_review.change_files(c.state, c.ad)))})
         if beyond and c.state.get("beyond_seen") != beyond:
             c.state["beyond_seen"] = beyond
             c.quiet = True

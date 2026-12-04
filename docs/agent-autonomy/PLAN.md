@@ -218,21 +218,28 @@ inventory rows it touches, since line numbers move.
      didn't change, and a path that needed consent
      (`overrides.needs_consent`): under the run's dir (PLAN.md, MANIFEST.md,
      its settings), an acceptance check file (MANIFEST.md's rows and the
-     sealed files), a CI configuration path (`.github/workflows/`,
-     `.gitlab-ci.yml`, `.circleci/` and the like), or a lock file (the risk
-     re-check's `lock_file`). Which manifest line names a dependency is the
-     stack's own, so the fixer's instructions name manifests and installs,
-     and the script checks only lock files. `fix_step` keeps the list as the
-     fix's `beyond` (a section it can't read then is exit 2, never none);
-     `overrides.beyond_items` gives the lines: decisions at the
-     ready-for-review gate, which saves `beyond_seen`; at the main gate, a
-     decision for one made since and a check line for the rest; and the PR
-     body's overrides list. With #171: `override approve` keeps the
-     proposal (`proposal` on the fix), and `contract.note_job` shows a
-     contract change the approved fixer made with "the fixer #n, on the
-     user's approval of its proposal" and the proposal as its reason. No
-     spawn on the happy path; off it, a tooling change no longer costs a
-     second fixer spawn and a user turn.
+     sealed files), `.auto-dev.yml` (it runs commands), a CI configuration
+     path (`.github/workflows/`, `.gitlab-ci.yml`, `.circleci/` and the
+     like), or a package manager's lock file (`overrides.LOCKFILE_RE`:
+     `*.lock`, `*-lock.json`, `go.sum` and the like; stricter than the risk
+     re-check's rule, so `src/lock.ts` is another module). Which manifest
+     line names a dependency is the stack's own, so the fixer's instructions
+     name manifests and installs, and the script checks only lock files.
+     `fix_step` keeps the list as the fix's `beyond` (a section it can't
+     read then is exit 2, never none), and as `consented` each changed CI,
+     lock-file or `.auto-dev.yml` path listed under Changed only (made at
+     the user's words, which no script can read). `overrides.beyond_items`
+     gives the lines, leaving out a path no longer in the branch's change
+     (put back since): decisions at the ready-for-review gate, which saves
+     `beyond_seen`; at the main gate, a decision for one made since and a
+     check line for the rest; and the PR body, in a list of their own after
+     the overrides. With #171: `override approve` keeps the proposal
+     (`proposal` on the fix), and `contract.note_job` shows a contract
+     change the approved fixer made with "the fixer #n, on the user's
+     approval of its proposal" and the proposal as its reason. At the
+     ready-for-review gate a proposal is taken up by a new Fix these first,
+     whose words are the reason. No spawn on the happy path; off it, a
+     tooling change no longer costs a second fixer spawn and a user turn.
 5. **B7: safe git and CI chores in the scripts.** Everything is re-checked
    after it, none spends a round, and there is still no force-push.
    - When the PR conflicts with its base, the script merges the base; the coder

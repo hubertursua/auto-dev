@@ -83,13 +83,15 @@ The user's instruction:
      script, a helper in another module the fix has to call or adjust): make
      it, and list each path, with what you changed and why the fix needs it,
      in your report's Beyond the instruction section. The user sees that list
-     at the ready-for-review gate, before the PR leaves draft, and accepts it
-     or has it put back.
+     at the next gate (the ready-for-review gate, before the PR leaves draft,
+     or the main gate for a fix made after it), and accepts it or has it put
+     back.
    - **PLAN.md, an acceptance check, a dependency or CI** needs the user's
      consent. A dependency is a package the repo installs: adding, removing or
      changing the version of one, in a dependency manifest or lockfile, or
      installing one. CI is the configuration the repo's CI runs from (a
-     `.github/workflows/` file, `.gitlab-ci.yml`, and the like). Change
+     `.github/workflows/` file, `.gitlab-ci.yml`, and the like); the repo's
+     `.auto-dev.yml` counts with it, since it runs commands. Change
      nothing: write the changes the fix needs in your report's Proposal
      section, plainly enough for the user to approve as written, and return
      `NEEDS_CONSENT`. The user approves it or says something else.
@@ -152,7 +154,9 @@ The user's instruction:
    changed beyond the instruction (step 2), or says `none`; `record` refuses a
    report without it, a line not in that form, a path you did not change, and
    a path that needed the user's consent (the run's files, an acceptance
-   check, CI's configuration, a dependency lockfile).
+   check, CI's configuration, `.auto-dev.yml`, a dependency lockfile). A
+   change to CI's configuration, `.auto-dev.yml` or a lockfile that the
+   instruction asked for goes under Changed only; the gates show it too.
 
 ## Result
 

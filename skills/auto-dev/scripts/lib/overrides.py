@@ -71,6 +71,15 @@ FIX_DIR = "override"
 # acceptance check, a dependency or CI.
 BEYOND = "Beyond the instruction"
 BEYOND_RE = re.compile(r"^\s*[-*]\s+`([^`]+)`\s*(?:[—–:]|-{1,2})\s*(\S.*)$")
+NONE_RE = re.compile(r"^\s*(?:[-*]\s+)?[`*_]*none[`*_]*\s*[.!]?\s*$", re.IGNORECASE)
+# Dependency lock files by the names package managers give them: `*.lock`
+# and `*.lockb`, `*-lock.json` and `*-lock.yaml`, `*.lockfile`, and a few
+# that are named otherwise. Stricter than the risk re-check's rule
+# (cmd_next.LOCK_FILE_RE), which only leaves files out of a count: here a
+# match makes the fixer ask first, so `src/lock.ts` must not match.
+LOCKFILE_RE = re.compile(
+    r"(\.lockb?|\.lockfile|-lock\.(json|ya?ml)|^go\.sum|^npm-shrinkwrap\.json"
+    r"|^packages\.lock\.json|^Package\.resolved)$", re.IGNORECASE)
 # Where CI reads its configuration, in the CI systems auto-dev knows of:
 # a change there needs the user's consent. A directory ends in `/`.
 CI_PATHS = (".github/workflows/", ".github/actions/", ".gitlab-ci.yml", ".circleci/",
@@ -140,8 +149,9 @@ def main(args):
         if fix is None:
             raise Fail("no fixer proposal to approve at this stop", FAILED, "REFUSED")
         text = (f"{fix['text']}\nThe user approved the proposal in your report "
-                f"{fix['report']} (its Proposal section): do what it proposes, and "
-                "nothing more.")
+                f"{fix['report']} (its Proposal section): do what it proposes (and a "
+                "tooling or other-module change it needs, listed under Beyond the "
+                "instruction).")
         if args.text.strip():
             text += f"\nThe user added: {args.text.strip()}"
         key = {**(fix.get("key") or {}), **key}
@@ -474,30 +484,52 @@ def report_section(path, name, width=300):
     return body if len(body) <= width else body[:width - 1] + "…"
 
 
+def clean_path(path):
+    """A path as `record` and the gates compare it: `/` separators, no `./`."""
+    p = path.strip().replace("\\", "/")
+    while p.startswith("./"):
+        p = p[2:]
+    return p
+
+
 def beyond(text):
     """The fixer report's `## Beyond the instruction` section: [{path, why}],
-    [] when it says `none`. A missing or empty section, or a line that is not
-    one path in backticks and why, raises ReportError: what the fixer did
-    beyond the user's words is never read as nothing."""
+    [] when it says `none` (`- none`, `None.`). An indented line carries on
+    the item above it. A missing or empty section, or an item that is not one
+    path in backticks and why, raises ReportError: what the fixer did beyond
+    the user's words is never read as nothing."""
     body = art.find_section(text, BEYOND)
     if body is None:
         raise ReportError(f"no `## {BEYOND}` section (write `none` in it when every "
                           "change you made is one the instruction asked for)")
     lines = [ln for ln in body.splitlines()
              if ln.strip() and not ln.strip().startswith("<!--")]
-    if len(lines) == 1 and lines[0].strip().strip("`*_ ").lower() == "none":
+    if len(lines) == 1 and NONE_RE.match(lines[0]):
         return []
     if not lines:
         raise ReportError(f"`## {BEYOND}` is empty: write `none`, or one line per path")
-    out = []
+    items = []
     for line in lines:
-        m = BEYOND_RE.match(line)
+        if items and line[:1].isspace() and not re.match(r"\s*[-*]\s", line):
+            items[-1] += " " + line.strip()  # a reason wrapped onto the next line
+        else:
+            items.append(line)
+    out = []
+    for item in items:
+        m = BEYOND_RE.match(item)
         if m is None:
-            raise ReportError(f"`## {BEYOND}` line \"{line.strip()}\" is not "
+            raise ReportError(f"`## {BEYOND}` line \"{item.strip()}\" is not "
                               "\"- `<path>` — <what you changed, and why the fix needs "
                               "it>\", one path per line")
-        out.append({"path": m.group(1).strip(), "why": " ".join(m.group(2).split())})
+        out.append({"path": clean_path(m.group(1)), "why": " ".join(m.group(2).split())})
     return out
+
+
+def lock_file(path):
+    """Whether `path` is a dependency lock file, by the names package managers
+    give them (LOCKFILE_RE): a source file that only has `lock` in its name
+    (`src/lock.ts`) is not one."""
+    return bool(LOCKFILE_RE.search(Path(path).name))
 
 
 def needs_consent(path, scratch=".auto-dev", checks=()):
@@ -505,17 +537,17 @@ def needs_consent(path, scratch=".auto-dev", checks=()):
     consent, or None. The run's own files (PLAN.md, the acceptance checks'
     MANIFEST.md, its settings) and the acceptance check files are the
     contract; CI's configuration and a dependency lock file are the repo's
-    CI and dependencies. Which line of a dependency manifest names a
-    dependency is the stack's own, so the fixer is told about those, and
-    only lock files are checked here."""
-    from .cmd_next import lock_file  # the risk re-check's rule; no import cycle
-    p = path.strip()
-    if p.startswith("./"):
-        p = p[2:]
+    CI and dependencies, and `.auto-dev.yml` runs commands in every run.
+    Which line of a dependency manifest names a dependency is the stack's
+    own, so the fixer is told about those, and only lock files are checked
+    here."""
+    p = clean_path(path)
     if p == scratch or p.startswith(scratch.rstrip("/") + "/"):
         return "it is one of the run's own files (PLAN.md, an acceptance check or a setting)"
     if p in checks:
         return "it is an acceptance check file"
+    if p == ".auto-dev.yml":
+        return "it is the repo's auto-dev configuration, which runs commands"
     if any(p == c or (c.endswith("/") and p.startswith(c)) for c in CI_PATHS):
         return "it is the repo's CI configuration"
     if lock_file(p):
@@ -523,10 +555,14 @@ def needs_consent(path, scratch=".auto-dev", checks=()):
     return None
 
 
-def beyond_items(state, whose="your"):
-    """[(k, line)]: each change a fixer made beyond the user's instruction, for
-    the gates (`whose` "your") and the PR body ("the user's"), with the fix it
-    was made in (its key `k`)."""
+def beyond_items(state, whose="your", live=None):
+    """[(k, line)] for the gates (`whose` "your") and the PR body ("the
+    user's"), with the fix each was made in (its key `k`): each change a
+    fixer made beyond the user's instruction, then each change it made at
+    their instruction to CI's configuration, a lock file or `.auto-dev.yml`
+    (`consented`), which the script can't tell were asked for. With `live`
+    (the paths the branch's change holds now), one no longer in it (put back
+    since, by the user or a later fix) is left out."""
     out = []
     for o in fixes(state):
         if o.get("status") != "fixed":
@@ -534,8 +570,11 @@ def beyond_items(state, whose="your"):
         where = ("at the ready-for-review gate" if o.get("gate") == "ready"
                  else f"at a stop ({o['stop'].get('rule') or 'a stop'})")
         first = (o.get("text") or "").strip().splitlines()[0] if o.get("text") else ""
-        for b in o.get("beyond") or []:
-            line = (f"The fixer changed `{b['path']}` beyond {whose} instruction "
-                    f"({where}: \"{first}\"): {b['why']}")
-            out.append((o["k"], line))
+        made = [(b, "beyond") for b in o.get("beyond") or []] + [
+            (b, "at") for b in o.get("consented") or []]
+        for b, how in made:
+            if live is None or b["path"] in live:
+                line = (f"The fixer changed `{b['path']}` {how} {whose} instruction "
+                        f"({where}: \"{first}\"): {b['why']}")
+                out.append((o["k"], line))
     return out

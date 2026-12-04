@@ -112,7 +112,8 @@ asks you (see [*How the build is verified*](#how-the-build-is-verified)).
 
 When the run stops (a red quality gate, an impossible spec, a worker that
 failed twice), it asks you how to go on instead of ending: tell it how to fix
-the cause and a **fixer** does exactly that, or say you fixed it yourself, sign
+the cause and a **fixer** does that (listing anything else it had to change),
+or say you fixed it yourself, sign
 the result off, talk it through, or leave it. Only the step that stopped runs
 again (see [*Human gates & integrations*](#human-gates--integrations)).
 
@@ -173,7 +174,8 @@ Orchestrator (main agent) ── runs the `next` loop and the human gates; never
             Acceptance tester  re-points checks after a plan revision changes an entry point
             Lookup .......... reads code, diffs or long files and answers the orchestrator in a line
             Fixer ........... at a stop or the ready-for-review gate, does what you said to fix,
-                              and nothing more (any phase)
+                              listing what else it changed; asks first for the plan, a check,
+                              a dependency or CI (any phase)
 ```
 
 One document describes the work. `PLAN.md` holds the conditions, which answer
@@ -743,7 +745,8 @@ Every gate's summary is laid out the same way, for a person rather than for
 the workers: first **Needs your decision** (each item numbered #D1, #D2, …: a
 change the coder made to a check or a condition, always first, an
 assumption the plan made for you, a behavior change nobody asked for, an open
-must-fix finding, a pre-existing security finding, a deviation from the plan),
+must-fix finding, a pre-existing security finding, a deviation from the plan,
+a change a fixer made beyond your words, or to CI or a dependency at them),
 then, after the build, **Not checked in the running app** (#N1, #N2, …), then the
 checks, with everything green on one line, and where to read more. At the
 post-plan gate that means the conditions (#P1, #P2, …), the decisions, the scope
@@ -870,12 +873,15 @@ the Build stage's gate, and stops when it is still red after that. When
     acceptance checks when you name them. A change the fix needs in the
     repo's tooling or another module that you didn't name (an ignore entry,
     a helper it has to adjust), it makes and lists in its report; the
-    ready-for-review gate shows each one for you to accept or have put back,
-    and the PR's overrides list names it. If the fix needs a change to
-    `PLAN.md`, an acceptance check, a dependency (a manifest or lockfile
-    entry, an install) or CI's configuration that you didn't ask for, it
-    changes nothing and asks you to approve its proposal; once you do, a
-    contract change it makes shows with that proposal as its reason.
+    ready-for-review gate shows each one for you to accept or have put back
+    (one put back drops out), and the PR description names it. If the fix
+    needs a change to `PLAN.md`, an acceptance check, a dependency (a
+    manifest or lockfile entry, an install), CI's configuration or
+    `.auto-dev.yml` that you didn't ask for, it changes nothing and asks you
+    to approve its proposal; once you approve it at a stop, a contract
+    change it makes shows with that proposal as its reason. A change to CI's
+    configuration, a lockfile or `.auto-dev.yml` it made at your words is
+    shown at the gate too.
     `record` refuses its report if it leaves out a file it changed, the
     run's settings in `state.json` included, or if its list of changes
     beyond your words is missing, malformed, or holds one that needed your
