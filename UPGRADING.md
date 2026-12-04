@@ -345,7 +345,8 @@ longer used).
   is its own. What a person wrote on GitHub is no longer linted on a
   refresh. `pr-body.md` is the script's: `next` records its digest
   (`phase6.generated` in state.json), and `pr publish` refuses one edited
-  since (`EDITED`, exit 1) and `next` generates it again; the orchestrator
+  since (`EDITED`, exit 1) and `next` generates it again, once per commit
+  (edited again, the run stops; a write pass already spent stays spent); the orchestrator
   writes only `pr-write.md`, as before (a section written in `pr-body.md` by
   hand no longer stands). A lint problem now goes back to the write step
   once, like a WRITE line left, before the run stops. `phase6.verbatim` is

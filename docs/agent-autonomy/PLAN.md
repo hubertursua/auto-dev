@@ -399,7 +399,9 @@ inventory rows it touches, since line numbers move.
      (`phase6.generated`), and `pr publish` takes it only while it is that
      text; an edited `pr-body.md` (or one from before this change, with no
      digest) is refused (`EDITED`, exit 1), and `next` generates it again,
-     with a note, before the write step. The lint's wording checks (a
+     with a note, before the write step; edited again for the same commit
+     (since a resume or retry) it stops (`phase6.edited`), and a write pass
+     already spent carries over to the description generated again. The lint's wording checks (a
      `.auto-dev/` path, the worktree's or home path, a secret anywhere; a run
      ID, pipeline term or evidence tier inside the evidence block) read only
      what the orchestrator wrote: the lines of the finished description,

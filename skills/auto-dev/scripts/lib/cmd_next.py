@@ -141,7 +141,8 @@ not verified against the running system. A description generated for an open
 PR is published before the run goes on: one `pr publish` refused, or never ran
 on, is asked for again. The lint reads only what the orchestrator wrote, so a
 lint problem, like a WRITE line left, goes back to the write step once; a
-pr-body.md that is no longer the text generated is generated again.
+pr-body.md that is no longer the text generated is generated again, once per
+commit (edited again, it stops), and keeps a write pass already spent.
 
 A follow-up job that builds on a worker's own last one may go to that worker
 rather than a fresh one (`continue_workers`, on unless .auto-dev.yml sets it
@@ -4291,8 +4292,22 @@ def body_step(c, sha):
                     "the running-system evidence keeps changing", retry={"lift": True},
                     no_signoff="nothing says which evidence is the run's", number=None)
     # pr-body.md is the script's: one edited by hand (or generated before 6.0,
-    # with no digest) is generated again, never published.
+    # with no digest) is generated again, never published. Edited a second
+    # time for the same commit (since a resume or a retry), it stops: generating
+    # it again would only be edited again.
     edited = bool(body) and cmd_pr.body_edited(c.state, body.get("path", ""))
+    hand = edited and "generated" in c.p6  # an edit, not a description from before 6.0
+    last = c.p6.get("edited") or {}
+    if hand and last.get("sha") == sha and last.get("seq", 0) > c.resumed():
+        return stop([(f"{body.get('path')} was changed again after `next` generated it "
+                      "again: it is the script's, and nothing was published. The "
+                      "orchestrator writes only "
+                      f"{Path(body.get('path', '')).parent / 'pr-write.md'}. Tell the "
+                      "user, and find what edits the file."),
+                     ("Once nothing edits it, `auto-dev continue` generates the "
+                      "description again and publishes it.")],
+                    "pr-body.md keeps being edited", retry={"lift": True},
+                    no_signoff="the script's text is never published edited", number=None)
     if body.get("sha") != sha or body.get("reviewed") != reviewed or \
             bool(body.get("ready")) != ready or triage_seq(c) > body.get("seq", 0) or \
             reported_again(c, body) or moved or edited:
@@ -4306,9 +4321,15 @@ def body_step(c, sha):
                         "pr-write.md")
         path = cmd_pr.generate(c.state, c.ad, sha, reviewed=reviewed is not None,
                                ready=ready)
+        # Generated again over an edit, for the same commit: the write pass it
+        # already had (S30's once) stays spent.
+        kept = {"rewrite": body["rewrite"]} if hand and body.get("sha") == sha and \
+            "rewrite" in body else {}
         body = {"sha": sha, "path": str(path), "seq": c.seq(), "reviewed": reviewed,
                 "ready": ready, "report": cmd_work.digest(c.ad / "SPEC_EVAL.md"),
-                **({"evidence_moved": True} if again else {})}
+                **({"evidence_moved": True} if again else {}), **kept}
+        if hand:
+            c.p6["edited"] = {"sha": sha, "seq": c.seq()}
         c.p6["body"] = body
         c.dirty = True
     attempt = c.p6.get("publish_attempt")

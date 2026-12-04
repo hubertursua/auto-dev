@@ -3207,6 +3207,46 @@ class ShipTest(NextCase):
         self.assertEqual(self.state()["phase6"]["pr"], 12)
         self.assertNotIn("trust me", self.published())
 
+    def edit_body(self):
+        """Edit pr-body.md, the script's text, and have `pr publish` refuse it."""
+        body = self.dir / "pr-body.md"
+        body.write_text(body.read_text().replace("### Quality gate\n",
+                                                 "### Quality gate\nAll green.\n", 1))
+        r = self.autodev("pr", "publish", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("EDITED", r.stdout + r.stderr)
+
+    def test_a_pr_body_edited_again_after_it_was_generated_again_stops(self):
+        self.to_body()
+        self.fill_write()
+        self.edit_body()
+        out = self.next(0)  # generated again, once
+        self.assertIn(str(self.dir / "pr-write.md"), out["ACTION"])
+        self.fill_write()
+        self.edit_body()
+        out = self.next(4)  # not a third time
+        self.assertIn("was changed again", " ".join(out["REPORT"]))
+        self.resume()  # whatever edited it is gone: generated again
+        out = self.next(0)
+        self.assertIn(str(self.dir / "pr-write.md"), out["ACTION"])
+        self.fill_write()
+        self.after(out)
+        self.assertEqual(self.state()["phase6"]["pr"], 12)
+
+    def test_an_edit_after_the_lint_s_write_pass_does_not_earn_another(self):
+        self.to_body()
+        self.fill_write("Details in .auto-dev/PLAN.md.")
+        r = self.autodev("pr", "publish", "--dir", self.dir)
+        self.assertIn("PROBLEMS", r.stdout)
+        self.assertIn(str(self.dir / "pr-write.md"), self.next(0)["ACTION"])  # the one pass
+        self.edit_body()
+        self.assertIn(str(self.dir / "pr-write.md"), self.next(0)["ACTION"])  # generated again
+        self.fill_write("Details in .auto-dev/PLAN.md.")
+        r = self.autodev("pr", "publish", "--dir", self.dir)
+        self.assertIn("PROBLEMS", r.stdout)
+        out = self.next(4)  # the write pass was spent: a stop, not a loop
+        self.assertIn("names a .auto-dev/ path", " ".join(out["REPORT"]))
+
     def merge_ready(self, first=()):
         sha, _ = self.open_pr(first=first)
         self.after(self.next(5), "Merge PR into main")

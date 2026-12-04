@@ -68,7 +68,8 @@ template's testing heading, the profile's `pr_body.evidence_heading`, or
  - A refusal (exit 1) is recorded in state.json as `publish_attempt`. `next`
    sends a WRITE line left, a section of pr-write.md it can't place or a lint
    problem (all in what the orchestrator wrote) back to the write step once,
-   generates an edited pr-body.md again, and otherwise stops and shows what
+   generates an edited pr-body.md again (once per commit: edited again, it
+   stops), and otherwise stops and shows what
    was wrong instead of asking to publish again (a `resume` lifts that
    stop). gh failing before GitHub answered (signed out,
    offline, a 5xx) is exit 2 and is not recorded: run it again once gh works.
