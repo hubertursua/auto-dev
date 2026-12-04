@@ -10,8 +10,9 @@ commit --message "<subject>" [--body TEXT]
     Re-checks that every report checked the code as it is now (check-fresh.py;
     before the first review pass, which runs on the draft PR, only the quality
     gate's lint reports),
-    refuses when a line of the committed acceptance checks changed (the guard
-    check-tests.py applies; only a tests commit changes them), stages every
+    refuses when a line of the committed acceptance checks changed before
+    the contract is sealed (after the seal, a change to a check is shown and
+    judged, never refused here: lib/contract.py), stages every
     changed path outside .auto-dev/ by name (deleted paths with
     `git rm --cached`), runs check-staged.py on exactly that list, commits, then
     checks the commit carries the checked code (check-fresh.py --ref HEAD) and
@@ -27,8 +28,9 @@ commit --message "<subject>" [--body TEXT]
     each one; delete it, or list it in the repository's local exclude file
     (unstaging it first when it is in the index), and fix the run recipe.
     Exit: 0 committed and verified (push it); 1 refused: stale results (run
-    `next`: it re-runs them), nothing to commit, an acceptance check changed,
-    staged-set check or the commit failed; 2 could not run, as below, or a
+    `next`: it re-runs them), nothing to commit, an unsealed acceptance check
+    changed, staged-set check or the commit failed; 2 could not run, as
+    below, or a
     file the running app left is there (`next` stops and asks the user
     before it would ask for a commit); 3 committed but NOT verified: do
     not push, stop and report.
@@ -422,8 +424,8 @@ def make_commit(args, state):
     # re-running them would not undo it.
     broken = changed_checks(state)
     if broken:
-        raise Fail("the committed acceptance checks changed, which nothing may do (a fix "
-                   "the user asks for is committed as a tests commit first): "
+        raise Fail("the committed acceptance checks changed in a run that predates the "
+                   "contract's seal, where no gate can show the change: "
                    + ", ".join(broken), FAILED, "CHECKS-CHANGED")
     code, detail = check_fresh(wt, ad, *fresh_phase(state))
     if code != 0:
@@ -460,16 +462,24 @@ def make_commit(args, state):
 
 def changed_checks(state):
     """The committed acceptance checks' lines changed or removed in the
-    worktree, as `path:line` (`path` for a file that is gone)."""
-    from . import protected
+    worktree of a run whose checks were committed before the contract's seal
+    existed (where no gate can show the change), as `path:line` (`path` for
+    a file that is gone). Once sealed, a change to a check is never refused
+    here: the gates, the PR description and the reviewer show and judge it
+    (lib/contract.py). A seal that is missing where one was made is exit 2."""
+    from . import contract, protected
     shas = [c["sha"] for c in state.get("tests_commits") or []]
-    if not shas:
+    if not shas or state.get("contract"):
         return []
+    if state.get("contract_stamp") or contract.seal_commit(state):
+        raise Fail("state.json has lost its sealed copy of the contract (`contract`): "
+                   "the changes to the checks can't be shown, so nothing is committed",
+                   CANNOT_RUN, "ERROR")
     try:
         return protected.locations(state["worktree"], shas)
     except protected.GuardError as exc:
-        raise Fail(f"cannot check the committed acceptance checks: {exc}", CANNOT_RUN,
-                   "ERROR") from None
+        raise Fail(f"cannot check the committed acceptance checks: {exc}",
+                   CANNOT_RUN, "ERROR") from None
 
 
 def fresh_phase(state):

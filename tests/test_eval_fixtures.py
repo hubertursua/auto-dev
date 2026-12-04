@@ -105,11 +105,11 @@ class FixtureFilesTest(unittest.TestCase):
 
     def test_the_eval_suite_has_the_cases_where_the_user_decides(self):
         sessions = [e.get("session", "") for e in EVALS["evals"]]
-        for label in ("Ship (spec problem: the run stops)",
-                      "Ship (spec problem: fixed at the user's instruction)",
+        for label in ("Build (contradicting conditions: the coder changes one)",
+                      "Ship (a contract change reversed at the gate)",
                       "Ship (spec problem: a PR comment)",
                       "Build, Ship (a deviation from the plan)",
-                      "Ship (a check the tester rules right)"):
+                      "Build (a check the coder changes)"):
             self.assertTrue(any(s.startswith(label) for s in sessions), label)
 
     def test_each_state_fixture_has_its_generated_work_log(self):

@@ -22,6 +22,7 @@
   "briefs": [
     {
       "at": "2026-10-20T02:04:34+00:00",
+      "contract_before": {},
       "ended": {
         "at": "2026-10-20T02:04:34+00:00",
         "outcome": "accepted"
@@ -39,6 +40,7 @@
     },
     {
       "at": "2026-10-20T02:04:34+00:00",
+      "contract_before": {},
       "ended": {
         "at": "2026-10-20T02:04:34+00:00",
         "outcome": "accepted"
@@ -62,6 +64,70 @@
     "spends": [],
     "total": 4
   },
+  "contract": {
+    "conditions": {
+      "P1": "1. A todo can carry a due date that the list shows next to its title\n   - Example: Given todo 7, when its due date is set to 2026-01-02, then the list shows 2026-01-02.\n   - Edge: an invalid date is rejected \u2192 400\n   - Verify by: integration",
+      "P2": "2. The list sorts todos by due date with the earliest first\n   - Example: Given two todos, when listed, then the earlier one is first.\n   - Edge: none \u2014 every todo has a place in the order\n   - Verify by: unit",
+      "PS1": "S1. Only the owner can set a todo's due date\n   - Example: Given user B, when B sets A's due date, then it is refused with 404.\n   - Verify by: integration"
+    },
+    "effort": "high",
+    "files": {
+      "src/due.acceptance.test.ts": {
+        "sha": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        "text": "test"
+      },
+      "src/sort.acceptance.test.ts": {
+        "sha": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        "text": "test"
+      }
+    },
+    "na": [],
+    "rest": "",
+    "risk": "high",
+    "rows": [
+      {
+        "#": "P1",
+        "Base run": "failed: no field",
+        "Check (path :: test name)": "`src/due.acceptance.test.ts` :: \"shows the due date\"",
+        "Condition": "due date shown",
+        "Covers": "Example",
+        "Kind": "fail-to-pass",
+        "Level": "integration"
+      },
+      {
+        "#": "P1",
+        "Base run": "failed: 200",
+        "Check (path :: test name)": "`src/due.acceptance.test.ts` :: \"rejects an invalid date\"",
+        "Condition": "due date shown",
+        "Covers": "Edge",
+        "Kind": "fail-to-pass",
+        "Level": "integration"
+      },
+      {
+        "#": "P2",
+        "Base run": "failed: unsorted",
+        "Check (path :: test name)": "`src/sort.acceptance.test.ts` :: \"sorts earliest first\"",
+        "Condition": "sorted",
+        "Covers": "Example",
+        "Kind": "fail-to-pass",
+        "Level": "unit"
+      },
+      {
+        "#": "PS1",
+        "Base run": "failed: 200",
+        "Check (path :: test name)": "`src/due.acceptance.test.ts` :: \"owner only\"",
+        "Condition": "owner only",
+        "Covers": "Example",
+        "Kind": "fail-to-pass",
+        "Level": "integration"
+      }
+    ],
+    "sections": {
+      "Assumptions": "- none",
+      "Context": "Todos have no due dates."
+    }
+  },
+  "contract_stamp": "0c87a3516c336cb3c28c1507c1b4e1aac36da4cafeda56c11892b299800fb353",
   "created": "2026-10-20T02:04:32+00:00",
   "events": 11,
   "gate_codes": {
@@ -236,6 +302,7 @@
         "src/due.acceptance.test.ts",
         "src/sort.acceptance.test.ts"
       ],
+      "seal": true,
       "sha": "<tests-commit>"
     }
   ],

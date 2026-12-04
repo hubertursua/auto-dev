@@ -106,8 +106,42 @@ longer used).
   the coder through the usual correction; a correction that answers only an
   `evidence` finding, with new evidence and no code, is reviewed in a pass of
   its own, and evidence-only passes don't count toward the planner's
-  reconsidering. The reviewer
-  also gets the checks you kept at a stop (`checks_kept`).
+  reconsidering.
+- **The coder owns the contract changes the build reveals.** It may now edit
+  PLAN.md's conditions and MANIFEST.md's rows: it changes an acceptance check
+  the build shows wrong (or removes it), adds a condition for a gap (its
+  checks' Base run reads `not run (added during the build)`), and changes a
+  wrong condition, and the run doesn't stop for any of these. The
+  acceptance tester now writes its checks in test files of their own (never
+  added to a test file the repo has, never inside a source file; a build or
+  manifest file that registers one, and its fixtures, go under MANIFEST.md's
+  new `## Other files`), and the coder writes its own tests anywhere but
+  those files. The first tests commit seals a copy of the contract in
+  state.json's new `contract`, which never changes afterwards (each
+  condition's block, Context and Assumptions, the risk tier and review
+  effort, every MANIFEST.md row, the bytes of the files that commit brought;
+  not a build file the tester edited to register a check),
+  with a stamp that catches an accidental edit; `commit-tests` exits 2 when
+  it can't read what it seals. Every difference from it is shown, with the
+  reasons given for it as it is now (the coder's ``- check changed: `<path>`
+  — <why>``, `- check added:`, `- check removed:`, `- check moved:`,
+  `- condition added:`, `- condition changed:`, `- not automatable
+  changed:` or `- plan changed:` lines, read leniently; a plan revision's direction; your words
+  to the fixer), at the gates, in the PR description and to the reviewer,
+  whose brief names the whole diff (`.auto-dev/contract/diff.md`) and the
+  sealing commit, and who raises a must-fix for a change with no reason or
+  one that weakens the ask. Nothing refuses a
+  contract change: `record` refuses only an approved condition left with no
+  check, or an added condition whose checks leave a gap. The
+  ready-for-review gate lists every change first, for you to accept or
+  have put back with *Fix these first* (the fixer's change is noted as
+  yours),
+  and the main gate asks about one made since. The review's must-fix
+  category `contract` replaces `acceptance-check` and goes to the coder, as
+  do PR comments about a check: the acceptance tester's repair mode now only
+  re-points checks after a plan revision, the stop for a check it ruled
+  right as written (#21) is retired, and the reviewer brief's `checks_kept`
+  line is gone.
 - **Mutation runs before the push.** The mutation check now runs inside the
   coder's job, while no other worker reads the tree, so the runner no longer
   waits for a reviewer: `autodev.py mutants run --reviewer-wait` is gone, and

@@ -16,7 +16,8 @@ CONTRIBUTING and coding-guideline docs, and the security directives
 the docs, comments and PLAN.md text the change touches: behavior they describe
 as intended is not a defect. A comment this change adds is the exception: it is
 the author's claim, to check like the code. Behavior PLAN.md asks for that you
-think is wrong is a spec problem, not a finding.
+think is wrong is a spec problem, not a finding, unless the coder changed or
+added that condition during the build (_The coder's contract changes_, below).
 
 **Verify every finding.** Before you report a finding, and before you keep
 one as its judge:
@@ -69,9 +70,11 @@ without code.
 - **Evidence** (`evidence`): SPEC_EVAL.md, the coder's evidence, says a
   condition holds and what it cites doesn't show it (_The coder's evidence_,
   below). It goes to the coder, who produces the evidence or fixes the code.
-- **Acceptance check** (`acceptance-check`): an acceptance check asserts
-  the wrong thing, or can't fail when its condition is unmet. It goes to the
-  acceptance tester's repair mode, never the coder.
+- **Contract** (`contract`): an acceptance check or a PLAN.md condition is
+  wrong for the task: a check asserts what its condition doesn't say, or
+  can't fail when the condition is unmet, or the coder changed the contract
+  in a way that doesn't hold (_The coder's contract changes_, below). It goes
+  to the coder, who changes it, or puts back its own change.
 
 **A test gap is the whole class.** A tests finding is about one changed
 behavior, and it lists every case of that behavior no test exercises, not just
@@ -158,11 +161,45 @@ Unjustified (a test deleted, skipped or weakened with no condition that asks
 for it) is a **tests** must-fix finding on that test, whatever the coder
 wrote: the test is restored or strengthened. A row SPEC_EVAL.md itself leaves
 `unmet` or `partial` is not an evidence finding: the code fails the condition,
-which is a **correctness** finding on that code (unless only a defective check holds it back: then it is an
-**acceptance-check** finding, when you agree the check is wrong). Evidence
+which is a **correctness** finding on that code. Evidence
 that is honest about what it couldn't show (a level marked not verified
 against the running system, with its reason; a `manual` condition with what a
 person must check) is no finding.
+
+### The coder's contract changes
+
+The coder may change the contract when the build shows it wrong; so may a
+plan revision, and the user through the fixer. Nothing refuses a change: the
+run seals a copy of the contract when the checks are committed, lists every
+difference from it (a condition changed, added or removed, PLAN.md's
+other condition lines, Context or Assumptions changed, a sealed file
+changed, added, removed or moved, a MANIFEST.md row, `Risk:` or `Review
+effort:` lowered) with the reasons given for it as it is now, and the
+reviewer enforces it. Read the whole diff the brief names, not only its
+bounded list.
+Judge each as a reader who didn't write the code, against the ticket and the
+plan the user approved. It is a **contract** finding, must-fix, when:
+
+- no reason is given for it as it is now (an earlier reason covers only
+  the change it was given for);
+- a check is made weaker than what its condition asks: a wrong
+  implementation of the condition would now pass it (an assertion loosened
+  or dropped, the Example's or Edge's values swapped for easier ones, a
+  case removed, a mock or a skip added);
+- a condition was changed to fit the code rather than the ask: the ticket or
+  the plan's Context still asks for what the old words said, and nothing the
+  build found shows it can't or shouldn't be done;
+- an approved condition was removed, or `Risk:` or `Review effort:` lowered;
+- an addition is outside the task's scope: the ticket doesn't ask for it and
+  the change doesn't need it;
+- something the user changed or put back through the fixer (the brief's
+  kept items) was changed again.
+
+What the user changed through the fixer is theirs, and never a finding in
+itself. Its trigger path names the change, its reasons, and what in the
+ticket, the plan or the code shows it doesn't hold. A change whose reason
+holds is no finding: the ready-for-review gate shows it to the user, who
+accepts it or has it put back.
 
 ### Security findings
 
