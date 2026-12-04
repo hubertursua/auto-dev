@@ -2254,8 +2254,8 @@ class RecordTest(WorkCase):
         # Each file: does check-artifact accept it, and does record?
         n = self.job("planner", "blocked", blocked="the steps listed in x")
         cases = (
-            ("```auto-dev-result\nworker: someone\nstatus: OK\nnext: **plan_revised**\n"
-             "reading: none\nentry_points_changed: no\n```\n", True),
+            (("```auto-dev-result\nworker: someone\nstatus: OK\nnext: **plan_revised**\n"
+             "reading: none\nentry_points_changed: no\n```\n"), True),
             ("Status: ok so far\nstatus: blocked\nnext: none\n", False),  # twice
             ('{"status": "ok", "next": "FITS"}', False),  # not in blocked mode
             ("I revised the plan.\n", False),
