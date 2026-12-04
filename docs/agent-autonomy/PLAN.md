@@ -472,7 +472,17 @@ inventory rows it touches, since line numbers move.
      The PR description's contract section lists each question with what the
      user answered (quoted). No round for any of it; the fixer's change at
      the gate is free as before, its review pass's correction a round as
-     usual. Resume: all of it is in state.json. No new spawn on the happy
+     usual. After the review: `record` refuses a `- condition`/`- missing`
+     line it can't read (blocking read from anywhere in the head, or a
+     parenthetical right after the colon; `non-blocking` isn't); a later
+     question on a condition replaces only an open one (a settled one stays,
+     and the new one says "previously …"); an answered reading shows the
+     user's words; a change to an Assumptions line naming the condition
+     counts as changed; after the planner's decisions run out the gate line
+     names both the checks' reading and the planner's last choice, and the
+     coder's brief carries `checks_reading` (OPTIONAL) so the build follows
+     the checks; an answer carries a question over from an unmade fix only
+     when it names that fix's D code. Resume: all of it is in state.json. No new spawn on the happy
      path (LeanTest 3 and 4 unchanged). Not done: "use the other reading"
      goes through the fixer, not a planner revision plus a tester rewrite,
      so the new checks for it are the fixer's, not an independent tester's.

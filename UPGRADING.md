@@ -370,9 +370,12 @@ longer used).
   keep it, or use the other (the fixer changes the condition, its checks and
   the code). A condition that still reads two ways after the planner's third
   decision in a row no longer stops (#22): the tester's reading stands and
-  the gate asks. Stop #20 now comes only for a line the reviewer marks
-  `- condition <id> (blocking): …`, when the conditions contradict so no
-  change can meet them together. Later reviewers are told each question
+  the gate asks (the coder's brief's new optional `checks_reading` line tells
+  it to build such a condition as its checks read it). Stop #20 now comes
+  only for a line the reviewer marks `- condition <id> (blocking, contradicts
+  <other id>): …`, when the conditions contradict so no change can meet them
+  together; `record` refuses a line that starts `- condition` or `- missing`
+  in another form. Later reviewers are told each question
   raised (in `spec_kept`), the PR description lists each with your answer,
   and the main gate asks only one raised since. None costs a round. state.json
   gains `questions`, `questions_seen` and `questions_kept`, and a ready

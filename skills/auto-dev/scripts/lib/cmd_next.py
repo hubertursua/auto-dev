@@ -643,6 +643,12 @@ def spawn_many(c, jobs, rule, budget=None):
         told = worker != "coder" or str(sets.get("comments") or "none") != "none"
         sets = {**sets, **{slot: kept[slot] for slot in KEPT_SLOTS.get(worker, ())
                            if told and slot in kept and slot in used}}
+        if "checks_reading" in used and "checks_reading" not in sets:
+            # A condition whose planner decisions ran out: the build follows
+            # the checks, whatever PLAN.md's Assumptions say (lib/questions.py).
+            reading = cq.checks_text(c.state, c.ad)
+            if reading:
+                sets["checks_reading"] = reading
         if c.readonly:
             n = c.peek(worker)
             path = c.ad / "briefs" / f"{worker}-{n}.md"
@@ -2618,7 +2624,15 @@ def gate_question(c, gate, answers, rule):
     saved = {"gate": gate, "codes": codes,
              "shown": sorted(cmd_review.gate_view.shown(lines))}
     asked = cmd_review.question_items(c.state, c.ad) if gate == "ready" else []
-    lines_of = {cq.gate_line(q): q["key"] for q in asked if q["status"] == "open"}
+    lines_of = {cq.gate_line(q): [q["key"]] for q in asked if q["status"] == "open"}
+    # The decision on a fix asked for here that the fixer didn't make: an
+    # answer naming it carries over the questions that fix named.
+    unmade = overrides.gate_fix_result(c.state) if gate == "ready" else None
+    if unmade:
+        carried = next((g.get("questions") or [] for g in c.state["gates"]
+                        if g.get("gate") == "ready" and g.get("seq") == unmade["seq"]), [])
+        lines_of.update({text: carried for text in codes.values()
+                         if carried and text.startswith(cmd_review.UNMADE_FIX)})
     named = {code: lines_of[text] for code, text in codes.items() if text in lines_of}
     if named:
         saved["questions"] = named

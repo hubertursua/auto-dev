@@ -46,9 +46,9 @@ the user named what to fix before the PR leaves draft, in --reason, which it
 needs; the fixer does that, then the quality gate, a commit and a review pass
 run, and the gate is asked again; no round is spent; each question on the
 contract its words name by code, lib/questions.py, is recorded with the
-answer (an answer that accepts the fixer's proposal and names none keeps
-those of the fix it proposed for), and is answered once the fixer carries
-the fix out; `proceed` keeps each question the gate showed), leave (jira
+answer (an answer naming the gate's decision on a fix the fixer didn't
+make carries over those that fix named), and is answered once the fixer
+carries the fix out; `proceed` keeps each question the gate showed), leave (jira
 only: start work but leave Jira alone), already (jira only: the ticket is in
 progress already, so start work without moving it now; later milestones move
 it as after proceed), keep (cleanup: keep the worktree). `hold` marks the
@@ -277,6 +277,13 @@ def mark(args):
     return 0
 
 
+def as_list(value):
+    """A saved question entry: a key list (6.0's own was a single key)."""
+    if not value:
+        return []
+    return [value] if isinstance(value, str) else list(value)
+
+
 def gate(args):
     state = load(args)
     choice = args.choice.lower()
@@ -299,15 +306,14 @@ def gate(args):
     if args.gate == "ready" and choice == "fix" and saved.get("gate") == "ready":
         # The questions on the contract the user's words name (lib/questions.py):
         # once the fixer carries the fix out, each is answered.
-        named = [saved["questions"][c] for c in key or {}
-                 if c in (saved.get("questions") or {})]
-        last = overrides.gate_fix_result(state)
-        if not named and last and last.get("status") == "proposed":
-            # Accepting the fixer's proposal ("do what the fixer's report
-            # proposes") names no code: the questions the fix it proposed for
-            # named carry over.
-            named = next((g.get("questions") or [] for g in state["gates"]
-                          if g.get("gate") == "ready" and g.get("seq") == last["seq"]), [])
+        # Each code maps to its question's key, and the decision on a fix the
+        # fixer didn't make to the keys that fix named (an answer that names
+        # it, "do what the fixer's report on #D2 proposes", carries them over).
+        named = []
+        for c in key or {}:
+            for k in as_list((saved.get("questions") or {}).get(c)):
+                if k not in named:
+                    named.append(k)
         if named:
             entry["questions"] = named
     if args.gate == "ready" and choice == "proceed" and state.get("questions_seen"):

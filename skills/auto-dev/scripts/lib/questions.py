@@ -9,13 +9,16 @@ gate; these come right after them, before every other decision.
 that raises it, and the gates read them back:
 
   reading  {key: reading:<id>, kind, id, tested, other, tester, tester_seq,
-           seq}: the readings acceptance/AMBIGUOUS.md gave when the
+           seq, earlier}: the readings acceptance/AMBIGUOUS.md gave when the
            acceptance tester (job `tester`) returned the condition as
-           ambiguous (a later tester's replaces them). The planner's decision
-           is read from the log: the first planner revision after that tester
-           whose brief named the condition, its `reading` `tester` or `other`.
-           None after it means the planner's decisions in a row ran out
-           (cmd_next.PLAN_DECISIONS) and the tester's reading stands.
+           ambiguous (a later tester's replaces them; `earlier` keeps the
+           ones replaced). The planner's decision is read from the log: the
+           first planner revision after that tester whose brief named the
+           condition, its `reading` `tester` or `other`. None after it means
+           the planner's decisions in a row ran out (cmd_next.PLAN_DECISIONS):
+           the checks' reading stands, though PLAN.md's Assumptions may record
+           the planner's last choice, so the coder is told to build to the
+           checks (`checks_reading`, checks_text).
   spec     {key: spec:<worker>-<n>:<id>, kind, id (`missing` for a criterion
            the plan lacks), why, job, block, seq}: one line of the reviewer's
            spec-problems file that isn't marked blocking (a blocking one stops
@@ -24,11 +27,14 @@ that raises it, and the gates read them back:
 Its status, from the run's own records:
   dropped   the result that raised it was set aside (a retry at a stop), or a
             later one on the same condition (the same missing criterion)
-            replaces it: never shown
+            replaces it while it is still open: never shown. A settled one
+            stays listed with its outcome, and the later one says what it was
+            ("previously kept …")
   changed   the condition changed since: its PLAN.md block differs from the
-            sealed copy's (a reading) or from the block when it was raised (a
-            spec problem). The contract's diff shows that change, with its
-            reasons; the question is settled by it
+            sealed copy's (a reading, whose Assumptions lines naming it count
+            too) or from the block when it was raised (a spec problem). The
+            contract's diff shows that change, with its reasons; the question
+            is settled by it
   answered  the user named it (its D code) in a Fix these first answer that
             the fixer carried out
   kept      the user marked the PR ready with it on the gate: going on keeps
@@ -51,6 +57,7 @@ import re
 
 from . import artifacts as art
 from . import contract
+from .output import CANNOT_RUN, Fail
 
 READING, SPEC = "reading", "spec"
 MISSING = "missing"
@@ -107,6 +114,9 @@ def note_readings(state, ad, tester, ids, seq):
         tested, other = found.get(cid, ("", ""))
         entry = {"key": key, "kind": READING, "id": cid, "tested": tested, "other": other,
                  "tester": tester["n"], "tester_seq": tester.get("seq", 0), "seq": seq}
+        if now is not None:  # the readings it replaces, for the planner's last choice
+            entry["earlier"] = (now.get("earlier") or []) + [
+                {k: now.get(k) for k in ("tested", "other", "tester", "tester_seq")}]
         if now is None:
             questions.append(entry)
         else:
@@ -145,18 +155,46 @@ def log(state):
     return [e for e in state.get("log") or [] if not e.get("aside")]
 
 
-def chosen(state, q):
-    """The planner's decision on reading question `q`: (`tester` or `other`,
-    the planner's job number), or (None, None) when none came after it."""
+def planner_after(state, cid, after, before=None):
+    """The first planner revision after seq `after` (and before `before`)
+    whose brief named condition `cid`, or None."""
     for e in sorted(log(state), key=lambda e: e.get("seq", 0)):
         if e["worker"] != "planner" or e.get("mode") != "revise" or \
-                e.get("status") != "ok" or e.get("seq", 0) <= q.get("tester_seq", 0):
+                e.get("status") != "ok" or e.get("seq", 0) <= after or \
+                (before is not None and e.get("seq", 0) >= before):
             continue
         named = str((e.get("sets") or {}).get("ambiguous") or "")
-        if re.search(r"(?<![\w])" + re.escape(q["id"]) + r"(?![\w])", named):
-            reading = str((e.get("data") or {}).get("reading") or "").lower()
-            return (reading if reading in ("tester", "other") else None), e["n"]
-    return None, None
+        if re.search(r"(?<![\w])" + re.escape(cid) + r"(?![\w])", named):
+            return e
+    return None
+
+
+def reading_of(e):
+    reading = str(((e or {}).get("data") or {}).get("reading") or "").lower()
+    return reading if reading in ("tester", "other") else None
+
+
+def chosen(state, q):
+    """The planner's decision on reading question `q`: (`tester` or `other`,
+    the planner's job number); (None, its job number) for a decision that
+    named no reading; (None, None) when none came after it."""
+    e = planner_after(state, q["id"], q.get("tester_seq", 0))
+    return (reading_of(e), e["n"]) if e else (None, None)
+
+
+def last_choice(state, q):
+    """The words of the planner's last decision before the tester's current
+    readings (the one PLAN.md's Assumptions record), or None: for a reading
+    whose planner decisions ran out."""
+    earlier = q.get("earlier") or []
+    if not earlier:
+        return None
+    prev = earlier[-1]
+    e = planner_after(state, q["id"], prev.get("tester_seq", 0), q.get("tester_seq"))
+    reading = reading_of(e)
+    if reading is None:
+        return None
+    return prev.get("other") if reading == "other" else prev.get("tested")
 
 
 def answered(state):
@@ -175,36 +213,47 @@ def answered(state):
     return out
 
 
-def ready_proceeded(state):
-    """Whether the last answer at the ready-for-review gate marked the PR ready."""
-    last = next((g for g in reversed(state.get("gates") or [])
-                 if g.get("gate") == "ready"), None)
-    return bool(last and last.get("choice") == "proceed")
+def marked_ready(state):
+    """Whether the PR was marked ready for review (the `pr-ready` mark)."""
+    return bool((state.get("marks") or {}).get("pr-ready"))
+
+
+def naming(text, cid):
+    """The lines of `text` that name condition `cid`."""
+    pattern = re.compile(r"(?<![\w])" + re.escape(cid) + r"(?![\w])")
+    return [ln.strip() for ln in (text or "").splitlines() if pattern.search(ln)]
 
 
 def items(state, ad):
     """Each question not dropped, in the order raised, with its `status`,
-    `digest`, `chosen` (a reading's) and `words` (an answered one's).
-    ContractError when PLAN.md can't be read."""
+    `digest`, `chosen` and `last` (a reading's), `words` (an answered
+    one's) and `previously` (the outcome of a settled one on the same
+    condition it follows). ContractError when PLAN.md can't be read."""
     questions = [dict(q) for q in state.get("questions") or []]
     if not questions:
         return []
     aside = {(e["worker"], e["n"]) for e in state.get("log") or [] if e.get("aside")}
-    blocks = contract.plan_parts(ad)[1]
-    sealed = (state.get("contract") or {}).get("conditions") or {}
+    _, blocks, _, sections = contract.plan_parts(ad)
+    copy = state.get("contract") or {}
+    sealed = copy.get("conditions") or {}
+    assumed = (copy.get("sections") or {}).get("Assumptions") if "sections" in copy else None
     said = answered(state)
     kept_ones = state.get("questions_kept") or {}
-    proceeded = ready_proceeded(state)
+    ready = marked_ready(state)
     out, latest = [], {}
     for q in sorted(questions, key=lambda q: q.get("seq", 0)):
         if q["kind"] == READING:
             if ("acceptance-tester", q.get("tester")) in aside:
                 continue
             q["chosen"], q["planner"] = chosen(state, q)
+            q["last"] = last_choice(state, q) if q["planner"] is None else None
             q["digest"] = digest(READING, q["id"], q.get("tested"), q.get("other"),
                                  q["chosen"])
             then = sealed.get(q["id"])
-            moved = then is not None and blocks.get(q["id"]) != then
+            moved = then is not None and (
+                blocks.get(q["id"]) != then
+                or (assumed is not None and naming(assumed, q["id"])
+                    != naming(sections.get("Assumptions"), q["id"])))
         else:
             if tuple(q.get("job") or ()) in aside:
                 continue
@@ -215,10 +264,15 @@ def items(state, ad):
                        else "kept" if kept_ones.get(q["key"]) == q["digest"]
                        else "open")
         q["words"] = said.get(q["key"], "")
-        q["after_ready"] = proceeded  # an open one raised after the PR was marked ready
+        q["after_ready"] = ready  # an open one raised after the PR was marked ready
         same = (q["kind"], q["id"] if q["id"] != MISSING else q.get("why"))
-        if same in latest:  # a later one on the same condition replaces it
-            out.remove(latest[same])
+        earlier = latest.get(same)
+        if earlier is not None:
+            if earlier["status"] == "open":  # a later one replaces it
+                out.remove(earlier)
+                q["previously"] = earlier.get("previously")
+            else:  # a settled one stays, with its outcome
+                q["previously"] = outcome(earlier)
         latest[same] = q
         out.append(q)
     return out
@@ -226,6 +280,25 @@ def items(state, ad):
 
 def open_items(state, ad):
     return [q for q in items(state, ad) if q["status"] == "open"]
+
+
+def checks_text(state, ad):
+    """The coder's `checks_reading` line: each condition whose planner
+    decisions ran out, so the checks' reading stands over what PLAN.md's
+    Assumptions may say; "" when none. Fails (exit 2) on a PLAN.md that
+    can't be read."""
+    try:
+        found = items(state, ad)
+    except contract.ContractError as exc:
+        raise Fail(f"cannot read the questions on the contract: {exc}",
+                   CANNOT_RUN, "ERROR") from None
+    parts = [f"{q['id']}: \"{short(q.get('tested'), 200)}\"" for q in found
+             if q["kind"] == READING and q["planner"] is None and q["status"] == "open"
+             and str(q.get("tested") or "").strip()]
+    if not parts:
+        return ""
+    return ("the checks' reading stands for " + "; ".join(parts) + " (the planner's "
+            "decisions ran out; PLAN.md's Assumptions may say the other)")
 
 
 # ---------------------------------------------------------------- shown to people
@@ -240,15 +313,22 @@ def what(q):
         other = quoted(q.get("other"), "the other reading in acceptance/AMBIGUOUS.md")
         tested = quoted(q.get("tested"), "the reading the acceptance tester tested "
                                          "(acceptance/AMBIGUOUS.md)")
-        if q.get("chosen") == "other":
-            built, alt = other, tested
-        else:
-            built, alt = tested, other
-        who = ("the planner chose" if q.get("chosen") else
-               "the planner's decisions in a row didn't settle it for the acceptance "
-               "tester, so its reading stands:")
-        return (f"Condition {q['id']} reads two ways, and {who} {built}, not {alt}: "
-                "the checks and the build follow it")
+        if q.get("chosen"):
+            built, alt = (other, tested) if q["chosen"] == "other" else (tested, other)
+            return (f"Condition {q['id']} reads two ways, and the planner chose {built}, "
+                    f"not {alt}: the checks and the build follow it")
+        if q.get("planner") is not None:
+            return (f"Condition {q['id']} reads two ways ({tested} or {other}), and the "
+                    f"planner's decision didn't say which: the checks test {tested}, and "
+                    "the build follows them")
+        if q.get("last"):
+            return (f"Condition {q['id']} still reads two ways after the planner's "
+                    f"decisions: the checks test {tested} (the other: {other}), while "
+                    f"the planner's last decision chose \"{short(q['last'])}\", which "
+                    "PLAN.md's Assumptions may record; the build follows the checks")
+        return (f"Condition {q['id']} reads two ways, and the planner's decisions ran "
+                f"out before it was asked: the checks test {tested}, not {other}, and "
+                "the build follows them")
     who = f"{q['job'][0]} #{q['job'][1]}"
     if q["id"] == MISSING:
         return (f"The review ({who}) finds a criterion missing from the plan: "
@@ -257,25 +337,32 @@ def what(q):
             f"{short(q.get('why'))}. The build meets it as written")
 
 
+def before(q):
+    """` (previously: <outcome>)` for a question that follows a settled one
+    on the same condition, else ""."""
+    return f" (previously: {q['previously']})" if q.get("previously") else ""
+
+
 def gate_line(q):
     """The ready-for-review gate's decision line."""
     if q["kind"] == READING:
-        return (what(q) + ". Keep it, or answer Fix these first naming it to use the "
-                "other reading (the fixer changes the condition, its checks and the "
-                "code to it)")
+        return (what(q) + before(q) + ". Keep it, or answer Fix these first naming it "
+                "to use the other reading (the fixer changes the condition, its checks "
+                "and the code to it)")
     if q["id"] == MISSING:
-        return (what(q) + ". Leave it out, or answer Fix these first naming it to add "
-                "it (the fixer adds the condition, its check and the code)")
-    return (what(q) + ". Keep PLAN.md as written, or answer Fix these first naming it "
-            "and say how to change it (the fixer changes the condition, and its checks "
-            "and the code as you say)")
+        return (what(q) + before(q) + ". Leave it out, or answer Fix these first naming "
+                "it to add it (the fixer adds the condition, its check and the code)")
+    return (what(q) + before(q) + ". Keep PLAN.md as written, or answer Fix these first "
+            "naming it and say how to change it (the fixer changes the condition, and "
+            "its checks and the code as you say)")
 
 
 def main_line(q):
     """The main gate's line for one raised since the ready-for-review gate."""
-    keep = ("keeps the planner's reading" if q["kind"] == READING else
-            "keeps it out" if q["id"] == MISSING else "keeps PLAN.md as written")
-    return f"Raised since the ready-for-review gate: {what(q)}. Merging {keep}"
+    keep = ("keeps the planner's reading" if q["kind"] == READING and q.get("chosen")
+            else "keeps the checks' reading" if q["kind"] == READING
+            else "keeps it out" if q["id"] == MISSING else "keeps PLAN.md as written")
+    return f"Raised since the ready-for-review gate: {what(q)}{before(q)}. Merging {keep}"
 
 
 def outcome(q):
@@ -293,25 +380,33 @@ def outcome(q):
 
 
 def settled_line(q):
-    return f"{what(q)} — {outcome(q)}"
+    return f"{what(q)} — {outcome(q)}{before(q)}"
+
+
+def built_reading(q):
+    """The reading the build follows, before any answer."""
+    return q.get("other") if q.get("chosen") == "other" else q.get("tested")
 
 
 def pr_line(q):
     """The PR description's line: what the question is, and what the user
     answered, in words for a reviewer who never saw the gate."""
-    if q["kind"] == READING:
-        built = q.get("other") if q.get("chosen") == "other" else q.get("tested")
+    if q["kind"] == READING and q["status"] == "answered":
+        head = (f"Condition {q['id']} reads two ways ({quoted(q.get('tested'), 'one')} or "
+                f"{quoted(q.get('other'), 'the other')}): built as the user answered")
+    elif q["kind"] == READING:
         alt = q.get("tested") if q.get("chosen") == "other" else q.get("other")
         head = (f"Condition {q['id']} reads two ways: built as "
-                + quoted(built, "one of its readings") + (f", not {quoted(alt, '')}"
-                                                          if str(alt or "").strip() else ""))
+                + quoted(built_reading(q), "one of its readings")
+                + (f", not {quoted(alt, '')}" if str(alt or "").strip() else ""))
     elif q["id"] == MISSING:
         head = (f"The review found a requirement missing from the plan: "
                 f"{short(q.get('why'))}; built without it")
     else:
         head = (f"The review found condition {q['id']} wrong as written: "
                 f"{short(q.get('why'))}; built as written")
-    tail = {"changed": "the condition was changed since (above)",
+    head += before(q)
+    tail = {"changed": "the condition was changed since (see Changes to the contract)",
             "answered": f"the user answered: \"{short(q['words'], 200)}\"",
             "kept": "the user kept it" if q["kind"] == SPEC else "the user confirmed it"}
     if q["status"] in tail:
@@ -324,28 +419,36 @@ def pr_line(q):
 def brief_text(state, ad, worker):
     """What the reviewer is told of the questions raised already, so it never
     raises one again (and judges a reading as the build follows it), or "".
-    The coder (a correction for PR comments) is told only what the user kept."""
+    The coder (a correction for PR comments) is told what the user kept or
+    answered, so it never undoes it. A PLAN.md that can't be read fails
+    (exit 2), as at the gates."""
     try:
         found = items(state, ad)
-    except contract.ContractError:
-        return ""
+    except contract.ContractError as exc:
+        raise Fail(f"cannot read the questions on the contract: {exc}",
+                   CANNOT_RUN, "ERROR") from None
     if worker == "coder":
-        found = [q for q in found if q["status"] == "kept"]
+        found = [q for q in found if q["status"] in ("kept", "answered")]
     else:
         found = [q for q in found if q["status"] != "changed"]
     if not found:
         return ""
     parts = []
     for q in found:
-        if q["kind"] == READING:
-            built = q.get("other") if q.get("chosen") == "other" else q.get("tested")
-            parts.append(f"condition {q['id']} read as \"{short(built, 200)}\"")
+        if q["status"] == "answered":
+            what_ = (f"condition {q['id']}" if q["id"] != MISSING else
+                     f"a missing criterion ({short(q.get('why'), 120)})")
+            parts.append(f"{what_}: the user answered \"{short(q['words'], 200)}\"")
+        elif q["kind"] == READING:
+            parts.append(f"condition {q['id']} read as \"{short(built_reading(q), 200)}\"")
         elif q["id"] == MISSING:
             parts.append(f"a missing criterion: {short(q.get('why'), 200)}")
         else:
             parts.append(f"condition {q['id']}: {short(q.get('why'), 200)}")
     if worker == "coder":
-        return "the user kept these at the ready-for-review gate: " + "; ".join(parts)
+        return ("the user kept or answered these at the ready-for-review gate: "
+                + "; ".join(parts))
     return ("raised already, for the user to decide at the ready-for-review gate (or "
             "decided there): " + "; ".join(parts) + ". Judge the change against PLAN.md "
-            "as written, each reading as the build follows it")
+            "as written, each reading as the build follows it, each answer as the user "
+            "gave it")

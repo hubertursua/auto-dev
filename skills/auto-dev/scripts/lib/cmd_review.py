@@ -478,7 +478,7 @@ def ready_summary(state, ad, args):
                                "check, a dependency or CI, and proposes it",
                    "cannot": "could not do it as you said it",
                    "failed": "did not finish"}[fix["status"]]
-        view.decide(f"The fix you asked for here (\"{gate_view.short(fix['text'])}\") was "
+        view.decide(f"{UNMADE_FIX} (\"{gate_view.short(fix['text'])}\") was "
                     f"not made: the fixer {outcome}; nothing it changed stays"
                     + (f" (its report: {fix['report']})" if fix.get("report") else "")
                     + ". Answer again: fix it another way, go on without it, or, to "
@@ -504,6 +504,10 @@ def ready_summary(state, ad, args):
     if p6.get("pr_url"):
         view.details.insert(0, f"the PR description, written for people: {p6['pr_url']}")
     return view.lines(), view.questions, view.codes()
+
+
+# How the ready gate's decision on a fix the fixer didn't make starts.
+UNMADE_FIX = "The fix you asked for here"
 
 
 def review_effort_of(state):
