@@ -143,6 +143,25 @@ longer used).
   `held-back/` folder is written, in the worktree or under
   `~/.config/auto-dev/held-back/`; a folder an older run left there can be
   deleted. `metrics.json` has no `held_back` key.
+- **Borderline is FITS; the budget stop offers rounds.** The planner answers
+  OVERSIZED only when the task clearly holds several independent deliverables
+  or subsystems; a borderline task is FITS, with a `Borderline:` line in
+  PLAN.md's Size check that the post-plan gate and the PR's assumptions to
+  check show. No plan revision spends a round (none did on 5.3 either; the
+  docs said so), and the planner now decides a condition that reads two ways,
+  or a step the coder stopped, up to three times in a row before the run stops
+  (#22; it stopped after one). The budget stop (#11) asks a question like any
+  other stop: _Add 1 round_, _Add 2 rounds_, _Add 3 rounds_ (each `AFTER` line
+  a `budget raise --by <n>`; a typed number up to 10 too), a fix you type, or
+  _Leave it stopped_; `override retry` is refused there. `autodev.py budget
+  raise` is accepted whenever you ask for rounds, not only at a budget stop or
+  the ready-for-review gate: any other time the rounds wait for the next
+  correction (`RAISED` then says so). A raise after _Leave it stopped_ ends
+  that leave, so a later budget stop asks again. The ready-for-review gate no
+  longer offers _Add a round and fix it_ (a fifth answer, over
+  AskUserQuestion's limit of four): when a pass left findings open for want
+  of a round, its SUMMARY names the `budget raise` command, which the
+  orchestrator runs when you ask for rounds in your own words.
 - **Instructions on demand.** The coder's and the acceptance tester's
   instructions for one mode, or for a step a setting turns off (the running-app
   pass, the runs on the old code, mutation), are in

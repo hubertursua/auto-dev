@@ -26,30 +26,37 @@ round for everything the pass left open: the review's findings (the coder's
 evidence among them), a repair of the checks it calls wrong, the planner's
 revision that
 reconsiders the approach once three review passes in a row have each found
-must-fix issues, and red CI on the pushed commit, which joins it), for
-people's comments on the PR, or for red CI alone.
+must-fix issues (it costs no round of its own), and red CI on the pushed
+commit, which joins it), for people's comments on the PR, or for red CI alone.
+No plan revision spends a round.
 
-When none is left, `next` stops and its `REPORT` names what is still open, one
-item at a time, and `autodev.py budget raise --by <n>`. One exception: a review
-pass's correction with no round left before the PR is marked ready goes on to
-the ready-for-review gate, whose summary names every open must-fix finding.
-That gate then offers a fourth answer, "Add a round and fix it": its `AFTER`
-line, `budget raise --by 1`, adds one round there, and `next` spends it on the
-correction for what is open (the gate comes again after it). Run `budget raise`
-only when the user asks for more rounds and gives the number (1 to 10; it is
-refused unless `next` just stopped on the budget, or the ready-for-review gate
-is open with findings left for want of a round and the PR not marked ready).
-Then `next` takes the step that stopped, spending the new rounds as usual.
+When none is left, `next` stops (#11): its `REPORT` names what is still open,
+one item at a time, and its `QUESTION` offers _Add 1 round_, _Add 2 rounds_
+and _Add 3 rounds_ (each `AFTER` line a `budget raise --by <n>`), and _Leave it
+stopped_. A typed number of rounds (1 to 10) runs the typed-rounds `AFTER`
+line with that number; any other typed answer is an instruction for the
+fixer, as at any stop. One exception: a review pass's correction with no
+round left before the PR is marked ready goes on to the ready-for-review gate,
+whose summary names every open must-fix finding and the `budget raise`
+command: when the user asks for more rounds there (in their own words; the
+gate keeps its four answers, AskUserQuestion's limit), run it with their
+number, and `next` spends one on the correction for what is open (the gate
+comes again after it). `budget raise` adds rounds (1 to 10)
+whenever the user asks for them: at a budget stop `next` then takes the step
+that stopped, spending the new rounds as usual; any other time they wait for
+the next correction. Never run it unasked.
 
 Free (no round), but bounded: the acceptance tester's one more go for gaps
 (gaps again stop) and its rewrite for the other reading of an ambiguous
 condition, the coder's corrections for a red quality gate (up to two, the
-second only when the first changed what fails; red after them stops), and a
-`BLOCKED` step's one re-dispatch (blocked again in the same change stops). Free: every review pass, every
+second only when the first changed what fails; red after them stops), and
+the planner's decisions on a condition that reads two ways or on a `BLOCKED`
+step (up to three in a row each; after the third, the same question again
+stops, and the user's retry or fix there gives the planner three more). Free: every review pass, every
 coder verification on its own (after another worker or an outside commit
 changed the code, or the risk re-check raised the tier), every
-quality-gate run, a user's "Revise plan" at the post-plan gate, a re-spawn after a
-worker failed once, the entry-point repair a plan revision calls for, a stop
+quality-gate run, a user's "Revise plan" at the post-plan gate (as often as
+they ask), a re-spawn after a worker failed once, the entry-point repair a plan revision calls for, a stop
 and whatever the user's answer to it runs (a fix, a retry, a sign-off), the
 re-check after a sign-off, and a fix the user names at the ready-for-review
 gate with the review pass on it. Open items a re-check finds are a new
@@ -69,7 +76,7 @@ another way (stop #6 comes at the third).
 
 Each one ends with `next` exiting 4 (or the command named exiting 1). Tell the
 user the `REPORT` lines. The worktree and `.auto-dev/` stay. Every stop `next`
-reports, except #1–#3 (setup: the `REPORT` says how to go on), #11, #19 and a
+reports, except #1–#3 (setup: the `REPORT` says how to go on), #19 and a
 merge whose outcome is unknown, comes with a `QUESTION`: the user can override
 it (_Overriding a stop_, below).
 
@@ -85,7 +92,7 @@ it (_Overriding a stop_, below).
 | 8 | the planner judged the conditions impossible to meet | planner returns `SPEC_IMPOSSIBLE` |
 | 9 | the quality gate is still red after the coder's corrections for it (up to two; the second only when the first changed what fails), on the Build stage's gate or on the gate run whole after CI can't be watched, or a check rewrites the code on every run, or `next` asked for the gate 3 times on the same code and no run was recorded (it never finished: run it in the background), the gate on the untouched code before the plan included. _I fixed it myself_ runs the gate again; a sign-off (not for a gate that never finished) counts the failing checks green for the rest of the run | `autodev.py quality-gate` exit 1, then `next` |
 | 10 | the mutation step of the coder's verification may have left a planted change in the source (in the Build stage or any correction) | coder returns `MUTATION_LEFT_CHANGES` |
-| 11 | the budget ran out (a review pass's correction before the PR is marked ready goes to the ready-for-review gate instead, which offers "Add a round and fix it"). Lifted when the user adds rounds (`budget raise`, above) | `next` |
+| 11 | the budget ran out (a review pass's correction before the PR is marked ready goes to the ready-for-review gate instead, whose summary says how to add rounds). Its question offers 1, 2 or 3 more rounds (`budget raise`, above), a fix you type, or leaving it | `next` |
 | 12 | a report is stale again right after its own re-run (lifted by `auto-dev continue`) | `check-fresh`, inside `next` |
 | 13 | the pass's reviewer did not return ok twice running (lifted by `auto-dev continue`) | `next` |
 | 14 | the commit failed, or does not carry the checked code; or a file the running app left in the worktree (`app down`'s `appeared:`, recorded in `.auto-dev/app-appeared.json`) is still there when a commit is due: the report names each one, and the user deletes it or lists it in the repository's local exclude file, never `.gitignore`, which is part of the change (an index entry is unstaged first; the report gives the command), and fixes the recipe; or keeps it in the change only by naming it: the fix option, whose fixer names it in its Changed list. A worker's own run rewriting the file takes nothing in: the stop still asks. Lifted by `auto-dev continue` | `commit` exit 1 or 3, then `next`; for a file the app left, `next` before the commit (`commit` refuses it too, exit 2) |
@@ -96,7 +103,7 @@ it (_Overriding a stop_, below).
 | 19 | the user chose Stop at a gate or pause | `gate … stop` |
 | 20 | a later worker found a PLAN.md condition or criterion wrong or missing (the reviewer, or the triager from a PR comment): the report names each item from `spec-problems/<worker>-<n>.md`. Workers never change the plan's conditions; the user decides, and a sign-off keeps it as written | `next`, on a result with `spec_problems` |
 | 21 | the acceptance tester ruled a check right as written (STANDS) that a review finding or a PR comment called wrong: the report names both sides. A sign-off keeps the check as written | `next` |
-| 22 | a free step came round a second time: the acceptance checks still have gaps after the tester's one more go, a condition still reads two ways after the planner's decision, or the coder stopped a step again after the planner's decision in the same change | `next` |
+| 22 | a free step came round once too often: the acceptance checks still have gaps after the tester's one more go, a condition still reads two ways after the planner's third decision in a row, or the coder stopped a step again after the planner's third decision in a row in the same change | `next` |
 | 23 | a CI watch run since the pushed commit was made reported on another commit (`ci-watch` run without `--sha`, so it watched an unpushed tests commit on top), so CI never reported on the commit that ships. The report names both commits. Lifted by `auto-dev continue` or _I fixed it myself_: CI is watched on the pushed commit again. No sign-off | `next` |
 
 `next` counts each stop it reports by this number in `.auto-dev/metrics.json`
@@ -146,9 +153,12 @@ the next session:
   mutation that may have left changes #10, a wrong criterion #20, a disputed
   check #21, …) comes back in a resumed run,
   since the result is still there. The user overrides it, in the same session
-  or a new one (below). The budget stop (#11) is lifted only when the user
-  adds rounds: `budget raise`, then `next` takes the step that stopped. The
-  ready-for-review gate's "Add a round and fix it" adds one the same way.
+  or a new one (below). The budget stop (#11) is lifted when the user adds
+  rounds (its _Add 1 / 2 / 3 rounds_ answers, or `budget raise` with the
+  number they give), then `next` takes the step that stopped; or by a fix
+  they type, after which the quality gate, a commit and a review pass run on
+  what the fixer changed, at no round. Rounds asked for at the
+  ready-for-review gate are added the same way.
 
 ## Overriding a stop
 
@@ -161,7 +171,8 @@ correction its new result calls for is paid as usual.
 |---|---|---|
 | a typed instruction | `override fix --text "<the user's words>"` | the **fixer** is spawned with the words, its consent. It does what they say and nothing more: in the code, the tests, or the run's PLAN.md or acceptance checks when they name them. `FIXED`: the step that stopped runs again, and so does what depends on what changed (the coder's verification and the quality gate on changed code; in Phase 6, a review pass on the changed files). `record` refuses a report that leaves out a path the fixer changed. A check the fixer edits in the worktree is committed as a new tests commit once its fix is recorded, and `check-tests.py` guards it from then on; for a change to MANIFEST.md's rows it runs `autodev.py amend-checks`, which works only while its fix is open. `record` refuses a dropped test still in its file, a condition left with no check and no Not automatable row, and `FIXED` with a status other than ok. A change to the run's settings in `state.json` (a gate check's command) counts as a changed path: kept with `FIXED`, put back otherwise. Auto mode can refuse an agent's own edit of those files as test removal. `NEEDS_CONSENT` (the fix needs more than the words allow) or `CANNOT_FIX`: whatever it changed is put back, and the question comes again, with its proposal or its reason |
 | Approve the fixer's proposal | `override approve` | the fixer runs again, told to do what it proposed |
-| I fixed it myself | `override retry` | the result that stopped is set aside and its step runs again; a worker that failed twice, a refused `pr publish`, red CI or a CI watch on another commit (#6, #7, #12, #15, #17, #23) get what `auto-dev continue` gives them |
+| Add 1 round / Add 2 rounds / Add 3 rounds (the budget stop, #11, only; a typed number up to 10 too) | `budget raise --by <n>` | the rounds are added; `next` takes the step that stopped, spending one of them |
+| I fixed it myself (not at the budget stop: `override retry` is refused there) | `override retry` | the result that stopped is set aside and its step runs again; a worker that failed twice, a refused `pr publish`, red CI or a CI watch on another commit (#6, #7, #12, #15, #17, #23) get what `auto-dev continue` gives them |
 | Sign off and go on | `override signoff --text "<why>"` | the result is accepted as if it had passed: a red gate as green (for the rest of the run, while only the checks signed off fail), a disputed check as standing and a wrong criterion as written (each later worker that judges it is told the user kept it, `checks_kept` or `spec_kept` in its brief), open findings as known (the ready-for-review gate names them), an `OVERSIZED` task as fitting, evidence from the running application that failed its check again after a retry as absent (the description marks those conditions "Not verified against the running system"). Named in `WORK_LOG.md`, the ready-for-review gate's summary and the PR body. Never offered on red CI, a confirmed security finding, a mutation that may have left changes, a stale report, impossible conditions or commits the pipeline didn't check |
 | Let's talk it through | `override talk` (records nothing) | talk it over with the user, sending a `lookup` for any fact about the code; then `next` asks again |
 | Leave it stopped | `override leave` | the stop is reported without the question for the rest of the session; `auto-dev continue` asks again |
@@ -192,7 +203,7 @@ what they said, then run `next`.
 | | Fix these first (say what) | `gate ready fix --reason "<what the user wants fixed>"` (their words as typed, codes and all: `gate` records a key to the codes they name) | the fixer does what they said and nothing more (no round); once it fixed something, the quality gate, a commit and a review pass run on it, and this gate is asked again. A fixer that proposes something else or can't do it changes nothing, and the gate asks again, saying so |
 | | Hold (keep it a draft) | `gate ready hold --reason "<why>"` | the run is held; the PR stays a draft |
 | | Stop | `gate ready stop --reason "<why>"` | the run stops; the draft PR stays open |
-| | Add a round and fix it (only when a review pass left must-fix findings open for want of a round, before the PR is marked ready) | `budget raise --by 1` | one round is added; `next` spends it on the correction for what is open, then the review pass and the commit, and asks this gate again |
+| | more rounds, asked in the user's words (when a review pass left must-fix findings open for want of a round, before the PR is marked ready; not an answer of its own) | the `budget raise --by <n>` the gate's `SUMMARY` names | the rounds are added; `next` spends one on the correction for what is open, then the review pass and the commit, and asks this gate again |
 | Main (Phase 6, once CI and human comments are settled) | Merge PR into `<base>` | `gate main proceed` | `merge-pr`, then Jira Done (In Review stays when the base isn't the repo's default branch: `references/gates-and-jira.md`) and the final report |
 | | Hold | `gate main hold --reason "<why>"` | the run is held at the main gate |
 | | Stop | `gate main stop --reason "<why>"` | the run stops; the PR stays open |

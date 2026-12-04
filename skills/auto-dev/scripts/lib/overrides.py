@@ -24,7 +24,8 @@ question; it is refused when `next` did not just stop on such a step.
     approve  The user approved the fixer's proposal: the fixer runs again,
              told to do what it proposed.
     retry    The user fixed the cause themselves: the step that stopped runs
-             again (no round).
+             again (no round). Not at the budget stop, which adding rounds
+             (`budget raise`) or a fix lifts.
     signoff  The user accepts the result and the run goes on as if the step
              had passed. Only where the stop offers it: never on a red CI run,
              a security criterion, or a mutation that may have left changes. It
@@ -38,8 +39,8 @@ question; it is refused when `next` did not just stop on such a step.
 Exit codes:
     0  recorded (talk: nothing to record)
     1  refused: `next` did not just stop on a step that can be overridden, a
-       sign-off the stop does not offer, fix or signoff with no --text, or
-       approve with no proposal to approve
+       sign-off the stop does not offer, a retry at the budget stop, fix or
+       signoff with no --text, or approve with no proposal to approve
     2  could not run (no state.json, unreadable)
 """
 
@@ -109,6 +110,9 @@ def main(args):
     if choice in ("fix", "signoff") and not text:
         what = "the user's instruction" if choice == "fix" else "why the user accepts it"
         raise Fail(f"override {choice} needs --text: {what}", FAILED, "REFUSED")
+    if choice == "retry" and stop.get("kind") == "budget":
+        raise Fail("the budget stop is lifted by adding rounds (`budget raise --by <n>`) "
+                   "or by a fix: running the step again needs a round", FAILED, "REFUSED")
     if choice == "signoff" and not stop.get("signoff"):
         why = stop.get("no_signoff") or "it has no pass to accept"
         raise Fail(f"this stop can't be signed off: {why}", FAILED, "REFUSED")

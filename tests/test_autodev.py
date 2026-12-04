@@ -1004,21 +1004,34 @@ class StateCommandsTest(RunCase):
                                   "x").returncode, 2)
         self.assertIn("(0 remaining)", (self.dir / "WORK_LOG.md").read_text())
 
-    def test_budget_raise_only_after_a_budget_stop(self):
+    def test_budget_raise_adds_rounds_any_time_the_user_asks(self):
+        # Not only at a budget stop: the rounds wait for the next correction.
+        for by in ("0", "11"):
+            self.assertEqual(self.cmd("budget", "raise", "--by", by).returncode, 1, by)
+        self.assertEqual(self.cmd("budget", "raise").returncode, 1)
+        budget = self.state()["budget"]
         r = self.cmd("budget", "raise", "--by", "2")
-        self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("not stopped on the budget", r.stderr + r.stdout)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("later corrections spend the new rounds", r.stdout)
+        after = self.state()["budget"]
+        self.assertEqual((after["total"], after["remaining"]),
+                         (budget["total"] + 2, budget["remaining"] + 2))
+        self.assertEqual([x["by"] for x in after["raises"]], [2])
+        self.assertIn("the user raised the iteration budget by 2:",
+                      (self.dir / "WORK_LOG.md").read_text())
+
+    def test_budget_raise_after_a_budget_stop_lifts_it(self):
         state = self.state()
         state["budget"].update(total=2, remaining=0,
                                stopped={"seq": 4, "what": "no round left for a correction"})
         self.write_state(state)
         for by in ("0", "11"):
             self.assertEqual(self.cmd("budget", "raise", "--by", by).returncode, 1, by)
-        self.assertEqual(self.cmd("budget", "raise").returncode, 1)
         self.assertEqual(self.state()["budget"]["remaining"], 0)
         r = self.cmd("budget", "raise", "--by", "3")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("3 of 5 left", r.stdout)
+        self.assertIn("it takes the step that stopped", r.stdout)
         budget = self.state()["budget"]
         self.assertEqual((budget["total"], budget["remaining"]), (5, 3))
         self.assertNotIn("stopped", budget)
@@ -1134,24 +1147,25 @@ class StateCommandsTest(RunCase):
         budget = self.state()["budget"]
         self.assertEqual((budget["total"], budget["remaining"]), (5, 1))
 
-    def test_budget_raise_is_refused_at_a_ready_gate_with_nothing_open_or_once_marked_ready(
+    def test_budget_raise_at_a_ready_gate_with_nothing_open_or_once_marked_ready_only_adds(
             self):
         state = self.state()
         state["budget"].update(total=4, remaining=0)
         state["phase6"] = {"commit_seq": 20, "verified_sha": "0" * 40}
         self.write_state(state)
-        budget = self.state()["budget"]
         r = self.cmd("budget", "raise", "--by", "1")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("not stopped on the budget", r.stdout + r.stderr)
-        self.assertEqual(self.state()["budget"], budget)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("later corrections spend the new rounds", r.stdout)
+        self.assertNotIn("exhausted", self.state()["phase6"])
         self.ready_gate_with_findings_open()
         self.assertEqual(self.cmd("mark", "pr-ready").returncode, 0)
-        budget = self.state()["budget"]
         r = self.cmd("budget", "raise", "--by", "1")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("not stopped on the budget", r.stdout + r.stderr)
-        self.assertEqual(self.state()["budget"], budget)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("later corrections spend the new rounds", r.stdout)
+        # The findings shipped past at the gate stay known; later ones get a round.
+        state = self.state()
+        self.assertIn("exhausted", state["phase6"])
+        self.assertEqual((state["budget"]["total"], state["budget"]["remaining"]), (5, 1))
 
     def test_a_round_added_at_the_ready_gate_clears_its_call_and_is_noted(self):
         self.ready_gate_with_findings_open()
@@ -1164,8 +1178,10 @@ class StateCommandsTest(RunCase):
         log = (self.dir / "WORK_LOG.md").read_text()
         self.assertIn("at the ready-for-review gate", log)
         self.assertIn("review/pass-1/corrections.md", log)
-        # Once cleared, a second raise has no gate call to answer.
-        self.assertEqual(self.cmd("budget", "raise", "--by", "1").returncode, 1)
+        # Once cleared, a second raise has no gate call to answer: it only adds.
+        r = self.cmd("budget", "raise", "--by", "1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("later corrections spend the new rounds", r.stdout)
 
 
 # A PR description and the squash body merge-pr builds from it.

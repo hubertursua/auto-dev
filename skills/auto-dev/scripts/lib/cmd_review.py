@@ -52,8 +52,9 @@ The gate summaries (post-plan, pr, ready, main)
     Others> --value separate|ignore`; a finding sent to a separate PR is listed
     in the PR body as a follow-up. When a review pass left findings open for
     want of a round (phase6.exhausted) and the PR is not marked ready, the
-    gate offers a fourth answer, ADD_ROUND ("Add a round and fix it",
-    gate_options), whose AFTER line is `budget raise --by 1`.
+    summary says so, and `next` adds how the user gets rounds to fix it
+    (`budget raise`, which clears that, so the next `next` starts the
+    correction).
     pr (the open-the-PR gate, before the first push, only with `gates.open_pr`
     on): the same checks and summary, without the reviews, which have not run.
     main: the PR is open and not a draft, and every result was checked on its
@@ -87,21 +88,13 @@ GATE_OPTIONS = {
               "Hold (keep it a draft)", "Stop"],
     "main": ["Merge PR into <base>", "Hold", "Stop"],
 }
-# The ready gate's fourth answer, offered only when a review pass left findings
-# open for want of a round (gate_options).
-ADD_ROUND = "Add a round and fix it"
-
-
 def gate_options(state, gate):
-    """The answers `gate` offers in `state`: GATE_OPTIONS[gate], plus ADD_ROUND
-    at the ready gate when no round was left to correct what is open and the PR
-    is not marked ready yet."""
-    options = [merge_label(state) if o == GATE_OPTIONS["main"][0] else o
-               for o in GATE_OPTIONS[gate]]
-    if gate == "ready" and (state.get("phase6") or {}).get("exhausted") and \
-            not (state.get("marks") or {}).get("pr-ready"):
-        options.append(ADD_ROUND)
-    return options
+    """The answers `gate` offers in `state`: GATE_OPTIONS[gate], at most four
+    (AskUserQuestion's limit). Rounds to fix what a pass left open at the
+    ready gate are asked for in the user's own words (`budget raise`), not as
+    an answer of their own."""
+    return [merge_label(state) if o == GATE_OPTIONS["main"][0] else o
+            for o in GATE_OPTIONS[gate]]
 
 def merge_label(state):
     """The main gate's merge answer, naming the branch the PR merges into."""

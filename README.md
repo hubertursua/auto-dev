@@ -503,13 +503,18 @@ The planner says whether the task fits one PR:
   the reviewer's brief tells it to weight them hardest, with no extra spawn.
   After three review passes in a row each found must-fix issues, the
   planner's revision before the next correction adds one.
-- **OVERSIZED** — several independent deliverables or subsystems, or a large
-  file count. auto-dev builds nothing and hands the task back with its reasons
+- **OVERSIZED** — the task clearly holds several independent deliverables or
+  subsystems. auto-dev builds nothing and hands the task back with its reasons
   and suggested lines to split along. Jira is left alone, and the worktree and
   branch stay, with the commands to remove them. Split the task and run
   auto-dev on each part, or answer the stop: sign it off to build it as one
   PR anyway, or tell the fixer how to narrow `PLAN.md` (a new session can
   answer too).
+
+A borderline task is FITS, not OVERSIZED: the planner adds a `Borderline:`
+line to its size check saying what makes it so, and the post-plan gate (when
+it is on) and the PR's assumptions to check show it to you and the PR's
+reviewer.
 
 The planner also proposes a **risk tier**: high for security criteria, auth,
 payments, access control, secrets, a data migration or backward compatibility,
@@ -688,9 +693,10 @@ made).
 Declining is safe at every gate: `Stop` ends the run; `Hold`, at the
 open-the-PR, ready-for-review and main gates, pauses it so you can resume later. Both leave the branch, the worktree and every artifact on
 disk. When a review pass left must-fix findings open because no round was
-left to correct them, the ready-for-review gate names them and offers a fourth
-answer, **Add a round and fix it**: it adds one round to the budget, the run
-corrects what is open, reviews and commits it, and asks the gate again. At the
+left to correct them, the ready-for-review gate names them and says you can
+**ask for more rounds** in your own words: the run adds them, corrects what is
+open, reviews and commits it, and asks the gate again. (It isn't an answer of
+its own: the gate keeps four, the most a question can offer.) At the
 ready-for-review gate you can also answer **Fix these first** and say what, in
 your own words and by code ("D1 is fine; fix C2"): the fixer does that and
 nothing more, at no round, then the quality gate, a commit and a review pass
@@ -1267,16 +1273,19 @@ Autonomous but bounded:
 
 - **One iteration budget per task** (default 4 revise rounds) covers every fix
   loop (a review pass's open findings and red CI share one; people's comments,
-  or red CI alone, get their own), one round each. The tester's one more go
-  for gaps and a `BLOCKED` step's re-dispatch are free, once each, and a red
-  gate's corrections (up to two) are free: past that the run stops and asks
-  you. When the budget runs out the run stops and names what is still open,
-  except for review findings before the PR is marked ready: those go to the
-  ready-for-review gate, which names each one, and you decide: ship them
-  listed in the PR, add a round there to fix them, or name what to fix first
-  (that fix spends no round). To go on after a budget stop, say how many more
-  rounds you want (1 to 10): the run adds them and carries on from the step
-  that stopped. It never adds rounds unasked. Review rounds are capped in kind
+  or red CI alone, get their own), one round each. No plan revision spends a
+  round. The tester's one more go for gaps is free, once; the planner's
+  decisions on a condition that reads two ways or a `BLOCKED` step are free,
+  up to three in a row each; and a red gate's corrections (up to two) are
+  free: past that the run stops and asks you. When the budget runs out the run
+  stops, names what is still open and asks how to go on: add 1, 2 or 3 rounds
+  (or type a number, up to 10), and the run carries on from the step that
+  stopped; tell a fixer what to do instead; or leave it. Review findings
+  before the PR is marked ready don't stop it: they go to the ready-for-review
+  gate, which names each one, and you decide: ship them listed in the PR, add
+  a round there to fix them, or name what to fix first (that fix spends no
+  round). You can add rounds any time you ask for them. It never adds rounds
+  unasked. Review rounds are capped in kind
   too: after three review passes in a row each found must-fix issues, the
   next correction first goes to the planner to reconsider the approach,
   instead of asking the coder for one more patch.
@@ -1350,8 +1359,8 @@ until you bring those commits into the worktree, where they are checked again;
 one pushed from the worktree is checked again with no stop. A correction the
 run checked that you commit (and push) yourself once its review pass is done
 is recorded as the verified commit, not asked for again; one you commit while
-that pass is still out is reviewed again. The budget used up stays until you
-add rounds.
+that pass is still out is reviewed again. The budget stop offers 1, 2 or 3
+more rounds as its answers.
 
 ## Repository layout
 
