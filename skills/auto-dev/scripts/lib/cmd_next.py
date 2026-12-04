@@ -3845,12 +3845,7 @@ def reconsider_text(file):
 
 
 def confirmed_security(c):
-    text = art.read(c.ad / "SECURITY_REVIEW.md")
-    _, rows = art.first_table(art.find_section(text, "Findings") or "",
-                              ("ID", "Verdict", "Status"), "SECURITY_REVIEW.md")
-    return sum(1 for r in rows if r["Verdict"].strip().lower() == "must-fix"
-               and r["Status"].strip().lower().startswith("open")
-               and r.get("Verified", "").strip().lower() != "refuted")
+    return art.security_open(art.read(c.ad / "SECURITY_REVIEW.md"))
 
 
 def must_fix(c, file, tag, rule, coder=True, security=False, also=None,

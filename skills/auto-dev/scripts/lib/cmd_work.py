@@ -70,7 +70,9 @@ record <worker> <n>
     read differently: the reviewer's `next` (MUST_FIX or CLEAN) and its
     `must_fix_open` and `must_fix` from CODE_REVIEW.md (which must be this
     pass's, as its `Latest pass:` line says, with the pass's JUDGMENT.md)
-    and SECURITY_REVIEW.md, and its `spec_problems` from
+    and SECURITY_REVIEW.md (each Verdict and Status cell read leniently:
+    `**Must-fix**` is must-fix; a MUST_FIX the reports hold no open must-fix
+    for is refused, never read as CLEAN), and its `spec_problems` from
     spec-problems/reviewer-<n>.md (no file is none; the file holds only `-
     condition <id>: <why>` and `- missing: <why>` lines, each id a condition
     or criterion PLAN.md has; no other worker reports one); the planner's
@@ -152,7 +154,10 @@ check-artifact <file>
     tree changing; no other row saying the
     running system was verified; and, when the run has a run recipe, no
     condition met at Strong whose cell says it was not verified against the
-    running system), CODE_REVIEW.md, SECURITY_REVIEW.md, lint/<CHECK>.md, a
+    running system), CODE_REVIEW.md and SECURITY_REVIEW.md (their lines and
+    sections, a `Must-fix: <n> open` line that agrees with the open must-fix
+    rows, and each security finding's Verdict and Status, read leniently,
+    one of its words), lint/<CHECK>.md, a
     required-changes file (corrections.md), a spec-problems file
     (spec-problems/<worker>-<n>.md, held to the run's PLAN.md), the coder's
     deviations (deviations/coder-<n>.md: a contract line is noted when it
@@ -1643,12 +1648,19 @@ def derive_reviewer(data, ad, state, notes):
                       + (f"pass {stamp.group(1)}'s" if stamp else "not stamped with a pass")
                       + f", not this pass's ({n}): run `autodev.py review-build` on your "
                       "JUDGMENT.md, which writes it, before you return")
-    open_rows = count_open(text)
-    security = security_open(art.read(ad / "SECURITY_REVIEW.md"))
+    open_rows = art.review_open(text)
+    security = art.security_open(art.read(ad / "SECURITY_REVIEW.md"))
     read_as(data, "must_fix_open", str(open_rows), notes, "CODE_REVIEW.md")
     read_as(data, "must_fix", str(security), notes, "SECURITY_REVIEW.md")
-    read_as(data, "next", "MUST_FIX" if open_rows or security else "CLEAN", notes,
-            "CODE_REVIEW.md and SECURITY_REVIEW.md")
+    want = "MUST_FIX" if open_rows or security else "CLEAN"
+    if data.get("next") == "MUST_FIX" and want == "CLEAN":
+        # The worker's own verdict is the stricter one: never take the laxer.
+        issues.append("next is MUST_FIX, but CODE_REVIEW.md and SECURITY_REVIEW.md hold no "
+                      "open must-fix finding: write each must-fix finding into its report "
+                      "(through JUDGMENT.md and `review-build` for the code review), or "
+                      "return CLEAN")
+    else:
+        read_as(data, "next", want, notes, "CODE_REVIEW.md and SECURITY_REVIEW.md")
     if open_rows:
         issues += coder_bound(folder / "corrections.md", ad,
                               f"review/pass-{n}/corrections.md")
@@ -1656,15 +1668,6 @@ def derive_reviewer(data, ad, state, notes):
         issues += coder_bound(ad / "review" / "security-corrections.md", ad,
                               "review/security-corrections.md")
     return issues
-
-
-def security_open(text):
-    """SECURITY_REVIEW.md's open must-fix findings (a refuted one aside)."""
-    _, rows = art.first_table(art.find_section(text, "Findings") or "",
-                              ("ID", "Verdict", "Status"), "SECURITY_REVIEW.md")
-    return sum(1 for r in rows if r["Verdict"].strip().lower() == "must-fix"
-               and r["Status"].strip().lower().startswith("open")
-               and r.get("Verified", "").strip().lower() != "refuted")
 
 
 def unchanged_issues(state, ad, n):
@@ -1700,14 +1703,6 @@ def unchanged_issues(state, ad, n):
     if (ad / "SPEC_EVAL.md").is_file():
         issues += evidence_issues(state, ad)
     return issues
-
-
-def count_open(text):
-    body = art.find_section(text, "Must-fix") or ""
-    for header, rows in art.tables(body):
-        if "Status" in header:
-            return sum(1 for r in rows if r.get("Status", "").strip().startswith("open"))
-    return 0
 
 
 def record(args):
@@ -1944,10 +1939,14 @@ def check_file(path):
             return need_lines(text, ("**Overall confidence", "Latest pass:", "Tree:",
                                      "Must-fix:")) + need_sections(
                 text, ("Must-fix", "Advisory", "Noise", "Passes")
-            )
+            ) + open_count_problems(text, art.review_open(text))
         if name == "SECURITY_REVIEW.md":
-            return need_lines(text, ("**Overall confidence", "Tree:", "Must-fix:")) + \
+            problems = need_lines(text, ("**Overall confidence", "Tree:", "Must-fix:")) + \
                 need_sections(text, ("Findings", "Coverage"))
+            if problems:
+                return problems
+            return security_row_problems(text) or \
+                open_count_problems(text, art.security_open(text))
         if name.endswith("corrections.md"):
             return check_corrections(text)
         if parent == "returns" and name.endswith(".json"):
@@ -1959,6 +1958,34 @@ def check_file(path):
     except ValueError as exc:
         return [f"not valid JSON: {exc}"]
     return [f"no template is known for {name}"]
+
+
+def security_row_problems(text):
+    """SECURITY_REVIEW.md's Findings rows whose Verdict or Status, read
+    leniently (art.cell_word), is none of its words: such a row can't be
+    counted, so it is never read as no must-fix."""
+    problems = []
+    for row in art.security_rows(text):
+        fid = row["ID"].strip()
+        if art.cell_word(row["Verdict"]) not in art.SECURITY_VERDICTS:
+            problems.append(f"row {fid}: Verdict `{row['Verdict'].strip()}` is not one of "
+                            + ", ".join(art.SECURITY_VERDICTS))
+        if not art.status_known(row["Status"]):
+            problems.append(f"row {fid}: Status `{row['Status'].strip()}` is not open, "
+                            "fixed (run <n>) or —")
+    return problems
+
+
+def open_count_problems(text, counted):
+    """A review report's `Must-fix: <n> open` line against its table's open
+    must-fix rows: when they disagree, which is meant can't be told."""
+    said = art.header_open(text)
+    if said is None:
+        return ["the `Must-fix:` line gives no `<n> open` count"]
+    if said != counted:
+        return [(f"the `Must-fix:` line says {said} open, but the table has {counted} "
+                "open must-fix row(s): make them agree")]
+    return []
 
 
 def run_state(path):

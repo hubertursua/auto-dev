@@ -65,7 +65,7 @@ OPEN_REVIEW = CLEAN_REVIEW.replace("0 open", "1 open").replace(
 # The reviewer's required change for OPEN_REVIEW's C1.
 C1_CORRECTION = ("# Required changes\n1. C1: guard the sort in src/sort.ts against a "
                  "missing due date\n")
-SECURITY_MUST_FIX = SECURITY_REVIEW.replace(
+SECURITY_MUST_FIX = SECURITY_REVIEW.replace("Must-fix: 0 open", "Must-fix: 1 open").replace(
     "| S2 | session token not rotated |",
     "| S3 | any user can set another user's due date | `src/due.ts:9` | introduced | High "
     "| confirmed | must-fix | open |\n| S2 | session token not rotated |")
@@ -5282,7 +5282,7 @@ class LeanTest(NextCase):
 
     def test_a_confirmed_security_finding_goes_to_the_coder(self):
         self.draft_pr()
-        self.solo(security=(SOLO_SECURITY.replace(
+        self.solo(security=(SOLO_SECURITY.replace("Must-fix: 0 open", "Must-fix: 1 open").replace(
             "| S2 | session token not rotated |",
             "| S3 | any user can set another user's due date | `src/due.ts:9` | "
             "introduced | High | confirmed | must-fix | open |\n"
@@ -5740,7 +5740,7 @@ class ContinueTest(NextCase):
         # The corrections file keeps its path from one correction to the next:
         # its line and the mode are listed even though their text is the same.
         self.draft_pr()
-        found = (SOLO_SECURITY.replace(
+        found = (SOLO_SECURITY.replace("Must-fix: 0 open", "Must-fix: 1 open").replace(
             "| S2 | session token not rotated |",
             "| S3 | any user can set another user's due date | `src/due.ts:9` | "
             "introduced | High | confirmed | must-fix | open |\n"

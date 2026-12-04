@@ -1674,7 +1674,7 @@ class RecordTest(WorkCase):
         entry = next(e for e in self.state()["log"] if e["worker"] == "reviewer")
         self.assertEqual((entry["data"]["must_fix_open"], entry["data"]["must_fix"]),
                          ("1", "0"))
-        r = self.reviewer_returns(CLEAN_REVIEW, next="MUST_FIX", must_fix_open="3")
+        r = self.reviewer_returns(CLEAN_REVIEW, must_fix_open="3")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("next: CLEAN", r.stdout)
 
@@ -2002,9 +2002,67 @@ class RecordTest(WorkCase):
         self.assertIn("is not one of PLAN_REVISED, SPEC_IMPOSSIBLE, UPDATE_OLD_TEST "
                       "(in blocked mode)", r.stdout)
 
+    def security_row(self, verdict, status="open", said=1):
+        """SECURITY_REVIEW.md with one introduced, confirmed finding whose
+        Verdict and Status cells are written as given, and a `Must-fix:` line
+        saying `said` open."""
+        return SECURITY_REVIEW.replace("Must-fix: 0 open", f"Must-fix: {said} open").replace(
+            "| S2 | session token not rotated |",
+            f"| S3 | any user can set the date | `src/due.ts:9` | introduced | High "
+            f"| confirmed | {verdict} | {status} |\n| S2 | session token not rotated |")
+
+    def test_a_must_fix_cell_written_any_way_is_counted(self):
+        # A confirmed security must-fix is never recorded CLEAN because of how
+        # its cells are written.
+        from test_next import CLEAN_REVIEW
+        self.write("review/security-corrections.md", CORRECTION)
+        for verdict, status in (("**Must-fix**", "open"), ("Must fix", "`Open`"),
+                                ("must_fix", "**open**")):
+            with self.subTest(verdict=verdict, status=status):
+                r = self.reviewer_returns(CLEAN_REVIEW,
+                                          security=self.security_row(verdict, status))
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn("next: MUST_FIX", r.stdout)
+        # The code review's Status cell too.
+        from test_next import OPEN_REVIEW
+        self.write("review/pass-1/corrections.md", CORRECTION)
+        r = self.reviewer_returns(OPEN_REVIEW.replace("| Medium | open |", "| Medium | **Open** |"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("next: MUST_FIX", r.stdout)
+
+    def test_a_security_row_whose_verdict_or_status_can_t_be_read_is_refused(self):
+        from test_next import CLEAN_REVIEW
+        for verdict, status, issue in (
+                ("blocker", "open", "row S3: Verdict `blocker` is not one of"),
+                ("must-fix", "pending", "row S3: Status `pending` is not open")):
+            with self.subTest(verdict=verdict):
+                r = self.reviewer_returns(CLEAN_REVIEW,
+                                          security=self.security_row(verdict, status, 0))
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(issue, r.stdout)
+
+    def test_a_must_fix_line_that_disagrees_with_its_table_is_refused(self):
+        from test_next import CLEAN_REVIEW, OPEN_REVIEW
+        self.write("review/security-corrections.md", CORRECTION)
+        r = self.reviewer_returns(CLEAN_REVIEW, security=self.security_row("must-fix", said=0))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("`Must-fix:` line says 0 open, but the table has 1", r.stdout)
+        self.write("review/pass-1/corrections.md", CORRECTION)
+        r = self.reviewer_returns(OPEN_REVIEW.replace("1 open", "0 open", 1))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("`Must-fix:` line says 0 open, but the table has 1", r.stdout)
+
+    def test_a_must_fix_verdict_the_reports_don_t_hold_is_refused(self):
+        # The stricter word is the worker's: never read down to CLEAN.
+        from test_next import CLEAN_REVIEW
+        r = self.reviewer_returns(CLEAN_REVIEW, next="MUST_FIX")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("next is MUST_FIX, but CODE_REVIEW.md and SECURITY_REVIEW.md hold no "
+                      "open must-fix finding", r.stdout)
+
     def test_a_reviewer_whose_security_counts_disagree_is_refused(self):
         from test_next import CLEAN_REVIEW
-        security = SECURITY_REVIEW.replace(
+        security = SECURITY_REVIEW.replace("Must-fix: 0 open", "Must-fix: 1 open").replace(
             "| S2 | session token not rotated |",
             "| S3 | any user can set the date | `src/due.ts:9` | introduced | High "
             "| confirmed | must-fix | open |\n| S2 | session token not rotated |")

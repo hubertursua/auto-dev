@@ -497,6 +497,63 @@ def header_line(text, prefix):
     return ""
 
 
+def cell_word(cell):
+    """A review table's Verdict or Status cell as a word to compare, read
+    leniently: markdown and case dropped, `Must fix` and `must_fix` read as
+    must-fix, a dash or nothing as "" (`**Must-fix**` is must-fix)."""
+    text = re.sub(r"[*`]", "", cell or "").replace("_", " ")
+    text = re.sub(r"\s+", " ", text).strip().lower()
+    text = re.sub(r"^must[\s-]*fix\b", "must-fix", text)
+    return "" if text in ("", "—", "–", "-", "n/a", "none") else text
+
+
+# SECURITY_REVIEW.md's Verdict words (templates/rubric.md), and the Status
+# words of a review's findings: open, fixed (with its run or pass), or none.
+SECURITY_VERDICTS = ("must-fix", "for the user", "advisory")
+REVIEW_STATUSES = ("open", "fixed")
+
+
+def status_known(cell):
+    """Whether a review row's Status cell reads as open, fixed or none."""
+    word = cell_word(cell)
+    return word == "" or any(word.startswith(s) for s in REVIEW_STATUSES)
+
+
+def is_open(cell):
+    return cell_word(cell).startswith("open")
+
+
+def security_rows(text):
+    """SECURITY_REVIEW.md's Findings rows (an ArtifactError when it has no
+    Findings table)."""
+    _, rows = first_table(find_section(text, "Findings") or "",
+                          ("ID", "Verdict", "Status"), "SECURITY_REVIEW.md")
+    return [r for r in rows if r.get("ID", "").strip()]
+
+
+def security_open(text):
+    """SECURITY_REVIEW.md's open must-fix findings (a refuted one aside),
+    each cell read by cell_word."""
+    return sum(1 for r in security_rows(text) if cell_word(r["Verdict"]) == "must-fix"
+               and is_open(r["Status"]) and cell_word(r.get("Verified", "")) != "refuted")
+
+
+def review_open(text):
+    """CODE_REVIEW.md's open rows in its `## Must-fix` table."""
+    body = find_section(text, "Must-fix") or ""
+    for header, rows in tables(body):
+        if "Status" in header:
+            return sum(1 for r in rows if is_open(r.get("Status", "")))
+    return 0
+
+
+def header_open(text):
+    """The open count a review report's `Must-fix: <n> open` line gives, or
+    None when it gives none."""
+    found = re.search(r"Must-fix:\s*(\d+)\s*open", header_line(text, "Must-fix:"))
+    return int(found.group(1)) if found else None
+
+
 # A quality-gate report's statuses (lint/<REPORT>.md's first line), and the
 # start of the `Scope:` line of a test check run only on the change's tests.
 LINT_STATUSES = ("pass", "fail", "skipped")
