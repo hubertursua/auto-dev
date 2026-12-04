@@ -1983,10 +1983,14 @@ class BuildTest(NextCase):
         (self.dir / "blocked" / "coder-1.md").write_text(stopped + "\n")
         self.assert_sent_once_more_to_finish("coder", self.next_reissue())
         self.assertEqual((self.dir / "deviations" / "coder-2.md").read_text(), deviation + "\n")
-        self.assertEqual((self.dir / "blocked" / "coder-2.md").read_text(), stopped + "\n")
+        # The stopped steps go apart: the re-spawn writes each one still stopped.
+        self.assertFalse((self.dir / "blocked" / "coder-2.md").exists())
+        self.assertEqual((self.dir / "blocked" / "coder-2.earlier.md").read_text(),
+                         stopped + "\n")
         issues = self.previous_issues("coder", 2)
         self.assertIn("deviations_file", issues)
         self.assertIn("blocked_file", issues)
+        (self.dir / "blocked" / "coder-2.md").write_text(stopped + "\n")
         self.answer("coder", 2, "BLOCKED", blocked="1", deviations="1", test_changes="none")
         out = self.next(0)
         shown = json.dumps(out, indent=2)
