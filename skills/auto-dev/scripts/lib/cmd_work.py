@@ -1726,9 +1726,10 @@ AMBIGUOUS_ID_RE = re.compile(r"^\s*[-*]?\s*(?:condition\s+)?(" + art.CONDITION_I
 def ambiguous_issues(state, ad, n, data, notes):
     """The tester's ambiguous conditions are acceptance/AMBIGUOUS.md's when it
     wrote that file in this job (one line per condition, starting with its
-    id), whatever it returned; one it returned with no such file is refused,
-    and so is a file written in this job that can't be read or names no
-    condition."""
+    id), whatever it returned; refused when such a file can't be read or
+    names no condition. One it returned with no file, or with an earlier
+    job's file that has no line for it, is refused; an earlier job's file
+    settles nothing it didn't return."""
     path = ad / "acceptance" / "AMBIGUOUS.md"
     returned = str(data.get("ambiguous", "none")).strip().lower() not in NONE_WORDS
     briefed = briefed_at(state, ad, "acceptance-tester", n)
@@ -1736,12 +1737,11 @@ def ambiguous_issues(state, ad, n, data, notes):
         fresh = path.is_file() and (briefed is None or path.stat().st_mtime_ns >= briefed)
     except OSError:
         fresh = False
-    if not fresh:
-        if returned:
-            return [f"ambiguous is {data.get('ambiguous')} but {path} "
-                    + ("is an earlier job's" if path.is_file() else "does not exist")
-                    + ": write both readings of each condition there"]
-        return []
+    if not fresh and not returned:
+        return []  # an earlier job's file settles nothing for this one
+    if not path.is_file():
+        return [(f"ambiguous is {data.get('ambiguous')} but {path} does not exist: write "
+                "both readings of each condition there")]
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
@@ -1751,6 +1751,17 @@ def ambiguous_issues(state, ad, n, data, notes):
         match = AMBIGUOUS_ID_RE.match(line)
         if match and art.condition_id(match.group(1)) not in ids:
             ids.append(art.condition_id(match.group(1)))
+    if not fresh:
+        # An earlier job's file: it holds the readings of each condition this
+        # job returns, or this job didn't write them.
+        named = [art.condition_id(x.strip()) for x in
+                 str(data.get("ambiguous")).split(",") if x.strip()]
+        lacking = [cid for cid in named if cid not in ids]
+        if lacking:
+            return [(f"ambiguous is {data.get('ambiguous')} but {path}, an earlier job's, "
+                    f"has no readings for {', '.join(lacking)}: write both readings of "
+                    "each condition there")]
+        return []
     if not ids:
         return [(f"{path} names no condition: write one `<id>. <reading you tested> | "
                 "<the other reading>` line per condition")]

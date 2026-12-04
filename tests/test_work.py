@@ -1899,10 +1899,12 @@ class RecordTest(WorkCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         entry = next(e for e in self.state()["log"] if e["worker"] == "acceptance-tester")
         self.assertEqual(entry["data"]["ambiguous"], "none")
-        self.returned("acceptance-tester", n, next="WRITTEN", ambiguous="P1")
+        self.returned("acceptance-tester", n, next="WRITTEN", ambiguous="P2")
         r = self.cmd("record", "acceptance-tester", str(n))
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("AMBIGUOUS.md is an earlier job's", r.stdout)
+        self.assertIn("an earlier job's, has no readings for P2", r.stdout)
+        self.returned("acceptance-tester", n, next="WRITTEN", ambiguous="1")  # it has P1's
+        self.assertEqual(self.cmd("record", "acceptance-tester", str(n)).returncode, 0)
         # Written in this job, it settles them, whatever the result said.
         readings.write_text("- 2: newest first / oldest first\n")
         self.returned("acceptance-tester", n, next="WRITTEN", ambiguous="none")
@@ -4071,7 +4073,7 @@ class CheckArtifactTest(WorkCase):
     def test_a_return_that_is_not_an_object_is_a_problem_not_a_crash(self):
         r = self.check("returns/coder-1.json", "[1, 2]")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("not a JSON object", r.stdout)
+        self.assertIn("holds no result", r.stdout)
 
     def test_corrections(self):
         self.assertEqual(self.check("evidence/corrections.md", "# Required changes\nNone.\n")
