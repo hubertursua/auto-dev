@@ -9591,6 +9591,22 @@ class MovedHeadTest(NextCase):
         self.asks_for_the_re_check(out)
         self.assertNotIn("REPORT", out)
 
+    def test_a_force_push_over_the_run_s_commit_stops_and_says_so(self):
+        verified = self.reviewed_with_ci()
+        branch = self.state()["branch"]
+        other = self.tmp / "other"
+        self.sh("git", "clone", "-q", "-b", branch, str(self.tmp / "origin.git"), str(other))
+        (other / "app.ts").write_text("export const one = 1; // rewritten\n")
+        self.sh("git", "commit", "-q", "-a", "--amend", "-m", "rewritten", cwd=other)
+        self.sh("git", "push", "-q", "--force", "origin", branch, cwd=other)
+        out = self.next(4)
+        report = " ".join(out["REPORT"])
+        self.assertIn("diverged", report)
+        self.assertIn("someone rewrote the branch over the commit the run pushed", report)
+        self.assertNotIn("--force", report)
+        self.assertEqual(self.head(), verified)  # nothing brought in
+        self.assert_counted(16, "the PR head moved", 6)
+
     def stale_tracking_ref(self):
         """refs/remotes/origin/<branch> at a commit unrelated to the run's (an
         earlier branch of that name, deleted on GitHub). Returns the branch."""
@@ -10555,6 +10571,51 @@ class BaseMergeTest(NextCase):
         self.assertGreater(bm["seq"], first)
         self.assertEqual((self.head(), self.merging()), (verified, tip))
         self.assertTrue([n for n in self.state()["notes"] if "given up" in n["text"]])
+
+    def test_a_fixer_s_check_edit_mid_merge_is_a_tests_commit_under_the_merge(self):
+        # Markers left after the coder stop the commit; the user's fix resolves
+        # due.ts and edits a check while the merge is in progress: the check is
+        # committed as an ordinary tests commit, which the merge commit has as
+        # its first parent.
+        check = "src/due.acceptance.test.ts"
+        verified, tip = self.conflict_reported()
+        _, jobs = self.expect("coder")
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
+        self.quality_gate()
+        self.review_pass()
+        out = self.next(4)
+        self.assertIn("conflict markers", " ".join(out["REPORT"]))
+        line = next(ln.split(" → ", 1)[1] for ln in out["AFTER"]
+                    if ln.startswith('"<a typed answer>"'))
+        r = subprocess.run(re.sub(r"'<[^']*>'", "'take the base due.ts, tighten the check'",
+                                  line), shell=True, capture_output=True, text=True,
+                           env=self.env, cwd=self.tmp, check=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, jobs = self.expect("fixer")
+        n = jobs[0][1]
+        (self.worktree / "due.ts").write_text("export const due = 2;\n")
+        (self.worktree / check).write_text("test\ntest, tightened\n")
+        (self.dir / "override" / f"fixer-{n}.md").write_text(
+            f"# Fix report\n\n## Instruction\nx\n\n## Changed\n- `due.ts` — the base's "
+            f"value\n- `{check}` — tightened\n\n## Proposal\nnone\n\n## Why not\nnone\n")
+        self.answer("fixer", n, "FIXED", fix_report="x", changed="2")
+        for _ in range(6):
+            out = self.verified_if_asked(self.next(0))
+            if "quality-gate" in out.get("ACTION", ""):
+                r = self.autodev("quality-gate", "--dir", self.dir)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            elif self.spawned(out) and self.spawned(out)[0][0] == "reviewer":
+                self.reviewer_returns(self.spawned(out)[0])
+            else:
+                break
+        self.assertIn("commit the base merge", out.get("ACTION", ""), json.dumps(out, indent=2))
+        tests = self.state()["tests_commits"][-1]
+        self.assertEqual(tests["paths"], [check])
+        self.assertEqual(self.parents(tests["sha"]), [verified])
+        self.assertEqual(self.merging(), tip)  # the merge survived the tests commit
+        r = self.autodev("commit", "--message", "Merge main", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.parents(), [tests["sha"], tip])
 
     def contract_items(self, path):
         sys.path.insert(0, str(SCRIPTS))

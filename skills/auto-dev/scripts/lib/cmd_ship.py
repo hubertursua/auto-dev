@@ -33,8 +33,9 @@ commit --message "<subject>" [--body TEXT]
     (unstaging it first when it is in the index), and fix the run recipe.
     Exit: 0 committed and verified (push it); 1 refused: stale results (run
     `next`: it re-runs them), nothing to commit, an unsealed acceptance check
-    changed, a conflict marker left in a base merge, staged-set check or the
-    commit failed; 2 could not run, as below, or a
+    changed, a conflict marker left in a base merge, a base merge no longer
+    in progress that the commit would carry with one parent
+    (BASE-MERGE-LOST), staged-set check or the commit failed; 2 could not run, as below, or a
     file the running app left is there (`next` stops and asks the user
     before it would ask for a commit); 3 committed but NOT verified: do
     not push, stop and report.

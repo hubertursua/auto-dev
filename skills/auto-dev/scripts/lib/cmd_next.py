@@ -4983,8 +4983,10 @@ def outside_push(c, sha, stale):
         bring = (f"`git -C {wt} merge {ref}` (resolving any conflict and "
                  f"committing the merge), then push it with `git -C {wt} push "
                  "origin HEAD`,")
-        why = ("they and the run's own commit, not pushed yet, have diverged, so a "
-               "fast-forward can't bring them in and the run never merges them itself")
+        why = ("the PR's branch and the worktree's have diverged (the run's own "
+               "commit is not pushed yet, or someone rewrote the branch over the "
+               "commit the run pushed), so a fast-forward can't bring them in and the "
+               "run never merges them itself")
     if add or remove:
         # git refuses a merge that would overwrite the uncommitted correction.
         # Staged first, a file the correction added comes back from the stash
