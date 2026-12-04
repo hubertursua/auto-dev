@@ -28,7 +28,9 @@ that comment's thread, any other as a PR comment that links the one it answers
 one GitHub takes replies to). Each ends with MARKER, so the next read skips
 it, and a line that looks like a secret is dropped first. A reply that could
 not be posted is kept in state.json and named at the main gate, never fatal.
-The coder needs no write access to GitHub.
+The coder still has Bash and gh: only its instructions keep it from posting,
+an accepted risk. Resolved and outdated review threads are read like any
+other comment (gh's REST view doesn't say which they are).
 """
 
 import hashlib

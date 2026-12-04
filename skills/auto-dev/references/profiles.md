@@ -570,8 +570,9 @@ Guidance to show (adapt the paths):
 > A rule matches the command's text, so use the commands exactly as the profile
 > lists them; a trailing ` *` also allows extra arguments. Allow only commands
 > you trust to run unattended. Optional: `Bash(gh run list *)`,
-> `Bash(gh run view *)`, `Bash(gh pr view *)` and `Bash(gh repo view *)` for
-> the CI and PR lookups (`gh api` can also write, so allow it only if you
+> `Bash(gh run view *)`, `Bash(gh pr checks *)`, `Bash(gh pr view *)` and
+> `Bash(gh repo view *)` for the CI and PR lookups, which the coder uses to
+> read a red run's logs (`gh api` can also write, so allow it only if you
 > accept that); the Jira tools, if a ticket is used
 > (`mcp__<server>__getJiraIssue` and the transition tools); and
 > `Skill(code-review)` and `Skill(security-review)`.

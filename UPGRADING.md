@@ -244,7 +244,8 @@ longer used).
   reviewer's only). Every other comment (no write access, or access gh can't
   read) is listed at the main gate, by author and link, and nothing acts on
   it. The coder writes its replies to `.auto-dev/comments/replies-coder-<n>.md`
-  and never writes to GitHub; once its correction is committed and pushed,
+  and is told never to post on the PR (it still has Bash and `gh`: an
+  accepted risk); once its correction is committed and pushed,
   `next` posts each reply (in a line comment's thread, else as a PR comment
   linking it), ending with `<!-- auto-dev -->`, and the main gate names one it
   couldn't post. The agent type `auto-dev:triager` is gone, with its result

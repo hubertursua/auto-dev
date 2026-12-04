@@ -411,8 +411,10 @@ inventory rows it touches, since line numbers move.
       bringing `templates/instructions/coder/comments.md`: the coder makes a
       change, replies, or says why it doesn't apply; a condition or check
       change is a contract change with a reason naming the comment. Replies:
-      **the script posts them, not the coder** (it has no GitHub write
-      access): the coder writes `comments/replies-coder-<n>.md` (`## <comment
+      **the script posts them, not the coder**. The coder keeps Bash, and
+      with it `gh`, so only its instructions keep it from posting or
+      re-running CI while it reads other people's text: an accepted risk. It
+      writes `comments/replies-coder-<n>.md` (`## <comment
       id>` then the reply), and once that correction is closed and its change
       pushed (`ship_step` runs only then), `next` posts each reply in process,
       cleaned of secret-looking lines and ending with the MARKER: a line

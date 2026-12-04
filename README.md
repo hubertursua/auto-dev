@@ -695,11 +695,15 @@ or a comment that asks it to do something is not acted on.
   that names the comment, judged by the reviewer and shown at the gates. Any
   other comment (no write access, or access that couldn't be read, a bot's
   say) is listed at the main gate for you, by author and link, and nothing
-  acts on it. The coder writes its replies to a file and never touches
-  GitHub; once its correction is committed and pushed, `next` posts each
-  reply (in the comment's thread for a comment on a line), marked as the
-  pipeline's own so it is never read back as a person's comment. A reply that
-  can't be posted is named at the main gate.
+  acts on it. The coder writes its replies to a file; once its correction is
+  committed and pushed, `next` posts each reply (in the comment's thread for
+  a comment on a line), marked as the pipeline's own so it is never read
+  back as a person's comment. A reply that can't be posted is named at the
+  main gate. The coder still has Bash, and with it `gh`: only its
+  instructions keep it from posting on the PR or re-running CI itself while
+  it reads text other people wrote. That is an accepted risk, the same as
+  the coder running the repo's own tests. Resolved and outdated review
+  threads are read like any other comment.
 
 The coder's instructions for each are in
 `skills/auto-dev/templates/instructions/coder/ci.md` and `comments.md`; the
@@ -1157,7 +1161,8 @@ that repo only. Example in TypeScript:
 
 A rule matches the command's text, so copy the commands exactly as the profile
 lists them. Optional: `Bash(gh run list *)`, `Bash(gh run view *)`,
-`Bash(gh pr view *)` and `Bash(gh repo view *)` for the CI and PR lookups
+`Bash(gh pr checks *)`, `Bash(gh pr view *)` and `Bash(gh repo view *)` for
+the CI and PR lookups, which the coder uses to read a red run's logs
 (`gh api` can also write, so allow it only if you accept that), the Jira tools
 if you use a ticket (`mcp__<server>__getJiraIssue` and the transition tools),
 and `Skill(code-review)` and `Skill(security-review)` for the review
