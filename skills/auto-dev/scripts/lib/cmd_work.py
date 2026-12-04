@@ -176,7 +176,9 @@ check-artifact <file>
     (spec-problems/<worker>-<n>.md, held to the run's PLAN.md), the coder's
     deviations (deviations/coder-<n>.md: a contract line is noted when it
     gives no reason, or names a condition the run's PLAN.md lacks), or a
-    returns/*.json file.
+    returns/<worker>-<n>.json file (read as `record` reads it before it looks
+    at any other file: the same lenient parse, the worker from the file's
+    name, the tokens of the mode the run briefed that job in).
     Exit: 0 it follows the template; 1 problems (each printed).
 
 All exit 2 when they could not run — never a pass.
@@ -1004,18 +1006,24 @@ def load_return(ad, worker, n):
     except (OSError, UnicodeDecodeError) as exc:
         raise Refused("MALFORMED", f"{path} can't be read",
                       [f"{path} can't be read: {exc}"]) from None
+    data, problems = read_return(text, worker, mode_of(ad, worker, n), path)
+    if problems:
+        raise Refused("MALFORMED", f"{path} " + ("holds no result" if data is None
+                                                   else "is malformed"), problems)
+    return data
+
+
+def read_return(text, worker, mode, path):
+    """(data, problems) of a result file's text for job worker's, briefed in
+    `mode`: what `record` reads before it looks at any other file, and what
+    `check-artifact` checks a returns/*.json file against."""
     data, problems = parse_return(text)
     if problems:
-        raise Refused("MALFORMED", f"{path} is malformed", problems)
+        return data, problems
     if data is None:
-        raise Refused("MALFORMED", f"{path} holds no result",
-                      [(f"{path} holds no result: write the keys of your result block "
-                       "as one JSON object")])
-    mode = mode_of(ad, worker, n)
-    problems = return_problems(worker, data, mode)
-    if problems:
-        raise Refused("MALFORMED", f"{path} is malformed", problems)
-    return data
+        return None, [(f"{path} holds no result: write the keys of your result block as "
+                       "one JSON object")]
+    return data, return_problems(worker, data, mode)
 
 
 FENCE_RE = re.compile(r"^\s*(```|~~~)\s*([\w-]*)")
@@ -2103,9 +2111,14 @@ def check_file(path):
         if name.endswith("corrections.md"):
             return check_corrections(text)
         if parent == "returns" and name.endswith(".json"):
-            data = json.loads(text)
-            return return_problems(data.get("worker", "") if isinstance(data, dict) else "",
-                                   data)
+            # As `record` reads it: the worker and job from the file's name,
+            # the mode from the run's brief.
+            job_ = re.fullmatch(r"(.+)-(\d+)\.json", name)
+            if not job_:
+                return [f"{name} is not named <worker>-<n>.json"]
+            worker, n = job_.group(1), int(job_.group(2))
+            return read_return(text, worker, mode_of(path.parent.parent, worker, n),
+                               path)[1]
     except art.ArtifactError as exc:
         return [str(exc)]
     except ValueError as exc:

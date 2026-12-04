@@ -2250,6 +2250,28 @@ class RecordTest(WorkCase):
             path.write_text(json.dumps({**data, "next": "DONE"}))
             self.assertEqual(self.cmd("check-artifact", path).returncode, 1, agent.name)
 
+    def test_check_artifact_reads_a_result_file_as_record_does(self):
+        # Each file: does check-artifact accept it, and does record?
+        n = self.job("planner", "blocked", blocked="the steps listed in x")
+        cases = (
+            ("```auto-dev-result\nworker: someone\nstatus: OK\nnext: **plan_revised**\n"
+             "reading: none\nentry_points_changed: no\n```\n", True),
+            ("Status: ok so far\nstatus: blocked\nnext: none\n", False),  # twice
+            ('{"status": "ok", "next": "FITS"}', False),  # not in blocked mode
+            ("I revised the plan.\n", False),
+        )
+        for text, ok in cases:
+            with self.subTest(text=text):
+                path = self.write(f"returns/planner-{n}.json", text)
+                r = self.cmd("check-artifact", path)
+                self.assertEqual(r.returncode, 0 if ok else 1, r.stdout + r.stderr)
+                r = self.cmd("record", "planner", str(n))
+                if not ok:
+                    self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                    self.assertIn("MALFORMED", r.stdout)
+                else:
+                    self.assertNotIn("MALFORMED", r.stdout)
+
     def test_lookup_answer_must_be_written(self):
         self.returned("lookup", 1, next="ANSWERED", answer_file="")
         r = self.cmd("record", "lookup", "1")
