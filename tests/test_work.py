@@ -1842,6 +1842,34 @@ class RecordTest(WorkCase):
         r = self.cmd("record", "acceptance-tester", "1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_the_tester_s_ambiguous_conditions_are_its_readings_file_s(self):
+        readings = self.dir / "acceptance" / "AMBIGUOUS.md"
+        # A file an earlier job left is not this job's: it settles nothing.
+        readings.write_text("1. tester | other\n")
+        os.utime(readings, (1, 1))
+        n = self.job("acceptance-tester", "write", scope="ALL CONDITIONS")
+        self.checks("src/due.acceptance.test.ts", "src/sort.acceptance.test.ts")
+        self.returned("acceptance-tester", n, next="WRITTEN", checks="4")
+        r = self.cmd("record", "acceptance-tester", str(n))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        entry = next(e for e in self.state()["log"] if e["worker"] == "acceptance-tester")
+        self.assertEqual(entry["data"]["ambiguous"], "none")
+        self.returned("acceptance-tester", n, next="WRITTEN", ambiguous="P1")
+        r = self.cmd("record", "acceptance-tester", str(n))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("AMBIGUOUS.md is an earlier job's", r.stdout)
+        # Written in this job, it settles them, whatever the result said.
+        readings.write_text("- 2: newest first / oldest first\n")
+        self.returned("acceptance-tester", n, next="WRITTEN", ambiguous="none")
+        r = self.cmd("record", "acceptance-tester", str(n))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        entry = next(e for e in self.state()["log"] if e["worker"] == "acceptance-tester")
+        self.assertEqual(entry["data"]["ambiguous"], "P2")
+        readings.write_text("both readings hold\n")
+        r = self.cmd("record", "acceptance-tester", str(n))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("AMBIGUOUS.md names no condition", r.stdout)
+
     def test_the_tester_writes_its_checks_in_files_of_their_own(self):
         shared = self.worktree / "src" / "due.acceptance.test.ts"
         shared.parent.mkdir(parents=True, exist_ok=True)

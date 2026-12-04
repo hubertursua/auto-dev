@@ -106,8 +106,10 @@ record <worker> <n>
     coder unedited (the reviewer's) must exist and hold numbered entries.
     The acceptance tester: each file MANIFEST.md names is in the worktree
     (it leaves its checks there; `next` commits them), in write mode as a
-    file of its own, it changed no other file, and AMBIGUOUS.md exists when
-    it names an ambiguous condition; a tester that returned no repair left
+    file of its own, it changed no other file; its ambiguous conditions are
+    read from acceptance/AMBIGUOUS.md when it wrote that file in this job
+    (refused when that file can't be read or names none, and when it returns
+    one with no such file); a tester that returned no repair left
     the tree as it was. A coder may change the contract: its changes are
     shown and judged, never refused here (lib/contract.py); its return is
     refused only when an approved condition is left with no check, or a
@@ -1290,11 +1292,7 @@ def result_issues(worker, data, ad, state, n, notes):
     elif worker == "acceptance-tester" and nxt in ("WRITTEN", "REPAIRED"):
         # Gaps are not a disagreement: `next` re-spawns the tester for them.
         art.manifest(ad / "acceptance" / "MANIFEST.md")
-        if str(data.get("ambiguous", "none")).strip().lower() not in ("none", "") and \
-                not (ad / "acceptance" / "AMBIGUOUS.md").is_file():
-            issues.append(f"ambiguous is {data.get('ambiguous')} but "
-                          f"{ad / 'acceptance' / 'AMBIGUOUS.md'} does not exist: write "
-                          "both readings of each condition there")
+        issues += ambiguous_issues(state, ad, n, data, notes)
         issues += tester_issues(state, ad)
         issues += tester_tree_issues(state, ad, nxt, n)
     elif worker == "coder":
@@ -1626,20 +1624,68 @@ def evidence_issues(state, ad):
     return issues
 
 
+def briefed_at(state, ad, worker, n):
+    """When job <worker>-<n> was first briefed (the first brief of a refused
+    job's retries, whose files a retry may start from), as its brief file's
+    mtime in ns; None with no brief file (a job recorded by hand)."""
+    briefs_ = {b["n"]: b for b in state.get("briefs") or [] if b.get("worker") == worker}
+    first, seen = n, set()
+    while briefs_.get(first, {}).get("retry") is not None and first not in seen:
+        seen.add(first)
+        first = briefs_[first]["retry"]
+    try:
+        return (ad / "briefs" / f"{worker}-{first}.md").stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+AMBIGUOUS_ID_RE = re.compile(r"^\s*[-*]?\s*(?:condition\s+)?(" + art.CONDITION_ID_PATTERN
+                             + r")\s*[.:)|]", re.IGNORECASE)
+
+
+def ambiguous_issues(state, ad, n, data, notes):
+    """The tester's ambiguous conditions are acceptance/AMBIGUOUS.md's when it
+    wrote that file in this job (one line per condition, starting with its
+    id), whatever it returned; one it returned with no such file is refused,
+    and so is a file written in this job that can't be read or names no
+    condition."""
+    path = ad / "acceptance" / "AMBIGUOUS.md"
+    returned = str(data.get("ambiguous", "none")).strip().lower() not in NONE_WORDS
+    briefed = briefed_at(state, ad, "acceptance-tester", n)
+    try:
+        fresh = path.is_file() and (briefed is None or path.stat().st_mtime_ns >= briefed)
+    except OSError:
+        fresh = False
+    if not fresh:
+        if returned:
+            return [f"ambiguous is {data.get('ambiguous')} but {path} "
+                    + ("is an earlier job's" if path.is_file() else "does not exist")
+                    + ": write both readings of each condition there"]
+        return []
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [f"{path} can't be read: {exc}"]
+    ids = []
+    for line in text.splitlines():
+        match = AMBIGUOUS_ID_RE.match(line)
+        if match and art.condition_id(match.group(1)) not in ids:
+            ids.append(art.condition_id(match.group(1)))
+    if not ids:
+        return [(f"{path} names no condition: write one `<id>. <reading you tested> | "
+                "<the other reading>` line per condition")]
+    read_as(data, "ambiguous", ", ".join(ids), notes, path.name)
+    return []
+
+
 def evidence_age_issues(state, ad, n):
     """The coder verified in this job: `verify prep` noted the tree it checked
     (evidence/tree-start.txt) after the job's brief (the first brief of a
     refused job's retries, whose files the retry may start from), that tree is
     SPEC_EVAL.md's, and the report was written after the brief too. Otherwise
     the report is an earlier job's, or verified other code."""
-    briefs_ = {b["n"]: b for b in state.get("briefs") or [] if b.get("worker") == "coder"}
-    first, seen = n, set()
-    while briefs_.get(first, {}).get("retry") is not None and first not in seen:
-        seen.add(first)
-        first = briefs_[first]["retry"]
-    try:
-        briefed = (ad / "briefs" / f"coder-{first}.md").stat().st_mtime_ns
-    except OSError:
+    briefed = briefed_at(state, ad, "coder", n)
+    if briefed is None:
         return []  # no brief file (a job recorded by hand): nothing to compare
     report, start = ad / "SPEC_EVAL.md", ad / "evidence" / "tree-start.txt"
     issues = []
