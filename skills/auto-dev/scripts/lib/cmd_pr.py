@@ -67,7 +67,8 @@ template's testing heading, the profile's `pr_body.evidence_heading`, or
  - Then it reads the PR back and checks it names the verified commit.
  - A refusal (exit 1) is recorded in state.json as `publish_attempt`. `next`
    sends a WRITE line left, a section of pr-write.md it can't place or a lint
-   problem (all in what the orchestrator wrote) back to the write step once,
+   refusal only the wording checks made (`own` in the attempt: all in what the
+   orchestrator wrote) back to the write step once,
    generates an edited pr-body.md again (once per commit: edited again, it
    stops), and otherwise stops and shows what
    was wrong instead of asking to publish again (a `resume` lifts that
@@ -2012,15 +2013,18 @@ def publish(args):
         raise
 
 
-def note_attempt(args, state, token, problems):
-    """Record a refused publish, for `next` (it stops on it)."""
+def note_attempt(args, state, token, problems, own=False):
+    """Record a refused publish, for `next`. `own`: every problem is in what
+    the orchestrator wrote (the lint's wording checks), so `next` sends it back
+    to the write step once; any other refusal stops."""
     state.setdefault("phase6", {})["publish_attempt"] = {
-        "result": token.lower(), "problems": problems, "seq": st.seq(state)}
+        "result": token.lower(), "problems": problems, "seq": st.seq(state),
+        **({"own": True} if own else {})}
     st.save(args.dir, state)
 
 
 def publish_body(args, state):
-    from .cmd_ship import lint_body
+    from .cmd_ship import lint_parts
     p6 = state.setdefault("phase6", {})
     wt, ad = state["worktree"], Path(state["artifact_dir"])
     sha, body = p6.get("verified_sha"), p6.get("body") or {}
@@ -2054,9 +2058,10 @@ def publish_body(args, state):
     text, moved, digests, (trimmed, whole) = cut_output(text, sha, p6.get("quoted", []))
     p6["quoted"] = sorted(digests)
     # Once the PR has a description, its checklist is the live one: edits stand.
-    problems = lint_body(text, state, checklist=not live.strip(), own=own)
+    form, wording = lint_parts(text, state, checklist=not live.strip(), own=own)
+    problems = form + wording
     if problems:
-        note_attempt(args, state, "PROBLEMS", problems)
+        note_attempt(args, state, "PROBLEMS", problems, own=not form)
         emit(args.json, "PROBLEMS", f"{len(problems)} problem(s); nothing published",
              problem=problems)
         return FAILED

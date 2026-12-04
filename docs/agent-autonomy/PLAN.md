@@ -415,9 +415,11 @@ inventory rows it touches, since line numbers move.
      running-app evidence) still read the whole description: untouched
      generated text always passes them. The quoted-region and `verbatim`
      exemptions are gone from the lint (`phase6.verbatim` is dropped; the
-     quoted digests stay, for the output cut). A lint problem (`problems`),
-     like a WRITE line left, now goes back to the write step once (S30)
-     before it stops. The length check still counts the whole description,
+     quoted digests stay, for the output cut). A refusal only the wording
+     checks made (`publish_attempt.own`), like a WRITE line left, now goes
+     back to the write step once (S30) before it stops; a form problem (the
+     evidence included) stops as before, since on an open PR `pr-write.md`
+     reaches only the Assumptions to check. The length check still counts the whole description,
      since GitHub's limit does; generated text that can't fit with every
      output block moved already fails at generate (`TOO-LONG`), so at publish
      only text written since (or on GitHub) takes it over.

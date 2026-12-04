@@ -8029,6 +8029,33 @@ class TicketTest(NextCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("keep the PR template's items", r.stdout)
 
+    def test_a_form_problem_stops_and_only_the_wording_goes_back_to_the_write_step(self):
+        # A checklist reworded is a form problem: the run stops, as before,
+        # rather than spend a write pass on the wrong reason.
+        _, _, out, _ = self.to_body()
+        (self.worktree / "pull_request_template.md").write_text(
+            "## Checklist\n- [ ] Docs updated\n")
+        r = self.lib("pr-body", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.fill_write()
+        write = self.dir / "pr-write.md"
+        write.write_text(write.read_text().replace("- [ ] Docs updated", "- [x] Docs in the wiki"))
+        r = self.autodev("pr", "publish", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertNotIn("own", self.state()["phase6"]["publish_attempt"])
+        out = self.next(4)
+        self.assertIn("keep the PR template's items", " ".join(out["REPORT"]))
+        # So does evidence the description cites that is gone, whatever else it
+        # found: a refusal the wording checks didn't make alone.
+        self.resume()
+        state = self.state()
+        state["phase6"]["publish_attempt"] = {
+            "result": "problems", "seq": state.get("events", 0) + 5,
+            "problems": ["names a .auto-dev/ path, which nobody else can open",
+                         "the evidence for condition 1: list.png is gone"]}
+        self.write_state(state)
+        self.assertIn("list.png is gone", " ".join(self.next(4)["REPORT"]))
+
     def test_text_the_script_wrote_is_never_refused_by_the_lint(self):
         # The repo's template names the scratch folder: its words are the
         # script's (copied from the template), kept and ticked, never refused.

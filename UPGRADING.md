@@ -348,8 +348,10 @@ longer used).
   since (`EDITED`, exit 1) and `next` generates it again, once per commit
   (edited again, the run stops; a write pass already spent stays spent); the orchestrator
   writes only `pr-write.md`, as before (a section written in `pr-body.md` by
-  hand no longer stands). A lint problem now goes back to the write step
-  once, like a WRITE line left, before the run stops. `phase6.verbatim` is
+  hand no longer stands). A refusal only the wording checks made now goes
+  back to the write step once, like a WRITE line left, before the run stops;
+  a form problem (a checklist item changed, a heading lost, the evidence)
+  stops as before. `phase6.verbatim` is
   gone. A 6.0 run in flight resumes: a description generated before this
   change has no digest, so `next` generates it again before its publish.
 - **Instructions on demand.** The coder's and the acceptance tester's

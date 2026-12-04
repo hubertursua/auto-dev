@@ -871,7 +871,14 @@ def note_merge(args, state, result):
 
 
 def lint_body(text, state, checklist=True, own=None):
-    """The problems in a PR description, which `pr publish` refuses.
+    """The problems in a PR description, which `pr publish` refuses: its form
+    problems, then its wording problems (lint_parts)."""
+    form, wording = lint_parts(text, state, checklist, own)
+    return form + wording
+
+
+def lint_parts(text, state, checklist=True, own=None):
+    """(form problems, wording problems) in a PR description.
 
     `own` is (everywhere, inside the evidence block): the text the
     orchestrator wrote, which `pr publish` reads off the finished description
@@ -928,24 +935,7 @@ def lint_body(text, state, checklist=True, own=None):
         problems.append(f"`Checked at commit {checked.group(1)}` is not the verified "
                         f"commit {verified}")
     mine, words = own if own is not None else (text, block)
-    if ARTIFACTS in mine:
-        problems.append("names a .auto-dev/ path, which nobody else can open")
-    ids = sorted({m.group(1) for m in ID_USE_RE.finditer(words)}
-                 & run_ids(state.get("artifact_dir")))
-    if ids:
-        problems.append(f"uses a condition or finding ID: {', '.join(ids[:5])}")
-    for pattern, what in ((TERMS_RE, "a pipeline term"),
-                          (TIER_RE, "an evidence tier")):
-        hits = sorted({m.group(0) for m in pattern.finditer(words)})
-        if hits:
-            problems.append(f"uses {what}: {', '.join(hits[:5])}")
-    for path, what, whole in ((state["worktree"], "the worktree's absolute path", True),
-                              (os.path.expanduser("~"), "a home directory", False)):
-        if path_shown(mine, path, whole):
-            problems.append(f"shows {what}; replace it with `.` or `~`")
-    secrets = looks_secret(mine)
-    if secrets:
-        problems.append(f"{len(secrets)} line(s) look like a secret; drop them")
+    wording = wording_problems(mine, words, state)
     # A description written with no evidence yet lists no verdict.
     # Each line as generate writes it: the words elsewhere (a summary
     # sentence, a reason) don't stand in for a condition's own line.
@@ -968,6 +958,33 @@ def lint_body(text, state, checklist=True, own=None):
         problems += evidence_problems(state, state["artifact_dir"])
     if checklist:
         problems += checklist_problems(text, state["worktree"], state.get("settings"))
+    return problems, wording
+
+
+def wording_problems(mine, words, state):
+    """What lint_parts' wording checks find: in `mine` (anywhere), a
+    `.auto-dev/` path, the worktree's or a home path, something that looks
+    like a secret; in `words` (inside the evidence block), one of the run's
+    own IDs, a pipeline term or an evidence tier."""
+    problems = []
+    if ARTIFACTS in mine:
+        problems.append("names a .auto-dev/ path, which nobody else can open")
+    ids = sorted({m.group(1) for m in ID_USE_RE.finditer(words)}
+                 & run_ids(state.get("artifact_dir")))
+    if ids:
+        problems.append(f"uses a condition or finding ID: {', '.join(ids[:5])}")
+    for pattern, what in ((TERMS_RE, "a pipeline term"),
+                          (TIER_RE, "an evidence tier")):
+        hits = sorted({m.group(0) for m in pattern.finditer(words)})
+        if hits:
+            problems.append(f"uses {what}: {', '.join(hits[:5])}")
+    for path, what, whole in ((state["worktree"], "the worktree's absolute path", True),
+                              (os.path.expanduser("~"), "a home directory", False)):
+        if path_shown(mine, path, whole):
+            problems.append(f"shows {what}; replace it with `.` or `~`")
+    secrets = looks_secret(mine)
+    if secrets:
+        problems.append(f"{len(secrets)} line(s) look like a secret; drop them")
     return problems
 
 

@@ -139,8 +139,9 @@ again, which observes the running application anew; when it fails again after
 that, a sign-off publishes the description with those conditions marked as
 not verified against the running system. A description generated for an open
 PR is published before the run goes on: one `pr publish` refused, or never ran
-on, is asked for again. The lint reads only what the orchestrator wrote, so a
-lint problem, like a WRITE line left, goes back to the write step once; a
+on, is asked for again. The lint's wording checks read only what the
+orchestrator wrote, so a refusal they alone made, like a WRITE line left, goes
+back to the write step once; a form problem stops; a
 pr-body.md that is no longer the text generated is generated again, once per
 commit (edited again, it stops), and keeps a write pass already spent.
 
@@ -4335,10 +4336,14 @@ def body_step(c, sha):
     attempt = c.p6.get("publish_attempt")
     if attempt and attempt["seq"] > max(body["seq"], c.resumed()):
         # A WRITE line left (or a title left as its placeholder), or a lint
-        # problem, goes back to the write step once: the lint reads only what
-        # the orchestrator wrote (cmd_pr.by_hand), so it is the orchestrator's
-        # to fix. Anything else stops.
-        if attempt["result"] not in ("unwritten", "problems") or \
+        # problem found only by the wording checks on the lines the
+        # orchestrator wrote (cmd_pr.by_hand), goes back to the write step
+        # once: it is the orchestrator's to fix in pr-write.md. Anything else
+        # stops: a form problem (on an open PR, pr-write.md reaches only the
+        # Assumptions to check), the evidence, GitHub, an edit.
+        writable = attempt["result"] == "unwritten" or \
+            (attempt["result"] == "problems" and attempt.get("own"))
+        if not writable or \
                 body.get("rewrite", attempt["seq"]) != attempt["seq"]:
             return stop([(f"`pr publish` refused the PR description "
                           f"({attempt['result']}). Tell the user what it found:"),
@@ -4358,7 +4363,8 @@ def body_step(c, sha):
             c.dirty = True
         return write_body(c, body, "the description still holds a WRITE line"
                           if attempt["result"] == "unwritten" else
-                          "the lint found a problem in the sections the orchestrator wrote",
+                          "the lint found a problem in what the orchestrator wrote: "
+                          + "; ".join(attempt.get("problems", [])),
                           refused=attempt.get("problems"))
     if c.p6.get("pr") and (body.get("published_seq") or 0) < body["seq"]:
         return action(f"publish the refreshed PR body: run `{c.cmd('pr', 'publish')}`",
