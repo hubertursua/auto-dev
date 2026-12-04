@@ -276,7 +276,7 @@ When `next` asks for it, write this for the user, filling every line from
 
 **Deviations from the plan:** <each step the coder built differently from the plan, and why, as the gate summaries list them — or "none">
 
-**Overrides by the user:** <each sign-off, fix and retry the user chose at a stop or the ready-for-review gate, as the ready-for-review gate summary's `Signed off by the user` / `Fixed at the user's instruction` / `Run again after the user fixed the cause` lines name them — or "none">
+**Overrides by the user:** <each sign-off, fix and retry the user chose at a stop or the ready-for-review gate, as the ready-for-review gate summary's `Signed off by the user` / `Fixed at the user's instruction` / `Run again after the user fixed the cause` lines name them, and each `The fixer changed … beyond your instruction` / `… at your instruction` line the gates showed — or "none">
 
 **Unresolved / skipped:** <unmet conditions, open findings, skipped steps — or "none">
 

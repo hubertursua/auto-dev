@@ -392,12 +392,24 @@ def evidence(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
         body.text(line)
     body.text("")
     overridden = overrides.summary_lines(state)
+    from .cmd_review import change_files
+    beyond = [line for _, line in overrides.beyond_items(
+        state, "the user's", live=set(change_files(state, ad)))]
     if overridden:
         body.text(H_OVERRIDES)
         body.text("The run stopped at these steps, and the user chose how it went on:")
         # The user's own words, quoted: they may name a finding ID.
         start = body.quote()
         for line in overridden:
+            body.text(f"- {line}")
+        body.unquote(start)
+        body.text("")
+    if beyond:
+        # The fixer's words, quoted the same way: its reasons may name an ID.
+        body.text("The fixer made these changes beyond the user's words, or to CI, a "
+                  "dependency or the run's settings; each is shown to the user at the gates:")
+        start = body.quote()
+        for line in beyond:
             body.text(f"- {line}")
         body.unquote(start)
         body.text("")

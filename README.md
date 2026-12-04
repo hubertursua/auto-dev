@@ -112,7 +112,8 @@ asks you (see [*How the build is verified*](#how-the-build-is-verified)).
 
 When the run stops (a red quality gate, an impossible spec, a worker that
 failed twice), it asks you how to go on instead of ending: tell it how to fix
-the cause and a **fixer** does exactly that, or say you fixed it yourself, sign
+the cause and a **fixer** does that (listing anything else it had to change),
+or say you fixed it yourself, sign
 the result off, talk it through, or leave it. Only the step that stopped runs
 again (see [*Human gates & integrations*](#human-gates--integrations)).
 
@@ -173,7 +174,8 @@ Orchestrator (main agent) ── runs the `next` loop and the human gates; never
             Acceptance tester  re-points checks after a plan revision changes an entry point
             Lookup .......... reads code, diffs or long files and answers the orchestrator in a line
             Fixer ........... at a stop or the ready-for-review gate, does what you said to fix,
-                              and nothing more (any phase)
+                              listing what else it changed; asks first for the plan, a check,
+                              a dependency or CI (any phase)
 ```
 
 One document describes the work. `PLAN.md` holds the conditions, which answer
@@ -631,7 +633,9 @@ everything still open; after that (a red CI fix, a PR comment), a must-fix
 finding with no round left stops the run. The reviewer also judges every
 change the coder made to the contract (a check, a condition, a condition
 added), and a finding that a check or a condition is wrong goes to the coder
-like any other. A problem that lies in
+like any other. It is also told what a fixer changed beyond your words (and
+each manifest, CI, lock-file or settings change it made), and judges whether
+the fix needs each one and whether it hides a failure. A problem that lies in
 `PLAN.md`'s conditions rather than the code stops the run once the pass has
 settled, and asks you. Once a pass settles, the PR's description is published
 again with its results, and you decide at the ready-for-review gate whether
@@ -743,7 +747,8 @@ Every gate's summary is laid out the same way, for a person rather than for
 the workers: first **Needs your decision** (each item numbered #D1, #D2, …: a
 change the coder made to a check or a condition, always first, an
 assumption the plan made for you, a behavior change nobody asked for, an open
-must-fix finding, a pre-existing security finding, a deviation from the plan),
+must-fix finding, a pre-existing security finding, a deviation from the plan,
+a change a fixer made beyond your words, or to CI or a dependency at them),
 then, after the build, **Not checked in the running app** (#N1, #N2, …), then the
 checks, with everything green on one line, and where to read more. At the
 post-plan gate that means the conditions (#P1, #P2, …), the decisions, the scope
@@ -780,8 +785,9 @@ left to correct them, the ready-for-review gate names them and says you can
 open, reviews and commits it, and asks the gate again. (It isn't an answer of
 its own: the gate keeps four, the most a question can offer.) At the
 ready-for-review gate you can also answer **Fix these first** and say what, in
-your own words and by code ("D1 is fine; fix C2"): the fixer does that and
-nothing more, at no round, then the quality gate, a commit and a review pass
+your own words and by code ("D1 is fine; fix C2"): the fixer does that (and
+lists any tooling change beyond your words, which the gate then shows), at no
+round, then the quality gate, a commit and a review pass
 run on the change, and the gate is asked again. What each option does is in
 `skills/auto-dev/references/tables.md`.
 
@@ -864,13 +870,28 @@ the Build stage's gate, and stops when it is still red after that. When
   reason, after the changes it made to the contract, which come first.
 - **A stop asks how to go on.** When the run stops on a result or a worker,
   you answer (any reply other than a pick is an instruction):
-  - **Your instruction:** the fixer agent does what you said, and nothing
-    more. Your words are its consent: it may change the code, or the run's
-    `PLAN.md` or acceptance checks when you name them. If the fix needs
-    more than you said, it changes nothing and asks you to approve its
-    proposal. `record` refuses its report if it leaves out a file it changed,
-    the run's settings in `state.json` included; when its result is anything
-    but `FIXED`, all of it is put back, settings too.
+  - **Your instruction:** the fixer agent does what you said. Your words are
+    its consent: it may change the code, or the run's `PLAN.md` or
+    acceptance checks when you name them. A change the fix needs in the
+    repo's tooling or another module that you didn't name (an ignore entry,
+    a helper it has to adjust), it makes and lists in its report; the
+    ready-for-review gate shows each one for you to accept or have put back
+    (one put back drops out), and the PR description names it. If the fix
+    needs a change to `PLAN.md`, an acceptance check, a dependency (a
+    manifest or lockfile entry, an install), CI's configuration or
+    `.auto-dev.yml` that you didn't ask for, it changes nothing and asks you
+    to approve its proposal; once you approve it at a stop, a contract
+    change it makes shows with that proposal as its reason. A change to CI's
+    configuration, a lockfile or `.auto-dev.yml` it made at your words is
+    shown at the gate too, and so is every dependency manifest it changed
+    (a manifest also holds scripts, so the script shows one rather than
+    refusing it) and a change to the run's settings, each setting with its
+    old and new value.
+    `record` refuses its report if it leaves out a file it changed, the
+    run's settings in `state.json` included, or if its list of changes
+    beyond your words is missing, malformed, or holds one that needed your
+    consent; when its result is anything but `FIXED`, all of it is put back,
+    settings too.
     It edits a check in the worktree, and the pipeline commits that as a new
     tests commit once its fix is recorded; `autodev.py amend-checks` drops,
     adds or renames a check's `MANIFEST.md` rows.
@@ -1373,7 +1394,7 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `spec-problems/` | Phase 6, the reviewer | a condition the reviewer found wrong or missing in `PLAN.md` (`reviewer-<n>.md`), for you to decide |
 | `lookups/` | any phase | lookup answers |
 | `tree/` | `autodev.py record` | a repo file a worker that never changes the repo changed anyway, as the worker left it, before `record` put it back (`tree/<worker>-<n>/<path>`) |
-| `override/` | at a stop or the ready-for-review gate's fix, the fixer and `autodev.py next` | the fixer's report (`fixer-<n>.md`); the run's `PLAN.md` and checks as they were before it ran (`fixer-<n>.before/`), and, when it ended without fixing, the repo files it changed, as it left them, before they were put back (`fixer-<n>.after/`) |
+| `override/` | at a stop or the ready-for-review gate's fix, the fixer and `autodev.py next` | the fixer's report (`fixer-<n>.md`: what it changed, what of that went beyond your words, or its proposal); the run's `PLAN.md` and checks as they were before it ran (`fixer-<n>.before/`), and, when it ended without fixing, the repo files it changed, as it left them, before they were put back (`fixer-<n>.after/`) |
 
 ## Safety
 
@@ -1420,7 +1441,10 @@ Autonomous but bounded:
 - **The contract is yours, and no change to it is silent.** Once the
   checks are committed, the coder (when the build shows a check or a
   condition wrong, or one missing), a plan revision, and you (through the
-  fixer) may change the conditions and the checks. Every difference from the
+  fixer, which asks you first before it changes them, CI's configuration or
+  a lock file beyond your words, and shows you every dependency manifest it
+  changed, since a manifest also holds scripts) may change the conditions
+  and the checks. Every difference from the
   sealed copy in `state.json` is listed, with its reasons, for the reviewer
   and at the gates (the ready-for-review gate first, the main gate one made
   since), so nothing merges without you seeing it; a file the comparison

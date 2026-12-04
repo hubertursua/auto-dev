@@ -1325,9 +1325,52 @@ def fixer_issues(nxt, ad, state, n):
     issues = [f"you changed {p} but your report's Changed section does not name it "
               f"(as `{p}`): name every path you changed, with what and why"
               for p in changed if p not in listed]
+    issues += beyond_issues(state, ad, text, report.name, changed, scratch)
     issues += amended_issues(state, ad, issued)
     issues += tester_issues(state, ad)
     return issues
+
+
+def beyond_issues(state, ad, text, name, changed, scratch):
+    """The report's Beyond the instruction section: readable (a missing or
+    malformed one is refused, never read as nothing), naming only paths the
+    fixer changed, and none that needs the user's consent (PLAN.md, an
+    acceptance check, CI, a dependency lock file: overrides.needs_consent)."""
+    try:
+        items = overrides.beyond(text)
+    except overrides.ReportError as exc:
+        return [f"{name}: {exc}"]
+    if not items:
+        return []
+    try:
+        checks = check_paths(state, ad)
+    except art.ArtifactError as exc:
+        return [f"can't tell which files are acceptance checks: {exc}"]
+    issues = []
+    for item in items:
+        path = item["path"]
+        if path not in changed:
+            issues.append(f"your report lists `{path}` under `## {overrides.BEYOND}`, but "
+                          "you did not change it: list there only paths you changed")
+            continue
+        why = overrides.needs_consent(path, scratch, checks)
+        if why:
+            issues.append(
+                f"you changed `{path}` beyond the instruction, but {why}: a change to "
+                "PLAN.md, an acceptance check, a dependency or CI needs the user's consent. "
+                "Unless the instruction asks for it (then it belongs under Changed only), "
+                "put it back and return NEEDS_CONSENT, proposing it")
+    return issues
+
+
+def check_paths(state, ad):
+    """The acceptance check files: those MANIFEST.md's rows name, and those the
+    contract sealed."""
+    paths = set((state.get("contract") or {}).get("files") or {})
+    manifest = Path(ad) / "acceptance" / "MANIFEST.md"
+    if manifest.is_file():
+        paths |= set(test_names(art.manifest(manifest)[0]))
+    return paths
 
 
 def fixer_changed(ad, n):

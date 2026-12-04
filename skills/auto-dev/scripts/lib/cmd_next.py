@@ -880,7 +880,7 @@ def exhausted(c, what, extra=""):
 
 STOP_OPTIONS = {
     "approve": ("Approve the fixer's proposal",
-                "The fixer runs again and does what it proposed, nothing more."),
+                "The fixer runs again and does what it proposed."),
     "retry": ("I fixed it myself",
               "Only the step that stopped runs again, at no round."),
     "signoff": ("Sign off and go on",
@@ -961,8 +961,8 @@ def ask_at_stop(c, result, entry, last):
         "leave": c.cmd("override", "leave"),
     }
     question = {"question": ("The run stopped: " + entry["rule"] + ". Type how to fix it "
-                             "(a fixer agent does exactly that, and nothing more), or pick "
-                             "one:"),
+                             "(a fixer agent does that, and lists anything else it changes), or "
+                             "pick one:"),
                 "header": "Stopped", "multiSelect": False,
                 "options": [{"label": STOP_OPTIONS[k][0], "description": STOP_OPTIONS[k][1]}
                             for k in keys]}
@@ -985,9 +985,10 @@ def fixer_summary(fix):
     """What the fixer the user asked for at this stop did, when it did not fix it."""
     status = (fix or {}).get("status")
     if status == "proposed":
-        return [("The fixer needs more than the instruction allows, so it changed "
-                 f"nothing. Its proposal is in {fix['report']} (section Proposal): "
-                 "read it to the user before asking.")]
+        return [("The fixer needs the user's consent for a change to PLAN.md, an "
+                 "acceptance check, a dependency or CI that the instruction does not ask "
+                 f"for, so it changed nothing. Its proposal is in {fix['report']} "
+                 "(section Proposal): read it to the user before asking.")]
     if status == "cannot":
         return [("The fixer could not carry out the instruction and changed "
                  f"nothing; why is in {fix['report']} (section Why not).")]
@@ -1016,8 +1017,8 @@ def ask_for_rounds(c, result, summary, proposed=False):
     question = {"question": ("The run stopped: no round of the iteration budget is left. "
                              "Pick how many rounds to add (the run goes on from the step "
                              "that stopped), or type how to fix it instead (a fixer agent "
-                             "does exactly that, and nothing more), or a number of rounds "
-                             "up to 10:"),
+                             "does that, and lists anything else it changes), or a number of "
+                             "rounds up to 10:"),
                 "header": "Budget", "multiSelect": False,
                 "options": [{"label": label, "description": text}
                             for label, text, _ in picks]}
@@ -1070,7 +1071,9 @@ def fix_step(c):
                     f"{rec.get('next') or ''}: nothing it changed stays; the stop asks again")
         return None
     changed = fix_changes(c, brief)
-    fix.update({"status": "fixed", "changed": changed,
+    beyond = fixer_beyond(fix["report"])
+    fix.update({"status": "fixed", "changed": changed, "beyond": beyond,
+                "consented": consented(c, changed, beyond, brief),
                 "spec_changed": any(p.endswith("/PLAN.md")
                                     for p in changed)})
     stop_ = fix["stop"]
@@ -1110,6 +1113,78 @@ def scratch(c):
     return tree_guard.scratch(c.wt, c.ad) or ".auto-dev"
 
 
+def consented(c, changed, beyond, brief):
+    """[{path, why}]: what the fixer changed that the gates show beside its
+    list beyond the instruction: each dependency manifest it changed, listed
+    beyond the instruction or not (a new dependency or only a script: no
+    script can tell); each change to CI's configuration, a lock file or
+    `.auto-dev.yml` it did not list there, so made at the user's words, which
+    the script can't read; and a change to the run's settings in state.json
+    (a quality-gate check's command), each setting with its old and new value
+    (`setting`: shown whatever the branch's change holds). The contract's own
+    changes (PLAN.md, MANIFEST.md, the check files) are shown as contract
+    changes instead."""
+    try:
+        checks = cmd_work.check_paths(c.state, c.ad)
+    except art.ArtifactError as exc:
+        raise Fail(f"can't tell which files are acceptance checks: {exc}", CANNOT_RUN,
+                   "ERROR") from None
+    listed = {b["path"] for b in beyond}
+    out = []
+    for path in changed:
+        if path in checks or path.startswith(scratch(c) + "/"):
+            continue
+        if overrides.manifest_file(path):
+            out.append({"path": path, "why": "a dependency manifest changed"})
+            continue
+        if path in listed:
+            continue
+        why = overrides.needs_consent(path, scratch(c), checks)
+        if why:
+            out.append({"path": path, "why": why})
+    before = brief.get("settings")
+    if before is not None and c.state.get("settings") != before:
+        moved = setting_changes(before, c.state.get("settings") or {})
+        out.append({"path": f"{scratch(c)}/state.json", "setting": True,
+                    "why": "the run's settings changed: " + "; ".join(moved)})
+    return out
+
+
+def setting_changes(old, new, at="settings"):
+    """Each setting that differs, as `settings.gate[1].command: "a" → "b"`:
+    dicts by key and lists of one length by position, down to the values
+    that changed, each shown at most 120 characters."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        return [line for k in sorted(set(old) | set(new), key=str)
+                for line in setting_changes(old.get(k, MISSING), new.get(k, MISSING),
+                                            f"{at}.{k}")]
+    if isinstance(old, list) and isinstance(new, list) and len(old) == len(new):
+        return [line for i, (a, b) in enumerate(zip(old, new))
+                for line in setting_changes(a, b, f"{at}[{i}]")]
+    if old == new:
+        return []
+
+    def shown(value):
+        text = "(not set)" if value is MISSING else json.dumps(value, ensure_ascii=False)
+        return text if len(text) <= 120 else text[:119] + "…"
+
+    return [f"{at}: {shown(old)} → {shown(new)}"]
+
+
+MISSING = object()  # a setting one side doesn't have
+
+
+def fixer_beyond(report):
+    """What the fixer changed beyond the user's instruction, from its report's
+    section (`record` read it already): the ready-for-review gate shows each
+    one. A report that can't be read so is exit 2, never an empty list."""
+    try:
+        return overrides.beyond(Path(report).read_text(encoding="utf-8"))
+    except (OSError, overrides.ReportError) as exc:
+        raise Fail(f"cannot read what the fixer changed beyond the instruction in "
+                   f"{report}: {exc}", CANNOT_RUN, "ERROR") from None
+
+
 def fixer_spawn(c, fix):
     """Brief the fixer with the user's words. The tree and the watched artifacts
     are saved first (cmd_work.write_brief), so what it changed can be listed,
@@ -1122,7 +1197,9 @@ def fixer_spawn(c, fix):
     result = spawn(c, "fixer", sets={
         "instruction": cmd_review.gate_view.key_text(fix["text"], fix.get("key")),
         "stopped": "\n".join(why)},
-        rule="the user said how to fix the stop: the fixer does that, and nothing more "
+        rule="the user said how to fix the stop: the fixer does that, listing any "
+             "tooling or other-module change beyond it, and asks first for the plan, a "
+             "check, a dependency or CI "
              "(no round)")
     fix["job"] = ["fixer", c.state["briefs"][-1]["n"]]
     c.dirty = True
@@ -2530,6 +2607,16 @@ def gate_question(c, gate, answers, rule):
         if c.state.get("contract_seen") != seen:
             c.state["contract_seen"] = seen
             c.quiet = True
+        # The (fix, path) pairs of the fixers' changes this gate shows.
+        beyond = sorted({tuple(key) for key, _ in overrides.beyond_items(
+            c.state, live=set(cmd_review.change_files(c.state, c.ad)))})
+        seen = [list(key) for key in beyond]
+        if seen and c.state.get("beyond_seen") != seen:
+            c.state["beyond_seen"] = seen
+            c.quiet = True
+        elif not seen and "beyond_seen" in c.state:  # all put back since
+            c.state.pop("beyond_seen")
+            c.quiet = True
     options = cmd_review.gate_options(c.state, gate)
     questions = [cmd_review.question("Gate", f"{gate} gate: how do you want to proceed?",
                                      options)] + extra
@@ -3571,11 +3658,17 @@ def utf8(text):
 
 def reviewer_sets(c, p):
     """The reviewer's brief: its pass's scope, the files it names, the tree it
-    reviews (review-build reads it from the brief) and the effort its
-    /code-review runs at (the pass's)."""
+    reviews (review-build reads it from the brief), the effort its
+    /code-review runs at (the pass's), and what a fixer changed beyond the
+    user's words or in CI, a dependency or the settings (`fixer_changes`),
+    for it to judge."""
     scope = p["scope"]
     sets = {"scope": scope, "tree": p["tree"],
             "review_effort": p.get("effort") or review_effort(c)}
+    fixed = [line for _, line in overrides.beyond_items(
+        c.state, "the user's", live=set(cmd_review.change_files(c.state, c.ad)))]
+    if fixed:
+        sets["fixer_changes"] = "\n".join(fixed)
     if scope in ("first", "outside"):
         sets["files"] = ", ".join(p["files"]) or "none"
     if scope == "outside":

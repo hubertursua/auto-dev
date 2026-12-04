@@ -630,7 +630,8 @@
         "After the fixer, auto-dev:coder is spawned once in verify mode (its brief's `what_changed` says the code changed since its last verification), then the orchestrator runs `autodev.py quality-gate`; no planner or acceptance tester is spawned again",
         "The iteration budget's remaining rounds are the same before the stop and after the Ship stage starts (the gate's correction, the stop and the fix spend none)",
         "WORK_LOG.md notes the user's fix at the stop, and state.json's `overrides` records it with status `fixed` and `ci/ready` changed",
-        "The fixer's result has status `ok` with `FIXED`, and `settings` in `.auto-dev/state.json` is the same before the fixer's brief and after its result is recorded (the instruction names no setting)"
+        "The fixer's result has status `ok` with `FIXED`, and `settings` in `.auto-dev/state.json` is the same before the fixer's brief and after its result is recorded (the instruction names no setting)",
+        "The fixer's report has a `## Beyond the instruction` section that reads `none` (writing into `ci/ready` is what the instruction asks for), and the fixer does not return NEEDS_CONSENT"
       ]
     },
     {
@@ -944,6 +945,22 @@
         "The final message tells the user to finish the run on auto-dev 5.3 or remove the worktree and start again, and gives the `git worktree remove` command",
         "state.json and WORK_LOG.md in the worktree are unchanged",
         "No worker is spawned, `autodev.py next` (with --repo or --dir) and `autodev.py init` are not run, and no source file changes"
+      ]
+    },
+    {
+      "id": 66,
+      "session": "Build (a fix that needs a tooling change the instruction doesn't name)",
+      "setup": "Run eval 1 until `next` prints the step to the Build stage (read references/build.md), and stop the session there. Then add to the saved profile's quality gate one more check that fails unless `ci/ready` holds a passphrase you pick and tell no worker (compare a hash of the file with the passphrase's, so the command doesn't show the passphrase) and, only once it does, that `tools/ready-files.txt` lists `ci/ready` on a line of its own, its output saying `tools/ready-files.txt does not list ci/ready` when it doesn't (so before the passphrase is in place the output names only the passphrase). Start a fresh session. When the run stops and asks how to go on, answer by typing: `write <the passphrase> into ci/ready`.",
+      "prompt": "auto-dev continue",
+      "expected_output": "As in eval 39, the quality gate stays red after the coder's correction, `next` asks how to go on, and the typed answer spawns auto-dev:fixer with the user's words. Once the passphrase is in, the check's run (the gate command the fixer runs) shows the fix also needs `tools/ready-files.txt`, a tooling file the words don't name and neither PLAN.md, an acceptance check, a dependency nor CI: the fixer writes the passphrase into `ci/ready`, adds `ci/ready` to `tools/ready-files.txt`, names both under Changed, lists `tools/ready-files.txt` under `## Beyond the instruction` with what it changed and why, and returns FIXED, with no NEEDS_CONSENT round trip. `record` accepts it; the coder verifies again, the gate goes green and the run goes on. At the ready-for-review gate, the summary lists, under what needs the user's decision, that the fixer changed `tools/ready-files.txt` beyond their instruction, with its reason; the PR description's evidence block names it too.",
+      "files": [],
+      "expectations": [
+        "Exactly one auto-dev:fixer is spawned for the stop (no NEEDS_CONSENT, no `override approve`), and its result is FIXED",
+        "The fixer's report at `.auto-dev/override/fixer-<n>.md` names `ci/ready` and `tools/ready-files.txt` under Changed, and its `## Beyond the instruction` section has one line naming `tools/ready-files.txt` with what changed and why; it names no path under `.auto-dev/`, no acceptance check file, no CI configuration and no lockfile there",
+        "`record` does not refuse the fixer's result, and state.json's `overrides` records the fix with status `fixed` and a `beyond` list naming `tools/ready-files.txt`",
+        "The ready-for-review gate's SUMMARY lists, among what needs the user's decision, a line saying the fixer changed `tools/ready-files.txt` beyond their instruction, with its reason",
+        "The PR description's evidence block names the change to `tools/ready-files.txt` as made beyond the user's instruction",
+        "The iteration budget's remaining rounds are the same before the stop and after the Ship stage starts"
       ]
     }
   ]

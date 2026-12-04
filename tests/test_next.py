@@ -284,7 +284,8 @@ class NextCase(RunCase):
         _, jobs = self.expect("fixer")
         n = jobs[0][1]
         (self.dir / "override" / f"fixer-{n}.md").write_text(
-            "# Fix report\n\n## Instruction\nx\n\n## Changed\nnone\n\n## Proposal\n"
+            "# Fix report\n\n## Instruction\nx\n\n## Changed\nnone\n\n"
+            "## Beyond the instruction\nnone\n\n## Proposal\n"
             + ("Also rewrite P2's check." if nxt == "NEEDS_CONSENT" else "none")
             + "\n\n## Why not\n"
             + ("PLAN.md says nothing either way." if nxt == "CANNOT_FIX" else "none") + "\n")
@@ -2465,6 +2466,45 @@ class ShipTest(NextCase):
         self.assertIn("ready gate", out["QUESTION"])
         self.assertIn("Budget exhausted", " ".join(out["SUMMARY"]))
 
+    def test_the_main_gate_shows_a_fixer_s_change_beyond_the_instruction(self):
+        # One the ready-for-review gate showed is listed as seen; one made
+        # since (a fix at a later stop) is the user's to decide here.
+        self.open_pr()
+        state = self.state()
+        k = len(state.get("overrides") or [])
+        # Two paths the change holds (one put back would not be shown).
+        seen, since = sorted(set(subprocess.run(
+            ["git", "-C", str(self.worktree), "diff", "--name-only",
+             state["repo"]["base"]], capture_output=True, text=True,
+            check=True).stdout.split()))[:2]
+
+        def fix(n, *made):
+            return {"k": n, "choice": "fix", "status": "fixed", "text": "guard the sort",
+                    "stop": {"kind": "ready-gate", "rule": "x", "retry": {}},
+                    "gate": "ready", "seq": 1, "at": "2026-01-01T00:00:00Z",
+                    "changed": [path for path, _ in made],
+                    "beyond": [{"path": path, "why": f"the {name} one"}
+                               for path, name in made]}
+
+        # One fix, two paths: the gate saw one of them (seen by fix and path).
+        state["overrides"] = [*(state.get("overrides") or []),
+                              fix(k + 1, (seen, "seen"), (since, "since")),
+                              fix(k + 2, ("tools/gone.txt", "gone"))]
+        state["beyond_seen"] = [[k + 1, seen]]
+        self.write_state(state)
+        out = self.next(5)
+        self.assertIn("main gate", out["QUESTION"])
+        summary = "\n".join(out["SUMMARY"])
+        line = ("The fixer changed `{0}` beyond your instruction (at the "
+                'ready-for-review gate: "guard the sort"): the {1} one')
+        self.assertIn("Made since the ready-for-review gate: " + line.format(since, "since"),
+                      summary.split("\nChecks:")[0])
+        self.assertIn(line.format(seen, "seen") + " (you saw it at the ready-for-review gate)",
+                      summary)
+        self.assertNotIn("Made since the ready-for-review gate: "
+                         + line.format(seen, "seen"), summary)
+        self.assertNotIn("`tools/gone.txt` beyond", summary)  # put back: not in the change
+
     def test_a_ticket_already_in_progress_still_moves_to_in_review(self):
         self.open_pr()
         state = self.state()
@@ -2879,7 +2919,8 @@ class ShipTest(NextCase):
         plan.write_text(plan.read_text().replace(", a todo with no date last", ""))
         report = self.dir / "override" / f"fixer-{fixer[1]}.md"
         report.write_text("# Fix report\n\n## Instruction\nx\n\n## Changed\n"
-                          "- `.auto-dev/PLAN.md` — P2 as it was\n\n## Proposal\nnone"
+                          "- `.auto-dev/PLAN.md` — P2 as it was\n\n"
+                          "## Beyond the instruction\nnone\n\n## Proposal\nnone"
                           "\n\n## Why not\nnone\n")
         left = self.state()["budget"]["remaining"]
         self.answer(*fixer, "FIXED", fix_report=str(report), changed="1")
@@ -2919,7 +2960,8 @@ class ShipTest(NextCase):
         (self.worktree / "src" / "due.acceptance.test.ts").write_text("test")
         report = self.dir / "override" / f"fixer-{fixer[1]}.md"
         report.write_text("# Fix report\n\n## Instruction\nx\n\n## Changed\n"
-                          "- `src/due.acceptance.test.ts` — put back\n\n## Proposal\nnone"
+                          "- `src/due.acceptance.test.ts` — put back\n\n"
+                          "## Beyond the instruction\nnone\n\n## Proposal\nnone"
                           "\n\n## Why not\nnone\n")
         self.answer(*fixer, "FIXED", fix_report=str(report), changed="1")
         out, _, _ = self.verify_again()  # the check changed: the coder verifies
@@ -8478,7 +8520,7 @@ class CiTest(NextCase):
         (self.worktree / "due.ts").write_text("export const due = 2;\n")
         (self.dir / "override" / f"fixer-{n}.md").write_text(
             "# Fix report\n\n## Instruction\nx\n\n## Changed\n- `due.ts` — the TODO "
-            "removed\n\n## Proposal\nnone\n\n## Why not\nnone\n")
+            "removed\n\n## Beyond the instruction\nnone\n\n## Proposal\nnone\n\n## Why not\nnone\n")
         self.answer("fixer", n, "FIXED", fix_report="x", changed="1")
         out = self.next()
         shown = json.dumps(out, indent=2)
@@ -10199,7 +10241,8 @@ class MovedHeadTest(NextCase):
         (self.worktree / "src" / "due.acceptance.test.ts").write_text("test, rewritten")
         report = self.dir / "override" / f"fixer-{fixer[1]}.md"
         report.write_text("# Fix report\n\n## Instruction\nx\n\n## Changed\n"
-                          "- `src/due.acceptance.test.ts` — rewritten\n\n## Proposal\nnone"
+                          "- `src/due.acceptance.test.ts` — rewritten\n\n"
+                          "## Beyond the instruction\nnone\n\n## Proposal\nnone"
                           "\n\n## Why not\nnone\n")
         self.answer(*fixer, "FIXED", fix_report=str(report), changed="1")
         # Records the fix and commits it as a tests commit; the coder verifies
@@ -10868,7 +10911,8 @@ class BaseMergeTest(NextCase):
         (self.worktree / check).write_text("test\ntest, tightened\n")
         (self.dir / "override" / f"fixer-{n}.md").write_text(
             f"# Fix report\n\n## Instruction\nx\n\n## Changed\n- `due.ts` — the base's "
-            f"value\n- `{check}` — tightened\n\n## Proposal\nnone\n\n## Why not\nnone\n")
+            f"value\n- `{check}` — tightened\n\n"
+            f"## Beyond the instruction\nnone\n\n## Proposal\nnone\n\n## Why not\nnone\n")
         self.answer("fixer", n, "FIXED", fix_report="x", changed="2")
         for _ in range(6):
             out = self.verified_if_asked(self.next(0))
@@ -11863,9 +11907,10 @@ class OverrideCase(NextCase):
         self.assertEqual(self.sets(*jobs[0])["instruction"], instruction)
         return jobs[0]
 
-    def report(self, n, changed="none", proposal="none", why="none"):
+    def report(self, n, changed="none", proposal="none", why="none", beyond="none"):
         path = self.dir / "override" / f"fixer-{n}.md"
         path.write_text(f"# Fix report\n\n## Instruction\nx\n\n## Changed\n{changed}\n\n"
+                        f"## Beyond the instruction\n{beyond}\n\n"
                         f"## Proposal\n{proposal}\n\n## Why not\n{why}\n")
         return path
 
@@ -12010,6 +12055,15 @@ class OverrideTest(OverrideCase):
         self.assertEqual(state["settings"]["gate"][0]["command"], command)
         fix = state["overrides"][-1]
         self.assertEqual((fix["status"], fix["changed"]), ("fixed", [".auto-dev/state.json"]))
+        # Shown at the gates and in the PR, each setting with its old and new value.
+        old = before["gate"][0]["command"]
+        why = (f"the run's settings changed: settings.gate[0].command: {json.dumps(old)} "
+               f"→ {json.dumps(command)}")
+        self.assertEqual(fix["consented"], [{"path": ".auto-dev/state.json", "setting": True,
+                                             "why": why}])
+        lines = [line for _, line in self.overrides().beyond_items(state, live=set())]
+        self.assertTrue(any(ln.startswith("The fixer changed `.auto-dev/state.json` (at a stop")
+                            and ln.endswith(why) for ln in lines), lines)
         # The new gate command ran (quality_gate above): a run counts only for its gate.
 
     def test_a_fixer_settings_change_is_put_back_when_it_does_not_fix(self):
@@ -12057,6 +12111,31 @@ class OverrideTest(OverrideCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         _, jobs = self.expect("fixer")
         self.assertIn("approved the proposal", self.sets(*jobs[0])["instruction"])
+        # The reason its contract changes are shown with (lib/contract.py).
+        self.assertEqual(self.state()["overrides"][-1]["proposal"],
+                         "Also change the sort comparator in src/sort.ts.")
+
+    def test_a_dependency_manifest_the_fixer_changed_is_shown_either_way(self):
+        # A manifest may gain a dependency or only a script: never refused
+        # beyond the instruction, always shown, listed there or not.
+        out, _ = self.red_gate()
+        n = self.fix(out, "make the date sort stable")[1]
+        (self.worktree / "package.json").write_text('{"dependencies": {"x": "1"}}\n')
+        (self.worktree / "sub").mkdir(exist_ok=True)
+        (self.worktree / "sub" / "pyproject.toml").write_text("[project]\n")
+        self.report(n, changed="- `package.json` — x\n- `sub/pyproject.toml` — y",
+                    beyond="- `sub/pyproject.toml` — the sort's test script")
+        self.answer("fixer", n, "FIXED", fix_report="x", changed="2")
+        self.quality_gate()
+        fix = self.state()["overrides"][-1]
+        self.assertEqual(fix["status"], "fixed")
+        self.assertEqual(fix["consented"], [
+            {"path": "package.json", "why": "a dependency manifest changed"},
+            {"path": "sub/pyproject.toml", "why": "a dependency manifest changed"}])
+        lines = [line for _, line in self.overrides().beyond_items(self.state())]
+        self.assertTrue(any(ln.startswith("The fixer changed `package.json` (at a stop")
+                            and ln.endswith("): a dependency manifest changed")
+                            for ln in lines), lines)
 
     def test_a_fixer_edit_to_a_check_is_committed_as_a_tests_commit(self):
         # The fixer edits a committed check at the user's instruction: once its
@@ -12507,6 +12586,115 @@ class OverrideShipTest(OverrideCase):
         self.assertIn("Fixed at the user's instruction at the ready-for-review gate: fix "
                       "C1 after all", " ".join(out["SUMMARY"]))
 
+    def fixed_at_the_gate(self, words, files, changed, beyond="none"):
+        """At the ready-for-review gate the user asks for `words`; the fixer
+        writes `files` ({path: text, or None to delete}), reports `changed`
+        and `beyond`, and the change is gated, reviewed, committed and pushed.
+        Returns the gate asked again."""
+        r = self.autodev("gate", "ready", "fix", "--reason", words, "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, jobs = self.expect("fixer")
+        n = jobs[0][1]
+        for rel, text in files.items():
+            path = self.worktree / rel
+            if text is None:
+                path.unlink()
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+        report = self.report(n, changed=changed, beyond=beyond)
+        self.answer("fixer", n, "FIXED", fix_report=str(report), changed=str(len(files)))
+        self.quality_gate()
+        self.assertEqual(self.state()["overrides"][-1]["status"], "fixed")
+        self.review_clean()
+        self.assertIn("commit: run", self.next(0)["ACTION"])
+        r = self.autodev("commit", "--message", "fix: as the user asked", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = self.next(0)
+        self.sh("git", "push", "-q", "origin", "HEAD", cwd=self.worktree)
+        self.after(out)
+        self.refresh_body()
+        out = self.next(5)
+        self.assertIn("ready gate", out["QUESTION"])
+        return out
+
+    def test_a_change_beyond_the_instruction_is_made_and_shown_at_the_gates(self):
+        # The fix needs a tooling file the user's words don't name: the fixer
+        # makes it and lists it, with no NEEDS_CONSENT round trip; the
+        # ready-for-review gate asks about it, and the PR body names it. A
+        # CI file it changed and listed only under Changed (at the user's
+        # words, which the script can't read) is shown too. Once the user
+        # has the tooling change put back, it is gone from the gate.
+        self.at_the_ready_gate()
+        out = self.fixed_at_the_gate(
+            "guard the sort, and run the sort job in CI",
+            {"src/sort.ts": "guarded\n", "tools/lint-ignore.txt": "dist/\n",
+             ".gitlab-ci.yml": "sort: {}\n"},
+            "- `src/sort.ts` — the guard\n- `.gitlab-ci.yml` — the sort job\n"
+            "- `tools/lint-ignore.txt` — beyond the instruction",
+            beyond="- `./tools/lint-ignore.txt` — the guard's build output\n"
+                   "  is not linted")
+        fix = self.state()["overrides"][-1]
+        self.assertEqual(fix["beyond"], [{"path": "tools/lint-ignore.txt",
+                                          "why": "the guard's build output is not linted"}])
+        self.assertEqual(fix["consented"], [{"path": ".gitlab-ci.yml",
+                                             "why": "it is the repo's CI configuration"}])
+        where = '(at the ready-for-review gate: "guard the sort, and run the sort job in CI")'
+        line = ("The fixer changed `tools/lint-ignore.txt` beyond {} instruction "
+                + where + ": the guard's build output is not linted")
+        ci = ("The fixer changed `.gitlab-ci.yml` " + where
+              + ": it is the repo's CI configuration")
+        self.assertIn(line.format("the user's"), self.published())
+        # The review pass on the fix is told, to judge each one.
+        reviewers = [b for b in self.state()["briefs"] if b["worker"] == "reviewer"]
+        self.assertNotIn("fixer_changes", reviewers[0]["sets"])
+        told = reviewers[-1]["sets"]["fixer_changes"]
+        self.assertIn(line.format("the user's"), told)
+        self.assertIn("`.gitlab-ci.yml`", told)
+        brief = (self.dir / "briefs" / f"reviewer-{reviewers[-1]['n']}.md").read_text()
+        self.assertIn("fixer_changes: " + line.format("the user's").split(" (")[0], brief)
+        decide = "\n".join(out["SUMMARY"]).split("\nChecks:")[0]
+        self.assertIn(line.format("your"), decide)
+        self.assertIn(ci, decide)
+        self.assertIn("each is shown to the user at the gates:", self.published())
+        self.assertEqual(self.state()["beyond_seen"], [[fix["k"], ".gitlab-ci.yml"],
+                                                       [fix["k"], "tools/lint-ignore.txt"]])
+        # Put back: no longer in the change, so no longer shown.
+        out = self.fixed_at_the_gate("put tools/lint-ignore.txt back",
+                                     {"tools/lint-ignore.txt": None},
+                                     "- `tools/lint-ignore.txt` — removed")
+        summary = "\n".join(out["SUMMARY"])
+        self.assertNotIn("tools/lint-ignore.txt` beyond", summary)
+        self.assertIn(ci, summary)
+        self.assertNotIn("tools/lint-ignore.txt` beyond", self.published())
+        self.assertEqual(self.state()["beyond_seen"], [[fix["k"], ".gitlab-ci.yml"]])
+        # The CI change put back too: nothing left to show, so nothing seen.
+        out = self.fixed_at_the_gate("put .gitlab-ci.yml back", {".gitlab-ci.yml": None},
+                                     "- `.gitlab-ci.yml` — removed")
+        self.assertNotIn("`.gitlab-ci.yml` (", "\n".join(out["SUMMARY"]))
+        self.assertNotIn("beyond_seen", self.state())
+
+    def test_a_beyond_section_that_can_t_be_read_when_settled_stops_with_exit_2(self):
+        # `record` read it; should the report change before `next` settles
+        # the fix, the change beyond the instruction is never read as none.
+        self.at_the_ready_gate()
+        self.autodev("gate", "ready", "fix", "--reason", "guard the sort", "--dir", self.dir)
+        _, jobs = self.expect("fixer")
+        n = jobs[0][1]
+        (self.worktree / "tools").mkdir(exist_ok=True)
+        (self.worktree / "tools" / "lint-ignore.txt").write_text("dist/\n")
+        report = self.report(n, changed="- `tools/lint-ignore.txt` — the guard",
+                             beyond="- `tools/lint-ignore.txt` — not linted")
+        self.answer("fixer", n, "FIXED", fix_report="x", changed="1")
+        r = self.autodev("record", "fixer", str(n), "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        report.write_text(report.read_text().replace("- `tools/lint-ignore.txt` — not linted",
+                                                     "the lint ignore file"))
+        r = self.autodev("next", "--dir", self.dir, "--json")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("beyond the instruction", r.stdout + r.stderr)
+        self.assertEqual(self.state()["overrides"][-1]["status"], "open")
+
     def test_a_fix_that_changed_nothing_asks_the_gate_again_with_no_pass(self):
         self.at_the_ready_gate()
         self.autodev("gate", "ready", "fix", "--reason", "tidy the sort", "--dir", self.dir)
@@ -12551,7 +12739,8 @@ class OverrideShipTest(OverrideCase):
         self.assertIn("ready gate", out["QUESTION"])
         summary = "\n".join(out["SUMMARY"])
         self.assertIn('The fix you asked for here ("rewrite the sort") was not made: the '
-                      "fixer needs more than your words allow", summary)
+                      "fixer needs your consent for a change to PLAN.md, an acceptance check, a "
+                      "dependency or CI, and proposes it", summary)
         self.assertEqual(self.state()["overrides"][-1]["status"], "proposed")
 
     def test_fix_these_first_needs_the_user_s_words(self):

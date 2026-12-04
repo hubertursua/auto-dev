@@ -181,11 +181,13 @@ ready-for-review gate lists each one first, for the user to accept or reverse
 (_Fix these first_, naming it). When a stop prints a `QUESTION`, show the
 `SUMMARY` lines and ask it with AskUserQuestion. A typed answer (Other) is the user's
 instruction for the fixer: run the `"<a typed answer>"` `AFTER` line with
-their words, then `next`, which spawns the fixer to do exactly that. For a
+their words, then `next`, which spawns the fixer to do that. For a
 pick, run its `AFTER` line, then `next`: _I fixed it myself_ runs the step
 that stopped again; _Sign off and go on_ (offered only where it is safe)
 accepts the result; _Approve the fixer's proposal_ lets the fixer do what it
-proposed. _Let's talk it through_: discuss the stop with the user (a `lookup`
+proposed (it asks first only for a change to PLAN.md, an acceptance check, a
+dependency or CI; a tooling change beyond the user's words it makes, and the
+ready-for-review gate lists it). _Let's talk it through_: discuss the stop with the user (a `lookup`
 for any fact about the code, never the code itself), then run `next`, which
 asks again; when they give an instruction or a pick in the talk, run its
 `AFTER` line. After _Leave it stopped_, stop. Never edit `.auto-dev/` files or

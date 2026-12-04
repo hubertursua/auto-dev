@@ -471,8 +471,8 @@ def ready_summary(state, ad, args):
     last = next((g for g in reversed(asked) if g.get("gate") == "ready"), None)
     fix = overrides.gate_fix_result(state) if last and last["choice"] == "fix" else None
     if fix is not None:
-        outcome = {"proposed": "needs more than your words allow, and proposes what it "
-                               "would do",
+        outcome = {"proposed": "needs your consent for a change to PLAN.md, an acceptance "
+                               "check, a dependency or CI, and proposes it",
                    "cannot": "could not do it as you said it",
                    "failed": "did not finish"}[fix["status"]]
         view.decide(f"The fix you asked for here (\"{gate_view.short(fix['text'])}\") was "
@@ -542,15 +542,7 @@ def pr_summary(state, ad, args, reviewed=True):
                    "a submodule. If all are generated output this run made, delete them "
                    "and run the gate summary again:\n" + "\n".join(subs), FAILED,
                    "PRECONDITION")
-    # The branch's whole change: the tests commits, any build commit, and the
-    # working tree on top (untracked files too).
-    from .cmd_work import cut_commit
-    cut = cut_commit(wt, state["repo"]["base"])
-    names = git(wt, "diff", "--name-only", "--no-renames", cut).splitlines()
-    names += git(wt, "ls-files", "--others", "--exclude-standard").splitlines()
-    left = set(appeared.current(ad, wt, write=False))  # not part of the change
-    files = sorted({f for f in names if f and not f.startswith(".auto-dev/")
-                    and f not in left})
+    files = change_files(state, ad)
     view = gate_view.View()
     known = view.known = gate_view.names(ad, state)
     view.hint = gate_view.first_gate(state)
@@ -567,6 +559,11 @@ def pr_summary(state, ad, args, reviewed=True):
         view.decide(contract.gate_line(item))
     for item in deviation_lines(state, ad, items=True):
         view.decide(f"The coder built it differently from the plan you approved: {item}")
+    # What a fixer changed that the user's words did not ask for (the repo's
+    # tooling, another module), and CI or a dependency it changed at their
+    # words: theirs to accept or have put back. One put back since is gone.
+    for _, line in overrides.beyond_items(state, live=set(files)):
+        view.decide(line)
     if reviewed:
         acceptance_block(ad, state, view, known)
         _, view.questions = review_block(ad, view, known, state=state)
@@ -575,6 +572,20 @@ def pr_summary(state, ad, args, reviewed=True):
                           "finding ships listed in the PR body")
     view.checks += overrides.summary_lines(state)
     return view
+
+
+def change_files(state, ad):
+    """The branch's whole change: the tests commits, any build commit, and the
+    working tree on top (untracked files too), less the run's own files and
+    what the running app left."""
+    wt = state["worktree"]
+    from .cmd_work import cut_commit
+    cut = cut_commit(wt, state["repo"]["base"])
+    names = git(wt, "diff", "--name-only", "--no-renames", cut).splitlines()
+    names += git(wt, "ls-files", "--others", "--exclude-standard").splitlines()
+    left = set(appeared.current(ad, wt, write=False))  # not part of the change
+    return sorted({f for f in names if f and not f.startswith(".auto-dev/")
+                   and f not in left})
 
 
 def contract_items(state, ad):
@@ -695,6 +706,12 @@ def main_summary(state, ad, args):
     for item in deviation_lines(state, ad, items=True):
         view.checks.append(f"Built differently from the plan (you saw it at the "
                            f"ready-for-review gate): {item}")
+    shown = {tuple(key) for key in state.get("beyond_seen") or []}
+    for key, line in overrides.beyond_items(state, live=set(change_files(state, ad))):
+        if tuple(key) in shown:
+            view.checks.append(f"{line} (you saw it at the ready-for-review gate)")
+        else:
+            view.decide(f"Made since the ready-for-review gate: {line}")
     view.checks += overrides.summary_lines(state)
     view.details.append(f"the PR description: {info.get('url', '#' + pr)}")
     return view.lines(after_build=False), [], view.codes()

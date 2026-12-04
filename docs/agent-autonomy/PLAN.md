@@ -211,6 +211,45 @@ inventory rows it touches, since line numbers move.
    acceptance checks, dependencies and CI. Changes to the repo's tooling or
    another module it makes and lists in its report, where the ready-for-review
    gate shows them.
+   - As built: FIX_REPORT.md gains `## Beyond the instruction`, one
+     ``- `<path>` — <why>`` line per path the fixer changed that the words
+     didn't name, or `none`. `record` (`cmd_work.beyond_issues`) refuses a
+     `FIXED` report without it, a line not in that form, a path the fixer
+     didn't change, and a path that needed consent
+     (`overrides.needs_consent`): under the run's dir (PLAN.md, MANIFEST.md,
+     its settings), an acceptance check file (MANIFEST.md's rows and the
+     sealed files), `.auto-dev.yml` (it runs commands), a CI configuration
+     path (`overrides.ci_file`: the folders, root `.yml`/`.yaml` files and
+     names of the CI systems auto-dev knows, such as `.github/workflows/`,
+     `.gitlab-ci.yml` and a `Jenkinsfile` anywhere), or a package manager's lock file (`overrides.LOCKFILE_RE`:
+     `*.lock`, `*-lock.json`, `go.sum` and the like; stricter than the risk
+     re-check's rule, so `src/lock.ts` is another module). Which manifest
+     line names a dependency is the stack's own, so the fixer's instructions
+     name manifests and installs, and the script refuses only lock files;
+     every dependency manifest a fix changed (`overrides.MANIFEST_NAMES`,
+     across stacks) is shown in `consented`, since a manifest also holds
+     scripts.
+     `fix_step` keeps the list as the fix's `beyond` (a section it can't
+     read then is exit 2, never none), and as `consented` each manifest it
+     changed and each changed CI, lock-file or `.auto-dev.yml` path listed
+     under Changed only (made at
+     the user's words, which no script can read), and a change to the run's
+     settings (`setting_changes`: each setting's old and new value, shown
+     whatever the branch's change holds). `overrides.beyond_items` gives the
+     lines, leaving out a path no longer in the branch's change (put back
+     since): decisions at the ready-for-review gate, which saves
+     `beyond_seen` as (fix, path) pairs and drops it once none is left; at the main gate, a decision for one made since and a
+     check line for the rest; and the PR body, in a list of their own after
+     the overrides. With #171: `override approve` keeps the proposal
+     (`proposal` on the fix), and `contract.note_job` shows a contract
+     change the approved fixer made with "the fixer #n, on the user's
+     approval of its proposal" and the proposal as its reason. At the
+     ready-for-review gate a proposal is taken up by a new Fix these first,
+     whose words are the reason. The reviewer's brief carries the same lines
+     (OPTIONAL slot `fixer_changes`, set by `reviewer_sets`), and it judges
+     whether the fix needs each and whether it hides a failure. No spawn on
+     the happy path; off it, a
+     tooling change no longer costs a second fixer spawn and a user turn.
 5. **B7: safe git and CI chores in the scripts.** Everything is re-checked
    after it, none spends a round, and there is still no force-push.
    - When the PR conflicts with its base, the script merges the base; the coder

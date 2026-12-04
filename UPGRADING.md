@@ -254,6 +254,32 @@ longer used).
   `tools/compare-metrics.py`'s CI triage rows). If you linked the agents by
   hand (*Install without the plugin* in `README.md`), remove the stale
   `triager.md` link.
+- **The fixer asks first only for the contract, dependencies and CI.** A
+  change the fix needs in the repo's tooling or another module that your words
+  didn't name, the fixer now makes instead of returning `NEEDS_CONSENT`, and
+  lists it in its report's new `## Beyond the instruction` section (one
+  ``- `<path>` — <why>`` line each, or `none`). The ready-for-review gate
+  shows each one among what needs your decision (the main gate one made
+  since, and the rest as seen), and the PR description names it; one put
+  back since (no longer in the branch's change) drops out. state.json's fix
+  entry keeps the list as `beyond`, and `beyond_seen` the (fix, path)
+  pairs that gate showed (gone once nothing is left to show). `NEEDS_CONSENT` is left for a change to PLAN.md, an acceptance
+  check, a dependency (a manifest or lockfile entry, an install), CI's
+  configuration or `.auto-dev.yml` the words don't ask for. A change to CI's
+  configuration, a lock file or `.auto-dev.yml` the fixer made at your words
+  is shown the same way (the fix's `consented`), and so is every dependency
+  manifest it changed, beyond your words or not (a manifest also holds
+  scripts, so it is shown, never refused), and a change to the run's
+  settings in state.json, each setting with its old and new value. `record` refuses a `FIXED`
+  report without that section, with a line not in that form, naming a path
+  the fixer didn't change, or naming one that needed consent (the run's own
+  files, an acceptance check file, `.auto-dev.yml`, a CI configuration path,
+  a package manager's lock file); `next` exits 2 when it can't read the
+  section as it settles the fix. Once you approve a proposal at a stop, the
+  contract changes the fixer makes show with the proposal as their reason
+  (`override approve` keeps it as the fix's `proposal`). The reviewer's
+  brief has a new optional `fixer_changes` line listing those changes, and
+  it judges whether the fix needs each one and whether it hides a failure.
 - **Instructions on demand.** The coder's and the acceptance tester's
   instructions for one mode, or for a step a setting turns off (the running-app
   pass, the runs on the old code, mutation), are in

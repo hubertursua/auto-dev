@@ -2017,7 +2017,7 @@ class RecordTest(WorkCase):
         n = self.job("fixer", stopped="files the running app left",
                      instruction="keep data/seed.json in the change")
         self.write(f"override/fixer-{n}.md", "# Fix\n\n## Changed\n- `data/seed.json` — "
-                   "kept: the change needs it\n")
+                   "kept: the change needs it\n\n## Beyond the instruction\nnone\n")
         self.returned("fixer", n, next="FIXED", fix_report="x", changed="1")
         r = self.cmd("record", "fixer", str(n))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -2135,6 +2135,163 @@ class RecordTest(WorkCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("no change from HEAD in", r.stdout + r.stderr)
         self.assertNotIn("tests_commits", self.state())
+
+
+class FixerConsentRulesTest(unittest.TestCase):
+    """The fixer's brief says which changes need the user's consent: no
+    script can tell a runner exclude or a helper a check imports from other
+    tooling, so its instructions name them as acceptance-check changes."""
+
+    def test_a_change_that_silences_a_check_counts_as_a_check_change(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import briefs
+        text = " ".join(briefs.full_text("fixer").split())
+        self.assertIn("A change that stops an acceptance check from running (a runner "
+                      "exclude or ignore entry, a skip) or changes what it asserts (a "
+                      "helper it imports) counts as a change to that acceptance check.",
+                      text)
+        step = text.split("2. Decide whether the instruction covers the whole fix.")[1]
+        self.assertIn("counts as a change to that acceptance check", step.split("3. ")[0])
+
+
+class FixerBeyondRecordTest(WorkCase):
+    """The fixer makes a change to the repo's tooling or another module that
+    the user's instruction did not name, and lists it under `## Beyond the
+    instruction`; `record` reads that section strictly (a missing or
+    malformed one is refused, never read as nothing) and refuses a change
+    there that needs the user's consent: the run's files, an acceptance
+    check, CI's configuration, a dependency lock file."""
+
+    checks = RecordTest.checks
+
+    def fixed(self, files, beyond, changed=None, plan=False):
+        """A fixer job that changed `files` ({path: text}) (and PLAN.md, with
+        `plan`) and lists `beyond` (the section's body); its record's result."""
+        self.checks("src/due.acceptance.test.ts", "src/sort.acceptance.test.ts")
+        n = self.job("fixer", stopped="the gate is red", instruction="make the date sort stable")
+        if plan:
+            path = self.dir / "PLAN.md"
+            path.write_text(path.read_text() + "\n")
+        for rel, text in files.items():
+            path = self.worktree / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        listed = "\n".join(f"- `{rel}` — what and why" for rel in (changed or files))
+        report = f"# Fix report\n\n## Instruction\nx\n\n## Changed\n{listed}\n\n"
+        if beyond is not None:
+            report += f"## Beyond the instruction\n{beyond}\n\n"
+        self.write(f"override/fixer-{n}.md", report + "## Proposal\nnone\n\n## Why not\nnone\n")
+        self.returned("fixer", n, next="FIXED", fix_report="x", changed=str(len(files)))
+        return self.cmd("record", "fixer", str(n))
+
+    def test_a_tooling_change_listed_beyond_the_instruction_is_recorded(self):
+        r = self.fixed({"due.ts": "export const due = 2;\n", "tools/lint-ignore.txt": "dist/\n"},
+                       "- `tools/lint-ignore.txt` — ignore the build output the fix writes")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_none_and_a_wrapped_reason_and_a_dotted_path_read_as_written(self):
+        for body in ("- none", "None.", "**none**"):
+            r = self.fixed({"due.ts": "export const due = 2;\n"}, body)
+            self.assertEqual(r.returncode, 0, (body, r.stdout + r.stderr))
+        r = self.fixed({"tools/lint-ignore.txt": "dist/\n"},
+                       "- `./tools/lint-ignore.txt` — ignore the build output\n"
+                       "  the fix writes")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import overrides
+        self.assertEqual(overrides.beyond(
+            "## Beyond the instruction\n- `./tools/a.txt` — one\n  two\n- `b.ts`: three\n"),
+            [{"path": "tools/a.txt", "why": "one two"}, {"path": "b.ts", "why": "three"}])
+
+    def test_another_module_named_lock_is_no_lock_file(self):
+        # Only a package manager's lock file names a dependency change: a
+        # source file with `lock` in its name is another module.
+        r = self.fixed({"src/lock.ts": "x\n", "src/utils/file-lock.ts": "x\n"},
+                       "- `src/lock.ts` — the guard takes the lock\n"
+                       "- `src/utils/file-lock.ts` — the lock helper")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import overrides
+        for name in ("yarn.lock", "Cargo.lock", "package-lock.json", "pnpm-lock.yaml",
+                     "go.sum", "bun.lockb", "gradle.lockfile", "sub/poetry.lock",
+                     "requirements.txt", "requirements-dev.txt", "constraints.txt",
+                     ".terraform.lock.hcl", "Cartfile.resolved"):
+            self.assertTrue(overrides.lock_file(name), name)
+            self.assertIn("lock file", overrides.needs_consent(name))
+        for name in ("src/lock.ts", "lock/index.ts", "src/utils/file-lock.go", "locks.md",
+                     "docs/requirements.md", "my-requirements.txt"):
+            self.assertFalse(overrides.lock_file(name), name)
+
+    def test_ci_configuration_is_known_by_path_across_ci_systems(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import overrides
+        ci = [".github/workflows/ci.yml", ".github/actions/setup/action.yaml",
+              ".gitlab/ci/test.yml", ".circleci/config.yml", ".buildkite/pipeline.yml",
+              ".woodpecker/test.yaml", ".semaphore/semaphore.yml", ".tekton/run.yaml",
+              ".gitea/workflows/ci.yml", ".forgejo/workflows/ci.yml",
+              ".azure-pipelines/build.yml", ".travis/deploy.sh", "Jenkinsfile",
+              "ci/Jenkinsfile", "Jenkinsfile.release", "./Jenkinsfile"]
+        for stem in overrides.CI_FILES:
+            ci += [f"{stem}.yml", f"{stem}.yaml"]
+        for path in ci:
+            self.assertTrue(overrides.ci_file(path), path)
+            self.assertEqual(overrides.needs_consent(path), "it is the repo's CI configuration")
+        for path in (".github/CODEOWNERS", ".github/dependabot.yml", "docs/appveyor.yml",
+                     "src/cloudbuild.ts", "appveyor.md", "MyJenkinsfileNotes.md",
+                     ".gitlab-ci.yml.bak"):
+            self.assertFalse(overrides.ci_file(path), path)
+        for name in ("npm-shrinkwrap.json", "packages.lock.json", "Package.resolved"):
+            self.assertTrue(overrides.lock_file(name), name)
+
+    def test_a_dependency_manifest_is_one_by_name_across_stacks(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import overrides
+        for name in ("package.json", "deno.json", "pyproject.toml", "setup.py", "setup.cfg",
+                     "Pipfile", "environment.yml", "go.mod", "Cargo.toml", "pom.xml",
+                     "build.gradle", "build.gradle.kts", "build.sbt",
+                     "Directory.Packages.props", "packages.config", "app/App.csproj",
+                     "Lib.fsproj", "Gemfile", "x.gemspec", "mix.exs", "rebar.config",
+                     "composer.json", "Package.swift", "Podfile", "Cartfile",
+                     "pubspec.yaml", "deps.edn", "project.clj", "stack.yaml", "x.cabal",
+                     "cpanfile", "Project.toml", "vcpkg.json", "conanfile.txt", "elm.json",
+                     "shard.yml", "x.opam", "dune-project", "sub/package.json"):
+            self.assertTrue(overrides.manifest_file(name), name)
+            self.assertIsNone(overrides.needs_consent(name), name)  # shown, not refused
+        for name in ("src/package.ts", "docs/pom.md", "tsconfig.json", "Makefile"):
+            self.assertFalse(overrides.manifest_file(name), name)
+
+    def test_a_report_with_no_beyond_section_is_refused(self):
+        r = self.fixed({"due.ts": "export const due = 2;\n"}, None)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("no `## Beyond the instruction` section", r.stdout)
+
+    def test_a_malformed_beyond_line_is_refused_not_dropped(self):
+        for body in ("tools/lint-ignore.txt changed", "- `tools/lint-ignore.txt`", ""):
+            r = self.fixed({"tools/lint-ignore.txt": "dist/\n"}, body)
+            self.assertEqual(r.returncode, 1, (body, r.stdout))
+            self.assertIn("## Beyond the instruction", r.stdout)
+
+    def test_a_path_listed_beyond_that_the_fixer_did_not_change_is_refused(self):
+        r = self.fixed({"due.ts": "export const due = 2;\n"},
+                       "- `tools/lint-ignore.txt` — ignore the build output")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("you did not change it", r.stdout)
+
+    def test_a_change_that_needs_consent_is_refused_beyond_the_instruction(self):
+        cases = {".github/workflows/ci.yml": "CI configuration",
+                 ".gitlab-ci.yml": "CI configuration",
+                 "package-lock.json": "dependency lock file",
+                 ".auto-dev.yml": "auto-dev configuration",
+                 "src/due.acceptance.test.ts": "acceptance check file"}
+        for rel, why in cases.items():
+            r = self.fixed({rel: "changed\n"}, f"- `{rel}` — the fix needs it")
+            self.assertEqual(r.returncode, 1, (rel, r.stdout))
+            self.assertIn(why, r.stdout)
+            self.assertIn("return NEEDS_CONSENT", r.stdout)
+        r = self.fixed({}, "- `.auto-dev/PLAN.md` — the fix needs it",
+                       changed=[".auto-dev/PLAN.md"], plan=True)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("one of the run's own files", r.stdout)
 
 
 class TreeGuardTest(WorkCase):
@@ -2796,6 +2953,32 @@ class ContractChangeRecordTest(WorkCase):
         self.write_state(state)
         self.assertEqual([i["kind"] for i in self.items()], ["sealed copy edited"])
 
+    def test_a_fixer_s_change_the_user_approved_shows_its_proposal_as_the_reason(self):
+        # The fixer asked first (NEEDS_CONSENT), the user approved: its change
+        # to the check is a contract change whose reason is the proposal.
+        self.seal()
+        m = self.job("fixer", instruction="owner check: 403, not 404", stopped="x")
+        state = self.state()
+        state.setdefault("overrides", []).append({
+            "k": 1, "choice": "fix", "status": "open", "approved": True,
+            "proposal": "change the owner check in the acceptance check to expect 403",
+            "text": "owner check: 403, not 404", "stop": {"rule": "x"}, "seq": 1,
+            "at": "2026-01-01T00:00:00Z", "job": ["fixer", m]})
+        self.write_state(state)
+        self.edit("toBe(404)", "toBe(403)")
+        self.write(f"override/fixer-{m}.md", "# Fix report\n\n## Instruction\nx\n\n"
+                   f"## Changed\n- `{DUE}` — 403\n\n"
+                   "## Beyond the instruction\nnone\n\n## Proposal\nnone\n\n"
+                   "## Why not\nnone\n")
+        self.returned("fixer", m, next="FIXED", fix_report="x", changed="1")
+        r = self.cmd("record", "fixer", str(m))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        (item,) = self.items()
+        self.assertEqual(item["reasons"], [{
+            "by": f"the fixer #{m}, on the user's approval of its proposal",
+            "reason": "owner check: 403, not 404; the proposal they approved: change the "
+                      "owner check in the acceptance check to expect 403"}])
+
     def test_the_fixer_does_not_absorb_and_its_change_is_kept(self):
         # The coder changes the check file; the user, through the fixer,
         # changes another line of it. Both stay in the diff: the sealed copy
@@ -2808,7 +2991,8 @@ class ContractChangeRecordTest(WorkCase):
         m = self.job("fixer", instruction="owner check: 403, not 404", stopped="x")
         self.edit("toBe(404)", "toBe(403)")
         self.write(f"override/fixer-{m}.md", "# Fix report\n\n## Instruction\nx\n\n"
-                   f"## Changed\n- `{DUE}` — 403\n\n## Proposal\nnone\n\n## Why not\nnone\n")
+                   f"## Changed\n- `{DUE}` — 403\n\n"
+                   f"## Beyond the instruction\nnone\n\n## Proposal\nnone\n\n## Why not\nnone\n")
         self.returned("fixer", m, next="FIXED", fix_report="x", changed="1")
         r = self.cmd("record", "fixer", str(m))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -2936,7 +3120,8 @@ class ContractChangeRecordTest(WorkCase):
         self.seal()
         m = self.job("fixer", instruction="put P2 back as it was", stopped="x")
         self.write(f"override/fixer-{m}.md", "# Fix report\n\n## Instruction\nx\n\n"
-                   "## Changed\n- `.auto-dev/PLAN.md` — P2\n\n## Proposal\nnone\n\n"
+                   "## Changed\n- `.auto-dev/PLAN.md` — P2\n\n"
+                   "## Beyond the instruction\nnone\n\n## Proposal\nnone\n\n"
                    "## Why not\nnone\n")
         self.returned("fixer", m, next="FIXED", fix_report="x", changed="1")
         self.assertEqual(self.cmd("record", "fixer", str(m)).returncode, 0)  # nothing moved
@@ -2945,7 +3130,8 @@ class ContractChangeRecordTest(WorkCase):
         self.plan_with("with the earliest first, or none", "with the earliest first")
         self.returned("fixer", m, next="FIXED", fix_report="x", changed="1")
         self.write(f"override/fixer-{m}.md", "# Fix report\n\n## Instruction\nx\n\n"
-                   "## Changed\n- `.auto-dev/PLAN.md` — P2\n\n## Proposal\nnone\n\n"
+                   "## Changed\n- `.auto-dev/PLAN.md` — P2\n\n"
+                   "## Beyond the instruction\nnone\n\n## Proposal\nnone\n\n"
                    "## Why not\nnone\n")
         self.assertEqual(self.cmd("record", "fixer", str(m)).returncode, 0)
         self.assertEqual(self.items(), [])  # put back as sealed
