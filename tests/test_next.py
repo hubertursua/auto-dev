@@ -10486,6 +10486,22 @@ class BaseMergeTest(NextCase):
             if s.get("number") == 24])
 
 
+    def test_a_merge_git_holds_with_no_record_is_taken_over(self):
+        # `next` merged, then failed before it saved its record (or the user
+        # merged the base by hand without committing): the merge in progress
+        # is settled, not left behind.
+        verified, tip = self.conflict_reported()
+        self.sh("git", "fetch", "-q", "origin", cwd=self.worktree)
+        r = subprocess.run(["git", "merge", "--no-ff", "--no-commit", tip], cwd=self.worktree,
+                           env=self.env, capture_output=True, text=True, check=False)
+        self.assertEqual(self.merging(), tip, r.stdout + r.stderr)
+        self.assertNotIn("base_merge", self.state()["phase6"])
+        out, jobs = self.expect("coder")
+        self.assertNotIn("REPORT", out)
+        bm = self.state()["phase6"]["base_merge"]
+        self.assertEqual((bm["base"], bm["head"], bm["conflicts"]), (tip, verified, ["due.ts"]))
+        self.assertIn("due.ts", Path(self.sets(*jobs[0])["corrections_file"]).read_text())
+
     def contract_items(self, path):
         sys.path.insert(0, str(SCRIPTS))
         contract = import_module("lib.contract")

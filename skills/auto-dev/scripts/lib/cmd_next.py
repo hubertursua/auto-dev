@@ -4440,7 +4440,12 @@ def base_merge_step(c, sha):
     conflict is one a merge of the base can't clear)."""
     if (c.p6.get("ci") or {}).get("sha") != sha:
         return None
-    if base_merge.merge_head(c.wt):  # a merge in progress: settle it, never merge twice
+    merging = base_merge.merge_head(c.wt)
+    if merging:  # a merge in progress: settle it, never merge twice
+        if not c.p6.get("base_merge"):
+            adopted = adopt_merge(c, merging)
+            if adopted is not None:
+                return adopted
         return merge_pending_step(c)
     add, remove = changed_paths(c.wt)
     if add or remove:
@@ -4481,6 +4486,29 @@ def base_merge_step(c, sha):
                    ", with no conflict"))
     # Saved at once: git holds a merge now, and a `next` that fails after this
     # must still find the record of it.
+    st.save(c.dir, c.state)
+    return merge_pending_step(c)
+
+
+def adopt_merge(c, merging):
+    """A merge of the base git holds with no record of it (a `next` that
+    merged and then failed before it saved, or the user's own `git merge
+    --no-commit`): recorded as the run's own, then settled. None when what
+    git holds is no merge of the base (MERGE_HEAD not on origin/<base>, or in
+    HEAD already). What it changed in the contract gets no base reason: the
+    digests before it are not known."""
+    base = c.state["repo"]["base"]
+    head = head_of(c)
+    if not is_ancestor(c, merging, f"origin/{base}") or is_ancestor(c, merging, head):
+        return None
+    c.would(f"take over the merge of the base ({merging[:12]}) in progress in the "
+            "worktree", MERGE_RULE)
+    conflicts = base_merge.unmerged(c.wt)
+    c.p6["base_merge"] = {"seq": c.seq(), "base": merging, "head": head,
+                          "conflicts": conflicts}
+    st.add_note(c.state, f"a merge of the base ({merging[:12]}) was in progress with no "
+                "record of it: taken over" + (f", conflicts in {', '.join(conflicts)}"
+                                              if conflicts else ""))
     st.save(c.dir, c.state)
     return merge_pending_step(c)
 
