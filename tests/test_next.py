@@ -2422,13 +2422,6 @@ class ShipTest(NextCase):
         self.assertIn("refused the last one", self.next(0)["ACTION"])
         self.assertEqual(self.state()["phase6"]["publish_attempt"]["result"], "unwritten")
 
-    def test_a_body_with_no_pr_write_md_is_named_as_before(self):
-        _, _, _, body = self.to_body()
-        (self.dir / "pr-write.md").unlink()  # as a description generated before 4.17
-        out = self.next(0)
-        self.assertIn(f"fill in the PR body {body}", out["ACTION"])
-        self.assertNotIn("pr-write.md", out["ACTION"])
-
     def test_no_budget_for_a_review_fix_goes_to_the_ready_gate(self):
         self.draft_pr()
         state = self.state()

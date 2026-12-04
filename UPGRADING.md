@@ -336,27 +336,30 @@ longer used).
 - **The PR description's lint reads only what the orchestrator wrote.**
   `pr publish` never refuses text the script generated or quotes (the
   workers', the reviews' and your words, test names, commands and output,
-  condition titles, the PR template's own text): its wording checks (a
-  `.auto-dev/` path, a path from this machine, something that looks like a
-  secret, one of the description's own `<!-- auto-dev… -->` markers; a run ID, pipeline term or evidence tier in the Assumptions to
-  check) read only the lines of the finished description that are neither
-  `pr-body.md` as generated nor already on the PR. A box ticked is no edit;
-  a generated line the orchestrator changed or copied into its own section
-  is its own. What a person wrote on GitHub is no longer linted on a
-  refresh. The script holds its own words to the same rules instead: a
-  description whose evidence block, outside what it quotes and copies, uses a
-  run ID, a pipeline term, an evidence tier or a `.auto-dev/` path is a bug,
-  and `next` exits 2 rather than write it. `pr-body.md` is the script's: `next` records its digest
-  (`phase6.generated` in state.json), and `pr publish` refuses one edited
-  since (`EDITED`, exit 1) and `next` generates it again, once per commit
-  (edited again, the run stops; a write pass already spent stays spent); the orchestrator
-  writes only `pr-write.md`, as before (a section written in `pr-body.md` by
-  hand no longer stands). A refusal only the wording checks made now goes
-  back to the write step once, like a WRITE line left, before the run stops;
-  a form problem (a checklist item changed, a heading lost, the evidence)
-  stops as before. `phase6.verbatim` is
-  gone. A 6.0 run in flight resumes: a description generated before this
-  change has no digest, so `next` generates it again before its publish.
+  condition titles, the PR template's own text). Its wording checks read only
+  the lines of the finished description that are neither `pr-body.md` as
+  generated nor already on the PR: anywhere, a `.auto-dev/` path, a path from
+  this machine, something that looks like a secret, or one of the
+  description's own `<!-- auto-dev… -->` markers; in the Assumptions to
+  check, a run ID, a pipeline term or an evidence tier. A box ticked is no
+  edit; a generated line the orchestrator changed or copied into its own
+  section is its own. What a person wrote on GitHub is no longer linted on a
+  refresh. The script holds its own words to the same rules instead: an
+  evidence block that, outside what it quotes and copies, uses a run ID, a
+  pipeline term, an evidence tier or a `.auto-dev/` path is a bug, and
+  `next` exits 2 rather than write it. `pr-body.md` is the script's: `next`
+  records its digest (`phase6.generated` in state.json), `pr publish`
+  refuses one edited since (`EDITED`, exit 1; an unreadable one is exit 2),
+  and `next` generates it again, once per commit (edited again, the run
+  stops; a write pass already spent stays spent). A lost `pr-write.md` is
+  written again the same way. The orchestrator writes only `pr-write.md`, as
+  before; a section written in `pr-body.md` by hand no longer stands. A
+  refusal only the wording checks made now goes back to the write step once,
+  like a WRITE line left, before the run stops; a form problem (a checklist
+  item changed, a heading lost, the evidence) stops as before.
+  `phase6.verbatim` is gone. A 6.0 run in flight resumes: a description
+  generated before this change has no digest, so `next` generates it again
+  before its publish.
 - **Instructions on demand.** The coder's and the acceptance tester's
   instructions for one mode, or for a step a setting turns off (the running-app
   pass, the runs on the old code, mutation), are in
