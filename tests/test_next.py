@@ -2478,16 +2478,19 @@ class ShipTest(NextCase):
              state["repo"]["base"]], capture_output=True, text=True,
             check=True).stdout.split()))[:2]
 
-        def fix(n, path, name):
+        def fix(n, *made):
             return {"k": n, "choice": "fix", "status": "fixed", "text": "guard the sort",
                     "stop": {"kind": "ready-gate", "rule": "x", "retry": {}},
                     "gate": "ready", "seq": 1, "at": "2026-01-01T00:00:00Z",
-                    "changed": [path], "beyond": [{"path": path, "why": f"the {name} one"}]}
+                    "changed": [path for path, _ in made],
+                    "beyond": [{"path": path, "why": f"the {name} one"}
+                               for path, name in made]}
 
-        state["overrides"] = [*(state.get("overrides") or []), fix(k + 1, seen, "seen"),
-                              fix(k + 2, since, "since"),
-                              fix(k + 3, "tools/gone.txt", "gone")]
-        state["beyond_seen"] = [k + 1]
+        # One fix, two paths: the gate saw one of them (seen by fix and path).
+        state["overrides"] = [*(state.get("overrides") or []),
+                              fix(k + 1, (seen, "seen"), (since, "since")),
+                              fix(k + 2, ("tools/gone.txt", "gone"))]
+        state["beyond_seen"] = [[k + 1, seen]]
         self.write_state(state)
         out = self.next(5)
         self.assertIn("main gate", out["QUESTION"])
@@ -12653,7 +12656,9 @@ class OverrideShipTest(OverrideCase):
         decide = "\n".join(out["SUMMARY"]).split("\nChecks:")[0]
         self.assertIn(line.format("your"), decide)
         self.assertIn(ci, decide)
-        self.assertEqual(self.state()["beyond_seen"], [fix["k"]])
+        self.assertIn("each is shown to the user at the gates:", self.published())
+        self.assertEqual(self.state()["beyond_seen"], [[fix["k"], ".gitlab-ci.yml"],
+                                                       [fix["k"], "tools/lint-ignore.txt"]])
         # Put back: no longer in the change, so no longer shown.
         out = self.fixed_at_the_gate("put tools/lint-ignore.txt back",
                                      {"tools/lint-ignore.txt": None},
@@ -12662,6 +12667,12 @@ class OverrideShipTest(OverrideCase):
         self.assertNotIn("tools/lint-ignore.txt` beyond", summary)
         self.assertIn(ci, summary)
         self.assertNotIn("tools/lint-ignore.txt` beyond", self.published())
+        self.assertEqual(self.state()["beyond_seen"], [[fix["k"], ".gitlab-ci.yml"]])
+        # The CI change put back too: nothing left to show, so nothing seen.
+        out = self.fixed_at_the_gate("put .gitlab-ci.yml back", {".gitlab-ci.yml": None},
+                                     "- `.gitlab-ci.yml` — removed")
+        self.assertNotIn("`.gitlab-ci.yml` (", "\n".join(out["SUMMARY"]))
+        self.assertNotIn("beyond_seen", self.state())
 
     def test_a_beyond_section_that_can_t_be_read_when_settled_stops_with_exit_2(self):
         # `record` read it; should the report change before `next` settles

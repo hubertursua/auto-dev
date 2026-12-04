@@ -597,7 +597,8 @@ def needs_consent(path, scratch=".auto-dev", checks=()):
 
 def beyond_items(state, whose="your", live=None):
     """[(k, line)] for the gates (`whose` "your") and the PR body ("the
-    user's"), with the fix each was made in (its key `k`): each change a
+    user's"), each keyed by its fix's `k` and its path (`[k, path]`, what
+    `beyond_seen` holds): each change a
     fixer made beyond the user's instruction, then each dependency manifest
     it changed and each change it made at their instruction to CI's
     configuration, a lock file or `.auto-dev.yml` (`consented`), which the
@@ -617,5 +618,5 @@ def beyond_items(state, whose="your", live=None):
             if live is None or b.get("setting") or b["path"] in live:
                 line = (f"The fixer changed `{b['path']}`{how} ({where}: \"{first}\"): "
                         f"{b['why']}")
-                out.append((o["k"], line))
+                out.append(([o["k"], b["path"]], line))
     return out

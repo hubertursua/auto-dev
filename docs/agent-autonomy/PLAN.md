@@ -238,7 +238,7 @@ inventory rows it touches, since line numbers move.
      whatever the branch's change holds). `overrides.beyond_items` gives the
      lines, leaving out a path no longer in the branch's change (put back
      since): decisions at the ready-for-review gate, which saves
-     `beyond_seen`; at the main gate, a decision for one made since and a
+     `beyond_seen` as (fix, path) pairs and drops it once none is left; at the main gate, a decision for one made since and a
      check line for the rest; and the PR body, in a list of their own after
      the overrides. With #171: `override approve` keeps the proposal
      (`proposal` on the fix), and `contract.note_job` shows a contract

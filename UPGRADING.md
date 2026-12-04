@@ -262,8 +262,8 @@ longer used).
   shows each one among what needs your decision (the main gate one made
   since, and the rest as seen), and the PR description names it; one put
   back since (no longer in the branch's change) drops out. state.json's fix
-  entry keeps the list as `beyond`, and `beyond_seen` the fixes that gate
-  showed. `NEEDS_CONSENT` is left for a change to PLAN.md, an acceptance
+  entry keeps the list as `beyond`, and `beyond_seen` the (fix, path)
+  pairs that gate showed (gone once nothing is left to show). `NEEDS_CONSENT` is left for a change to PLAN.md, an acceptance
   check, a dependency (a manifest or lockfile entry, an install), CI's
   configuration or `.auto-dev.yml` the words don't ask for. A change to CI's
   configuration, a lock file or `.auto-dev.yml` the fixer made at your words

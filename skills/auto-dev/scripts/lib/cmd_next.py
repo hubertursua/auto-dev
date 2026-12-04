@@ -2607,11 +2607,15 @@ def gate_question(c, gate, answers, rule):
         if c.state.get("contract_seen") != seen:
             c.state["contract_seen"] = seen
             c.quiet = True
-        # The fixes whose changes beyond the user's words this gate shows.
-        beyond = sorted({k for k, _ in overrides.beyond_items(
+        # The (fix, path) pairs of the fixers' changes this gate shows.
+        beyond = sorted({tuple(key) for key, _ in overrides.beyond_items(
             c.state, live=set(cmd_review.change_files(c.state, c.ad)))})
-        if beyond and c.state.get("beyond_seen") != beyond:
-            c.state["beyond_seen"] = beyond
+        seen = [list(key) for key in beyond]
+        if seen and c.state.get("beyond_seen") != seen:
+            c.state["beyond_seen"] = seen
+            c.quiet = True
+        elif not seen and "beyond_seen" in c.state:  # all put back since
+            c.state.pop("beyond_seen")
             c.quiet = True
     options = cmd_review.gate_options(c.state, gate)
     questions = [cmd_review.question("Gate", f"{gate} gate: how do you want to proceed?",

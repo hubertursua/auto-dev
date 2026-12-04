@@ -706,9 +706,9 @@ def main_summary(state, ad, args):
     for item in deviation_lines(state, ad, items=True):
         view.checks.append(f"Built differently from the plan (you saw it at the "
                            f"ready-for-review gate): {item}")
-    shown = set(state.get("beyond_seen") or [])
-    for k, line in overrides.beyond_items(state, live=set(change_files(state, ad))):
-        if k in shown:
+    shown = {tuple(key) for key in state.get("beyond_seen") or []}
+    for key, line in overrides.beyond_items(state, live=set(change_files(state, ad))):
+        if tuple(key) in shown:
             view.checks.append(f"{line} (you saw it at the ready-for-review gate)")
         else:
             view.decide(f"Made since the ready-for-review gate: {line}")

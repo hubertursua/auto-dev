@@ -406,8 +406,8 @@ def evidence(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
         body.text("")
     if beyond:
         # The fixer's words, quoted the same way: its reasons may name an ID.
-        body.text("The fixer made these changes the user's words didn't name, or to CI "
-                  "or a dependency at their words; the user saw each at a gate:")
+        body.text("The fixer made these changes beyond the user's words, or to CI, a "
+                  "dependency or the run's settings; each is shown to the user at the gates:")
         start = body.quote()
         for line in beyond:
             body.text(f"- {line}")
