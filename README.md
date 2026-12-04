@@ -495,10 +495,15 @@ The orchestrator's context is the real cost: every added turn makes every later
 turn more expensive. So it delegates reads to workers, and each worker's reply
 is its result block alone (its files hold the rest; a few lines above the block
 only when it stopped, or has something the user must be told). `next` records
-each result itself before it decides, checking it against the worker's files,
-so a worker costs no extra orchestrator turn; a refused one goes back to the same
-worker, which fixes the listed issues in what it wrote rather than redoing the
-job. `next` never sends a brief out twice while its worker may still be
+each result itself before it decides, so a worker costs no extra orchestrator
+turn. It reads the result leniently and takes what the worker's files settle
+(the review's verdict and counts, the plan's size and tier, a blocked step)
+from the files rather than from numbers the worker returned, and refuses a
+result only when the result itself can't be read, a file it needs is missing
+or invalid, or the evidence doesn't hold
+(`skills/auto-dev/scripts/lib/cmd_work.py`). A refused one goes back to the
+same worker, which fixes the listed issues in what it wrote rather than
+redoing the job. `next` never sends a brief out twice while its worker may still be
 running: it answers wait until the result is there, and sends the brief out
 again only in a new session, after a retry at a stop, after 3 hours, when
 the plugin's hook recorded the agent stopping, or when the orchestrator says
@@ -887,11 +892,11 @@ the Build stage's gate, and stops when it is still red after that. When
     (a manifest also holds scripts, so the script shows one rather than
     refusing it) and a change to the run's settings, each setting with its
     old and new value.
-    `record` refuses its report if it leaves out a file it changed, the
-    run's settings in `state.json` included, or if its list of changes
-    beyond your words is missing, malformed, or holds one that needed your
-    consent; when its result is anything but `FIXED`, all of it is put back,
-    settings too.
+    The files it changed are read from the tree, the run's settings in
+    `state.json` included, not from its report; `record` refuses its report
+    if its list of changes beyond your words is missing, malformed, or holds
+    one that needed your consent; when its result is anything but `FIXED`,
+    all of it is put back, settings too.
     It edits a check in the worktree, and the pipeline commits that as a new
     tests commit once its fix is recorded; `autodev.py amend-checks` drops,
     adds or renames a check's `MANIFEST.md` rows.

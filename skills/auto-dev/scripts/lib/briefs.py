@@ -19,8 +19,9 @@ with `--retry <n>` fills it from the issues `record` saved when it refused job
 Each worker ends its reply with an `auto-dev-result` block and writes the same
 keys to returns/<worker>-<n>.json. RESULTS lists the `next` tokens each may
 return (its agent file's block lists exactly these), and MODE_RESULTS narrows
-them for a worker briefed in a mode; `autodev.py record` checks the return
-against the artifacts. Every key of the block is required.
+them for a worker briefed in a mode; `autodev.py record` reads the return
+leniently (a key left out reads `none`) and takes what the worker's files
+settle from the files.
 """
 
 import re

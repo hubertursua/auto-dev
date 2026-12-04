@@ -176,9 +176,10 @@ Report two things; the diff shows the rest:
 - TEST CHANGES, in the result's `test_changes`: every existing test you edited,
   skipped or removed, and why (`none` if none).
 - BLOCKED: each step you stopped, what conflicts, and what you would need to
-  finish it (the result's `blocked` count; 0 if none). When there is any, write the
+  finish it. When there is any, write the
   list to {{blocked_file}}, one line per step, each starting `- step <n>:` with the step's number in the build
-  sequence (`- step 3: <why>`): the planner reads it there.
+  sequence (`- step 3: <why>`): the planner reads it there, and a result whose
+  file lists a step is recorded as BLOCKED.
 
 ## Verify your work
 
@@ -533,9 +534,9 @@ the sequence lacks a step the change needs. Then build it the way that works,
 keeping to what the step is for, and record the deviation: write
 {{deviations_file}}, one line per deviation, each starting `- step <n>:` with
 the step's number (`- new step:` for one the sequence lacked), saying what you
-built instead and why. Return `deviations: <k>`, the number of lines. The
+built instead and why. The
 person who reviews the PR sees each one. The lines _Changing the contract_
-records go in the same file and count among them. With none, write no file.
+records go in the same file. With none, write no file.
 - A step deviation changes how a step is built, never what the change does:
   when a condition is what's wrong, change it as _Changing the contract_ says;
   when you can't tell what the change should do, stop the step under BLOCKED
@@ -615,7 +616,5 @@ file says goes above the result block; nothing reads a summary. Write every key 
 worker: coder
 status: ok
 next: BUILT | BLOCKED | MUTATION_LEFT_CHANGES | UNCHANGED
-blocked: <number of steps under BLOCKED; 0 if none>
 test_changes: <existing tests edited, skipped or removed>
-deviations: <number of deviations in {{deviations_file}}; 0 if none>
 ```

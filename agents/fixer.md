@@ -151,9 +151,9 @@ The user's instruction:
 4. Write your report to {{fix_report}}, filling in
    `{{skill_dir}}/templates/FIX_REPORT.md`. For `FIXED`, its Changed section
    names every path you changed, in backticks, relative to the worktree (the
-   run's own files as `.auto-dev/<path>`): `record` compares it with what
-   changed on disk and refuses a report that leaves one out. Write `none` there
-   when the fix needed no change. Its Beyond the instruction section names,
+   run's own files as `.auto-dev/<path>`), with what and why: the gates show
+   the paths that changed on disk, which the script reads itself, and your
+   lines say why. Write `none` there when the fix needed no change. Its Beyond the instruction section names,
    one ``- `<path>` — <what and why>`` line each, every path among those you
    changed beyond the instruction (step 2), or says `none`; `record` refuses a
    report without it, a line not in that form, a path you did not change, and
@@ -175,5 +175,4 @@ worker: fixer
 status: ok
 next: FIXED | NEEDS_CONSENT | CANNOT_FIX
 fix_report: {{fix_report}}
-changed: <the number of paths in your report's Changed section>
 ```

@@ -918,14 +918,20 @@ class PlanTest(NextCase):
         self.assertIn("AMBIGUOUS.md does not exist",
                       " ".join(self.state()["refused"][f"acceptance-tester-{jobs[0][1]}"]))
 
-    def test_a_planner_value_next_compares_word_for_word_is_checked(self):
+    def test_a_planner_value_next_acts_on_is_read_by_its_word_and_checked(self):
         (self.dir / "PLAN.md").write_text(self.plan_text)
         _, jobs = self.expect("planner")
-        self.answer(*jobs[0], "FITS", **{**PLANNED, "entry_points_changed": "Yes"})
+        self.answer(*jobs[0], "FITS", **{**PLANNED, "entry_points_changed": "maybe"})
         out = self.next(0, refused_ok=True)
-        self.assertIn("planner-1: refused (MISMATCH)", out["RECORDED"])
-        self.assertIn("entry_points_changed is 'Yes'",
+        self.assertIn("planner-1: refused (MALFORMED)", out["RECORDED"])
+        self.assertIn("entry_points_changed is 'maybe'",
                       " ".join(self.state()["refused"]["planner-1"]))
+        # Read by its first word, in any case: `**Yes**` is yes, as `next` compares it.
+        self.answer("planner", 2, "FITS", **{**PLANNED, "entry_points_changed": "**Yes**"})
+        out = self.next(refused_ok=True)
+        self.assertIn("planner-2: ok FITS", out["RECORDED"])
+        entry = next(e for e in self.state()["log"] if e["worker"] == "planner")
+        self.assertEqual(entry["data"]["entry_points_changed"], "yes")
 
     def test_an_ambiguous_condition_goes_to_the_planner(self):
         self.planned()
@@ -1100,7 +1106,7 @@ class PlanTest(NextCase):
     def test_a_refused_return_is_respawned_with_its_issues(self):
         self.expect("planner")
         (self.dir / "returns" / "planner-1.json").write_text(json.dumps(
-            {"worker": "planner", "status": "ok", "next": "FITS"}))
+            {"worker": "planner", "status": "ok", "next": "DONE"}))
         self.flush_eval()
         r = self.autodev("record", "planner", "1", "--dir", self.dir)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
@@ -1109,7 +1115,7 @@ class PlanTest(NextCase):
         self.assertEqual(self.spawned(out), [("planner", 2)])
         self.assertNotIn("AFTER", out)  # `next` records planner #2's result itself
         brief = (self.dir / "briefs" / "planner-2.md").read_text()
-        self.assertIn("risk", brief)  # the refused issues ride along
+        self.assertIn("'DONE'", brief)  # the refused issues ride along
         self.next(0, reissue=True)
         self.assertIn("spawned 3 times", " ".join(self.next(4, reissue=True)["REPORT"]))
 
@@ -1139,11 +1145,11 @@ class PlanTest(NextCase):
 
     def test_next_refuses_a_bad_result_itself_and_briefs_the_job_again(self):
         self.expect("planner")
-        self.write_return("planner", 1, {"next": "FITS"})  # risk, reading left out
+        self.write_return("planner", 1, {"next": "DONE"})  # no planner's result
         out = self.next(0, refused_ok=True)
         self.assertEqual(out["RECORDED"], ["planner-1: refused (MALFORMED)"])
         self.assertEqual(self.spawned(out), [("planner", 2)])
-        self.assertIn("risk", (self.dir / "briefs" / "planner-2.md").read_text())
+        self.assertIn("'DONE'", (self.dir / "briefs" / "planner-2.md").read_text())
 
     def test_explain_says_it_would_record_and_records_nothing(self):
         self.expect("planner")
@@ -1190,7 +1196,7 @@ class PlanTest(NextCase):
 
     def test_a_retry_brief_written_by_hand_is_spawned_once(self):
         self.expect("planner")
-        self.write_return("planner", 1, {"next": "FITS"})
+        self.write_return("planner", 1, {"next": "DONE"})
         self.flush_eval()
         r = self.autodev("record", "planner", "1", "--dir", self.dir)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
@@ -1908,19 +1914,18 @@ class BuildTest(NextCase):
         self.assertEqual(metrics.read_text() if metrics.exists() else None, counted)
 
     def coder_refused(self):
-        """Coder #1 counts deviations its file doesn't hold and returns:
-        `record` refuses it (MISMATCH), and `next` spawns coder #2, its refused
-        retry."""
+        """Coder #1 returns BLOCKED with no blocked file: `record` refuses it
+        (MISMATCH), and `next` spawns coder #2, its refused retry."""
         self.plan_session()
         _, jobs = self.expect("coder")
-        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none", deviations="2")
+        self.answer(*jobs[0], "BLOCKED", test_changes="none")
         out = self.next(0, refused_ok=True)
         self.assertIn("coder-1: refused (MISMATCH)", out["RECORDED"])
         self.assertEqual(self.spawned(out), [("coder", 2)], json.dumps(out, indent=2))
         return out
 
     REFUSED = "`record` refused your last return for this job"
-    ISSUE = "deviations is 2 but"
+    ISSUE = "coder-1.md does not exist"
 
     def test_a_refused_capped_worker_gets_the_refusal_s_issues_not_the_no_result_note(self):
         self.coder_refused()
@@ -5287,18 +5292,19 @@ class LeanTest(NextCase):
                          f"{self.dir}/review/security-corrections.md")
         self.assertIn("spent `pass-1`", out["BUDGET"])
 
-    def test_a_reviewer_whose_counts_disagree_with_its_reports_is_refused(self):
+    def test_a_reviewer_s_verdict_and_counts_are_read_from_its_reports(self):
         self.draft_pr()
         rev = self.spawned(self.next(0))[0]
         self.reviewer_answer(rev, finding=True)
         path = self.dir / "returns" / f"reviewer-{rev[1]}.json"
         data = json.loads(path.read_text())
         path.write_text(json.dumps({**data, "next": "CLEAN", "must_fix_open": "0"}))
-        out = self.next(0, refused_ok=True)
-        self.assertIn(f"reviewer-{rev[1]}: refused (MISMATCH)", out["RECORDED"])
-        issues = " ".join(self.state()["refused"][f"reviewer-{rev[1]}"])
-        self.assertIn("must_fix_open is 0 but CODE_REVIEW.md has 1", issues)
-        self.assertIn("next is CLEAN", issues)
+        out, _ = self.expect("coder")  # the open finding goes to the coder
+        self.assertIn(f"reviewer-{rev[1]}: ok MUST_FIX", out["RECORDED"])
+        entry = next(e for e in self.state()["log"] if e["worker"] == "reviewer")
+        self.assertEqual((entry["next"], entry["data"]["must_fix_open"]), ("MUST_FIX", "1"))
+        self.assertTrue(any("next read as MUST_FIX" in n["text"]
+                            for n in self.state()["notes"]))
 
     def test_a_reviewer_that_fails_twice_stops(self):
         self.draft_pr()
@@ -5706,8 +5712,8 @@ class ContinueTest(NextCase):
     def test_a_refused_result_goes_back_to_its_worker(self):
         (self.dir / "PLAN.md").write_text(STANDARD_PLAN)
         _, jobs = self.expect("planner")
-        self.answer(*jobs[0], "FITS", reading="none", entry_points_changed="no")
-        out = self.next(0, refused_ok=True)  # no `risk`: refused, and briefed again
+        self.answer(*jobs[0], "DONE", reading="none", entry_points_changed="no")
+        out = self.next(0, refused_ok=True)  # no planner's result: refused, briefed again
         self.assertEqual(self.spawned(out), [("planner", 2)])
         self.assertEqual(out["CONTINUE"], ["planner-1"])
         text = (self.dir / "briefs" / "planner-2.continue.md").read_text()
@@ -5934,7 +5940,7 @@ class SelfHealTest(NextCase):
         self.assertEqual(self.next(5)["RECORDED"], ["planner-1: ok FITS"])
 
     def test_a_refused_result_is_not_asked_for_even_when_the_hook_saw_it_stop(self):
-        for bad in ("not json", None):  # MALFORMED, then MISMATCH (no `risk`)
+        for bad in ("not json", None):  # MALFORMED twice: no result, an unknown `next`
             with self.subTest(bad=bad):
                 self.setUp()
                 self.expect("planner")
@@ -5943,7 +5949,7 @@ class SelfHealTest(NextCase):
                 if bad:
                     path.write_text(bad)
                 else:
-                    self.answer("planner", 1, "FITS", reading="none",
+                    self.answer("planner", 1, "DONE", reading="none",
                                 entry_points_changed="no")
                 out = self.next(0, refused_ok=True)
                 self.assertTrue([ln for ln in out["RECORDED"] if "refused" in ln], out)
@@ -6034,8 +6040,8 @@ class SelfHealTest(NextCase):
         self.expect("planner")
         self.blocked(2)
         self.expect("planner")  # planner #3, sent back
-        self.answer("planner", 3, "FITS", reading="none", entry_points_changed="no")
-        out = self.next(0, refused_ok=True)  # no `risk`: refused, and briefed again
+        self.answer("planner", 3, "DONE", reading="none", entry_points_changed="no")
+        out = self.next(0, refused_ok=True)  # no planner's result: refused, briefed again
         self.assertEqual(self.spawned(out), [("planner", 4)])
         self.blocked(4)
         self.assertIn("stopped on purpose three times running",
@@ -11839,7 +11845,7 @@ class QuoteTest(RunCase):
         self.assertTrue(Path(out["BRIEF"][0]).is_file(), out)
         # `next` records the result under the path with a space.
         (self.dir / "returns" / "planner-1.json").write_text(json.dumps(
-            {"worker": "planner", "status": "ok", "next": "FITS"}))
+            {"worker": "planner", "status": "ok", "next": "DONE"}))
         out = json.loads(self.autodev("next", "--dir", self.dir, "--json").stdout)
         self.assertEqual(out["RECORDED"], ["planner-1: refused (MALFORMED)"])
         self.assertTrue(Path(out["BRIEF"][0]).is_file(), out)
@@ -11986,32 +11992,31 @@ class OverrideTest(OverrideCase):
         self.assertIn("make the date sort stable", "\n".join(
             self.overrides().summary_lines(self.state())))
 
-    def test_a_fixer_report_that_leaves_a_change_out_is_refused(self):
+    def test_a_fixer_report_that_leaves_a_change_out_keeps_it_as_changed(self):
         out, _ = self.red_gate()
         n = self.fix(out)[1]
         (self.worktree / "src").mkdir(exist_ok=True)
         (self.worktree / "src" / "sorted.ts").write_text("x\n")
         (self.worktree / "src" / "other.ts").write_text("y\n")
         self.report(n, changed="- `src/sorted.ts` — the sort")
-        self.answer("fixer", n, "FIXED", fix_report="x", changed="1")
-        out = self.next(0, refused_ok=True)
-        self.assertIn(f"fixer-{n}: refused (MISMATCH)", out["RECORDED"])
-        issues = self.state()["refused"][f"fixer-{n}"]
-        self.assertTrue(any("src/other.ts" in i for i in issues), issues)
+        self.answer("fixer", n, "FIXED", fix_report="x")
+        out = self.next(refused_ok=True)
+        self.assertIn(f"fixer-{n}: ok FIXED", out["RECORDED"])
+        fix = self.state()["overrides"][-1]
+        self.assertEqual(fix["status"], "fixed")
+        self.assertIn("src/other.ts", fix["changed"])  # read from the tree
 
-    def test_a_blocked_fixer_that_says_fixed_is_refused(self):
+    def test_a_blocked_fixer_that_says_fixed_is_read_as_no_fix(self):
         out, _ = self.red_gate()
         n = self.fix(out)[1]
         (self.worktree / "src").mkdir(exist_ok=True)
         (self.worktree / "src" / "sorted.ts").write_text("x\n")
         self.report(n, changed="- `src/sorted.ts` — the sort")
-        self.answer("fixer", n, "FIXED", status="blocked", fix_report="x", changed="1")
-        out = self.next(0, refused_ok=True)
-        self.assertIn(f"fixer-{n}: refused (MISMATCH)", out["RECORDED"])
-        issues = self.state()["refused"][f"fixer-{n}"]
-        self.assertTrue(any("status is blocked but next is FIXED" in i for i in issues),
-                        issues)
-        self.assertEqual(self.state()["overrides"][-1]["status"], "open")
+        self.answer("fixer", n, "FIXED", status="blocked", fix_report="x")
+        out = self.next(refused_ok=True)
+        self.assertIn(f"fixer-{n}: blocked none", out["RECORDED"])
+        self.assertEqual(self.state()["overrides"][-1]["status"], "failed")
+        self.assertFalse((self.worktree / "src" / "sorted.ts").exists())  # put back
 
     def test_a_blocked_fixer_with_no_next_is_put_back(self):
         out, _ = self.red_gate()
@@ -12032,24 +12037,12 @@ class OverrideTest(OverrideCase):
         (self.dir / "state.json").write_text(json.dumps(state, indent=2))
         return before, gate["command"]
 
-    def test_a_fixer_settings_change_must_be_named_and_is_kept(self):
+    def test_a_fixer_settings_change_is_kept_and_shown_though_its_report_leaves_it_out(self):
         out, _ = self.red_gate()
         n = self.fix(out, "wrap the gate command in env X=1")[1]
         before, command = self.change_settings()
-        report = str(self.report(n, changed="none"))
-        self.answer("fixer", n, "FIXED", fix_report=report, changed="0")
-        out = self.next(0, refused_ok=True)
-        self.assertIn(f"fixer-{n}: refused (MISMATCH)", out["RECORDED"])
-        issues = self.state()["refused"][f"fixer-{n}"]
-        self.assertTrue(any("`.auto-dev/state.json`" in i for i in issues), issues)
-        jobs = self.spawned(out)  # the retry, held to the first brief's copy
-        self.assertEqual([w for w, _ in jobs], ["fixer"], json.dumps(out, indent=2))
-        m = jobs[0][1]
-        entry = next(b for b in self.state()["briefs"]
-                     if b["worker"] == "fixer" and b["n"] == m)
-        self.assertEqual(entry["settings"], before)
-        report = str(self.report(m, changed="- `.auto-dev/state.json` — the gate command"))
-        self.answer("fixer", m, "FIXED", fix_report=report, changed="1")
+        report = str(self.report(n, changed="none"))  # read from state.json, not here
+        self.answer("fixer", n, "FIXED", fix_report=report)
         self.quality_gate()
         state = self.state()
         self.assertEqual(state["settings"]["gate"][0]["command"], command)
@@ -14696,8 +14689,8 @@ class MetricsTest(OverrideCase):
         (self.dir / "PLAN.md").write_text(self.plan_text)
         _, jobs = self.expect("planner")
         self.assertEqual(jobs, [("planner", 1)])
-        self.answer("planner", 1, "FITS", reading="none", entry_points_changed="no")
-        out = self.next(0, refused_ok=True)  # no `risk`: refused, and briefed again
+        self.answer("planner", 1, "DONE", reading="none", entry_points_changed="no")
+        out = self.next(0, refused_ok=True)  # no planner's result: refused, briefed again
         self.assertEqual(self.spawned(out), [("planner", 2)], json.dumps(out, indent=2))
         self.answer("planner", 2, "FITS", **PLANNED)
         self.stopped_at_the_post_plan_gate()

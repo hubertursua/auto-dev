@@ -280,6 +280,38 @@ longer used).
   (`override approve` keeps it as the fix's `proposal`). The reviewer's
   brief has a new optional `fixer_changes` line listing those changes, and
   it judges whether the fix needs each one and whether it hides a failure.
+- **`record` checks substance, not form.** It reads a result file
+  leniently: one JSON object, the same in a code fence, or the result
+  block's `key: value` lines; the worker is the job's, `status` and `next`
+  are read by their first word in any case (`**BUILT**`, `built` and `BUILT
+  (all met)` are BUILT), and a key left out reads `none`. It refuses one
+  (MALFORMED) only when nothing in it reads as a result, its status isn't
+  ok, blocked or failed, its `next` is one the worker can't return in its
+  mode, or the planner's `reading` or `entry_points_changed` is none of its
+  values. What the files settle is read from them, with a note in the work
+  log when the worker said otherwise, instead of refusing a number that
+  disagrees: the reviewer's verdict and must-fix counts from CODE_REVIEW.md
+  and SECURITY_REVIEW.md, its spec problems from its spec-problems file,
+  the planner's FITS or OVERSIZED from the Size check and its tier from the
+  `Risk:` line (high when PLAN.md has Security/Compliance criteria, which
+  no longer refuses), the coder's BLOCKED from its blocked file (a BUILT
+  whose file lists a step is recorded BLOCKED), a lookup's decline from its
+  answer file. The result blocks drop those keys: the coder's `blocked` and
+  `deviations`, the reviewer's `must_fix_open`, `must_fix` and
+  `spec_problems`, the planner's `risk`, the fixer's `changed`. No longer
+  refused: a coder's deviations count, a fixer's Changed section that
+  leaves out a path (the paths come from the tree), a fixer's FIXED with a
+  status other than ok (read as no fix), a lookup's ANSWERED whose answer
+  file declines (read as OUT_OF_SCOPE), a PLAN.md whose headings are out of order or
+  whose condition lacks an Example or Edge line (it needs its Verify by
+  line), and a required-changes file without its `# Required changes`
+  heading. Still refused (MISMATCH, now "a file the result needs is
+  missing or invalid"): a missing or invalid file, the coder's evidence
+  that doesn't hold (SPEC_EVAL.md, its Tree line and freshness, `verify
+  prep` in that job), the tester's checks outside their files, the
+  reviewer's stale CODE_REVIEW.md or missing corrections, and the rest the
+  bullets above name. A change to an acceptance check without a reason is
+  still shown, never refused.
 - **Instructions on demand.** The coder's and the acceptance tester's
   instructions for one mode, or for a step a setting turns off (the running-app
   pass, the runs on the old code, mutation), are in

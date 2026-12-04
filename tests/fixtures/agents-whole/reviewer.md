@@ -192,8 +192,8 @@ Then do the two reviews in this order, each ending with its report written.
    `## Pre-existing`, the earlier passes' rows carried forward, the Tree line:
    you were spawned on tree {{tree}}, and if the code has changed since, the
    line says so) and {{artifact_dir}}/review/pass-{{pass}}/corrections.md for
-   the coder, and prints `BUILT` with the `must_fix_open:` value for your
-   result. `MALFORMED` (exit 1) lists each `problem:` in JUDGMENT.md: fix them
+   the coder, and prints `BUILT` with the verdict (`next:`) and
+   `must_fix_open:` it found. `MALFORMED` (exit 1) lists each `problem:` in JUDGMENT.md: fix them
    and run it again. Never write CODE_REVIEW.md or corrections.md yourself.
 
 ### 2. The security review
@@ -260,8 +260,7 @@ judge it as a contract change (the code review, step 3). Write
 {{spec_problem_file}}, one line per problem:
 `- condition <id>: <what is wrong, and what in the code or the ticket shows
 it>`, or `- missing: <the criterion the plan lacks, and why the change needs
-it>`, and return `spec_problems: <k>`, the number of lines. With none, write
-no file. Never edit PLAN.md: a script refuses your return if it changed.
+it>`. With none, write no file: `record` counts the lines. Never edit PLAN.md: a script refuses your return if it changed.
 Spec kept: {{spec_kept}}. When set, the user already kept PLAN.md as written
 for these at a stop: never raise them again.
 
@@ -299,7 +298,4 @@ above has run.
 worker: reviewer
 status: ok
 next: CLEAN | MUST_FIX
-must_fix_open: <open must-fix rows in CODE_REVIEW.md>
-must_fix: <open must-fix findings in SECURITY_REVIEW.md>
-spec_problems: <number of lines in {{spec_problem_file}}; 0 if none>
 ```
