@@ -224,11 +224,15 @@ write the code judges that evidence against the diff.
   commit added stays diffed against it: `check-tests.py` reports any change
   to one. The first tests commit also seals a copy of the contract in
   `state.json`, which never changes afterwards: each condition's whole
-  block, the risk tier and review effort, every `MANIFEST.md` row, and each
-  check file's bytes. Every difference from it is the contract's change: a
-  check file changed anywhere (an assertion, an import, a mock, a skip),
-  added, removed or moved, a condition changed, added or removed, a row, a
-  lowered tier. The coder writes its own tests in other files. The
+  block, the plan's Context and Assumptions, the risk tier and review
+  effort, every `MANIFEST.md` row, and the bytes of every file that commit
+  holds (the check files, and the fixtures or the build file registering
+  them that the tester lists). Every difference from it is the contract's
+  change: a sealed file changed anywhere (an assertion, an import, a mock,
+  a skip), added, removed or moved, a condition changed, added or removed,
+  a row, a lowered tier. The plan's build steps aren't sealed (the coder's
+  deviations cover them), nor is a helper the repo already had that a check
+  imports. The coder writes its own tests in other files. The
   acceptance tester (re-pointing checks after a plan revision) or the fixer
   (at your instruction) changes checks as a new tests commit, which is shown
   against the sealed copy like any other change.
@@ -390,9 +394,11 @@ write the code judges that evidence against the diff.
   adds, and a whole missing condition it adds to `PLAN.md`, with its checks;
   a wrong condition it changes in `PLAN.md`, and builds what it believes is
   right. The run doesn't stop for any of these, and no script refuses them:
-  they are shown. Every difference from the sealed copy is listed with every
-  reason given for it (the coder's lines in `deviations/coder-<n>.md`, a plan
-  revision's direction, your words to the fixer), or "no reason given". The
+  they are shown. Every difference from the sealed copy is listed with the
+  reasons given for it as it is now (the coder's lines in
+  `deviations/coder-<n>.md`, a plan revision's direction, your words to the
+  fixer; a reason covers only the change it was given for), or "no reason
+  given". The reviewer reads the whole diff (`.auto-dev/contract/diff.md`). The
   reviewer enforces them: a change with no reason, a check made weaker, a
   condition changed to fit the code rather than the ask, an approved
   condition removed, a lowered tier or effort, or something outside the task
@@ -666,8 +672,9 @@ runs while the change is reviewed. The pipeline pauses for approval:
 - before the PR leaves draft (the **ready-for-review gate**, once the reviews
   on the draft have settled; its summary lists first each change to the
   contract since the checks were sealed, each condition changed, added or
-  removed, each check file changed, added, removed or moved, each lowered
-  tier, with every reason given or "no reason given", for you to accept or
+    removed, each sealed file changed, added, removed or moved, each row and
+  each lowered tier, with the reasons given for it as it is now or "no
+  reason given", for you to accept or
   have put back (*Fix these first*, naming it), so nothing merges without
   you seeing them; the main gate asks first about any made since; it then
   names each condition the coder
@@ -1247,6 +1254,7 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `review/`, `CODE_REVIEW.md`, `SECURITY_REVIEW.md` | Phase 6 | the reviewer's calls on its own findings (`review/pass-<n>/JUDGMENT.md`), the code review built from them (with the report as it stood before the pass, `CODE_REVIEW.before.md`, and the pre-existing findings listed for you), the security review, and the review's required changes for the coder (`review/pass-<n>/corrections.md`, `review/security-corrections.md`) |
 | `pr-body.md`, `pr-write.md`, `pr-output-comment.md` | Phase 6 | the generated PR description; the sections of it the orchestrator writes (the summary, the Assumptions to check, a template section), with the text they draw on and the written rules to read first, which `pr publish` puts into the description; and output moved out of it when too long |
 | `triage/` | Phase 6 | the triager's required changes for red CI and human comments, and the comments about an acceptance check (`human-<n>-checks.md`), all for the coder |
+| `contract/` | `autodev.py`, when a brief or a gate needs it | `diff.md`: every change to the contract since the checks were sealed, each with its reasons and its whole unified diff, which the reviewer reads |
 | `deviations/` | Phases 4–6, coder | each plan step the coder built differently, and each change it made to the contract (a check changed, a condition added or changed), and why (`coder-<n>.md`), for the reviewer and the ready-for-review gate |
 | `spec-problems/` | Phase 6, the reviewer or the triager | a condition a later worker found wrong or missing in `PLAN.md` (`<worker>-<n>.md`), for you to decide |
 | `lookups/` | any phase | lookup answers |

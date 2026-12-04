@@ -2637,9 +2637,11 @@ class ContractChangeRecordTest(WorkCase):
         self.edit("toBe(404)", "toBe(403)")
         self.deviations(n, f"- check changed: `{DUE}` — the owner check wants 403\n")
         self.assertEqual(self.record(n, 1).returncode, 0)
-        self.assertEqual(self.kinds(), [("check file changed", DUE,
-                                         ["the condition says 422",
-                                          "the owner check wants 403"])])
+        # Each reason is bound to the change it explains: the latest is the
+        # current one, the first is history.
+        (item,) = self.items()
+        self.assertEqual([r["reason"] for r in item["reasons"]], ["the owner check wants 403"])
+        self.assertEqual([r["reason"] for r in item["history"]], ["the condition says 422"])
 
     def test_a_later_tests_commit_never_moves_the_sealed_copy(self):
         self.seal()
@@ -2673,7 +2675,8 @@ class ContractChangeRecordTest(WorkCase):
                        "   - Note: any 4xx is fine\n")
         self.plan_with("## Assumptions", "Archived todos are out of scope.\n\n## Assumptions")
         kinds = [(i["kind"], i.get("id")) for i in self.items()]
-        self.assertEqual(kinds, [("condition changed", "P1"), ("conditions text changed", None)])
+        self.assertEqual(kinds, [("condition changed", "P1"),
+                                 ("conditions text changed", "Conditions")])
         sys.path.insert(0, str(SCRIPTS))
         from lib import contract
         lines = [contract.describe(i) for i in self.items()]
@@ -2721,7 +2724,9 @@ class ContractChangeRecordTest(WorkCase):
         (self.worktree / DUE).unlink()
         manifest = self.dir / "acceptance" / "MANIFEST.md"
         manifest.write_text(manifest.read_text().replace(DUE, moved))
-        (item,) = self.items()
+        (item,) = [i for i in self.items() if i["kind"] in ("check file moved",
+                                                              "check file added",
+                                                              "check file removed")]
         self.assertEqual((item["kind"], item["path"], item["to"]),
                          ("check file moved", DUE, moved))
         self.assertEqual(item["hunks"], ["-  expect(show(-1)).toBe(400);",
@@ -2765,7 +2770,8 @@ class ContractChangeRecordTest(WorkCase):
         (item,) = self.items()
         self.assertIn("+  expect(show(-1)).toBe(999);", item["hunks"])
         self.assertEqual([r["by"] for r in item["reasons"]],
-                         ["coder #1", f"the fixer #{m}, on the user's words"])
+                         [f"the fixer #{m}, on the user's words"])
+        self.assertEqual([r["by"] for r in item["history"]], ["coder #1"])
         self.assertEqual(state["contract_kept"][0]["words"], "owner check: 403, not 404")
         # The coder and the reviewer are told what the user settled.
         for worker, sets in (("coder", {}), ("reviewer", {"scope": "first", "tree": "x"})):
@@ -2820,7 +2826,8 @@ class ContractChangeRecordTest(WorkCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.kinds(), [("condition added", "P3", [("late todos must stand "
                                                                    "out")]),
-                                        ("check file added", OVERDUE, [])])
+                                        ("check file added", OVERDUE, []),
+                                        ("row added", "P3", []), ("row added", "P3", [])])
 
     def test_an_added_condition_s_check_never_ran_on_the_old_code(self):
         self.seal()
@@ -2841,6 +2848,216 @@ class ContractChangeRecordTest(WorkCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("condition P2, which the user approved, has no check and no Not "
                       "automatable row: never take away its last check", r.stdout)
+
+    def test_a_reason_covers_only_the_change_it_was_given_for(self):
+        # Coder #1 gives a reason for its change to the file; coder #2 changes
+        # it again and says nothing: the latest change shows no reason, the
+        # first reason only as history.
+        self.seal()
+        n = self.job("coder", "build")
+        self.edit("toBe(400)", "toBe(422)")
+        self.deviations(n, f"- check changed: `{DUE}` — a typo in the test name\n")
+        self.assertEqual(self.record(n, 1).returncode, 0)
+        n = self.job("coder", "correction", corrections_file="the review's")
+        self.edit("toBe(404)", "toBeTruthy()")
+        self.assertEqual(self.record(n).returncode, 0)
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import contract
+        (item,) = self.items()
+        self.assertEqual(contract.because(item), " — no reason given for the latest change "
+                         "(earlier: a typo in the test name (coder #1))")
+
+    def test_a_condition_line_covers_its_block_not_its_rows(self):
+        self.seal()
+        n = self.job("coder", "build")
+        self.plan_with("with the earliest first", "with the earliest first, always")
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text("\n".join(ln for ln in MANIFEST.splitlines()
+                                      if "sorts earliest first" not in ln) + "\n")
+        manifest.write_text(manifest.read_text().replace(
+            "## Not automatable\nNone.", "## Not automatable\n| # | Condition | Why no check "
+            "can drive it | Proxy a verifier can run |\n|---|---|---|---|\n| 2 | sorted | "
+            "the order is visual | none |"))
+        self.deviations(n, "- condition changed: P2 — fix a typo\n")
+        self.assertEqual(self.record(n, 1).returncode, 0)
+        reasons = {i["kind"]: [r["reason"] for r in i["reasons"]] for i in self.items()}
+        self.assertEqual(reasons["condition changed"], ["fix a typo"])
+        self.assertEqual(reasons["row removed"], [])
+        self.assertEqual(reasons["not automatable row added"], [])
+
+    def test_a_change_after_the_user_s_fix_says_so(self):
+        self.seal()
+        m = self.job("fixer", instruction="put P2 back as it was", stopped="x")
+        self.write(f"override/fixer-{m}.md", "# Fix report\n\n## Instruction\nx\n\n"
+                   "## Changed\n- `.auto-dev/PLAN.md` — P2\n\n## Proposal\nnone\n\n"
+                   "## Why not\nnone\n")
+        self.returned("fixer", m, next="FIXED", fix_report="x", changed="1")
+        self.assertEqual(self.cmd("record", "fixer", str(m)).returncode, 0)  # nothing moved
+        self.plan_with("with the earliest first", "with the earliest first, or none")
+        m = self.job("fixer", instruction="P2: or none", stopped="x")
+        self.plan_with("with the earliest first, or none", "with the earliest first")
+        self.returned("fixer", m, next="FIXED", fix_report="x", changed="1")
+        self.write(f"override/fixer-{m}.md", "# Fix report\n\n## Instruction\nx\n\n"
+                   "## Changed\n- `.auto-dev/PLAN.md` — P2\n\n## Proposal\nnone\n\n"
+                   "## Why not\nnone\n")
+        self.assertEqual(self.cmd("record", "fixer", str(m)).returncode, 0)
+        self.assertEqual(self.items(), [])  # put back as sealed
+        n = self.job("coder", "correction", corrections_file="the review's")
+        self.plan_with("with the earliest first", "with the latest first")
+        self.deviations(n, "- condition changed: P2 — reads better\n")
+        self.assertEqual(self.record(n, 1).returncode, 0)
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import contract
+        (item,) = self.items()
+        self.assertTrue(item["again"])
+        self.assertIn(" — changed again after the user put it back or changed it — reads "
+                      "better (coder #", contract.because(item))
+
+    def test_the_whole_diff_is_written_for_the_reviewer_and_hidden_lines_counted(self):
+        self.seal()
+        text = (self.worktree / DUE).read_text()
+        (self.worktree / DUE).write_text("".join(f"line {k}\n" for k in range(30)) + text)
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import contract
+        (item,) = self.items()
+        self.assertEqual((len(item["hunks"]), item["hidden"]), (12, 18))
+        self.assertIn(", 27 more)", contract.describe(item))  # 3 shown of 30
+        m = self.job("reviewer", scope="first", tree="x")
+        brief = (self.dir / "briefs" / f"reviewer-{m}.md").read_text()
+        self.assertIn("    … 18 more changed lines", brief)
+        self.assertIn(f"contract_diff: {self.dir / 'contract' / 'diff.md'}", brief)
+        seal = self.state()["tests_commits"][0]
+        self.assertTrue(seal["seal"])
+        self.assertIn(f"contract_seal: {seal['sha']}", brief)
+        whole = (self.dir / "contract" / "diff.md").read_text()
+        self.assertIn(f"--- a/{DUE}", whole)
+        self.assertIn("@@ -1,3 +1,33 @@", whole)
+        self.assertIn("+line 29", whole)
+
+    def test_a_line_ending_or_final_newline_change_says_so(self):
+        self.seal()
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import contract
+        text = (self.worktree / DUE).read_text()
+        (self.worktree / DUE).write_text(text.replace("\n", "\r\n"))
+        (item,) = self.items()
+        self.assertEqual(item["hunks"], ["(only its line endings changed)"])
+        (self.worktree / DUE).write_text(text.rstrip("\n"))
+        (item,) = self.items()
+        self.assertEqual(item["hunks"], ["(only the newline at its end changed)"])
+        self.assertIn("(only the newline at its end changed)", contract.describe(item))
+
+    def test_a_moved_file_shows_its_rows_that_moved_or_went(self):
+        self.seal()
+        moved = "src/due2.acceptance.test.ts"
+        (self.worktree / moved).write_text((self.worktree / DUE).read_text())
+        (self.worktree / DUE).unlink()
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text("\n".join(
+            ln.replace(DUE, moved) for ln in manifest.read_text().splitlines()
+            if "owner only" not in ln) + "\n")
+        kinds = [(i["kind"], i.get("id"), i.get("path")) for i in self.items()]
+        self.assertIn(("row removed", "PS1", DUE), kinds)
+        self.assertIn(("row added", "P1", moved), kinds)
+        self.assertIn(("row removed", "P1", DUE), kinds)
+
+    def test_a_lost_seal_fails_closed(self):
+        self.seal()
+        state = self.state()
+        del state["contract"]
+        self.write_state(state)
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import contract
+        with self.assertRaises(contract.ContractError):
+            contract.diff(self.state(), self.dir)
+        r = self.cmd("brief", "reviewer", "--set", "scope=first", "--set", "tree=x")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("lost its sealed copy", r.stdout + r.stderr)
+        # A run whose checks were committed before the seal existed says so.
+        for key in ("contract_stamp",):
+            state.pop(key, None)
+        for commit in state["tests_commits"]:
+            commit.pop("seal", None)
+        self.write_state(state)
+        (item,) = contract.diff(self.state(), self.dir)
+        self.assertIn("committed before auto-dev sealed the contract", contract.describe(item))
+
+    def test_context_and_assumptions_are_sealed(self):
+        self.seal()
+        self.plan_with("## Context\n", "## Context\nThe list is archived nightly.\n")
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import contract
+        (item,) = self.items()
+        self.assertEqual((item["kind"], item["id"]), ("plan section changed", "Context"))
+        self.assertIn("`+The list is archived nightly.`", contract.describe(item))
+
+    def test_the_tester_s_other_files_are_sealed_and_may_be_the_repo_s(self):
+        # A build file that registers the new check file is the repo's own:
+        # the tester may edit it, lists it, and the seal holds it.
+        registry = self.worktree / "tests.list"
+        registry.write_text("src/a.test.ts\n")
+        self.sh("git", "add", "tests.list", cwd=self.worktree)
+        self.sh("git", "commit", "-q", "-m", "the repo's test list", cwd=self.worktree)
+        base = self.state()["repo"]["base"]
+        self.sh("git", "push", "-q", "origin", f"HEAD:{base}", cwd=self.worktree)
+        self.sh("git", "fetch", "-q", "origin", cwd=self.worktree)
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text(MANIFEST + "\n## Other files\n- `tests.list` — registers the "
+                            "check files\n")
+        n = self.job("acceptance-tester", "write", scope="ALL CONDITIONS")
+        self.checks(DUE, "src/sort.acceptance.test.ts")
+        registry.write_text(f"src/a.test.ts\n{DUE}\n")
+        self.returned("acceptance-tester", n, next="WRITTEN", checks="4", ambiguous="none")
+        r = self.cmd("record", "acceptance-tester", str(n))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = self.cmd("commit-tests")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("tests.list", self.state()["tests_commits"][0]["paths"])
+        self.assertIn("tests.list", self.state()["contract"]["files"])
+        registry.write_text("src/a.test.ts\n")  # the registration taken out later
+        self.assertEqual([(i["kind"], i["path"]) for i in self.items()],
+                         [("check file changed", "tests.list")])
+
+    def test_the_description_lists_every_kind_of_change_a_gate_does(self):
+        # Whatever a gate lists, the description lists: here a condition
+        # removed, a tier lowered, an unparsed line, a Context change, a row
+        # and a Not automatable row, and an edit to the sealed copy, with or
+        # without the coder's evidence.
+        self.seal()
+        text = (self.dir / "PLAN.md").read_text()
+        start = text.index("2. The list sorts")
+        text = text[:start] + text[text.index("## Assumptions"):]
+        text = text.replace("Risk: high", "Risk: standard").replace(
+            "## Context\n", "## Context\nArchived todos too.\n").replace(
+            "## Assumptions", "One more line.\n\n## Assumptions", 1)
+        (self.dir / "PLAN.md").write_text(text)
+        manifest = self.dir / "acceptance" / "MANIFEST.md"
+        manifest.write_text(MANIFEST.replace("| failed: unsorted |", "| failed: wrong |")
+                            .replace("## Not automatable\nNone.",
+                                     "## Not automatable\n| # | Condition | Why no check "
+                                     "can drive it | Proxy a verifier can run |\n"
+                                     "|---|---|---|---|\n| 1 | shown | visual | none |"))
+        state = self.state()
+        state["contract"]["rest"] += " "
+        self.write_state(state)
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import cmd_pr, contract
+        items = contract.with_reasons(self.state(), self.dir)
+        kinds = {i["kind"] for i in items}
+        self.assertTrue({"sealed copy edited", "condition removed", "conditions text changed",
+                         "plan section changed", "lowered", "row changed",
+                         "not automatable row added"} <= kinds, kinds)
+        for build in ("verified", "not verified"):
+            with self.subTest(build=build):
+                body = cmd_pr.Body()
+                if build == "verified":
+                    cmd_pr.contract_section(body, items)
+                else:
+                    cmd_pr.not_verified(body, [], [], "", "abc", self.worktree, items)
+                shown = body.render()[0]
+                for i in items:
+                    self.assertIn(contract.describe(i), shown)
+                self.assertIn("— no reason given", shown)
 
     def test_check_artifact_notes_a_contract_line_with_no_reason(self):
         path = self.write("deviations/coder-1.md",

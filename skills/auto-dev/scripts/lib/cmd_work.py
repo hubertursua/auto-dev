@@ -77,9 +77,10 @@ record <worker> <n>
     here (lib/contract.py). Its return is refused only when an approved
     condition is left with no check, or a condition it added leaves a gap in
     MANIFEST.md (check-manifest's rules: its checks' Base run reads `not run
-    (added during the build)`); whatever its status. The planner's, the
-    tester's and the fixer's results note each contract change they made,
-    with who and why (state's contract_log; the fixer's as kept).
+    (added during the build)`); whatever its status. Each contract worker's
+    result (the coder's too) notes each contract change it moved, with its
+    new digest, who and why (state's contract_log, the coder's reasons from
+    its deviations lines; the fixer's as kept): shown, never enforced here.
     A required-changes file that reaches the coder unedited (the reviewer's,
     the triager's) must follow its template.
     The planner's result must agree with PLAN.md (its size check and its
@@ -95,7 +96,7 @@ record <worker> <n>
     Such a worker's return is refused, whatever its status, when PLAN.md
     changed since its brief. The coder's deviations from the plan
     (deviations/coder-<n>.md, counted by `deviations`): the count must match
-    the file's list lines, and each contract line gives its reason.
+    the file's list lines (its contract lines among them).
     A fixer's return is refused when its status is not ok but its `next` is
     FIXED; for FIXED, its report names every path it changed, the run's
     settings in state.json as `.auto-dev/state.json`.
@@ -135,8 +136,8 @@ check-artifact <file>
     running system), CODE_REVIEW.md, SECURITY_REVIEW.md, lint/<CHECK>.md, a
     required-changes file (corrections.md, triage/*.md), a spec-problems file
     (spec-problems/<worker>-<n>.md, held to the run's PLAN.md), the coder's
-    deviations (deviations/coder-<n>.md: a contract line gives its reason and
-    names a check file or a condition the run's PLAN.md has), or a
+    deviations (deviations/coder-<n>.md: a contract line is noted when it
+    gives no reason, or names a condition the run's PLAN.md lacks), or a
     returns/*.json file.
     Exit: 0 it follows the template; 1 problems (each printed).
 
@@ -180,11 +181,12 @@ VERDICTS = {"met", "partial", "unmet", "manual"}
 # The workers that judge against PLAN.md and may report a criterion wrong or
 # missing (spec-problems/<worker>-<n>.md); they never edit PLAN.md.
 SPEC_JUDGES = ("reviewer", "triager")
-# The workers besides the coder that may change the contract after the seal:
-# the planner and the tester (a plan revision), and the fixer (the user's
-# words). Their brief notes the diff, so each change they make is shown with
-# who made it and why (lib/contract.py); the coder gives its own reasons.
-CONTRACT_WORKERS = ("planner", "acceptance-tester", "fixer")
+# The workers that may change the contract after the seal: the coder, the
+# planner and the tester (a plan revision), and the fixer (the user's words).
+# Their brief notes the diff, so each change they make is shown with who made
+# it and why, bound to that change (lib/contract.py): the coder's reasons are
+# its deviations lines, the others' come from their brief.
+CONTRACT_WORKERS = ("coder", "planner", "acceptance-tester", "fixer")
 # The planner's keys `next` acts on, compared word for word.
 PLANNER_VALUES = {"reading": {"none", "tester", "other"},
                   "entry_points_changed": {"none", "yes", "no"}}
@@ -238,10 +240,12 @@ def tester_issues(state, ad):
 
 
 def tester_tree_issues(state, ad, nxt, n):
-    """The tester changes only the check files MANIFEST.md names, and in write
-    mode writes them as files of their own: never into a file the repo has
-    (a test file or a source file), since a sealed check file is compared
-    whole from then on (lib/contract.py)."""
+    """The tester changes only the files MANIFEST.md names (its check files
+    and its Other files), and in write mode writes the check files as files
+    of their own: never into a file the repo has (a test file or a source
+    file), since a sealed check file is compared whole from then on
+    (lib/contract.py). An Other file may be one the repo has: a build or
+    manifest file that registers a test file, say."""
     wt = state["worktree"]
     checks = check_files(ad)
     issues = []
@@ -249,7 +253,11 @@ def tester_tree_issues(state, ad, nxt, n):
                    if b["worker"] == "acceptance-tester" and b["n"] == n), {})
     if nxt == "WRITTEN":
         base = base_commit(wt, state["repo"]["base"]) or "HEAD"
-        for rel in checks:
+        try:
+            rows, _ = art.manifest(Path(ad) / "acceptance" / "MANIFEST.md")
+        except art.ArtifactError:
+            rows = []
+        for rel in sorted(test_names(rows)):  # a file it registers a check in may exist
             try:
                 tree_guard.git(wt, "cat-file", "-e", f"{base}:{rel}")
             except Fail:
@@ -288,13 +296,15 @@ def tester_untouched_issues(state, ad, n):
 
 
 def check_files(ad):
-    """The files MANIFEST.md says hold acceptance checks, sorted; [] when it
-    can't be read."""
+    """The files MANIFEST.md names, sorted: those that hold acceptance checks,
+    and the other files the tester wrote or edited for them (its `## Other
+    files`: a fixture, a helper, a build file that registers a test file);
+    [] when it can't be read. The tests commit holds exactly these."""
     try:
         rows, _ = art.manifest(Path(ad) / "acceptance" / "MANIFEST.md")
     except art.ArtifactError:
         return []
-    return sorted(test_names(rows))
+    return sorted(set(test_names(rows)) | set(contract.other_files(ad)))
 
 
 def check_snapshot(state, ad):
@@ -464,6 +474,8 @@ def auto_values(worker, n, state, ad, mode):
         "fix_report": str(ad / overrides.FIX_DIR / f"fixer-{n}.md"),
         # Only the reviewer's brief names it: the diff reads every check file.
         "contract_changes": changes_text(state, ad) if worker == "reviewer" else "none",
+        "contract_diff": str(ad / contract.DIFF_FILE),
+        "contract_seal": contract.seal_commit(state) or "none",
         "contract_kept": contract.kept_text(state),
     }
     return values
@@ -473,7 +485,8 @@ def changes_text(state, ad):
     """The reviewer's contract_changes slot (lib/contract.py). A diff that
     can't be read is never shown as no change: the brief can't be written."""
     try:
-        return contract.brief_text(contract.with_reasons(state, ad))
+        items = contract.with_reasons(state, ad)
+        return contract.brief_text(items, contract.write_full_diff(ad, items))
     except contract.ContractError as exc:
         raise Fail(f"cannot compare the contract with the sealed copy: {exc}", CANNOT_RUN,
                    "ERROR") from None
@@ -923,10 +936,10 @@ def derive(worker, data, ad, state, n):
                           "FIXED only with status ok, once you carried out the whole "
                           "instruction; stopped part way, return blocked with next "
                           "none (what you changed is put back) and say why")
-    # Whatever the status: a coder never leaves a committed check's line or a
-    # condition changed without its reason (the next coder's brief would count
-    # it as its own), and a tester that wrote nothing it returns leaves the
-    # tree as it found it.
+    # Whatever the status: a coder never leaves an approved condition with no
+    # check, nor a condition it added with a gap (its contract changes are
+    # shown, not refused), and a tester that wrote nothing it returns leaves
+    # the tree as it found it.
     if worker == "coder":
         issues += contract_issues(state, ad, n, issued)
     if worker == "acceptance-tester" and (data.get("status") != "ok" or
@@ -1044,9 +1057,9 @@ def deviation_issues(data, ad, n):
         return [f"deviations is {count} but {path} does not exist"]
     if found != count:
         return [(f"deviations is {count} but {path.name} lists {found} deviation line(s) "
-                 "(`- step <n>: …`, `- new step: …` and the contract's `- check changed: "
-                 "…` and `- condition …: …` lines all count)")]
-    return []  # contract_issues checks the contract lines, whatever the status
+                 "(`- step <n>: …`, `- new step: …` and the contract's reason lines "
+                 "all count)")]
+    return []  # the contract lines give reasons only: shown, never enforced here
 
 
 def written_files(worker, data, ad, state, n):

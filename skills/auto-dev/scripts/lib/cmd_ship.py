@@ -424,8 +424,8 @@ def make_commit(args, state):
     # re-running them would not undo it.
     broken = changed_checks(state)
     if broken:
-        raise Fail("the committed acceptance checks changed before the contract was "
-                   "sealed (the seal comes with the first tests commit): "
+        raise Fail("the committed acceptance checks changed in a run that predates the "
+                   "contract's seal, where no gate can show the change: "
                    + ", ".join(broken), FAILED, "CHECKS-CHANGED")
     code, detail = check_fresh(wt, ad, *fresh_phase(state))
     if code != 0:
@@ -462,14 +462,19 @@ def make_commit(args, state):
 
 def changed_checks(state):
     """The committed acceptance checks' lines changed or removed in the
-    worktree before the contract is sealed, as `path:line` (`path` for a file
-    that is gone). Once sealed, a change to a check is never refused here:
-    the gates, the PR description and the reviewer show and judge it
-    (lib/contract.py)."""
-    from . import protected
+    worktree of a run whose checks were committed before the contract's seal
+    existed (where no gate can show the change), as `path:line` (`path` for
+    a file that is gone). Once sealed, a change to a check is never refused
+    here: the gates, the PR description and the reviewer show and judge it
+    (lib/contract.py). A seal that is missing where one was made is exit 2."""
+    from . import contract, protected
     shas = [c["sha"] for c in state.get("tests_commits") or []]
     if not shas or state.get("contract"):
         return []
+    if state.get("contract_stamp") or contract.seal_commit(state):
+        raise Fail("state.json has lost its sealed copy of the contract (`contract`): "
+                   "the changes to the checks can't be shown, so nothing is committed",
+                   CANNOT_RUN, "ERROR")
     try:
         return protected.locations(state["worktree"], shas)
     except protected.GuardError as exc:

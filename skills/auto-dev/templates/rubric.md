@@ -171,13 +171,17 @@ person must check) is no finding.
 The coder may change the contract when the build shows it wrong; so may a
 plan revision, and the user through the fixer. Nothing refuses a change: the
 run seals a copy of the contract when the checks are committed, lists every
-difference from it (a condition changed, added or removed, a check file
+difference from it (a condition changed, added or removed, PLAN.md's
+other condition lines, Context or Assumptions changed, a sealed file
 changed, added, removed or moved, a MANIFEST.md row, `Risk:` or `Review
-effort:` lowered) with every reason given, and the reviewer enforces it.
+effort:` lowered) with the reasons given for it as it is now, and the
+reviewer enforces it. Read the whole diff the brief names, not only its
+bounded list.
 Judge each as a reader who didn't write the code, against the ticket and the
 plan the user approved. It is a **contract** finding, must-fix, when:
 
-- no reason is given for it;
+- no reason is given for it as it is now (an earlier reason covers only
+  the change it was given for);
 - a check is made weaker than what its condition asks: a wrong
   implementation of the condition would now pass it (an assertion loosened
   or dropped, the Example's or Edge's values swapped for easier ones, a

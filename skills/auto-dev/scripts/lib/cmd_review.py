@@ -567,7 +567,7 @@ def pr_summary(state, ad, args, reviewed=True):
                        + ", ".join(gate_entries))
     # The contract is the user's: each change made to it since the seal comes
     # before everything else, for the user to accept or reverse.
-    for item in contract.shown(contract_items(state, ad)):
+    for item in contract_items(state, ad):
         view.decide(contract.gate_line(item))
     for item in deviation_lines(state, ad, items=True):
         view.decide(f"The coder built it differently from the plan you approved: {item}")
@@ -671,7 +671,7 @@ def main_summary(state, ad, args):
     # A contract change the ready-for-review gate never showed (made since,
     # say from a PR comment) is the user's to decide here, first.
     seen = state.get("contract_seen") or {}
-    changes = contract.shown(contract_items(state, ad))
+    changes = contract_items(state, ad)
     for item in changes:
         if seen.get(item["key"]) != item["digest"]:
             view.decide("Made since the ready-for-review gate: " + contract.gate_line(item))

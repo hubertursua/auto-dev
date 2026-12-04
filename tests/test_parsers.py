@@ -229,9 +229,11 @@ class ContractLineTest(unittest.TestCase):
 
     def test_a_check_file_s_change_shows_as_its_lines(self):
         old = "a\nb\nc\n"
-        self.assertEqual(self.contract.hunks(old, "a\nB\nc\n"), ["-b", "+B"])
+        self.assertEqual(self.contract.hunks(old, "a\nB\nc\n"), (["-b", "+B"], 0))
+        # What is left out is counted from every changed line, not the shown.
         many = self.contract.hunks("", "\n".join(str(i) for i in range(20)), limit=3)
-        self.assertEqual(many, ["+0", "+1", "+2", "… 17 more changed lines"])
+        self.assertEqual(many, (["+0", "+1", "+2"], 17))
+        self.assertEqual(self.contract.lines_note(*many), "`+0` · `+1` · `+2`, 17 more")
 
 
 def art_module():

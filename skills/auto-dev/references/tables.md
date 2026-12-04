@@ -195,9 +195,11 @@ what they said, then run `next`.
 The ready-for-review gate lists first, before any other decision, each change
 to the contract since the checks were sealed (a diff against the copy
 state.json keeps, which never changes afterwards): each condition changed,
-added or removed, each check file changed, added, removed or moved, each
-MANIFEST.md row, a lowered `Risk:` or `Review effort:`, and an edit to the
-sealed copy itself, each with every reason given (or "no reason given").
+added or removed, PLAN.md's other condition lines, Context or Assumptions
+changed, each sealed file changed, added, removed or moved, each MANIFEST.md
+row (Not automatable ones too), a lowered `Risk:` or `Review effort:`, and an
+edit to the sealed copy itself, each with the reasons given for it as it is
+now (or "no reason given", or "no reason given for the latest change").
 Going on accepts them; to reverse one, the user answers Fix these first
 naming it, and the fixer puts it back as sealed, which drops it from the list
 (what the fixer changed is noted as the user's, and the reviewer treats the

@@ -167,33 +167,28 @@ inventory rows it touches, since line numbers move.
    - Today the coder can't touch a check or a condition, has no channel to
      report one, and the run stops (stop 9 at the gate, or stop 20 when a later
      worker finds a spec problem).
-         - As built (visibility first): the first tests commit seals a copy of
+   - As built (visibility first): the first tests commit seals a copy of
      the contract in state.json's `contract` that never changes afterwards:
-     each condition's whole block and the rest of those sections, `Risk:`
-     and `Review effort:`, every MANIFEST.md row, and each check file's
-     bytes (`lib/contract.py`). The acceptance tester writes its checks in
-     files of their own, so each is sealed whole. Every difference from the
-     copy is a contract change: a condition added, changed or removed, a
-     tier lowered, a check file changed, added, removed or moved (a rename
-     shows its real edit), a row. Each is shown with every reason given (the
-     coder's deviations lines, read leniently; a planner's or tester's
-     brief; the user's words to the fixer) at the gates (the ready-for-review
-     gate first, the main gate those made since), in the PR description and
-     in the reviewer's brief. No script refuses a contract change: the
-     reviewer raises a `contract` must-fix for one with no reason given or
-     one that weakens the ask, and the user accepts it or has it put back.
-     `record` refuses only an approved condition left with no check, or an
-     added condition with a check-manifest gap; a file the diff can't read
-     stops the reader that needs it (exit 2). The stamp catches an
-     accidental edit to the sealed copy and the gates name it.
-     The gates, the PR body and the reviewer's `contract_changes` all show
-     the diff with its reasons; the main gate asks about a change made since
-     the ready-for-review gate. The new must-fix category `contract`
-     replaces `acceptance-check` and goes to the coder, as do PR comments on
-     a check; the tester's repair mode stays only for entry points a plan
-     revision changed, and the STANDS stop (21) is gone. The reviewer's own
-     spec problems still stop the run (stop 20): moving them to the gate is
-     item 9's.
+     each condition's whole block and the rest of those sections, Context
+     and Assumptions, `Risk:` and `Review effort:`, every MANIFEST.md row,
+     and the bytes of every file that commit holds (the check files, in
+     files of their own, and the tester's Other files: fixtures, helpers, a
+     build file that registers a check). The build-plan sections and a
+     helper the repo already had are not sealed. Every difference from the
+     copy is a contract change, shown with the reasons bound to it (each
+     worker's result logs the items it moved with their new digest: the
+     coder's deviations lines, a planner's or tester's brief, the user's
+     words to the fixer; a later change with none shows "no reason given
+     for the latest change") at the gates (the ready-for-review gate first,
+     the main gate those made since), in the PR description (every kind)
+     and in the reviewer's brief, which names the whole unbounded diff
+     (contract/diff.md) and the sealing commit. No script refuses a
+     contract change: the reviewer raises a `contract` must-fix for one with
+     no reason given or one that weakens the ask, and the user accepts it or
+     has it put back. `record` refuses only an approved condition left with
+     no check, or an added condition with a check-manifest gap. A file the
+     diff can't read, or a lost seal, stops the reader that needs it (exit
+     2); the stamp catches an accidental edit to the sealed copy.
 4. **B6: the fixer's consent.** `NEEDS_CONSENT` only for PLAN.md conditions,
    acceptance checks, dependencies and CI. Changes to the repo's tooling or
    another module it makes and lists in its report, where the ready-for-review

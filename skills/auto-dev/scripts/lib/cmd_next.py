@@ -1838,8 +1838,9 @@ def gate_question(c, gate, answers, rule):
         c.quiet = True
     if gate == "ready" and not c.readonly:
         # The contract changes this gate shows: the main gate names any since.
-        seen = {i["key"]: i["digest"]
-                for i in contract.shown(cmd_review.contract_items(c.state, c.ad))}
+        items = cmd_review.contract_items(c.state, c.ad)
+        contract.write_full_diff(c.ad, items)  # what the gate lists, every line of it
+        seen = {i["key"]: i["digest"] for i in items}
         if c.state.get("contract_seen") != seen:
             c.state["contract_seen"] = seen
             c.quiet = True

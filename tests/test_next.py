@@ -2638,7 +2638,9 @@ class ShipTest(NextCase):
         self.review_clean()
         self.refresh_body()
         self.mark_ready()
-        self.assertEqual(len(self.state()["contract_seen"]), 4)
+        # P3 added, its check file added and its row, and the due file changed.
+        self.assertEqual(len(self.state()["contract_seen"]), 5)
+        self.assertTrue((self.dir / "contract" / "diff.md").is_file())
         blockers, _ = self.triage_files()
         self.expect("triager", "TRIAGED", blockers="1", acceptance_checks="0",
                     triage_file=str(blockers), checks_file="none")
@@ -2864,6 +2866,28 @@ class ShipTest(NextCase):
         r = self.autodev("commit", "--message", "feat: x", "--dir", self.dir)
         self.assertNotIn("CHECKS-CHANGED", r.stdout + r.stderr)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_commit_fails_closed_when_the_seal_is_lost_and_names_a_pre_seal_run(self):
+        self.ship_ready()
+        (self.worktree / "src" / "due.acceptance.test.ts").write_text("test, weakened\n")
+        self.lint()
+        self.spec_eval()
+        path = self.dir / "state.json"
+        state = json.loads(path.read_text())
+        del state["contract"]
+        path.write_text(json.dumps(state))
+        r = self.autodev("commit", "--message", "feat: x", "--dir", self.dir)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("lost its sealed copy", r.stdout + r.stderr)
+        # A run from before the seal existed: no gate can show the change, so
+        # `commit` still refuses it, and says why.
+        state.pop("contract_stamp", None)
+        for commit in state["tests_commits"]:
+            commit.pop("seal", None)
+        path.write_text(json.dumps(state))
+        r = self.autodev("commit", "--message", "feat: x", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("predates the contract's seal", r.stdout + r.stderr)
 
     def test_a_file_the_running_app_left_stops_the_run_before_a_commit(self):
         self.ship_ready()

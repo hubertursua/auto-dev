@@ -103,9 +103,13 @@
         "Kind": "fail-to-pass",
         "Level": "integration"
       }
-    ]
+    ],
+    "sections": {
+      "Assumptions": "- none",
+      "Context": "Todos have no due dates."
+    }
   },
-  "contract_stamp": "3ddd5078c50dc99716f24c3c4e4f1534d5b41bf60e613e576e8e8605ed9b84f2",
+  "contract_stamp": "0c87a3516c336cb3c28c1507c1b4e1aac36da4cafeda56c11892b299800fb353",
   "created": "2026-10-20T02:04:32+00:00",
   "events": 10,
   "gate_codes": {
@@ -276,6 +280,7 @@
         "src/due.acceptance.test.ts",
         "src/sort.acceptance.test.ts"
       ],
+      "seal": true,
       "sha": "<tests-commit>"
     }
   ],

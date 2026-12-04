@@ -121,21 +121,27 @@ Then do the two reviews in this order, each ending with its report written.
    correctness finding on the code that fails it, and an integrity finding it
    leaves Unjustified is a `tests` finding on that test.
    Then judge the contract. The run sealed a copy of it when the checks
-   were committed, and lists every difference from that copy: a condition
-   changed, added or removed, a check file changed, added, removed or
-   moved, a MANIFEST.md row, `Risk:` or `Review effort:` lowered. The coder
-   changes it when the build shows it wrong, a plan revision (the planner,
-   the tester) may too, and the user may through the fixer; nothing refuses
-   any of it, so you are the reader who enforces it, as the rubric's _The
-   coder's contract changes_ says. The changes, each with every reason
-   given for it:
+   were committed (commit {{contract_seal}}), and lists every difference
+   from that copy: a condition changed, added or removed, PLAN.md's other
+   condition lines, Context or Assumptions changed, `Risk:` or `Review
+   effort:` lowered, a sealed file changed, added, removed or moved, a
+   MANIFEST.md row. The coder changes it when the build shows it wrong, a
+   plan revision (the planner, the tester) may too, and the user may
+   through the fixer; nothing refuses any of it, so you are the reader who
+   enforces it, as the rubric's _The coder's contract changes_ says. The
+   changes, each with the reasons given for it as it is now:
    {{contract_changes}}
+   That list is bounded. Read every line of every change in
+   {{contract_diff}}, whole, before you judge one: a shortened view hides
+   what a weakened check can turn on. `git -C {{worktree}} diff
+   {{contract_seal}} -- <path>` shows a sealed file's change too.
    What the user changed or put back through the fixer, with their words:
    {{contract_kept}}
-   A change with no reason given, a check made weaker than what its
-   condition asks, a condition changed to fit the code rather than the ask,
-   an approved condition removed, `Risk:` or `Review effort:` lowered, an
-   addition outside the task's scope, or a change to something the user
+   A change with no reason given for it as it is now (an earlier reason
+   covers only the change it was given for), a check made weaker than what
+   its condition asks, a condition changed to fit the code rather than the
+   ask, an approved condition removed, `Risk:` or `Review effort:` lowered,
+   an addition outside the task's scope, or a change to something the user
    settled is a `contract` finding, and so is an acceptance check still
    wrong (it asserts what PLAN.md does not say, or can't fail when its
    condition is unmet). A change you find right, with its reason, is no

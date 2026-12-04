@@ -464,10 +464,12 @@ build around it, and say why. When the checks were committed the run kept a
 sealed copy of the contract in {{artifact_dir}}/state.json (never edit
 state.json), and every difference from it is shown to the reviewer and, first,
 to the user at the ready-for-review gate: each condition changed, added or
-removed, each check file changed (any line of it), added, removed or moved,
-each MANIFEST.md row, `Risk:` and `Review effort:` lowered. Nothing refuses a
+removed, PLAN.md's Context, Assumptions and other condition lines, each
+sealed file changed (any line of it), added, removed or moved, each
+MANIFEST.md row, `Risk:` and `Review effort:` lowered. Nothing refuses a
 change; the reviewer raises a must-fix for one with no reason given, or one
-that weakens what the task needs.
+that weakens what the task needs. A reason covers the change you made when
+you gave it: when you change the same thing again, give it again.
 
 - **A check is wrong, its condition right** (it asserts what the condition
   doesn't say, or can't fail when the condition is unmet): change the check
@@ -492,13 +494,18 @@ that weakens what the task needs.
   the reason: `- condition changed: <id> — <why>`.
 
 Each reason line goes in {{deviations_file}}, with the deviations below. A
-change you later find wrong you put back as it was sealed: it then drops
-out. Change the contract only for what the build shows, never to get wrong
+check line covers its file and its MANIFEST.md rows; a condition line its
+block only. For a Not automatable row: `- not automatable changed: <id> —
+<why>`; for Context, Assumptions or a raised tier: `- plan changed:
+<Context | Assumptions | Risk | Review effort> — <why>`. A change you later
+find wrong you put back as it was sealed: it then drops out. Change the contract only for what the build shows, never to get wrong
 code past a check. Never remove a condition the user approved: change it.
 Never lower `Risk:` or `Review effort:`, and never take away an approved
 condition's last check (`record` refuses that). What the user changed or put
 back through the fixer is theirs: build to it, and change none of it
-({{contract_kept}}). PLAN.md's Assumptions are not compared: keep them true.
+({{contract_kept}}). PLAN.md's build steps (Files, Design, Build sequence,
+Test plan, Migrations / config) are not compared: your deviations cover
+them.
 
 ## Deviations from the plan
 

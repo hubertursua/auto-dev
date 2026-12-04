@@ -95,24 +95,30 @@ longer used).
   PLAN.md's conditions and MANIFEST.md's rows: it changes an acceptance check
   the build shows wrong (or removes it), adds a condition for a gap (its
   checks' Base run reads `not run (added during the build)`), and changes a
-      wrong condition, and the run doesn't stop for any of these. The
+  wrong condition, and the run doesn't stop for any of these. The
   acceptance tester now writes its checks in test files of their own (never
-  added to a test file the repo has, never inside a source file), and the
-  coder writes its own tests anywhere but those files. The first tests
-  commit seals a copy of the contract in state.json's new `contract`, which
-  never changes afterwards (each condition's block, the risk tier and review
-  effort, every MANIFEST.md row, each check file's bytes), with a stamp that
-  catches an accidental edit; `commit-tests` exits 2 when it can't read what
-  it seals. Every difference from it is shown, with every reason given (the
-  coder's ``- check changed: `<path>` — <why>``, `- check added:`, `- check
-  removed:`, `- condition added:` or `- condition changed:` lines, read
-  leniently; a plan revision's direction; your words to the fixer), at the
-  gates, in the PR description and to the reviewer, who raises a must-fix
-  for a change with no reason or one that weakens the ask. Nothing refuses a
+    added to a test file the repo has, never inside a source file; a build or
+  manifest file that registers one, and its fixtures, go under MANIFEST.md's
+  new `## Other files`), and the coder writes its own tests anywhere but
+  those files. The first tests commit seals a copy of the contract in
+  state.json's new `contract`, which never changes afterwards (each
+  condition's block, Context and Assumptions, the risk tier and review
+  effort, every MANIFEST.md row, the bytes of every file that commit holds),
+  with a stamp that catches an accidental edit; `commit-tests` exits 2 when
+  it can't read what it seals. Every difference from it is shown, with the
+  reasons given for it as it is now (the coder's ``- check changed: `<path>`
+  — <why>``, `- check added:`, `- check removed:`, `- condition added:`,
+  `- condition changed:`, `- not automatable changed:` or `- plan
+  changed:` lines, read leniently; a plan revision's direction; your words
+  to the fixer), at the gates, in the PR description and to the reviewer,
+  whose brief names the whole diff (`.auto-dev/contract/diff.md`) and the
+  sealing commit, and who raises a must-fix for a change with no reason or
+  one that weakens the ask. Nothing refuses a
   contract change: `record` refuses only an approved condition left with no
   check, or an added condition whose checks leave a gap. The
   ready-for-review gate lists every change first, for you to accept or
-  reverse with *Fix these first* (what the fixer restores is kept as yours),
+    have put back with *Fix these first* (the fixer's change is noted as
+  yours),
   and the main gate asks about one made since. The review's must-fix
   category `contract` replaces `acceptance-check` and goes to the coder, as
   do PR comments about a check: the acceptance tester's repair mode now only

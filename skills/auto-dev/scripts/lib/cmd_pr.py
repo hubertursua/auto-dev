@@ -142,6 +142,7 @@ H_ACCEPTANCE, H_GATE, H_REVIEW = ("### Acceptance conditions", "### Quality gate
 H_PERSON, H_CHANGES, H_STRENGTH = ("#### Checks for a person", "#### Changes to tests",
                                    "#### Test strength")
 H_OVERRIDES, H_ASSUMPTIONS = "### Overrides by the user", "### Assumptions to check"
+H_CONTRACT = "#### Changes to the contract"
 NOT_REVIEWED = [("Not reviewed yet. This draft opened as soon as the build passed its "
                  "checks, so CI runs"),
                 ("while the review runs; this section is updated when it "
@@ -378,7 +379,7 @@ def evidence(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
     body.text(EVIDENCE_OPEN)
     body.text(H_ACCEPTANCE)
     if ev is None:
-        not_verified(body, conditions, rows, url, sha, wt)
+        not_verified(body, conditions, rows, url, sha, wt, contract_items(state, ad))
     else:
         verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows, ev,
                  old, cut, running)
@@ -1032,16 +1033,15 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
     # (lib/contract.py), as the gates show them: the check files changed,
     # removed or added under Changes to tests and beside each check, a
     # condition added or changed beside it.
-    try:
-        diff = contract.with_reasons(state, ad)
-    except contract.ContractError as exc:
-        raise Fail(f"cannot compare the contract with the sealed copy: {exc}",
-                   CANNOT_RUN, "ERROR") from None
+    diff = contract_items(state, ad)
     changes = [i for i in diff if i["kind"] in contract.FILE_KINDS]
     excused = [r for r in ev["integrity"] if contract.excuses(r, diff)]
     for line in acceptance_summary(state, conditions, verdicts, ev, person, unseen,
                                    changes, excused):
         body.text(line)
+    if diff:
+        body.text(f"- **Changes to the contract:** {plural(len(diff), 'change')} since the "
+                  "tests were written, each listed with its reason in the details")
     body.text("")
     body.text(DETAILS_OUTER.format(what="how each requirement was checked, with the "
                                    "tests and their output"))
@@ -1108,6 +1108,7 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
         for line in unseen:
             body.text(line)
         body.text("")
+    contract_section(body, diff)
     body.text(H_CHANGES)
     quoted_lines(body, test_changes(ev, url, sha, cut, wt, changes, excused))
     body.text("")
@@ -1179,9 +1180,42 @@ def acceptance_summary(state, conditions, verdicts, ev, person, unseen, changes=
     return lines
 
 
-def not_verified(body, conditions, rows, url, sha, wt):
+def contract_items(state, ad):
+    """The contract's changes since the seal, with their reasons
+    (lib/contract.py); a comparison that can't be read is exit 2, never no
+    change."""
+    try:
+        return contract.with_reasons(state, ad)
+    except contract.ContractError as exc:
+        raise Fail(f"cannot compare the contract with the sealed copy: {exc}",
+                   CANNOT_RUN, "ERROR") from None
+
+
+def contract_section(body, items):
+    """Changes to the contract: every change the gates list, each with its
+    reasons and its changed lines (bounded), in the workers' own words, so
+    inside a quoted region."""
+    body.text(H_CONTRACT)
+    if not items:
+        body.text("None: the requirements and their tests are as they were before the "
+                  "code was written.")
+        body.text("")
+        return
+    lines = []
+    for i in items:
+        lines.append(f"- {contract.describe(i)}{contract.because(i)}")
+        shown, hidden = contract.bounded(i)
+        if shown:
+            lines += ["", "  ```diff"] + [f"  {h}" for h in shown] + (
+                [f"  … {hidden} more changed lines"] if hidden else []) + ["  ```", ""]
+    quoted_lines(body, lines)
+    body.text("")
+
+
+def not_verified(body, conditions, rows, url, sha, wt, items=()):
     """The acceptance section with no SPEC_EVAL.md yet: each
-    condition is listed unchecked, with the tests committed for it."""
+    condition is listed unchecked, with the tests committed for it, and the
+    contract's changes since the seal."""
     body.text(f"- **Requirements:** {plural(len(conditions), 'requirement')}, not verified "
               "yet; the details list the tests written for each")
     body.text("")
@@ -1204,6 +1238,7 @@ def not_verified(body, conditions, rows, url, sha, wt):
                       f"({link(url, sha, path, test_line(wt, path, name))})")
         body.unquote(start)
     body.text("")
+    contract_section(body, list(items))
     for heading in (H_PERSON, H_CHANGES, H_STRENGTH):
         body.text(heading)
         body.text("Not checked yet: the coder's results fill this in.")

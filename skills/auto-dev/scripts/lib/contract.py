@@ -2,50 +2,72 @@
 the people who judge them: found by a diff against a sealed copy, never from
 what a worker says it changed, and never refused by a script. The reviewer
 judges each one (templates/rubric.md, _The coder's contract changes_), and
-the gates show each one to the user, who accepts it or has it put back.
+the gates and the PR description show each one to the user, who accepts it
+or has it put back.
 
 The seal. When the acceptance checks are first committed (`commit-tests`),
 state.json's `contract` keeps a copy that never changes afterwards: each
 PLAN.md condition's whole block (its item line and every line under it), the
-rest of the Conditions and Security/Compliance sections, `Risk:` and `Review
-effort:`, every MANIFEST.md row (Not automatable ones too), and each check
-file's bytes (their sha256, and their text, decoded with replacement
-characters, for display). A seal that can't read something fails (exit 2),
-never seals part. Workers are told never to edit state.json; the scripts
-keep a stamp of the copy (`contract_stamp`), which catches an accidental
-edit (shown at the gates), not a worker set on forging it.
+rest of the Conditions and Security/Compliance sections, the Context and
+Assumptions sections, `Risk:` and `Review effort:`, every MANIFEST.md row
+(Not automatable ones too), and the bytes of every file that commit holds
+(the check files, and the other files the tester wrote or edited for them,
+which MANIFEST.md lists under Other files: a fixture, a helper, a build file
+that registers a test file), as their sha256 and their text, decoded with
+replacement characters, for display. PLAN.md's build steps (Files, Design,
+Build sequence, Test plan, Migrations / config) are not sealed: the coder's
+deviations cover them. Nor is a helper the repo already had that a check
+imports. A seal that can't read something fails (exit 2), never seals part,
+and its tests commit is marked `seal`. Workers are told never to edit
+state.json; the scripts keep a stamp of the copy (`contract_stamp`), which
+catches an accidental edit (shown at the gates), not a worker set on forging
+it.
 
 The diff (`diff`): the files now against the sealed copy, always and only.
   - A condition added, changed (its old and new block) or removed; any other
-    line of those sections changed; `Risk:` or `Review effort:` lowered.
-  - A check file changed (its changed lines, bounded), removed, added, or
-    moved: a sealed file whose rows now name another path is compared with
-    that path's text, so a rename shows the real edit.
-  - A MANIFEST.md row added, changed or removed (beside a check file that
-    only changed), a Not automatable row added or removed.
+    line of those sections; a change to Context or Assumptions; `Risk:` or
+    `Review effort:` lowered.
+  - A sealed file changed (its changed lines), removed, added, or moved: a
+    sealed check file whose rows now name another path is compared with that
+    path's text, so a rename shows the real edit.
+  - A MANIFEST.md row added, changed or removed (beside its file's own item),
+    a Not automatable row added or removed.
   - The sealed copy itself edited (its stamp no longer matches).
 An item put back as sealed drops out on its own: that is how a reversal works.
-A file the diff needs that can't be read raises ContractError; the reader
-that needs it (a gate, the PR description, a brief) exits 2, never shows the
-change as empty.
+A file the diff needs that can't be read raises ContractError, and so does a
+missing seal where one was made (a `seal` tests commit, or a stamp, with no
+copy); the reader that needs it (a gate, the PR description, a brief) exits
+2, never shows the change as empty. A run whose checks were committed before
+the seal existed shows one item saying its changes can't be shown.
 
-The reasons. Each item shows every reason given for it: the coder's lines in
-its deviations files (all of its jobs; a check line matched by path, a
-condition line by id), and each planner, tester or fixer job that moved it
-(state's `contract_log`, noted when its result is recorded: the brief's mode
-and direction, or the user's words for the fixer). An item with none shows
-"no reason given". The coder's lines, read leniently (`-`, `—` or `:`
-between the parts, backticks optional):
+The gates and the PR description show each changed file's lines bounded;
+the reviewer's brief names the whole diff, unbounded, written to
+contract/diff.md each time a brief or a gate needs it, and the commit that
+sealed the checks.
+
+The reasons, each bound to the change it explains. When a worker's result is
+recorded, each item it moved (its digest differs from the one its brief
+noted) is logged in state's `contract_log` with its new digest, who and why:
+the coder's from the lines in that job's deviations file that match it (a
+check line covers its file and that file's rows; a condition line its block
+only; a not-automatable line its Not automatable rows; a plan line its
+section or tier), a planner's or tester's from its brief, the fixer's the
+user's words. An item shows the reasons whose digest is its current one;
+one changed since its last reason shows "no reason given for the latest
+change", the earlier ones as history. The coder's lines, read leniently
+(`-`, `—` or `:` between the parts, backticks optional):
 
     - check changed: `<path>` :: "<test name>" — <why>     (the name optional)
     - check added: `<path>` — <why>
     - check removed: `<path>` — <why>
     - condition added: <id> — <why>
     - condition changed: <id> — <why>
+    - not automatable changed: <id> — <why>
+    - plan changed: <Context | Assumptions | Risk | Review effort> — <why>
 
 What a fixer job changed, on the user's words, is also noted as kept
-(state's `contract_kept`): the coder and the reviewer are told, and the
-reviewer treats the coder changing it again as a must-fix.
+(state's `contract_kept`, with its digest then): the coder and the reviewer
+are told, and an item changed again since shows so.
 """
 
 import difflib
@@ -58,30 +80,39 @@ from . import artifacts as art
 
 CONDITION_ADDED, CONDITION_CHANGED, CONDITION_REMOVED = (
     "condition added", "condition changed", "condition removed")
-PLAN_TEXT, LOWERED, EDITED = "conditions text changed", "lowered", "sealed copy edited"
+PLAN_TEXT, SECTION, LOWERED = "conditions text changed", "plan section changed", "lowered"
+EDITED, UNSEALED = "sealed copy edited", "contract not sealed"
 FILE_CHANGED, FILE_ADDED, FILE_REMOVED, FILE_MOVED = (
     "check file changed", "check file added", "check file removed", "check file moved")
 ROW_ADDED, ROW_CHANGED, ROW_REMOVED = "row added", "row changed", "row removed"
 NA_ADDED, NA_REMOVED = "not automatable row added", "not automatable row removed"
 FILE_KINDS = (FILE_CHANGED, FILE_ADDED, FILE_REMOVED, FILE_MOVED)
-ORDER = (EDITED, CONDITION_CHANGED, CONDITION_ADDED, CONDITION_REMOVED, PLAN_TEXT, LOWERED,
-         FILE_CHANGED, FILE_MOVED, FILE_REMOVED, FILE_ADDED, ROW_CHANGED, ROW_ADDED,
-         ROW_REMOVED, NA_ADDED, NA_REMOVED)
+ROW_KINDS = (ROW_ADDED, ROW_CHANGED, ROW_REMOVED)
+CONDITION_KINDS = (CONDITION_ADDED, CONDITION_CHANGED, CONDITION_REMOVED)
+ORDER = (UNSEALED, EDITED, CONDITION_CHANGED, CONDITION_ADDED, CONDITION_REMOVED,
+         PLAN_TEXT, SECTION, LOWERED, FILE_CHANGED, FILE_MOVED, FILE_REMOVED, FILE_ADDED,
+         ROW_CHANGED, ROW_ADDED, ROW_REMOVED, NA_ADDED, NA_REMOVED)
 SECTIONS = ("Conditions", "Security/Compliance criteria")
+PLAN_SECTIONS = ("Context", "Assumptions")
+OTHER_FILES = "Other files"
 # The Base run a check added during the build has in MANIFEST.md: it never ran
 # on the code before the change, which did not have it.
 ADDED_BASE = "not run (added during the build)"
 CHECK_CELL = "Check (path :: test name)"
 RISK_ORDER = {"standard": 0, "high": 1}
 EFFORT_ORDER = {"high": 0, "xhigh": 1}
-HUNK_LINES = 12  # changed lines shown of one file
-LINE_RE = re.compile(r"^\s*[-*]\s+(check|condition)\s+(changed|added|removed|moved)\b"
-                     r"\s*[:—–-]*\s*(.*)$", re.IGNORECASE)
+HUNK_LINES = 12  # changed lines a gate or the PR description shows of one file
+DIFF_FILE = Path("contract") / "diff.md"
+LINE_RE = re.compile(r"^\s*[-*]\s+(check|condition|not\s+automatable|plan)\s+"
+                     r"(changed|added|removed|moved|lowered)\b\s*[:—–-]*\s*(.*)$",
+                     re.IGNORECASE)
 SEPARATOR_RE = re.compile(r"^\s*(?:—|–|--|-|:)\s*")
+PLAN_ID_RE = re.compile(r"^`?(context|assumptions|risk|review\s+effort|conditions)`?:?",
+                        re.IGNORECASE)
 
 
 class ContractError(Exception):
-    """A file the diff needs can't be read."""
+    """A file the diff needs can't be read, or the seal is missing."""
 
 
 # ---------------------------------------------------------------- the reasons
@@ -92,13 +123,14 @@ def is_line(line):
 
 def parse_line(line):
     """One deviation line as a contract reason, or None when it is another
-    kind (`- step <n>:`): {kind, path, name, id, reason, line}."""
+    kind (`- step <n>:`): {kind, noun, path, name, id, reason, line}."""
     match = LINE_RE.match(line)
     if not match:
         return None
-    noun, verb, rest = match.group(1).lower(), match.group(2).lower(), match.group(3).strip()
-    item = {"kind": f"{noun} {verb}", "path": None, "name": "", "id": None, "reason": "",
-            "line": line.strip()}
+    noun, verb, rest = (" ".join(match.group(1).lower().split()), match.group(2).lower(),
+                        match.group(3).strip())
+    item = {"kind": f"{noun} {verb}", "noun": noun, "path": None, "name": "", "id": None,
+            "reason": "", "line": line.strip()}
     if noun == "check":
         if rest.startswith("`"):
             path, _, rest = rest[1:].partition("`")
@@ -116,6 +148,10 @@ def parse_line(line):
                 name, rest = (rest[:found.start()], rest[found.start():]) if found \
                     else (rest, "")
             item["name"] = name.strip()
+    elif noun == "plan":
+        found = PLAN_ID_RE.match(rest)
+        item["id"] = " ".join(found.group(1).split()).lower() if found else None
+        rest = rest[found.end():] if found else rest
     else:
         found = re.match(r"`?([A-Za-z]*\d+)`?", rest)
         item["id"] = art.condition_id(found.group(1)) if found else None
@@ -144,17 +180,35 @@ def problems(items, plan=None):
     for item in items:
         if not item["reason"]:
             out.append(f"`{item['line']}` gives no reason: end it with ` — <why>`")
-        if item["kind"].startswith("condition") and ids is not None and \
+        if item["noun"] == "condition" and ids is not None and \
                 item["id"] not in ids and item["kind"] != "condition removed":
             out.append(f"`{item['line']}`: PLAN.md has no condition {item['id']}")
     return out
+
+
+def matches(line, i):
+    """Whether coder line `line` gives the reason for item `i`: a check line
+    its file and the file's rows, a condition line its block, a
+    not-automatable line its Not automatable rows, a plan line its section
+    or tier."""
+    noun, kind = line["noun"], i["kind"]
+    if noun == "check":
+        return bool(line["path"]) and line["path"] in (i.get("path"), i.get("to")) and \
+            (kind in FILE_KINDS or kind in ROW_KINDS)
+    if noun == "condition":
+        return kind in CONDITION_KINDS and line["id"] == i.get("id")
+    if noun == "not automatable":
+        return kind in (NA_ADDED, NA_REMOVED) and line["id"] == i.get("id")
+    return kind in (PLAN_TEXT, SECTION, LOWERED) and \
+        bool(line["id"]) and line["id"] == str(i.get("id") or "").lower()
 
 
 # ---------------------------------------------------------------- reading
 
 def plan_parts(ad):
     """(PLAN.md's text, {id: the condition's whole block}, the rest of the
-    Conditions and Security/Compliance sections), or ContractError."""
+    Conditions and Security/Compliance sections, {Context, Assumptions: their
+    text}), or ContractError."""
     try:
         text = art.read(Path(ad) / "PLAN.md")
     except art.ArtifactError as exc:
@@ -178,8 +232,9 @@ def plan_parts(ad):
             else:
                 current = None
                 rest.append(line.rstrip())
+    sections = {name: (art.find_section(text, name) or "").strip() for name in PLAN_SECTIONS}
     return (text, {cid: "\n".join(lines).strip() for cid, lines in blocks.items()},
-            "\n".join(ln for ln in rest if ln.strip()))
+            "\n".join(ln for ln in rest if ln.strip()), sections)
 
 
 def manifest(ad):
@@ -193,6 +248,19 @@ def manifest(ad):
     return rows, sorted(" | ".join(" ".join(str(v).split()) for v in r.values()) for r in na)
 
 
+def other_files(ad):
+    """The paths MANIFEST.md lists under `## Other files`: the files the
+    tester wrote or edited for its checks besides the check files ([] when
+    there is no such section, or it reads `None.`)."""
+    try:
+        body = art.find_section(art.read(Path(ad) / "acceptance" / "MANIFEST.md"),
+                                OTHER_FILES) or ""
+    except art.ArtifactError:
+        return []
+    return sorted({m.group(1).strip() for m in re.finditer(r"^\s*[-*]\s+`([^`]+)`", body,
+                                                            re.MULTILINE)})
+
+
 def row_key(row):
     """(condition id, path, test name) of a MANIFEST.md row."""
     cell = row.get(CHECK_CELL, "")
@@ -202,8 +270,8 @@ def row_key(row):
 
 
 def read_bytes(wt, path):
-    """A check file's bytes, None when it is gone; ContractError when it can't
-    be read (a folder, no permission)."""
+    """A file's bytes, None when it is gone; ContractError when it can't be
+    read (a folder, no permission)."""
     full = Path(wt) / path
     if not full.exists():
         return None
@@ -226,18 +294,17 @@ def seal(state, ad):
     committed. ContractError when something can't be read: nothing is sealed."""
     if state.get("contract") is not None:
         return
-    text, blocks, rest = plan_parts(ad)
+    text, blocks, rest, sections = plan_parts(ad)
     rows, na = manifest(ad)
     files = {}
-    for path in sorted({row_key(r)[1] for r in rows if row_key(r)[1]}):
+    for path in sorted({row_key(r)[1] for r in rows if row_key(r)[1]} | set(other_files(ad))):
         data = read_bytes(state["worktree"], path)
         if data is None:
-            raise ContractError(f"{path}, a check file MANIFEST.md names, is not in the "
-                                "worktree")
+            raise ContractError(f"{path}, a file MANIFEST.md names, is not in the worktree")
         files[path] = {"sha": sha(data), "text": as_text(data)}
-    state["contract"] = {"conditions": blocks, "rest": rest, "risk": art.risk(text),
-                         "effort": art.review_effort(text), "rows": rows, "na": na,
-                         "files": files}
+    state["contract"] = {"conditions": blocks, "rest": rest, "sections": sections,
+                         "risk": art.risk(text), "effort": art.review_effort(text),
+                         "rows": rows, "na": na, "files": files}
     state["contract_stamp"] = stamp_of(state["contract"])
 
 
@@ -251,6 +318,11 @@ def sealed_conditions(state):
     return None if copy is None else set(copy.get("conditions") or {})
 
 
+def seal_commit(state):
+    """The tests commit the seal was made with, or None."""
+    return next((c["sha"] for c in state.get("tests_commits") or [] if c.get("seal")), None)
+
+
 def is_added(row):
     """Whether MANIFEST.md row `row` says it is a check added during the build."""
     return row.get("Base run", "").strip().lower().startswith(ADDED_BASE)
@@ -262,14 +334,26 @@ def digest(*parts):
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:16]
 
 
+def changed_lines(old, new):
+    return [ln for ln in difflib.unified_diff((old or "").splitlines(),
+                                              (new or "").splitlines(), lineterm="", n=0)
+            if ln[:1] in "+-" and not ln.startswith(("+++", "---"))]
+
+
 def hunks(old, new, limit=HUNK_LINES):
-    """The changed lines from `old` to `new`, at most `limit`, then a line
-    saying how many more."""
-    out = [ln for ln in difflib.unified_diff((old or "").splitlines(),
-                                             (new or "").splitlines(), lineterm="", n=0)
-           if ln[:1] in "+-" and not ln.startswith(("+++", "---"))]
-    return out[:limit] + ([f"… {len(out) - limit} more changed lines"]
-                          if len(out) > limit else [])
+    """(the changed lines from `old` to `new`, at most `limit`; how many more
+    there are). A change its lines can't show says what it is."""
+    out = changed_lines(old, new)
+    if not out and old != new:
+        if (old or "").replace("\r\n", "\n") == (new or "").replace("\r\n", "\n"):
+            out = ["(only its line endings changed)"]
+        elif (old or "").rstrip("\r\n") == (new or "").rstrip("\r\n"):
+            out = ["(only the newline at its end changed)"]
+        elif "�" in (old or "") + (new or ""):
+            out = ["(its bytes changed where the text shown has replacement characters)"]
+        else:
+            out = ["(its bytes changed in a way its lines don't show)"]
+    return out[:limit], max(len(out) - limit, 0)
 
 
 def item(kind, key, **fields):
@@ -279,15 +363,21 @@ def item(kind, key, **fields):
 def diff(state, ad):
     """Every way the files now differ from the sealed copy, in the order the
     gates list them: [{kind, key, …, digest}]. [] before the seal.
-    ContractError when a file it needs can't be read."""
+    ContractError when a file it needs can't be read, or the seal is missing
+    where one was made."""
     copy = state.get("contract")
     if not copy:
+        if state.get("contract_stamp") or seal_commit(state):
+            raise ContractError("state.json has lost its sealed copy of the contract "
+                                "(`contract`): the changes can't be shown")
+        if state.get("tests_commits"):
+            return [{**item(UNSEALED, "unsealed"), "digest": "unsealed"}]
         return []
     wt = state["worktree"]
     items = []
     if stamp_of(copy) != state.get("contract_stamp"):
         items.append(item(EDITED, "edited"))
-    text, blocks, rest = plan_parts(ad)
+    text, blocks, rest, sections = plan_parts(ad)
     old_blocks = copy.get("conditions") or {}
     for cid in sorted(set(blocks) | set(old_blocks), key=sort_key):
         old, new = old_blocks.get(cid), blocks.get(cid)
@@ -296,7 +386,13 @@ def diff(state, ad):
         if kind:
             items.append(item(kind, f"condition:{cid}", id=cid, old=old or "", new=new or ""))
     if rest != copy.get("rest", ""):
-        items.append(item(PLAN_TEXT, "conditions-text", old=copy.get("rest", ""), new=rest))
+        items.append(item(PLAN_TEXT, "conditions-text", id="Conditions",
+                          old=copy.get("rest", ""), new=rest))
+    for name in PLAN_SECTIONS:
+        old = (copy.get("sections") or {}).get(name, "")
+        if "sections" in copy and sections[name] != old:
+            items.append(item(SECTION, f"section:{name}", id=name, old=old,
+                              new=sections[name]))
     for name, now, old, order in (("Risk", art.risk(text), copy.get("risk"), RISK_ORDER),
                                   ("Review effort", art.review_effort(text),
                                    copy.get("effort"), EFFORT_ORDER)):
@@ -304,13 +400,9 @@ def diff(state, ad):
             items.append(item(LOWERED, f"lowered:{name}", id=name, old=old, new=now or ""))
     rows, na = manifest(ad)
     items += file_items(wt, copy, rows)
-    covered = {p for i in items if i["kind"] in (FILE_ADDED, FILE_REMOVED, FILE_MOVED)
-               for p in (i["path"], i.get("to"))}
     old_rows = {row_key(r): r for r in copy.get("rows") or []}
     now_rows = {row_key(r): r for r in rows}
     for key in sorted(set(old_rows) | set(now_rows)):
-        if key[1] in covered:
-            continue
         old, new = old_rows.get(key), now_rows.get(key)
         kind = (ROW_ADDED if old is None else ROW_REMOVED if new is None
                 else ROW_CHANGED if old != new else None)
@@ -330,13 +422,15 @@ def diff(state, ad):
 
 def file_items(wt, copy, rows):
     sealed = copy.get("files") or {}
+    sealed_checks = {row_key(r)[1] for r in copy.get("rows") or [] if row_key(r)[1]}
     old_rows = copy.get("rows") or []
     named = {row_key(r)[1] for r in rows if row_key(r)[1]}
     now = {p: read_bytes(wt, p) for p in sorted(set(sealed) | named)}
     items, targets = [], set()
     for path, kept in sealed.items():
         data = now[path]
-        if data is None or path not in named:
+        gone = data is None or (path in sealed_checks and path not in named)
+        if gone and path in sealed_checks:
             mine = {(row_key(r)[0], row_key(r)[2]) for r in old_rows if row_key(r)[1] == path}
             to = next((q for q in sorted(named - set(sealed) - targets)
                        if mine & {(row_key(r)[0], row_key(r)[2]) for r in rows
@@ -344,22 +438,27 @@ def file_items(wt, copy, rows):
             if to is not None:
                 targets.add(to)
                 items.append(item(FILE_MOVED, f"file:{path}", path=path, to=to,
-                                  sha=sha(now[to]),
-                                  hunks=hunks(kept["text"], as_text(now[to]))))
-            else:
-                items.append(item(FILE_REMOVED, f"file:{path}", path=path, sha=None,
-                                  hunks=[]))
+                                  sha=sha(now[to]), old_text=kept["text"],
+                                  new_text=as_text(now[to])))
+                continue
+        if gone:
+            items.append(item(FILE_REMOVED, f"file:{path}", path=path, sha=None,
+                              old_text=kept["text"], new_text=""))
         elif sha(data) != kept["sha"]:
             items.append(item(FILE_CHANGED, f"file:{path}", path=path, sha=sha(data),
-                              hunks=hunks(kept["text"], as_text(data)) or [
-                                  ("(its bytes changed where the text shown has "
-                                  "replacement characters)")]))
+                              old_text=kept["text"], new_text=as_text(data)))
     for path in sorted(named - set(sealed) - targets):
         data = now[path]
         conditions = sorted({row_key(r)[0] for r in rows if row_key(r)[1] == path})
         items.append(item(FILE_ADDED, f"file:{path}", path=path, conditions=conditions,
-                          sha=sha(data) if data is not None else None,
-                          hunks=hunks("", as_text(data)) if data is not None else []))
+                          sha=sha(data) if data is not None else None, old_text="",
+                          new_text=as_text(data) if data is not None else ""))
+    for i in items:
+        i["hunks"], i["hidden"] = hunks(i["old_text"], i["new_text"])
+        if not i["hunks"] and i["kind"] == FILE_CHANGED:  # the same text, other bytes
+            i["hunks"] = [("(its bytes changed where the text shown has replacement "
+                           "characters)") if "\ufffd" in i["new_text"] + i["old_text"]
+                          else "(its bytes changed in a way its lines don't show)"]
     return items
 
 
@@ -369,7 +468,7 @@ def sort_key(cid):
 
 def digests(state, ad):
     """{key: digest} of the diff now, or None when it can't be read: what a
-    brief notes, so its result can be attributed the items it moved."""
+    brief notes, so its result is credited with the items it moved."""
     try:
         return {i["key"]: i["digest"] for i in diff(state, ad)}
     except ContractError:
@@ -382,45 +481,40 @@ def touched(before, after):
 
 # ---------------------------------------------------------------- who and why
 
-def coder_lines(state, ad):
-    """Every coder's reason line, each with the job `n`."""
+def with_reasons(state, ad):
+    """The diff, each item with `reasons` (those given for it as it is now:
+    [{by, reason}]), `history` (those given for an earlier change to it), and
+    `again` (the user put it back or changed it through the fixer, and it has
+    changed since)."""
+    logged = state.get("contract_log") or []
+    kept = state.get("contract_kept") or []
     out = []
-    for n in [e["n"] for e in state.get("log") or [] if e["worker"] == "coder"]:
-        path = Path(ad) / "deviations" / f"coder-{n}.md"
-        out += [{**line, "n": n} for line in parse(path) if line["reason"]]
+    for i in diff(state, ad):
+        mine = [e for e in logged if e["key"] == i["key"]]
+        now = [{"by": e["by"], "reason": e["reason"]} for e in mine
+               if e.get("digest") == i["digest"]]
+        before = [{"by": e["by"], "reason": e["reason"]} for e in mine
+                  if e.get("digest") != i["digest"]]
+        settled = [k for k in kept if k["key"] == i["key"]]
+        again = bool(settled) and settled[-1].get("digest") != i["digest"]
+        out.append({**i, "reasons": unique(now), "history": unique(before), "again": again})
     return out
 
 
-def matches(line, i):
-    """Whether coder line `line` gives a reason for item `i`."""
-    if line["kind"].startswith("check"):
-        return bool(line["path"]) and line["path"] in (i.get("path"), i.get("to"))
-    return bool(line["id"]) and line["id"] == i.get("id")
-
-
-def with_reasons(state, ad):
-    """The diff, each item with `reasons`: [{by, reason}], every one given."""
-    lines = coder_lines(state, ad)
-    logged = state.get("contract_log") or []
-    out = []
-    for i in diff(state, ad):
-        reasons = [{"by": f"coder #{ln['n']}", "reason": ln["reason"]}
-                   for ln in lines if matches(ln, i)]
-        reasons += [{"by": e["by"], "reason": e["reason"]} for e in logged
-                    if e["key"] == i["key"]]
-        seen, unique = set(), []
-        for r in reasons:
-            if (r["by"], r["reason"]) not in seen:
-                seen.add((r["by"], r["reason"]))
-                unique.append(r)
-        out.append({**i, "reasons": unique})
+def unique(reasons):
+    seen, out = set(), []
+    for r in reasons:
+        if (r["by"], r["reason"]) not in seen:
+            seen.add((r["by"], r["reason"]))
+            out.append(r)
     return out
 
 
 def note_job(state, ad, worker, issued, data):
-    """After a planner, tester or fixer result: log each item it moved, with
-    who and why, beside the earlier ones; a fixer's, on the user's words, is
-    kept too."""
+    """After a coder, planner, tester or fixer result: log each item it moved
+    with its new digest, who and why (the coder's only where a line of that
+    job's deviations file gives the reason); a fixer's, on the user's words,
+    is kept too."""
     before = issued.get("contract_before")
     if before is None or not state.get("contract"):
         return
@@ -429,27 +523,38 @@ def note_job(state, ad, worker, issued, data):
         return
     sets = issued.get("sets") or {}
     mode = issued.get("mode")
+    n = issued.get("n")
+    if worker == "fixer" and (data.get("status") != "ok" or data.get("next") != "FIXED"):
+        return  # what it changed is put back
+    moved = touched(before, after)
+    if not moved:
+        return
+    items = {i["key"]: i for i in diff(state, ad)}
+    log = state.setdefault("contract_log", [])
+    if worker == "coder":
+        lines = [ln for ln in parse(Path(ad) / "deviations" / f"coder-{n}.md")
+                 if ln["reason"]]
+        for key in moved:
+            found = [ln["reason"] for ln in lines if key in items and matches(ln, items[key])]
+            if found:
+                log.append({"key": key, "digest": after.get(key), "by": f"coder #{n}",
+                            "reason": "; ".join(found)})
+        return
     if worker == "fixer":
-        if data.get("status") != "ok" or data.get("next") != "FIXED":
-            return  # what it changed is put back
-        by = f"the fixer #{issued['n']}, on the user's words"
+        by = f"the fixer #{n}, on the user's words"
         why = str(sets.get("instruction") or "the user's instruction").splitlines()[0]
     elif worker == "planner":
         direction = str(sets.get("direction") or "")
-        by = (f"the planner #{issued['n']}, reconsidering the approach"
-              if "reconsider" in direction else
-              f"the planner #{issued['n']}, settling a step the coder stopped"
-              if mode == "blocked" else f"the planner #{issued['n']}, revising the plan")
+        by = (f"the planner #{n}, reconsidering the approach" if "reconsider" in direction
+              else f"the planner #{n}, settling a step the coder stopped"
+              if mode == "blocked" else f"the planner #{n}, revising the plan")
         why = direction or str(sets.get("blocked") or "its revision")
     else:
-        by = f"the acceptance tester #{issued['n']}, in {mode or 'its'} mode"
+        by = f"the acceptance tester #{n}, in {mode or 'its'} mode"
         why = str(sets.get("report") or sets.get("scope") or "its repair")
     why = " ".join(why.split())[:300]
-    moved = touched(before, after)
-    log = state.setdefault("contract_log", [])
-    log += [{"key": k, "by": by, "reason": why} for k in moved]
+    log += [{"key": k, "digest": after.get(k), "by": by, "reason": why} for k in moved]
     if worker == "fixer":
-        items = {i["key"]: i for i in diff(state, ad)}
         kept = state.setdefault("contract_kept", [])
         kept += [{"key": k, "digest": after.get(k), "words": why,
                   "what": describe(items[k]) if k in items else put_back(k)}
@@ -460,86 +565,147 @@ def put_back(key):
     """What a key names, put back as sealed."""
     group, _, ident = key.partition(":")
     what = {"condition": f"Condition {ident}", "file": f"Acceptance check file `{ident}`",
-            "row": f"MANIFEST.md row {ident}", "na": f"MANIFEST.md Not automatable row "
-                                                    f"{ident}",
-            "lowered": f"`{ident}:`", "conditions-text": "The rest of PLAN.md's conditions"
-            }.get(group, key)
+            "row": f"MANIFEST.md row {ident}",
+            "na": f"MANIFEST.md Not automatable row {ident}", "lowered": f"`{ident}:`",
+            "section": f"PLAN.md's {ident}",
+            "conditions-text": "The rest of PLAN.md's conditions"}.get(group, key)
     return f"{what} put back as sealed"
 
 
 # ---------------------------------------------------------------- shown to people
 
+def lines_note(changed, hidden, width=100):
+    """A few changed lines inline, and how many more there are."""
+    shown = changed[:3]
+    more = len(changed) - len(shown) + hidden
+    return " · ".join(f"`{h[:width]}`" for h in shown) + (f", {more} more" if more else "")
+
+
 def describe(i):
     """One line saying what changed, with no reason."""
     kind = i["kind"]
+    if kind == UNSEALED:
+        return ("This run's checks were committed before auto-dev sealed the contract: "
+                "the changes to its conditions and checks can't be shown")
     if kind == EDITED:
         return ("The sealed copy in state.json was edited: the contract changes below are "
                 "compared with an edited copy")
-    if kind in (CONDITION_ADDED, CONDITION_CHANGED, CONDITION_REMOVED):
-        verb = kind.split()[-1]
+    if kind in CONDITION_KINDS:
         first = (i["new"] or i["old"]).splitlines()[0]
-        line = f"Condition {i['id']} {verb}: \"{first}\""
+        line = f"Condition {i['id']} {kind.split()[-1]}: \"{first}\""
         if kind == CONDITION_CHANGED:
-            line += " — " + " · ".join(f"`{h[:100]}`" for h in hunks(i["old"], i["new"], 4))
+            line += " — " + lines_note(*hunks(i["old"], i["new"], 4))
         return line
     if kind == PLAN_TEXT:
-        return ("Other lines of PLAN.md's conditions changed: "
-                + " · ".join(f"`{h[:100]}`" for h in hunks(i["old"], i["new"], 4)))
+        return "Other lines of PLAN.md's conditions changed: " + lines_note(
+            *hunks(i["old"], i["new"], 4))
+    if kind == SECTION:
+        return f"PLAN.md's {i['id']} changed: " + lines_note(*hunks(i["old"], i["new"], 4))
     if kind == LOWERED:
         return f"`{i['id']}:` lowered from {i['old']} to {i['new'] or 'nothing'}"
     if kind in FILE_KINDS:
-        verb = kind.split()[-1]
-        line = f"Acceptance check file {verb}: `{i['path']}`"
+        line = f"Acceptance check file {kind.split()[-1]}: `{i['path']}`"
         if kind == FILE_MOVED:
             line += f" to `{i['to']}`"
         elif kind == FILE_ADDED:
             line += " (for " + ", ".join(i.get("conditions") or ["no condition"]) + ")"
-        shown = [h for h in i.get("hunks") or [] if not h.startswith("…")][:3]
-        if shown and kind != FILE_ADDED:
-            more = len(i["hunks"]) - len(shown)
-            line += " (" + " · ".join(f"`{h[:80]}`" for h in shown) + (
-                f", {more} more" if more else "") + ")"
+        if i.get("hunks") and kind != FILE_ADDED:
+            line += " (" + lines_note(i["hunks"], i.get("hidden", 0), 80) + ")"
         return line
-    if kind in (ROW_ADDED, ROW_CHANGED, ROW_REMOVED):
-        verb = kind.split()[-1]
-        return f"MANIFEST.md row {verb}: {i['id']} `{i['path']}` :: \"{i['name']}\""
+    if kind in ROW_KINDS:
+        return (f"MANIFEST.md row {kind.split()[-1]}: {i['id']} `{i['path']}` :: "
+                f"\"{i['name']}\"")
     return f"MANIFEST.md Not automatable row {kind.split()[-1]}: {i['row']}"
 
 
 def because(i):
+    if i["kind"] in (EDITED, UNSEALED):
+        return ""
+    out = ""
+    if i.get("again"):
+        out += " — changed again after the user put it back or changed it"
     reasons = i.get("reasons") or []
-    if not reasons:
-        return " — no reason given"
-    return " — " + "; ".join(f"{r['reason']} ({r['by']})" for r in reasons)
+    if reasons:
+        return out + " — " + "; ".join(f"{r['reason']} ({r['by']})" for r in reasons)
+    history = i.get("history") or []
+    if history:
+        return out + " — no reason given for the latest change (earlier: " + "; ".join(
+            f"{r['reason']} ({r['by']})" for r in history) + ")"
+    return out + " — no reason given"
 
 
 def gate_line(i):
-    tail = ("" if i["kind"] == EDITED else
+    tail = ("" if i["kind"] in (EDITED, UNSEALED) else
             ". Accept it, or answer Fix these first naming it to put it back")
-    return describe(i) + ("" if i["kind"] == EDITED else because(i)) + tail
-
-
-def shown(items):
-    """The items a gate lists: all of them, each check file on its own line,
-    so a later change to one a condition brought shows too."""
-    return list(items)
+    return describe(i) + because(i) + tail
 
 
 def gate_items(state, ad):
     """One line per contract change now, for a gate summary."""
-    return [gate_line(i) for i in shown(with_reasons(state, ad))]
+    return [gate_line(i) for i in with_reasons(state, ad)]
 
 
-def brief_text(items):
-    """The reviewer's contract_changes slot: each change, its reasons, and a
-    changed check file's or condition's lines; `none` when there is none."""
+def bounded(i):
+    """(the lines of item `i` a gate shows, how many more there are)."""
+    if "hunks" in i:
+        return i["hunks"], i.get("hidden", 0)
+    if isinstance(i.get("old"), str):
+        return hunks(i["old"], i["new"])
+    return [], 0
+
+
+def brief_text(items, path=None):
+    """The reviewer's contract_changes slot: each change with its reasons and
+    a bounded view of its lines, and where the whole diff is; `none` when
+    there is none."""
     lines = []
     for i in items:
         lines.append("- " + describe(i) + because(i))
-        changed = i.get("hunks") or (hunks(i["old"], i["new"])
-                                     if i["kind"] in (CONDITION_CHANGED, PLAN_TEXT) else [])
-        lines += [f"    {h}" for h in changed]
+        shown, hidden = bounded(i)
+        lines += [f"    {h}" for h in shown]
+        if hidden:
+            lines.append(f"    … {hidden} more changed lines")
+    if lines and path:
+        lines.append(f"Every line of it, unbounded: {path}")
     return "\n".join(lines) or "none"
+
+
+def full_diff(items):
+    """Every contract change in full, as Markdown with unified-diff hunks:
+    contract/diff.md, which the reviewer reads whole."""
+    out = ["# Contract changes since the seal", ""]
+    if not items:
+        out.append("None.")
+    for i in items:
+        out += [f"## {describe(i)}{because(i)}", ""]
+        if "old_text" in i:
+            old, new, a, b = (i["old_text"], i["new_text"], i["path"],
+                              i.get("to") or i["path"])
+        elif isinstance(i.get("old"), str):
+            old, new, a, b = i["old"], i["new"], "sealed", "now"
+        elif i["kind"] in ROW_KINDS:
+            old = json.dumps(i["old"], sort_keys=True, indent=1) if i.get("old") else ""
+            new = json.dumps(i["new"], sort_keys=True, indent=1) if i.get("new") else ""
+            a = b = "MANIFEST.md"
+        elif "row" in i:
+            old, new = (i["row"], "") if i["kind"] == NA_REMOVED else ("", i["row"])
+            a = b = "MANIFEST.md"
+        else:
+            continue
+        body = list(difflib.unified_diff(old.splitlines(), new.splitlines(),
+                                         f"a/{a}", f"b/{b}", lineterm=""))
+        if not body and old != new:
+            body = hunks(old, new)[0]
+        out += ["```diff", *body, "```", ""]
+    return "\n".join(out) + "\n"
+
+
+def write_full_diff(ad, items):
+    """Write contract/diff.md; its path."""
+    path = Path(ad) / DIFF_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(full_diff(items), encoding="utf-8")
+    return path
 
 
 def kept_text(state):

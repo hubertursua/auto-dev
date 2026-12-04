@@ -238,7 +238,8 @@ def commit_tests(state, ad, only=None, before=None):
     git(wt, "reset", "-q", "--", *changed, check=False)
     sha = git(wt, "rev-parse", "HEAD").strip()
     state.setdefault("tests_commits", []).append(
-        {"sha": sha, "paths": changed, "at": st.now()})
+        {"sha": sha, "paths": changed, "at": st.now(),
+         **({"seal": True} if sealed is not None else {})})
     if sealed is not None:
         state["contract"], state["contract_stamp"] = (sealed["contract"],
                                                       sealed["contract_stamp"])

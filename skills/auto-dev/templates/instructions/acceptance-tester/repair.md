@@ -17,8 +17,8 @@ coder's correction brief names those files, and its brief quotes the test
 names.
 
 To repair, change only the checks of the conditions in {{scope}}: fix each one
-IN PLACE at its path in the worktree, changing only your own tests (the file
-may hold the coder's tests too; leave every other line as it is). Once your
+IN PLACE at its path in the worktree, changing only the tests the repair is
+for, and leave every other line as it is. Once your
 return is recorded, the pipeline commits what you changed in those files since
 your brief as a new tests commit, leaving out the coder's own lines there; when
 your change can't be taken apart from theirs, the whole file goes in, and the
