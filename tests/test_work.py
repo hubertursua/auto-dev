@@ -2367,6 +2367,28 @@ class FixerConsentRulesTest(unittest.TestCase):
         self.assertIn("counts as a change to that acceptance check", step.split("3. ")[0])
 
 
+class FixerChangedSectionDocsTest(unittest.TestCase):
+    """The fixer's paths are read from the tree, never from its Changed
+    section, with one exception every place that says so names: a file the
+    running app left stays in the change only when the fixer names it there
+    (lib/appeared.py adopts only what fixer_changed reads; stop 14)."""
+
+    def test_each_place_names_the_app_left_file_exception(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import briefs, cmd_work
+        fixer = " ".join(briefs.full_text("fixer").split())
+        self.assertIn("A file the running app left is the exception: it stays in the "
+                      "change only when you name it there.", fixer)
+        tables = " ".join((ROOT / "skills" / "auto-dev" / "references" / "tables.md")
+                          .read_text().split())
+        self.assertIn("never from its report's Changed section, except a file the running "
+                      "app left, which it keeps only by naming it under Changed (#14)",
+                      tables)
+        doc = " ".join(cmd_work.fixer_issues.__doc__.split())
+        self.assertIn("except a file the running app left, which it keeps only by naming "
+                      "it under Changed", doc)
+
+
 class FixerBeyondRecordTest(WorkCase):
     """The fixer makes a change to the repo's tooling or another module that
     the user's instruction did not name, and lists it under `## Beyond the

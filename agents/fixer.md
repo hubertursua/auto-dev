@@ -153,7 +153,9 @@ The user's instruction:
    names every path you changed, in backticks, relative to the worktree (the
    run's own files as `.auto-dev/<path>`), with what and why: the gates show
    the paths that changed on disk, which the script reads itself, and your
-   lines say why. Write `none` there when the fix needed no change. Its Beyond the instruction section names,
+   lines say why. A file the running app left is the exception: it stays in
+   the change only when you name it there. Write `none` there when the fix
+   needed no change. Its Beyond the instruction section names,
    one ``- `<path>` — <what and why>`` line each, every path among those you
    changed beyond the instruction (step 2), or says `none`; `record` refuses a
    report without it, a line not in that form, a path you did not change, and

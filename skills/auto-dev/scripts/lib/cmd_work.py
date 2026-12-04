@@ -131,7 +131,8 @@ record <worker> <n>
     NEEDS_CONSENT its proposal and for CANNOT_FIX why; for FIXED, its list of
     changes beyond the instruction (see overrides.beyond) and what
     `amend-checks` left. The paths it changed are read from the tree, not
-    from its Changed section.
+    from its Changed section, except a file the running app left, which it
+    keeps only by naming it under Changed.
     Once recorded it updates state.json (for the planner's write-mode
     return, the size check; a high tier in PLAN.md turns a run that FITS
     high-risk with the post-plan gate on, and nothing turns it off; a note
@@ -1474,8 +1475,10 @@ def fixer_issues(nxt, ad, state, n):
     changes beyond the instruction (beyond_issues), and what an amended
     MANIFEST.md left (amended_issues). The paths it changed are read from the
     tree (an acceptance check file it edited is committed as a new tests
-    commit by `next`), never from its Changed section. Whatever a fixer
-    changed without fixing is put back by `next`."""
+    commit by `next`), never from its Changed section, except a file the
+    running app left, which it keeps only by naming it under Changed
+    (lib/appeared.py; stop 14). Whatever a fixer changed without fixing is
+    put back by `next`."""
     report = ad / overrides.FIX_DIR / f"fixer-{n}.md"
     if not report.is_file():
         return [f"{report} does not exist: write your report there"]

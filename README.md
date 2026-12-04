@@ -893,7 +893,8 @@ the Build stage's gate, and stops when it is still red after that. When
     refusing it) and a change to the run's settings, each setting with its
     old and new value.
     The files it changed are read from the tree, the run's settings in
-    `state.json` included, not from its report; `record` refuses its report
+    `state.json` included, not from its report (except a file the running
+    app left, which it keeps only by naming it); `record` refuses its report
     if its list of changes beyond your words is missing, malformed, or holds
     one that needed your consent; when its result is anything but `FIXED`,
     all of it is put back, settings too.
