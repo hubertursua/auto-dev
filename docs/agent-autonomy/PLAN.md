@@ -370,12 +370,29 @@ inventory rows it touches, since line numbers move.
      required-changes file (R28), a judge's edit to PLAN.md (R6), the
      fixer's HEAD, report and Beyond section, `amend-checks`' leftovers
      (R36, R37, R39), a revision that says OVERSIZED (R13), AMBIGUOUS.md
-     (R20), UNCHANGED's files, and the planner's tree guard (R5, safety,
+     (R20; its ids now settle `ambiguous`), UNCHANGED's files, and the planner's tree guard (R5, safety,
      not form). Item 3's "an edit to an acceptance check's lines without a
      reason" stays as #171 built it: shown as "no reason given" at the gates
      and in the PR, and a must-fix for the reviewer, never a refusal (R8);
      `record` refuses only an approved condition left with no check or an
      added condition with a gap. The token MISMATCH keeps its name.
+   - After review (one rule: lenient about form, never more permissive
+     about substance; where the worker's own word is stricter, refuse
+     rather than read it down): a reviewer's MUST_FIX the reports hold no
+     open must-fix for is refused; Verdict and Status cells are read by
+     `art.cell_word` everywhere they are counted (record, `next`,
+     review-build, the PR body), and check-artifact refuses an unknown
+     security Verdict or Status and a `Must-fix: <n> open` line that
+     disagrees with the table. The planner's `reading` and
+     `entry_points_changed` never default: left out or none, they are
+     refused where they decide (an ambiguity revision; a revision once
+     checks exist). The tester's `ambiguous` is read from the AMBIGUOUS.md
+     it wrote in that job. `parse_return` reads a fenced block alone and
+     refuses a key given twice; `check-artifact` reads a result file with
+     the same `read_return`. BLOCKED counts only `- step <n>:` lines, and a
+     re-spawn's carried list goes to `blocked/coder-<n>.earlier.md`, which
+     counts for nothing. A spec-problems file that says only `none` is
+     none; `n/a` in `next` is none.
 8. **C10: the PR body's lint checks only what the orchestrator writes.** Text
    `pr generate` produces or quotes is never refused by `pr publish`.
 9. **D11: contract questions at the ready-for-review gate.** The coder's
