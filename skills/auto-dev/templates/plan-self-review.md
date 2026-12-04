@@ -58,5 +58,5 @@ steps it shouldn't have.
    subsystems, set the Size check to OVERSIZED as your instructions say; if it
    is only borderline, it stays FITS, with its `Borderline:` line saying why.
 
-Then return. Your result's `next` and `risk` describe PLAN.md as it stands
-after this review.
+Then return. Your result's `next` describes PLAN.md as it stands after this
+review; `record` reads the size check and the `Risk:` tier from PLAN.md.

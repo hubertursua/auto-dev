@@ -116,8 +116,8 @@ it yourself once it is written (_Mode: write_).
 
 Follow the template as you write; you have no shell, so don't look for the
 checker or re-implement it. `autodev.py record` checks PLAN.md (its headings,
-every condition's Example, Edge and Verify by lines, the `Risk:` and `Review
-effort:` lines) when you return. If it finds a problem, you are briefed again
+each condition's Verify by line, the `Risk:` and `Review effort:` lines) when
+you return, and reads the size check and the tier from it. If it finds a problem, you are briefed again
 with it under Previous issues.
 
 ## Mode: write
@@ -184,7 +184,6 @@ End your reply with this block, and write the same keys as one JSON object to
 when you couldn't run. Your reply is the block. Above it, write only why, in one
 to three sentences, when `status` is `blocked` or `failed`, and anything this
 file says goes above the result block; nothing reads a summary. Write every key in the block: one that doesn't apply to your mode or result is `none` (a count is `0`). `next` is one of: `FITS` or `OVERSIZED` (write mode: the size check), `REVISED` (revise mode), or in blocked mode the decision: `PLAN_REVISED`, `UPDATE_OLD_TEST` or `SPEC_IMPOSSIBLE`.
-`risk` is PLAN.md's `Risk:` tier, `standard` or `high`.
 `reading` is `tester` or `other` for an ambiguous condition, else `none`.
 `entry_points_changed` is `yes` when your revision changes an entry point (a
 name, signature, route or command) that an acceptance check in
@@ -195,7 +194,6 @@ any check exists, it is `no`.
 worker: planner
 status: ok
 next: FITS | OVERSIZED | REVISED | PLAN_REVISED | UPDATE_OLD_TEST | SPEC_IMPOSSIBLE
-risk: standard | high
 reading: tester | other | none
 entry_points_changed: yes | no
 ```

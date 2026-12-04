@@ -391,9 +391,8 @@ def open_must_fix(text):
         if not {"ID", "Finding", "Status"} <= set(header):
             continue
         for row in table:
-            status = row.get("Status", "").strip().lower()
-            verdict = row.get("Verdict", "must-fix").strip().lower()
-            if status.startswith("open") and verdict == "must-fix":
+            verdict = art.cell_word(row.get("Verdict", "must-fix"))
+            if art.is_open(row.get("Status", "")) and verdict == "must-fix":
                 rows.append(row)
     return rows
 

@@ -442,12 +442,12 @@ class BriefTest(WorkCase):
         self.assertEqual(values["tree"], "a" * 40)
 
     def test_refused_issues_reach_only_that_jobs_retry(self):
-        self.returned("planner", 1, next="FITS", **{**PLANNED, "risk": "standard"})
+        self.returned("planner", 1, next="DONE", **PLANNED)
         self.assertEqual(self.cmd("record", "planner", "1").returncode, 1)
         self.assertEqual(self.cmd("brief", "planner", "--mode", "write", "--retry", "1")
                          .returncode, 0)
         text = (self.dir / "briefs" / "planner-1.md").read_text()
-        self.assertIn("\n  - risk is standard but PLAN.md's `Risk:` line says high", text)
+        self.assertIn("\n  - next 'DONE' is not one of FITS, OVERSIZED", text)
         # A fix-up, not a redo: the refused return's files are kept.
         self.assertIn("previous_issues: `record` refused your last return for this job, "
                       "and the files you wrote for it are still in place.", text)
@@ -465,10 +465,9 @@ class BriefTest(WorkCase):
 
     def test_sibling_jobs_keep_their_own_issues(self):
         # Three jobs of one worker: #1 wrote nothing, #2 stopped on purpose (no
-        # issues), #3 left a key out.
-        self.returned("reviewer", 2, status="blocked", next="CLEAN", must_fix_open="0",
-                      must_fix="0", spec_problems="0")
-        self.returned("reviewer", 3, next="CLEAN", must_fix_open="0", spec_problems="0")
+        # issues), #3 returned a verdict a reviewer never gives.
+        self.returned("reviewer", 2, status="blocked", next="CLEAN")
+        self.returned("reviewer", 3, next="APPROVED")
         self.assertEqual(self.cmd("record", "reviewer", "1").returncode, 1)
         self.assertEqual(self.cmd("record", "reviewer", "2").returncode, 0)
         self.assertEqual(self.cmd("record", "reviewer", "3").returncode, 1)
@@ -479,8 +478,8 @@ class BriefTest(WorkCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             return Path(r.stdout.split("BRIEF: ", 1)[1].splitlines()[0]).read_text()
         self.assertIn("you wrote no result file", retry(1))
-        self.assertNotIn("`must_fix`", retry(1))
-        self.assertIn("`must_fix`", retry(3))
+        self.assertNotIn("'APPROVED'", retry(1))
+        self.assertIn("'APPROVED'", retry(3))
         # Only a return there is to fix up gets the fix-up line: #1 returned nothing.
         self.assertNotIn("still in place", retry(1))
         self.assertIn("refused your last return for this job, and the files", retry(3))
@@ -1391,31 +1390,41 @@ class CoderProbeStepTest(CoderVerifyBriefCase):
 
 
 class RecordTest(WorkCase):
-    def test_the_planner_s_size_and_risk_are_recorded_and_checked_against_the_plan(self):
+    def test_the_planner_s_size_and_risk_are_read_from_the_plan(self):
+        # The plan says high: a `risk` the planner returned otherwise, or none,
+        # changes nothing.
         self.returned("planner", 1, next="FITS", **{**PLANNED, "risk": "standard"})
-        r = self.cmd("record", "planner", "1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("risk is standard but PLAN.md's `Risk:` line says high", r.stdout)
-        self.returned("planner", 1, next="FITS", **PLANNED)
         r = self.cmd("record", "planner", "1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         state = self.state()
         self.assertEqual(state["size"], "FITS")
         self.assertTrue(state["high_risk"])
         self.assertTrue(state["settings"]["post_plan_gate"])
+        self.assertTrue(any("risk read as high from PLAN.md" in n["text"]
+                            for n in state["notes"]))
 
-    def test_the_planner_s_size_must_match_the_plan_s_size_check(self):
-        self.returned("planner", 1, next="OVERSIZED", **PLANNED)
+    def test_the_planner_s_size_is_the_plan_s_size_check(self):
+        self.returned("planner", 1, next="OVERSIZED", reading="none")
         r = self.cmd("record", "planner", "1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("next: FITS", r.stdout)
+        self.assertEqual(self.state()["size"], "FITS")
+        self.write("PLAN.md", PLAN.replace("FITS — one field", "Maybe — one field"))
+        self.returned("planner", 2, next="FITS", reading="none")
+        r = self.cmd("record", "planner", "2")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("next is OVERSIZED but PLAN.md's size check says FITS", r.stdout)
+        self.assertIn("size check starts with MAYBE: start it with FITS or OVERSIZED",
+                      r.stdout)
 
-    def test_security_criteria_need_a_high_risk_plan(self):
+    def test_security_criteria_make_the_plan_high_risk(self):
         self.write("PLAN.md", PLAN.replace("Risk: high", "Risk: standard"))
         self.returned("planner", 1, next="FITS", **{**PLANNED, "risk": "standard"})
         r = self.cmd("record", "planner", "1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("Security/Compliance criteria but its `Risk:` is not high", r.stdout)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        state = self.state()
+        self.assertTrue(state["high_risk"])
+        self.assertTrue(any("Security/Compliance criteria: its tier is high" in n["text"]
+                            for n in state["notes"]))
 
     def test_a_standard_plan_is_recorded_standard(self):
         self.write("PLAN.md", PLAN_NO_SECURITY)
@@ -1429,11 +1438,11 @@ class RecordTest(WorkCase):
     def test_the_plan_is_checked_against_its_template(self):
         # The planner has no shell to run check-artifact: record does it.
         (self.dir / "PLAN.md").write_text(PLAN.replace(
-            "   - Edge: an invalid date is rejected → 400\n", "", 1))
+            "   - Verify by: integration\n", "", 1))
         self.returned("planner", 1, next="FITS", **PLANNED)
         r = self.cmd("record", "planner", "1")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("PLAN.md: condition P1 has no `Edge:` line", r.stdout)
+        self.assertIn("PLAN.md: condition P1 has no `Verify by:` line", r.stdout)
         (self.dir / "PLAN.md").write_text(PLAN)
         r = self.cmd("record", "planner", "1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -1656,14 +1665,18 @@ class RecordTest(WorkCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("pass-1/corrections.md does not exist", r.stdout)
 
-    def test_the_reviewer_s_counts_must_match_its_reports(self):
+    def test_the_reviewer_s_verdict_and_counts_are_read_from_its_reports(self):
         from test_next import CLEAN_REVIEW, OPEN_REVIEW
-        r = self.reviewer_returns(OPEN_REVIEW)
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("must_fix_open is 0 but CODE_REVIEW.md has 1", r.stdout)
-        r = self.reviewer_returns(CLEAN_REVIEW, next="MUST_FIX")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("which is CLEAN", r.stdout)
+        self.write("review/pass-1/corrections.md", CORRECTION)
+        r = self.reviewer_returns(OPEN_REVIEW)  # returned CLEAN with 0
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("next: MUST_FIX", r.stdout)
+        entry = next(e for e in self.state()["log"] if e["worker"] == "reviewer")
+        self.assertEqual((entry["data"]["must_fix_open"], entry["data"]["must_fix"]),
+                         ("1", "0"))
+        r = self.reviewer_returns(CLEAN_REVIEW, must_fix_open="3")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("next: CLEAN", r.stdout)
 
     def unchanged(self, n=1, **sets):
         """Brief coder job <n> in correction mode with `sets` and have it
@@ -1749,20 +1762,93 @@ class RecordTest(WorkCase):
         r = self.cmd("record", "coder", "2")
         self.assertIn("MISSING", r.stdout)
 
-    def test_every_result_key_is_required(self):
-        self.returned("coder", 1, next="BUILT", blocked="0")
+    def test_a_result_key_left_out_reads_none(self):
+        self.returned("coder", 1, next="BUILT")
+        r = self.cmd("record", "coder", "1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        entry = next(e for e in self.state()["log"] if e["worker"] == "coder")
+        self.assertEqual(entry["data"]["test_changes"], "none")
+
+    def test_a_result_is_read_leniently(self):
+        # The result block as the reply ends with it, fenced, with a model's
+        # markdown and case: read, not refused.
+        self.evidence()
+        self.write("returns/coder-1.json",
+                   "```auto-dev-result\nworker: the coder\nstatus: OK\n"
+                   "next: **built** (every condition met)\ntest_changes: none\n```\n")
+        r = self.cmd("record", "coder", "1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("RECORDED", r.stdout)
+        self.assertIn("next: BUILT", r.stdout)
+        entry = next(e for e in self.state()["log"] if e["worker"] == "coder")
+        self.assertEqual((entry["data"]["worker"], entry["status"]), ("coder", "ok"))
+        # Fenced JSON reads too; a file with no status in it is refused.
+        self.write("returns/coder-1.json", '```json\n{"status": "ok", "next": "BUILT"}\n```')
+        self.assertEqual(self.cmd("record", "coder", "1").returncode, 0)
+        self.write("returns/coder-1.json", "I built it.\n")
         r = self.cmd("record", "coder", "1")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("MALFORMED", r.stdout)
-        self.assertIn("`test_changes`", r.stdout)
+        self.assertIn("holds no result", r.stdout)
 
-    def test_coder_blocked_none_is_zero(self):
-        for blocked in ("none", "0", 0, ""):
+    def test_a_none_word_reads_as_none_whole(self):
+        # `n/a` is none, not the word `n`: a blocked return with it records.
+        for nxt in ("n/a", "**N/A**", "-", "null"):
+            with self.subTest(nxt=nxt):
+                self.returned("coder", 1, status="blocked", next=nxt)
+                r = self.cmd("record", "coder", "1")
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn("next: none", r.stdout)
+
+    def test_only_the_result_block_is_read_never_the_prose_around_it(self):
+        # Prose above the block names a key too: the block alone counts.
+        self.write("returns/coder-1.json",
+                   "Status: ok so far, but step 3 is blocked.\n\n"
+                   "```yaml\nnote: a block that is no result\n```\n"
+                   "```auto-dev-result\nworker: coder\nstatus: blocked\nnext: none\n```\n")
+        r = self.cmd("record", "coder", "1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("status: blocked", r.stdout)
+        # Unfenced, a key given twice with different values can't be read.
+        self.write("returns/coder-2.json",
+                   "Status: ok so far, but step 3 is blocked.\n"
+                   "worker: coder\nstatus: blocked\nnext: none\n")
+        r = self.cmd("record", "coder", "2")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("MALFORMED", r.stdout)
+        self.assertIn("`status` is given twice", r.stdout)
+        # A fenced JSON object after a fenced block of something else.
+        self.write("returns/coder-3.json", "```text\nI stopped.\n```\n"
+                   '```json\n{"status": "blocked", "next": "none"}\n```\n')
+        r = self.cmd("record", "coder", "3")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("status: blocked", r.stdout)
+
+    def test_the_coder_s_blocked_is_read_from_its_blocked_file(self):
+        for blocked in ("none", "0", 0, "", "2"):  # a count is never compared
             self.returned("coder", 1, next="BUILT", blocked=blocked, test_changes="none")
             r = self.cmd("record", "coder", "1")
             self.assertEqual(r.returncode, 0, f"{blocked!r}: {r.stdout}{r.stderr}")
-        self.returned("coder", 1, next="BUILT", blocked="2", test_changes="none")
-        self.assertEqual(self.cmd("record", "coder", "1").returncode, 1)
+        self.returned("coder", 2, next="BLOCKED")
+        r = self.cmd("record", "coder", "2")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("blocked/coder-2.md does not exist", r.stdout)
+        self.write("blocked/coder-3.md", "- step 2: the handler can't take the field\n")
+        self.returned("coder", 3, next="BUILT")  # its file lists a step: BLOCKED
+        r = self.cmd("record", "coder", "3")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("next: BLOCKED", r.stdout)
+        # Only a `- step <n>:` line is a stopped step: `- none` is none, and
+        # the earlier spawn's list a re-spawn was handed counts for nothing.
+        self.write("blocked/coder-4.md", "- none\n")
+        self.write("blocked/coder-4.earlier.md", "- step 2: the handler can't take it\n")
+        self.returned("coder", 4, next="BUILT")
+        r = self.cmd("record", "coder", "4")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("next: BUILT", r.stdout)
+        self.returned("coder", 4, next="BLOCKED")
+        r = self.cmd("record", "coder", "4")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("coder-4.md lists no `- step <n>:` line", r.stdout)
 
     def test_a_failed_planner_return_changes_nothing(self):
         self.returned("planner", 1, status="failed", next="OVERSIZED")
@@ -1800,6 +1886,36 @@ class RecordTest(WorkCase):
         self.checks("src/sort.acceptance.test.ts")
         r = self.cmd("record", "acceptance-tester", "1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_the_tester_s_ambiguous_conditions_are_its_readings_file_s(self):
+        readings = self.dir / "acceptance" / "AMBIGUOUS.md"
+        # A file an earlier job left is not this job's: it settles nothing.
+        readings.write_text("1. tester | other\n")
+        os.utime(readings, (1, 1))
+        n = self.job("acceptance-tester", "write", scope="ALL CONDITIONS")
+        self.checks("src/due.acceptance.test.ts", "src/sort.acceptance.test.ts")
+        self.returned("acceptance-tester", n, next="WRITTEN", checks="4")
+        r = self.cmd("record", "acceptance-tester", str(n))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        entry = next(e for e in self.state()["log"] if e["worker"] == "acceptance-tester")
+        self.assertEqual(entry["data"]["ambiguous"], "none")
+        self.returned("acceptance-tester", n, next="WRITTEN", ambiguous="P2")
+        r = self.cmd("record", "acceptance-tester", str(n))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("an earlier job's, has no readings for P2", r.stdout)
+        self.returned("acceptance-tester", n, next="WRITTEN", ambiguous="1")  # it has P1's
+        self.assertEqual(self.cmd("record", "acceptance-tester", str(n)).returncode, 0)
+        # Written in this job, it settles them, whatever the result said.
+        readings.write_text("- 2: newest first / oldest first\n")
+        self.returned("acceptance-tester", n, next="WRITTEN", ambiguous="none")
+        r = self.cmd("record", "acceptance-tester", str(n))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        entry = next(e for e in self.state()["log"] if e["worker"] == "acceptance-tester")
+        self.assertEqual(entry["data"]["ambiguous"], "P2")
+        readings.write_text("both readings hold\n")
+        r = self.cmd("record", "acceptance-tester", str(n))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("AMBIGUOUS.md names no condition", r.stdout)
 
     def test_the_tester_writes_its_checks_in_files_of_their_own(self):
         shared = self.worktree / "src" / "due.acceptance.test.ts"
@@ -1952,6 +2068,39 @@ class RecordTest(WorkCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("you changed app.ts but returned no repair", r.stdout)
 
+    def test_a_planner_decision_left_out_is_never_read_as_none(self):
+        # An ambiguity the planner settles: its reading decides whether the
+        # tester rewrites the checks, so a left-out `reading` is refused.
+        self.assertTrue((self.dir / "acceptance" / "MANIFEST.md").is_file())
+        n = self.job("planner", "revise", ambiguous="conditions P2; both readings in x")
+        self.returned("planner", n, next="REVISED", entry_points_changed="no")
+        r = self.cmd("record", "planner", str(n))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("reading is None: your brief names an ambiguous condition", r.stdout)
+        self.returned("planner", n, next="REVISED", reading="tester",
+                      entry_points_changed="no")
+        self.assertEqual(self.cmd("record", "planner", str(n)).returncode, 0)
+        # A revision once checks exist: whether it moved an entry point a check
+        # calls decides the tester's repair, so a left-out answer is refused.
+        for mode, nxt, extra in (("revise", "REVISED", {"direction": "store UTC"}),
+                                 ("blocked", "PLAN_REVISED",
+                                  {"blocked": "the steps listed in x"})):
+            with self.subTest(mode=mode):
+                m = self.job("planner", mode, **extra)
+                self.returned("planner", m, next=nxt, reading="none")
+                r = self.cmd("record", "planner", str(m))
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("entry_points_changed is None: acceptance checks exist",
+                              r.stdout)
+                self.returned("planner", m, next=nxt, reading="none",
+                              entry_points_changed="yes")
+                self.assertEqual(self.cmd("record", "planner", str(m)).returncode, 0)
+        # In write mode, before any check, it may be left out.
+        (self.dir / "acceptance" / "MANIFEST.md").unlink()
+        k = self.job("planner", "write")
+        self.returned("planner", k, next="FITS")
+        self.assertEqual(self.cmd("record", "planner", str(k)).returncode, 0)
+
     def test_a_token_from_another_mode_is_refused(self):
         n = self.job("planner", "blocked", blocked="the steps listed in x")
         self.returned("planner", n, next="FITS", risk="high", reading="none",
@@ -1961,19 +2110,78 @@ class RecordTest(WorkCase):
         self.assertIn("is not one of PLAN_REVISED, SPEC_IMPOSSIBLE, UPDATE_OLD_TEST "
                       "(in blocked mode)", r.stdout)
 
+    def security_row(self, verdict, status="open", said=1):
+        """SECURITY_REVIEW.md with one introduced, confirmed finding whose
+        Verdict and Status cells are written as given, and a `Must-fix:` line
+        saying `said` open."""
+        return SECURITY_REVIEW.replace("Must-fix: 0 open", f"Must-fix: {said} open").replace(
+            "| S2 | session token not rotated |",
+            f"| S3 | any user can set the date | `src/due.ts:9` | introduced | High "
+            f"| confirmed | {verdict} | {status} |\n| S2 | session token not rotated |")
+
+    def test_a_must_fix_cell_written_any_way_is_counted(self):
+        # A confirmed security must-fix is never recorded CLEAN because of how
+        # its cells are written.
+        from test_next import CLEAN_REVIEW
+        self.write("review/security-corrections.md", CORRECTION)
+        for verdict, status in (("**Must-fix**", "open"), ("Must fix", "`Open`"),
+                                ("must_fix", "**open**")):
+            with self.subTest(verdict=verdict, status=status):
+                r = self.reviewer_returns(CLEAN_REVIEW,
+                                          security=self.security_row(verdict, status))
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn("next: MUST_FIX", r.stdout)
+        # The code review's Status cell too.
+        from test_next import OPEN_REVIEW
+        self.write("review/pass-1/corrections.md", CORRECTION)
+        r = self.reviewer_returns(OPEN_REVIEW.replace("| Medium | open |", "| Medium | **Open** |"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("next: MUST_FIX", r.stdout)
+
+    def test_a_security_row_whose_verdict_or_status_can_t_be_read_is_refused(self):
+        from test_next import CLEAN_REVIEW
+        for verdict, status, issue in (
+                ("blocker", "open", "row S3: Verdict `blocker` is not one of"),
+                ("must-fix", "pending", "row S3: Status `pending` is not open")):
+            with self.subTest(verdict=verdict):
+                r = self.reviewer_returns(CLEAN_REVIEW,
+                                          security=self.security_row(verdict, status, 0))
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(issue, r.stdout)
+
+    def test_a_must_fix_line_that_disagrees_with_its_table_is_refused(self):
+        from test_next import CLEAN_REVIEW, OPEN_REVIEW
+        self.write("review/security-corrections.md", CORRECTION)
+        r = self.reviewer_returns(CLEAN_REVIEW, security=self.security_row("must-fix", said=0))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("`Must-fix:` line says 0 open, but the table has 1", r.stdout)
+        self.write("review/pass-1/corrections.md", CORRECTION)
+        r = self.reviewer_returns(OPEN_REVIEW.replace("1 open", "0 open", 1))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("`Must-fix:` line says 0 open, but the table has 1", r.stdout)
+
+    def test_a_must_fix_verdict_the_reports_don_t_hold_is_refused(self):
+        # The stricter word is the worker's: never read down to CLEAN.
+        from test_next import CLEAN_REVIEW
+        r = self.reviewer_returns(CLEAN_REVIEW, next="MUST_FIX")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("next is MUST_FIX, but CODE_REVIEW.md and SECURITY_REVIEW.md hold no "
+                      "open must-fix finding", r.stdout)
+
     def test_a_reviewer_whose_security_counts_disagree_is_refused(self):
         from test_next import CLEAN_REVIEW
-        security = SECURITY_REVIEW.replace(
+        security = SECURITY_REVIEW.replace("Must-fix: 0 open", "Must-fix: 1 open").replace(
             "| S2 | session token not rotated |",
             "| S3 | any user can set the date | `src/due.ts:9` | introduced | High "
             "| confirmed | must-fix | open |\n| S2 | session token not rotated |")
+        # Read as MUST_FIX from SECURITY_REVIEW.md, which then needs its corrections.
         r = self.reviewer_returns(CLEAN_REVIEW, security=security)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("must_fix is 0 but SECURITY_REVIEW.md has 1 open must-fix", r.stdout)
+        self.assertIn("review/security-corrections.md does not exist", r.stdout)
         self.write("review/security-corrections.md", CORRECTION)
-        r = self.reviewer_returns(CLEAN_REVIEW, security=security, next="MUST_FIX",
-                                  must_fix="1")
+        r = self.reviewer_returns(CLEAN_REVIEW, security=security)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("next: MUST_FIX", r.stdout)
 
     def app_left(self, *paths):
         """Files the running app left, recorded as `app down` records them."""
@@ -2035,11 +2243,36 @@ class RecordTest(WorkCase):
                 path = self.write(f"returns/{keys['worker']}-1.json", json.dumps(data))
                 r = self.cmd("check-artifact", path)
                 self.assertEqual(r.returncode, 0, f"{agent.name} {token}: {r.stdout}")
+            # A key left out reads `none`; a `next` the worker never returns is refused.
             extra = [k for k in keys if k not in ("worker", "status", "next")]
             if extra:
                 del data[extra[0]]
                 path.write_text(json.dumps(data))
-                self.assertEqual(self.cmd("check-artifact", path).returncode, 1, agent.name)
+                self.assertEqual(self.cmd("check-artifact", path).returncode, 0, agent.name)
+            path.write_text(json.dumps({**data, "next": "DONE"}))
+            self.assertEqual(self.cmd("check-artifact", path).returncode, 1, agent.name)
+
+    def test_check_artifact_reads_a_result_file_as_record_does(self):
+        # Each file: does check-artifact accept it, and does record?
+        n = self.job("planner", "blocked", blocked="the steps listed in x")
+        cases = (
+            (("```auto-dev-result\nworker: someone\nstatus: OK\nnext: **plan_revised**\n"
+             "reading: none\nentry_points_changed: no\n```\n"), True),
+            ("Status: ok so far\nstatus: blocked\nnext: none\n", False),  # twice
+            ('{"status": "ok", "next": "FITS"}', False),  # not in blocked mode
+            ("I revised the plan.\n", False),
+        )
+        for text, ok in cases:
+            with self.subTest(text=text):
+                path = self.write(f"returns/planner-{n}.json", text)
+                r = self.cmd("check-artifact", path)
+                self.assertEqual(r.returncode, 0 if ok else 1, r.stdout + r.stderr)
+                r = self.cmd("record", "planner", str(n))
+                if not ok:
+                    self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                    self.assertIn("MALFORMED", r.stdout)
+                else:
+                    self.assertNotIn("MALFORMED", r.stdout)
 
     def test_lookup_answer_must_be_written(self):
         self.returned("lookup", 1, next="ANSWERED", answer_file="")
@@ -2053,8 +2286,8 @@ class RecordTest(WorkCase):
         # The orchestrator acts on a lookup's answer unchecked, so a verdict
         # must not slip through under either token.
         cases = [
-            ("ANSWERED", "OUT_OF_SCOPE: asks whether the code is correct\n",
-             "starts with OUT_OF_SCOPE"),
+            ("ANSWERED", "OUT_OF_SCOPE: a verdict\nBut it is wrong at src/refunds.ts:14\n",
+             "holds more than the `OUT_OF_SCOPE:` line"),
             ("OUT_OF_SCOPE", None, "holds no `OUT_OF_SCOPE: <why>` line"),
             ("OUT_OF_SCOPE", "No: `refund()` misses a refund at src/refunds.ts:14\n",
              "holds no `OUT_OF_SCOPE: <why>` line"),
@@ -2079,17 +2312,21 @@ class RecordTest(WorkCase):
                              "Ask instead: what does `refundedSoFar` return?\n```\n")),
             ("OUT_OF_SCOPE", "> OUT_OF_SCOPE: asks whether `src/refunds.ts` is safe\n"),
             ("ANSWERED", "`OUT_OF_SCOPE_ERROR` is defined at src/errors.ts:3\n"),
+            # The file decides: a decline returned as ANSWERED is recorded a decline.
+            ("ANSWERED", "OUT_OF_SCOPE: asks whether the code is correct\n"),
         ]
         for n, (token, answer) in enumerate(recorded, start=len(cases) + 1):
             self.returned("lookup", n, next=token, answer_file="")
             self.write(f"lookups/{n}.md", answer)
             r = self.cmd("record", "lookup", str(n))
             self.assertEqual(r.returncode, 0, (answer, r.stdout))
+            want = "ANSWERED" if answer.startswith("`OUT_OF_SCOPE_ERROR`") else "OUT_OF_SCOPE"
+            self.assertIn(f"next: {want}", r.stdout, answer)
 
     def test_a_refused_return_recorded_twice_by_hand_counts_once_in_metrics(self):
         self.env["AUTO_DEV_METRICS_DIR"] = str(self.tmp / "metrics")
         n = self.job("planner", "write")
-        self.returned("planner", n, next="FITS", reading="none", entry_points_changed="no")
+        self.returned("planner", n, next="DONE", reading="none", entry_points_changed="no")
         for _ in range(2):
             r = self.cmd("record", "planner", str(n))
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
@@ -2152,6 +2389,28 @@ class FixerConsentRulesTest(unittest.TestCase):
                       text)
         step = text.split("2. Decide whether the instruction covers the whole fix.")[1]
         self.assertIn("counts as a change to that acceptance check", step.split("3. ")[0])
+
+
+class FixerChangedSectionDocsTest(unittest.TestCase):
+    """The fixer's paths are read from the tree, never from its Changed
+    section, with one exception every place that says so names: a file the
+    running app left stays in the change only when the fixer names it there
+    (lib/appeared.py adopts only what fixer_changed reads; stop 14)."""
+
+    def test_each_place_names_the_app_left_file_exception(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import briefs, cmd_work
+        fixer = " ".join(briefs.full_text("fixer").split())
+        self.assertIn("A file the running app left is the exception: it stays in the "
+                      "change only when you name it there.", fixer)
+        tables = " ".join((ROOT / "skills" / "auto-dev" / "references" / "tables.md")
+                          .read_text().split())
+        self.assertIn("never from its report's Changed section, except a file the running "
+                      "app left, which it keeps only by naming it under Changed (#14)",
+                      tables)
+        doc = " ".join(cmd_work.fixer_issues.__doc__.split())
+        self.assertIn("except a file the running app left, which it keeps only by naming "
+                      "it under Changed", doc)
 
 
 class FixerBeyondRecordTest(WorkCase):
@@ -2613,9 +2872,10 @@ class TicketTextTest(InitCase):
 
 
 class SpecProblemAndDeviationRecordTest(WorkCase):
-    """record holds a worker's spec_problems and the coder's deviations to the
-    files they count, and a worker that judges against PLAN.md to the spec as
-    it was at its brief."""
+    """record reads a judge's spec problems from its file, never from the count
+    it returned, takes the coder's deviations as its file holds them, and
+    holds a worker that judges against PLAN.md to the spec as it was at its
+    brief."""
 
     def judge(self, problems=None, **data):
         """The reviewer, briefed on a first pass, returns `data` with the
@@ -2633,23 +2893,28 @@ class SpecProblemAndDeviationRecordTest(WorkCase):
                    "# Judgment — pass 1\n\n## Earlier must-fix\nnone\n")
         self.write("CODE_REVIEW.md", CLEAN_REVIEW.format(tree="0" * 40))
         self.write("SECURITY_REVIEW.md", SECURITY_REVIEW.format(tree="0" * 40))
-        self.returned("reviewer", 1, **{"next": "CLEAN", "must_fix_open": "0",
-                                        "must_fix": "0", "spec_problems": "0", **data})
+        self.returned("reviewer", 1, **{"next": "CLEAN", **data})
         return self.cmd("record", "reviewer", "1")
+
+    def recorded(self, worker, key):
+        entry = next(e for e in self.state()["log"] if e["worker"] == worker)
+        return entry["data"].get(key)
 
     def test_a_spec_problem_is_recorded_with_its_file(self):
         r = self.judge("- condition 2: the ticket asks for newest first\n"
-                       "- missing: a todo with no date sorts last\n",
-                       spec_problems="2")
+                       "- missing: a todo with no date sorts last\n")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.recorded("reviewer", "spec_problems"), "2")
 
-    def test_a_spec_problem_count_must_match_its_file(self):
-        r = self.judge(None, spec_problems="1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("spec-problems/reviewer-1.md does not exist", r.stdout)
-        r = self.judge("- condition 2: it asks for newest first\n", spec_problems="2")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("spec_problems is 2 but reviewer-1.md lists 1", r.stdout)
+    def test_the_spec_problem_count_is_read_from_its_file(self):
+        r = self.judge(None, spec_problems="1")  # no file: none
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.recorded("reviewer", "spec_problems"), "0")
+        self.assertTrue(any("spec_problems read as 0" in n["text"]
+                            for n in self.state()["notes"]))
+        r = self.judge("- condition 2: it asks for newest first\n", spec_problems="0")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.recorded("reviewer", "spec_problems"), "1")
 
     def test_a_spec_problem_on_a_condition_the_spec_lacks_is_refused(self):
         r = self.judge("- condition 9: it asks for something else\n", spec_problems="1")
@@ -2659,14 +2924,22 @@ class SpecProblemAndDeviationRecordTest(WorkCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("2: say what is wrong", r.stdout)
 
+    def test_a_spec_problems_file_that_says_none_holds_none(self):
+        for text in ("none\n", "None.\n", "- none\n", "`None`\n"):
+            with self.subTest(text=text):
+                r = self.judge(text)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(self.recorded("reviewer", "spec_problems"), "0")
+                path = self.dir / "spec-problems" / "reviewer-1.md"
+                self.assertEqual(self.cmd("check-artifact", path).returncode, 0)
+
     def test_only_the_reviewer_reports_a_spec_problem(self):
         self.assertEqual(self.cmd("brief", "coder", "--mode", "build").returncode, 0)
         self.write("spec-problems/coder-1.md", "- condition 2: the log says so\n")
-        self.returned("coder", 1, next="BUILT", blocked="0", test_changes="none",
-                      spec_problems="1")
+        self.returned("coder", 1, next="BUILT", test_changes="none", spec_problems="1")
         r = self.cmd("record", "coder", "1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("never reports a spec problem", r.stdout)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIsNone(self.recorded("coder", "spec_problems"))  # never a stop
 
     def test_a_worker_that_edits_spec_md_is_refused_whatever_it_returns(self):
         self.assertEqual(self.cmd("brief", "reviewer", "--set", "scope=first", "--set",
@@ -2682,18 +2955,17 @@ class SpecProblemAndDeviationRecordTest(WorkCase):
         self.assertEqual(self.cmd("brief", "coder", "--mode", "build").returncode, 0)
         if text is not None:
             self.write("deviations/coder-1.md", text)
-        self.returned("coder", 1, next="BUILT", blocked="0", test_changes="none",
+        self.returned("coder", 1, next="BUILT", test_changes="none",
                       deviations=deviations)
         return self.cmd("record", "coder", "1")
 
-    def test_the_coder_s_deviations_must_match_its_file(self):
-        r = self.coder("1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("deviations/coder-1.md does not exist", r.stdout)
+    def test_the_coder_s_deviations_are_its_file_whatever_it_counts(self):
+        # No count is held to the file: the file is what the gates show.
+        self.assertEqual(self.coder("1").returncode, 0)
         r = self.coder("0", "- step 1: the field goes on the Todo type instead\n")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("deviations is 0 but", r.stdout)
-        r = self.coder("1", "- step 1: the field goes on the Todo type instead\n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = self.coder("two (both small)",
+                       "- step 1: the field goes on the Todo type instead\n")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_record_refuses_a_plan_with_a_wrong_heading(self):
@@ -2702,7 +2974,7 @@ class SpecProblemAndDeviationRecordTest(WorkCase):
         self.returned("planner", 1, next="FITS", **PLANNED)
         r = self.cmd("record", "planner", "1")
         self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("PLAN.md: headings must be", r.stdout)
+        self.assertIn("PLAN.md: no `## Build sequence` heading", r.stdout)
 
     def test_check_artifact_reads_both_files(self):
         good = self.write("spec-problems/reviewer-1.md", "- condition 1: x is wrong\n")
@@ -3326,7 +3598,9 @@ class ContractChangeRecordTest(WorkCase):
         n = self.job("coder", "build")
         self.edit("toBe(400)", "toBe(422)")
         self.deviations(n, f"- check changed: `{DUE}` — the condition says 422\n")
-        r = self.record(n, 0)  # its count is wrong: refused
+        self.evidence()
+        self.returned("coder", n, evidence=False, next="BLOCKED")  # no blocked file: refused
+        r = self.cmd("record", "coder", str(n))
         self.assertNotEqual(r.returncode, 0)
         r = self.cmd("brief", "coder", "--mode", "build", "--retry", str(n))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -3434,10 +3708,12 @@ class CheckArtifactTest(WorkCase):
 
     def test_plan_conditions(self):
         self.assertEqual(self.cmd("check-artifact", self.dir / "PLAN.md").returncode, 0)
+        # An Example or Edge line left out reads as none; Verify by is needed.
         no_edge = PLAN.replace("   - Edge: an invalid date is rejected → 400\n", "")
-        r = self.check("PLAN.md", no_edge)
+        self.assertEqual(self.check("PLAN.md", no_edge).returncode, 0)
+        r = self.check("PLAN.md", PLAN.replace("   - Verify by: unit\n", "", 1))
         self.assertEqual(r.returncode, 1)
-        self.assertIn("condition P1 has no `Edge:` line", r.stdout)
+        self.assertIn("has no `Verify by:` line", r.stdout)
         # A plan mixing the old numbering and the codes names one condition twice.
         twice = PLAN.replace("2. The list sorts", "P1. The list sorts")
         r = self.check("PLAN.md", twice)
@@ -3742,7 +4018,13 @@ class CheckArtifactTest(WorkCase):
         self.assertEqual(self.check("PLAN.md", PLAN).returncode, 0)
         r = self.check("PLAN.md", PLAN.replace("## Design", "## How"))
         self.assertEqual(r.returncode, 1)
-        self.assertIn("headings must be, in order", r.stdout)
+        self.assertIn("no `## Design` heading", r.stdout)
+        # In any order: Assumptions after the build steps still reads.
+        head, rest = PLAN.split("## Assumptions", 1)
+        assumptions, tail = rest.split("## Size check", 1)
+        moved = head + "## Size check" + tail.rstrip("\n") + "\n\n## Assumptions" + assumptions
+        self.assertLess(moved.index("## Files"), moved.index("## Assumptions"))
+        self.assertEqual(self.check("PLAN.md", moved).returncode, 0)
 
     def test_an_oversized_plan_may_stop_at_its_size_check(self):
         oversized = (PLAN.split("## Size check")[0] + "## Size check\n"
@@ -3791,13 +4073,26 @@ class CheckArtifactTest(WorkCase):
     def test_a_return_that_is_not_an_object_is_a_problem_not_a_crash(self):
         r = self.check("returns/coder-1.json", "[1, 2]")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("not a JSON object", r.stdout)
+        self.assertIn("holds no result", r.stdout)
 
     def test_corrections(self):
         self.assertEqual(self.check("evidence/corrections.md", "# Required changes\nNone.\n")
                          .returncode, 0)
         self.assertEqual(self.check("review/pass-1/corrections.md", "Fix the build\n")
                          .returncode, 1)
+
+    def test_a_required_changes_file_may_leave_its_heading_out(self):
+        # Its entries are what the coder acts on; the heading is form (R40).
+        for text in ("1. Guard the sort in src/sort.ts\n", "None.\n",
+                     "# required changes\n1. Guard the sort in src/sort.ts\n"):
+            with self.subTest(text=text):
+                r = self.check("review/security-corrections.md", text)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for text in ("", "# Required changes\n", "Guard the sort\n"):
+            with self.subTest(text=text):
+                r = self.check("review/security-corrections.md", text)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("no numbered entry, and not `None.`", r.stdout)
 
     def test_reports(self):
         review = (FIXTURES / "CODE_REVIEW.md").read_text().format(tree="0" * 40)

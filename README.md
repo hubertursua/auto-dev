@@ -495,10 +495,15 @@ The orchestrator's context is the real cost: every added turn makes every later
 turn more expensive. So it delegates reads to workers, and each worker's reply
 is its result block alone (its files hold the rest; a few lines above the block
 only when it stopped, or has something the user must be told). `next` records
-each result itself before it decides, checking it against the worker's files,
-so a worker costs no extra orchestrator turn; a refused one goes back to the same
-worker, which fixes the listed issues in what it wrote rather than redoing the
-job. `next` never sends a brief out twice while its worker may still be
+each result itself before it decides, so a worker costs no extra orchestrator
+turn. It reads the result leniently and takes what the worker's files settle
+(the review's verdict and counts, the plan's size and tier, a blocked step)
+from the files rather than from numbers the worker returned, and refuses a
+result only when the result itself can't be read, a file it needs is missing
+or invalid, or the evidence doesn't hold
+(`skills/auto-dev/scripts/lib/cmd_work.py`). A refused one goes back to the
+same worker, which fixes the listed issues in what it wrote rather than
+redoing the job. `next` never sends a brief out twice while its worker may still be
 running: it answers wait until the result is there, and sends the brief out
 again only in a new session, after a retry at a stop, after 3 hours, when
 the plugin's hook recorded the agent stopping, or when the orchestrator says
@@ -887,11 +892,12 @@ the Build stage's gate, and stops when it is still red after that. When
     (a manifest also holds scripts, so the script shows one rather than
     refusing it) and a change to the run's settings, each setting with its
     old and new value.
-    `record` refuses its report if it leaves out a file it changed, the
-    run's settings in `state.json` included, or if its list of changes
-    beyond your words is missing, malformed, or holds one that needed your
-    consent; when its result is anything but `FIXED`, all of it is put back,
-    settings too.
+    The files it changed are read from the tree, the run's settings in
+    `state.json` included, not from its report (except a file the running
+    app left, which it keeps only by naming it); `record` refuses its report
+    if its list of changes beyond your words is missing, malformed, or holds
+    one that needed your consent; when its result is anything but `FIXED`,
+    all of it is put back, settings too.
     It edits a check in the worktree, and the pipeline commits that as a new
     tests commit once its fix is recorded; `autodev.py amend-checks` drops,
     adds or renames a check's `MANIFEST.md` rows.
@@ -1378,7 +1384,7 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `metrics.json` | `autodev.py next`, each time it completes or stops the run | the run's numbers for tuning auto-dev: spawns per worker, and each spawn's seconds and tokens (input, output, cache read and cache write), and whether a follow-up offered to the worker that did the job before it went there or to a fresh spawn; how long each gate waited for you, kept apart from the workers' time; rounds spent, left and added; stops by their number; refused results; review findings kept and dropped; events and the build's diff size. It also keeps the numbers that will decide whether a later release folds a worker away: each lookup by who asked it (`lookups`). A spawn's seconds run from one `next` call to the next, so they include the orchestrator's own turn. Tokens come from the plugin's hook (`skills/auto-dev/scripts/spawn-tokens.py`), which writes them to `<branch>.tokens.jsonl` beside the copy below; without the plugin install they are `null`, never estimated. Counts and times only, no code or task text. `next` writes the same file to `~/.config/auto-dev/metrics/<repo>/<branch>.json` (or `$AUTO_DEV_METRICS_DIR`, or `$XDG_CONFIG_HOME/auto-dev/metrics`), so it outlives the worktree. `tools/compare-metrics.py` sets two or more of these files side by side, per worker, with the difference (format and keys: `skills/auto-dev/scripts/lib/metrics.py`) |
 | `PLAN.md` | Phase 2 (and the coder, for a condition it adds or changes during the build) | the plan: the conditions (the testable contract), size check, risk tier and build steps |
 | `acceptance/` | Phase 3 (the tester; its repairs after a plan revision, and the coder's rows for a condition it added during the build) | the checks' `MANIFEST.md` (the checks themselves are ordinary test files in the worktree, committed before the build), their runs on the old code (`base-run/`), and `AMBIGUOUS.md`, a condition the tester found reads two ways |
-| `blocked/` | Phases 4–6, coder | build steps the coder stopped on, for the planner |
+| `blocked/` | Phases 4–6, coder | build steps the coder stopped on, for the planner (`coder-<n>.md`, one `- step <n>:` line each, from which `record` reads BLOCKED; a re-spawn after a coder ran out of turns gets the earlier spawn's list apart, as `coder-<n>.earlier.md`) |
 | `base-gate/` | `autodev.py quality-gate --base` (Phase 1, before the plan) | one report per quality-gate check, run whole on the untouched code, and a failing check's whole output beside it (`<REPORT>.txt`), which later gate runs compare with; a file a check wrote there, as it left it, before it was put back (`rewritten-<n>/`) |
 | `profile-fix/` | the profiler (Phase 1, before the plan) | its fix to the run's profile for a gate check whose command could not run on the untouched code (`draft-<n>.yml`) and its report (`profiler-<n>-answer.md`), for you to confirm |
 | `lint/` | `autodev.py quality-gate` (Phases 5–6) | one report per quality-gate check |

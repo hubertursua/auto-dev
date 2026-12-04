@@ -572,6 +572,34 @@ KNOWN_CODES = {"C1": "null due date crashes sort", "P2": "the list sorts by due 
                "D1": "a deviation", "C4": "the export drops a newline"}
 
 
+class ReviewCellTest(unittest.TestCase):
+    """A review report's Verdict and Status cells are read leniently by every
+    script that counts open must-fix findings (record, next, review-build, the
+    PR body): a must-fix written any way is never counted as none."""
+
+    def setUp(self):
+        from lib import artifacts
+        self.art = artifacts
+
+    def test_a_must_fix_cell_reads_the_same_however_it_is_written(self):
+        for cell in ("must-fix", "**Must-fix**", "Must fix", "`must_fix`", " MUST-FIX "):
+            self.assertEqual(self.art.cell_word(cell), "must-fix", cell)
+        for cell in ("—", "-", "", "n/a"):
+            self.assertEqual(self.art.cell_word(cell), "", cell)
+        self.assertTrue(self.art.is_open("**Open**"))
+        self.assertTrue(self.art.status_known("fixed (run 2)"))
+        self.assertFalse(self.art.status_known("pending"))
+
+    def test_security_open_counts_a_must_fix_written_in_bold(self):
+        text = SECURITY_REVIEW.replace(
+            "| S2 | session token not rotated |",
+            "| S3 | any user sets the date | `src/due.ts:9` | introduced | High "
+            "| confirmed | **Must-fix** | Open |\n| S2 | session token not rotated |")
+        self.assertEqual(self.art.security_open(text), 1)
+        refuted = text.replace("| confirmed | **Must-fix**", "| **Refuted** | **Must-fix**")
+        self.assertEqual(self.art.security_open(refuted), 0)
+
+
 class CodeTagTest(unittest.TestCase):
     """What the user is shown writes a code with its # (gate_view.tag); what
     they answer gets a key line only for a code they plainly meant

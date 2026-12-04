@@ -1932,8 +1932,8 @@ def open_findings(text, ready=True):
     for _, rows in art.tables(art.find_section(text, "Must-fix") or
                               art.find_section(text, "Findings") or ""):
         for row in rows:
-            if row.get("Status", "").strip().lower().startswith("open") and (
-                    "Verdict" not in row or row["Verdict"].strip().lower() == "must-fix"):
+            if art.is_open(row.get("Status", "")) and (
+                    "Verdict" not in row or art.cell_word(row["Verdict"]) == "must-fix"):
                 fid = row.get("ID", "").strip()
                 where = row.get("Location", "").strip()
                 what = plain_words(text, fid) or row.get("Finding", "").strip()

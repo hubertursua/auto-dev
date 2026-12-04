@@ -57,57 +57,92 @@ record <worker> <n>
     with no result file yet, when a worker that does change the repo was
     briefed while it was out, or when init's setup commands were still
     running at its brief.
-    Reads returns/<worker>-<n>.json and checks it: `status` is ok, blocked or
-    failed; `next`, when given, is one the worker may return; with status ok,
-    every key of the worker's `auto-dev-result` block is present. Then, for an
-    ok return, it re-derives the same decision from the artifacts the worker
-    wrote: the coder's BUILT needs SPEC_EVAL.md, its evidence, with a row
-    for every condition PLAN.md has, a valid verdict in each, and a Tree line
-    that is the code as it is at `record` (the evidence is for the code it
-    returned), and passing check-artifact; the reviewer's `next` and
-    must-fix counts against CODE_REVIEW.md (which must be this pass's, as its
-    `Latest pass:` line says) and SECURITY_REVIEW.md; the coder's
-    UNCHANGED only on a correction with no required-changes file that
-    carries red CI (its brief's `failing`) or the PR's comments (`comments`),
-    with its summary of the red checks at ci/coder-<n>.md for red CI and its
-    replies at comments/replies-coder-<n>.md for comments, and its last
-    SPEC_EVAL.md still for the code as it is; the lookup's answer at lookups/<n>.md; for
-    the acceptance tester, that each file MANIFEST.md names is in the
-    worktree (it leaves its checks there; `next` commits them). A coder may
-    change the contract: its changes are shown and judged, never refused
-    here (lib/contract.py). Its return is refused only when an approved
-    condition is left with no check, or a condition it added leaves a gap in
-    MANIFEST.md (check-manifest's rules: its checks' Base run reads `not run
-    (added during the build)`); whatever its status. Each contract worker's
-    result (the coder's too) notes each contract change it moved, with its
-    new digest, who and why (state's contract_log, the coder's reasons from
-    its deviations lines; the fixer's as kept): shown, never enforced here.
-    A required-changes file that reaches the coder unedited (the reviewer's)
-    must follow its template.
-    The planner's result must agree with PLAN.md (its size check and its
-    `Risk:` tier, which is high when it has Security/Compliance criteria).
-    Every other file the return says the worker wrote must pass
-    check-artifact: SPEC_EVAL.md, CODE_REVIEW.md and SECURITY_REVIEW.md. Each
-    must exist.
-    Spec problems (spec-problems/<worker>-<n>.md, counted by the result's
-    `spec_problems` key): only the reviewer may report one;
-    the count must match the file's `- condition <id>: <why>` and `- missing:
-    <why>` lines, and each id must be a condition or criterion PLAN.md has.
-    Such a worker's return is refused, whatever its status, when PLAN.md
-    changed since its brief. The coder's deviations from the plan
-    (deviations/coder-<n>.md, counted by `deviations`): the count must match
-    the file's list lines (its contract lines among them).
-    A fixer's return is refused when its status is not ok but its `next` is
-    FIXED; for FIXED, its report names every path it changed, the run's
-    settings in state.json as `.auto-dev/state.json`.
-    On a match it updates state.json (for the planner's write-mode return, the
-    size check; a `risk: high` from the planner turns a run that FITS
-    high-risk with the post-plan gate on, and nothing turns it off; a
-    note of what came back, and the result in the log `autodev.py next` reads) and
-    prints `RECORDED` with the `next` token.
-    Exit: 0 recorded; 1 the return is missing or malformed (`MISSING`,
-    `MALFORMED`) or disagrees with the artifacts (`MISMATCH`, both sides
-    printed). Either way the issues are saved in state.json for job
+    Reads returns/<worker>-<n>.json leniently: one JSON object; else its
+    fenced block alone (an `auto-dev-result` block first, else the first
+    that holds a JSON object or `key: value` lines with a status), so prose
+    around it never counts; else its own `key: value` lines, where a key
+    given twice with different values is refused; the worker is the
+    job's; `status` and `next` are read by their first word in any case; a
+    key of the block that is missing reads `none`. Refused as MALFORMED only
+    when nothing reads as a result, a key is given twice with different
+    values, the status isn't ok, blocked or failed,
+    `next` is one the worker may not return (in its mode), or the planner's
+    `reading` or `entry_points_changed` is none of its values. Those two are
+    decisions and never default: left out, they read `none`, which is refused
+    (MISMATCH) for `reading` when the brief names an ambiguous condition, and
+    for `entry_points_changed` on a revision or a blocked step's decision
+    once acceptance/MANIFEST.md exists. A fixer's
+    FIXED with a status other than ok is read as no fix (`next` none).
+    For an ok return it reads what the worker's files settle, rather than
+    checking numbers the worker returned, and records that, noting a value
+    read differently: the reviewer's `next` (MUST_FIX or CLEAN) and its
+    `must_fix_open` and `must_fix` from CODE_REVIEW.md (which must be this
+    pass's, as its `Latest pass:` line says, with the pass's JUDGMENT.md)
+    and SECURITY_REVIEW.md (each Verdict and Status cell read leniently:
+    `**Must-fix**` is must-fix; a MUST_FIX the reports hold no open must-fix
+    for is refused, never read as CLEAN), and its `spec_problems` from
+    spec-problems/reviewer-<n>.md (no file, an empty one or one that says
+    only `none` is none; else the file holds only `-
+    condition <id>: <why>` and `- missing: <why>` lines, each id a condition
+    or criterion PLAN.md has; no other worker reports one); the planner's
+    write-mode `next` from PLAN.md's size check (FITS or OVERSIZED, or it is
+    refused) and its `risk` from the `Risk:` line (high when PLAN.md has
+    Security/Compliance criteria); the coder's BLOCKED from
+    blocked/coder-<n>.md, whose `- step <n>:` lines alone count (a BUILT
+    whose file lists a step is BLOCKED; a BLOCKED whose file lists none is
+    refused; a re-spawn's copy of an earlier spawn's list,
+    coder-<n>.earlier.md, counts for nothing); a lookup's OUT_OF_SCOPE from
+    its answer file's first line (an answer file with nothing in it, an
+    OUT_OF_SCOPE whose file doesn't start with the decline, and a decline
+    with more than its line and an `ask instead:` line, or citing a
+    `file:line`, are refused: no verdict reaches the orchestrator).
+    Refused as MISMATCH: a file the result needs is missing or invalid, or
+    evidence doesn't hold. PLAN.md must pass check-artifact for the
+    planner's plan results (a revision's size check stays FITS); SPEC_EVAL.md,
+    CODE_REVIEW.md and SECURITY_REVIEW.md must exist and pass it. The
+    coder's BUILT needs SPEC_EVAL.md, its evidence, with a row for every
+    condition PLAN.md has, a valid verdict in each, and a Tree line that is
+    the code as it is at `record` (the evidence is for the code it
+    returned), written after its brief, on the tree `verify prep` checked in
+    that job (evidence/tree-start.txt). The coder's UNCHANGED only on a
+    correction with no required-changes file that carries red CI (its
+    brief's `failing`) or the PR's comments (`comments`), with its summary
+    of the red checks at ci/coder-<n>.md for red CI and its replies at
+    comments/replies-coder-<n>.md for comments, and its last SPEC_EVAL.md
+    still for the code as it is. A required-changes file that reaches the
+    coder unedited (the reviewer's) must exist and hold numbered entries.
+    The acceptance tester: each file MANIFEST.md names is in the worktree
+    (it leaves its checks there; `next` commits them), in write mode as a
+    file of its own, it changed no other file; its ambiguous conditions are
+    read from acceptance/AMBIGUOUS.md when it wrote that file in this job
+    (refused when that file can't be read or names none, and when it returns
+    one with no such file); a tester that returned no repair left
+    the tree as it was. A coder may change the contract: its changes are
+    shown and judged, never refused here (lib/contract.py); its return is
+    refused only when an approved condition is left with no check, or a
+    condition it added leaves a gap in MANIFEST.md (check-manifest's rules:
+    its checks' Base run reads `not run (added during the build)`), whatever
+    its status. Each contract worker's result (the coder's too) notes each
+    contract change it moved, with its new digest, who and why (state's
+    contract_log, the coder's reasons from its deviations lines; the fixer's
+    as kept): shown, never enforced here. A judge's (the reviewer's) return
+    is refused, whatever its status, when PLAN.md changed since its brief.
+    A fixer's report must exist, with HEAD where its brief found it; for
+    NEEDS_CONSENT its proposal and for CANNOT_FIX why; for FIXED, its list of
+    changes beyond the instruction (see overrides.beyond) and what
+    `amend-checks` left. The paths it changed are read from the tree, not
+    from its Changed section, except a file the running app left, which it
+    keeps only by naming it under Changed.
+    Once recorded it updates state.json (for the planner's write-mode
+    return, the size check; a high tier in PLAN.md turns a run that FITS
+    high-risk with the post-plan gate on, and nothing turns it off; a note
+    of what came back and of each value read differently, and the result in
+    the log `autodev.py next` reads) and prints `RECORDED` with the `next`
+    token.
+    Exit: 0 recorded; 1 refused: the return is missing or can't be read
+    (`MISSING`, `MALFORMED`), or a file it needs is missing or invalid, or
+    its evidence doesn't hold (`MISMATCH`), each issue printed. Either way the
+    issues are saved in state.json for job
     <worker>-<n>: run `autodev.py next`, which re-spawns it with a brief whose
     `previous_issues` carries them (as `brief <worker> --retry <n>` writes). A
     later RECORDED for <worker>-<n> clears them. Each refused job is counted
@@ -117,9 +152,9 @@ record <worker> <n>
 
 check-artifact <file>
     Checks one artifact against its template before a worker returns it:
-    PLAN.md (its headings in order, each condition's Example, Edge and Verify
-    by lines, a `Risk:` line of standard or high, and a `Review effort:` line
-    of high or xhigh; an OVERSIZED plan may stop at its size check),
+    PLAN.md (its headings, in any order, each condition's Verify by line and
+    its own code, a `Risk:` line of standard or high, and a `Review effort:`
+    line of high or xhigh; an OVERSIZED plan may stop at its size check),
     acceptance/MANIFEST.md, SPEC_EVAL.md
     (its verdicts, its `Tree:` line, and each row's Level: one of none, unit,
     integration, end-to-end, running system, with `not verified against the
@@ -133,12 +168,17 @@ check-artifact <file>
     tree changing; no other row saying the
     running system was verified; and, when the run has a run recipe, no
     condition met at Strong whose cell says it was not verified against the
-    running system), CODE_REVIEW.md, SECURITY_REVIEW.md, lint/<CHECK>.md, a
+    running system), CODE_REVIEW.md and SECURITY_REVIEW.md (their lines and
+    sections, a `Must-fix: <n> open` line that agrees with the open must-fix
+    rows, and each security finding's Verdict and Status, read leniently,
+    one of its words), lint/<CHECK>.md, a
     required-changes file (corrections.md), a spec-problems file
     (spec-problems/<worker>-<n>.md, held to the run's PLAN.md), the coder's
     deviations (deviations/coder-<n>.md: a contract line is noted when it
     gives no reason, or names a condition the run's PLAN.md lacks), or a
-    returns/*.json file.
+    returns/<worker>-<n>.json file (read as `record` reads it before it looks
+    at any other file: the same lenient parse, the worker from the file's
+    name, the tokens of the mode the run briefed that job in).
     Exit: 0 it follows the template; 1 problems (each printed).
 
 All exit 2 when they could not run — never a pass.
@@ -195,6 +235,8 @@ PLANNER_VALUES = {"reading": {"none", "tester", "other"},
 SPEC_PROBLEM_RE = re.compile(r"^\s*[-*]\s*(?:condition\s+(" + art.CONDITION_ID_PATTERN
                              + r")|missing)\s*:\s*(.*)$", re.IGNORECASE)
 DEVIATION_RE = re.compile(r"^\s*[-*]\s+\S")
+# A blocked step's line: `- step <n>: <why>` (in any case, its words bold or not).
+STEP_LINE_RE = re.compile(r"^\s*[-*]\s+[*_`]*step\s+\d+[*_`]*\s*:", re.IGNORECASE)
 
 
 def add_arguments(parser, name):
@@ -957,18 +999,98 @@ class Refused(Exception):
 def load_return(ad, worker, n):
     path = ad / "returns" / f"{worker}-{n}.json"
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         raise Refused("MISSING", f"no {path}: the worker wrote no result file",
                       [f"{NO_RESULT} {path}"]) from None
-    except ValueError as exc:
-        raise Refused("MALFORMED", f"{path} is not JSON",
-                      [f"{path} is not JSON: {exc}"]) from None
-    mode = mode_of(ad, worker, n)
-    problems = return_problems(worker, data, mode)
+    except (OSError, UnicodeDecodeError) as exc:
+        raise Refused("MALFORMED", f"{path} can't be read",
+                      [f"{path} can't be read: {exc}"]) from None
+    data, problems = read_return(text, worker, mode_of(ad, worker, n), path)
     if problems:
-        raise Refused("MALFORMED", f"{path} is malformed", problems)
+        raise Refused("MALFORMED", f"{path} " + ("holds no result" if data is None
+                                                   else "is malformed"), problems)
     return data
+
+
+def read_return(text, worker, mode, path):
+    """(data, problems) of a result file's text for job worker's, briefed in
+    `mode`: what `record` reads before it looks at any other file, and what
+    `check-artifact` checks a returns/*.json file against."""
+    data, problems = parse_return(text)
+    if problems:
+        return data, problems
+    if data is None:
+        return None, [(f"{path} holds no result: write the keys of your result block as "
+                       "one JSON object")]
+    return data, return_problems(worker, data, mode)
+
+
+FENCE_RE = re.compile(r"^\s*(```|~~~)\s*([\w-]*)")
+KEY_LINE_RE = re.compile(r"^\s*[-*]?\s*([A-Za-z_]+)\s*:\s*(.*?)\s*$")
+
+
+def fenced_blocks(text):
+    """[(info string, body)] of each fenced code block in `text`."""
+    blocks, info, body, fence = [], None, [], None
+    for line in text.splitlines():
+        match = FENCE_RE.match(line)
+        if fence is None and match:
+            fence, info, body = match.group(1), match.group(2).lower(), []
+        elif fence is not None and line.strip().startswith(fence):
+            blocks.append((info, "\n".join(body)))
+            fence = None
+        elif fence is not None:
+            body.append(line)
+    return blocks
+
+
+def key_lines(text):
+    """({key: value}, problems) from `key: value` lines; a key given twice
+    with different values is a problem (which is meant can't be told)."""
+    data, problems = {}, []
+    for line in text.splitlines():
+        match = KEY_LINE_RE.match(line)
+        if not match:
+            continue
+        key, value = match.group(1).lower(), match.group(2).strip()
+        if key in data and data[key].lower() != value.lower():
+            problems.append(f"`{key}` is given twice, as {data[key]!r} and {value!r}: "
+                            "write it once")
+        data.setdefault(key, value)
+    return data, problems
+
+
+def read_block(body):
+    """(data or None, problems) of one candidate: a JSON object, or key lines
+    with a `status`."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        data, problems = key_lines(body)
+        return (data, problems) if "status" in data else (None, [])
+    return (data, []) if isinstance(data, dict) else (None, [])
+
+
+def parse_return(text):
+    """A result file's keys, read leniently: one JSON object; else the
+    fenced block it holds (an `auto-dev-result` block first, else the first
+    fenced block that holds a JSON object or key lines with a `status`),
+    read alone, so prose around it never counts; else the file's own `key:
+    value` lines. Returns (data, problems): data None when nothing reads as a
+    result; a problem for a key given twice with different values."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        pass
+    else:
+        return (data, []) if isinstance(data, dict) else (None, [])
+    blocks = fenced_blocks(text)
+    for _, body in sorted(blocks, key=lambda b: b[0] != "auto-dev-result"):
+        data, problems = read_block(body)
+        if data is not None:
+            return data, problems
+    return read_block(text)
 
 
 def mode_of(ad, worker, n):
@@ -983,40 +1105,73 @@ def mode_of(ad, worker, n):
     return issued.get("mode")
 
 
+NONE_WORDS = ("", "none", "null", "n/a", "-")
+
+
+def says_none(text):
+    """Whether a file's whole text is a none-word: `none`, `None.`, `- none`."""
+    return str(text or "").strip().strip(" .`*_-").lower() in NONE_WORDS
+
+
+def word(value):
+    """A value's first word, without the markdown a model wraps it in: `BUILT`,
+    **BUILT**, "BUILT (all met)" all read BUILT. "" for none."""
+    match = re.search(r"[A-Za-z_][A-Za-z_-]*", "" if value is None else str(value))
+    return match.group(0).strip("_-") if match else ""
+
+
 def return_problems(worker, data, mode=None):
-    problems = []
+    """Read a return leniently, in place, and say what can't be read. The
+    worker is the job's, whatever the file says; `status` and `next` are read
+    by their first word in any case; a key of the worker's result block that
+    is missing reads `none`. Refused only: a status that isn't ok, blocked or
+    failed (whether the worker did its job can't be told), and a `next` the
+    worker may not return (in its mode), since `next` acts on it. The
+    planner's `reading` and `entry_points_changed` are decisions `next` acts
+    on too: read by their first word, and refused when neither is one of its
+    values."""
     if not isinstance(data, dict):
         return ["not a JSON object"]
-    if not isinstance(worker, str):
+    if not isinstance(worker, str) or not worker:
         return [f"worker is {worker!r}, not a worker's name"]
-    if data.get("worker") != worker:
-        problems.append(f"worker is {data.get('worker')!r}, expected {worker!r}")
-    if data.get("status") not in briefs.STATUSES:
+    data["worker"] = worker
+    problems = []
+    status = word(data.get("status")).lower()
+    if status not in briefs.STATUSES:
         problems.append(f"status {data.get('status')!r} is not ok/blocked/failed")
+    else:
+        data["status"] = status
     allowed = briefs.MODE_RESULTS.get((worker, mode)) or briefs.RESULTS.get(worker, set())
+    if "next" in data:
+        raw = "" if data.get("next") is None else str(data.get("next"))
+        # A none-word is read whole, before its first word: `n/a` is none.
+        data["next"] = "none" if raw.strip(" `*_\"'").lower() in NONE_WORDS \
+            else word(raw).upper()
     nxt = data.get("next")
-    if data.get("status") == "ok" or nxt not in (None, "", "none"):
+    if status == "ok" or nxt not in (None, "none"):
         if nxt not in allowed:
             problems.append(f"next {nxt!r} is not one of {', '.join(sorted(allowed))}"
                             + (f" (in {mode} mode)" if (worker, mode) in briefs.MODE_RESULTS
                                else ""))
-    if data.get("status") == "ok" and worker in briefs.RESULTS:
-        missing = [k for k in briefs.result_keys(worker) if k not in data]
-        if missing:
-            problems.append("no " + ", ".join(f"`{k}`" for k in missing) +
-                            " (every key of the result block is required)")
+    if worker in briefs.RESULTS:
+        for key in briefs.result_keys(worker):
+            if key in PLANNER_VALUES:
+                continue  # a decision: left out is not none (decision_issues)
+            if data.get(key) is None or str(data.get(key)).strip() == "":
+                data[key] = "none"
+    if worker == "planner" and status == "ok":
+        for key, values in PLANNER_VALUES.items():
+            if data.get(key) is None or str(data.get(key)).strip() == "":
+                data.pop(key, None)
+                continue
+            raw = str(data.get(key)).strip(" `*_").lower()
+            value = "none" if raw in NONE_WORDS else word(raw).lower()
+            if value not in values:
+                problems.append(f"{key} is {data.get(key)!r}: write one of "
+                                + ", ".join(sorted(values)))
+            else:
+                data[key] = value
     return problems
-
-
-def as_int(data, key):
-    value = str(data.get(key, "")).strip()
-    if value.lower() in ("", "none"):
-        return 0
-    try:
-        return int(value)
-    except ValueError:
-        raise Refused("MALFORMED", "a count is not a number",
-                      [f"`{key}` is {data.get(key)!r}, not a number (write 0 for none)"]) from None
 
 
 def run_autodev(*args):
@@ -1025,8 +1180,14 @@ def run_autodev(*args):
     return out.returncode, out.stdout, out.stderr
 
 
-def derive(worker, data, ad, state, n):
-    """Return a list of disagreements between the return and the artifacts."""
+def derive(worker, data, ad, state, n, notes=None):
+    """Return why the result can't be recorded: a file it needs missing or
+    invalid, or evidence that doesn't hold. What the files settle (the
+    reviewer's verdict and counts, the planner's size and tier, the coder's
+    BLOCKED, a lookup's decline, the reviewer's spec problems) is read from
+    them and written into `data` in place, whatever the worker returned;
+    `notes` gets a line for each value read differently."""
+    notes = [] if notes is None else notes
     issued = next((b for b in state.get("briefs", [])
                    if b["worker"] == worker and b["n"] == n), {})
     issues = []
@@ -1035,13 +1196,12 @@ def derive(worker, data, ad, state, n):
         # Whatever the status: only the user changes PLAN.md (a fix at a stop).
         issues.append("PLAN.md changed since your brief: never edit it. Put it back as "
                       "it was, and report a criterion you find wrong or missing in "
-                      "spec_problems instead")
-    if worker == "fixer":
-        if data.get("status") != "ok" and data.get("next") == "FIXED":
-            issues.append(f"status is {data.get('status')} but next is FIXED: return "
-                          "FIXED only with status ok, once you carried out the whole "
-                          "instruction; stopped part way, return blocked with next "
-                          "none (what you changed is put back) and say why")
+                      "your spec-problems file instead")
+    if worker == "fixer" and data.get("status") != "ok" and data.get("next") == "FIXED":
+        # A fix that stopped part way is no fix: what it changed is put back.
+        data["next"] = "none"
+        notes.append(f"its status is {data.get('status')}: read as no fix (next none), "
+                     "not FIXED")
     # Whatever the status: a coder never leaves an approved condition with no
     # check, nor a condition it added with a gap (its contract changes are
     # shown, not refused), and a tester that wrote nothing it returns leaves
@@ -1053,12 +1213,19 @@ def derive(worker, data, ad, state, n):
         issues += tester_untouched_issues(state, ad, n)
     if data.get("status") != "ok":
         return issues
-    issues += result_issues(worker, data, ad, state, n) + artifact_issues(
-        worker, data, ad, state, n)
-    issues += spec_problem_issues(worker, issued.get("mode"), data, ad, n)
-    if worker == "coder":
-        issues += deviation_issues(data, ad, n)
+    issues += result_issues(worker, data, ad, state, n, notes)
+    issues += artifact_issues(worker, data, ad, state, n)
+    issues += spec_problem_issues(worker, data, ad, n, notes)
     return issues
+
+
+def read_as(data, key, value, notes, where):
+    """Set data[key] to `value`, what the worker's files say, noting it when
+    the worker returned something else."""
+    given = data.get(key)
+    if key in data and str(given).strip().lower() != str(value).lower():
+        notes.append(f"{key} read as {value} from {where} (returned {given})")
+    data[key] = value
 
 
 def contract_issues(state, ad, n, issued):
@@ -1111,6 +1278,11 @@ def spec_problem_lines(path, spec):
     condition the run's PLAN.md does not have."""
     items = spec_problem_items(path)
     if not items:
+        try:
+            if says_none(Path(path).read_text(encoding="utf-8")):
+                return []  # it says none: no spec problem
+        except (OSError, UnicodeDecodeError):
+            pass
         return ["no `- condition <id>: <why>` or `- missing: <why>` line"]
     try:
         ids = {c["id"] for c in art.spec_conditions(spec)} if spec else None
@@ -1126,22 +1298,28 @@ def spec_problem_lines(path, spec):
     return out
 
 
-def spec_problem_issues(worker, mode, data, ad, n):
-    """The `spec_problems` count against spec-problems/<worker>-<n>.md."""
-    count = as_int(data, "spec_problems")
-    if count == 0:
-        return []
+def spec_problem_issues(worker, data, ad, n, notes):
+    """The spec problems a judge found: spec-problems/<worker>-<n>.md, counted
+    into `data`'s `spec_problems` from the file (no file, or an empty one, is
+    none). The file must hold only items with a why, on conditions PLAN.md
+    has. A worker that never reports one has none."""
     if worker not in SPEC_JUDGES:
-        return [(f"spec_problems is {count}, but {worker} ({mode or 'no mode'}) never "
-                 "reports a spec problem: return 0")]
+        data.pop("spec_problems", None)
+        return []
     path = ad / "spec-problems" / f"{worker}-{n}.md"
-    if not path.is_file():
-        return [f"spec_problems is {count} but {path} does not exist"]
-    issues = [f"{path.name}: {p}" for p in spec_problem_lines(path, ad / "PLAN.md")]
-    found = len(spec_problem_items(path))
-    if found and found != count:
-        issues.append(f"spec_problems is {count} but {path.name} lists {found}")
-    return issues
+    try:
+        written = path.read_text(encoding="utf-8").strip() if path.exists() else ""
+    except (OSError, UnicodeDecodeError) as exc:
+        return [f"{path} can't be read: {exc}"]
+    if not written or says_none(written):
+        read_as(data, "spec_problems", "0", notes,
+                f"{path.name}, which " + ("says none" if written else "isn't there"))
+        return []
+    problems = [f"{path.name}: {p}" for p in spec_problem_lines(path, ad / "PLAN.md")]
+    if problems:
+        return problems
+    read_as(data, "spec_problems", str(len(spec_problem_items(path))), notes, path.name)
+    return []
 
 
 def deviation_lines(path):
@@ -1150,22 +1328,6 @@ def deviation_lines(path):
     except OSError:
         return []
     return [ln for ln in text.splitlines() if DEVIATION_RE.match(ln)]
-
-
-def deviation_issues(data, ad, n):
-    """The coder's `deviations` count against deviations/coder-<n>.md."""
-    count = as_int(data, "deviations")
-    path = ad / "deviations" / f"coder-{n}.md"
-    found = len(deviation_lines(path))
-    if count == 0:
-        return [f"deviations is 0 but {path} lists {found}"] if found else []
-    if not path.is_file():
-        return [f"deviations is {count} but {path} does not exist"]
-    if found != count:
-        return [(f"deviations is {count} but {path.name} lists {found} deviation line(s) "
-                 "(`- step <n>: …`, `- new step: …` and the contract's reason lines "
-                 "all count)")]
-    return []  # the contract lines give reasons only: shown, never enforced here
 
 
 def written_files(worker, data, ad, state, n):
@@ -1192,65 +1354,99 @@ def artifact_issues(worker, data, ad, state, n):
     return issues
 
 
-def result_issues(worker, data, ad, state, n):
+def result_issues(worker, data, ad, state, n, notes):
     nxt = data.get("next")
     issues = []
-    if worker == "planner" and nxt in ("FITS", "OVERSIZED", "REVISED", "PLAN_REVISED",
-                                       "UPDATE_OLD_TEST"):
-        problems = check_file(ad / "PLAN.md")
-        issues += [f"PLAN.md: {p}" for p in problems]
-        if not problems:
-            issues += plan_result_issues(data, ad / "PLAN.md", nxt)
-        for key, values in PLANNER_VALUES.items():
-            value = str(data.get(key, "none")).strip()
-            if value not in values:
-                issues.append(f"{key} is {data.get(key)!r}: write one of "
-                              + ", ".join(sorted(values)))
+    if worker == "planner":
+        if nxt in ("FITS", "OVERSIZED", "REVISED", "PLAN_REVISED", "UPDATE_OLD_TEST"):
+            problems = check_file(ad / "PLAN.md")
+            issues += [f"PLAN.md: {p}" for p in problems]
+            if not problems:
+                issues += plan_result_issues(data, ad / "PLAN.md", nxt, notes)
+        else:
+            data.pop("risk", None)  # SPEC_IMPOSSIBLE: no plan to read a tier from
+        issues += decision_issues(data, ad, state, n)
     elif worker == "acceptance-tester" and nxt in ("WRITTEN", "REPAIRED"):
         # Gaps are not a disagreement: `next` re-spawns the tester for them.
         art.manifest(ad / "acceptance" / "MANIFEST.md")
-        if str(data.get("ambiguous", "none")).strip().lower() not in ("none", "") and \
-                not (ad / "acceptance" / "AMBIGUOUS.md").is_file():
-            issues.append(f"ambiguous is {data.get('ambiguous')} but "
-                          f"{ad / 'acceptance' / 'AMBIGUOUS.md'} does not exist: write "
-                          "both readings of each condition there")
+        issues += ambiguous_issues(state, ad, n, data, notes)
         issues += tester_issues(state, ad)
         issues += tester_tree_issues(state, ad, nxt, n)
     elif worker == "coder":
-        if (nxt == "BLOCKED") != (as_int(data, "blocked") > 0):
-            issues.append(f"next is {nxt} but blocked is {data.get('blocked')}")
         listed = ad / "blocked" / f"coder-{n}.md"
-        if nxt == "BLOCKED" and not listed.exists():
-            issues.append(f"next is BLOCKED but {listed} does not exist")
+        steps = [ln for ln in deviation_lines(listed) if STEP_LINE_RE.match(ln)]
+        if nxt == "BUILT" and steps:
+            # A step under BLOCKED is BLOCKED, as the coder's result rule says.
+            read_as(data, "next", "BLOCKED", notes, f"{listed.name}, which lists "
+                    f"{len(steps)} step(s)")
+            nxt = "BLOCKED"
+        if nxt == "BLOCKED" and not steps:
+            issues.append(f"next is BLOCKED but {listed} "
+                          + ("lists no `- step <n>:` line" if listed.exists()
+                             else "does not exist")
+                          + ": write each step you stopped there, one `- step <n>: …` "
+                          "line each")
         if nxt == "BUILT" and (ad / "SPEC_EVAL.md").is_file():
             issues += evidence_issues(state, ad) + evidence_age_issues(state, ad, n)
         if nxt == "UNCHANGED":
             issues += unchanged_issues(state, ad, n)
     elif worker == "reviewer":
-        issues += derive_reviewer(data, ad, state)
+        issues += derive_reviewer(data, ad, state, notes)
     elif worker == "lookup":
-        issues += lookup_issues(nxt, ad / "lookups" / f"{n}.md")
+        issues += lookup_issues(data, ad / "lookups" / f"{n}.md", notes)
     elif worker == "fixer":
         issues += fixer_issues(nxt, ad, state, n)
     return issues
 
 
-def plan_result_issues(data, plan, nxt):
-    """The planner's result agrees with PLAN.md: its size check, its tier."""
+def plan_result_issues(data, plan, nxt, notes):
+    """What PLAN.md settles, read into the result: its size check (FITS or
+    OVERSIZED, the write mode's `next`) and its tier (`risk`: PLAN.md's
+    `Risk:` line, high when it has Security/Compliance criteria). Refused: a
+    size check that says neither in write mode, and a revision whose size
+    check says OVERSIZED (a revision keeps the plan FITS)."""
     text = art.read(plan)
     issues = []
-    tier = art.risk(text)
-    if str(data.get("risk", "")).strip().lower() != tier:
-        issues.append(f"risk is {data.get('risk')} but PLAN.md's `Risk:` line says {tier}")
     said = plan_size(text)
     if nxt in ("FITS", "OVERSIZED"):
-        if said != nxt:
-            issues.append(f"next is {nxt} but PLAN.md's size check says {said or 'nothing'}")
+        if said not in ("FITS", "OVERSIZED"):
+            issues.append(f"PLAN.md's size check starts with {said or 'nothing'}: start "
+                          "it with FITS or OVERSIZED")
+        else:
+            read_as(data, "next", said, notes, "PLAN.md's size check")
     elif said == "OVERSIZED":
         issues.append("a revision keeps the plan FITS: its size check says OVERSIZED. Set "
                       "it back to FITS and put the size concern in Assumptions")
+    tier = art.risk(text)
     if tier != "high" and any(art.is_security(c["id"]) for c in art.spec_conditions(plan)):
-        issues.append("PLAN.md has Security/Compliance criteria but its `Risk:` is not high")
+        tier = "high"  # security criteria make a run high risk, whatever the line says
+        notes.append("PLAN.md has Security/Compliance criteria: its tier is high")
+    read_as(data, "risk", tier, notes, "PLAN.md's `Risk:` line")
+    return issues
+
+
+def decision_issues(data, ad, state, n):
+    """The planner's decisions `next` acts on, which never default to none:
+    `reading` (tester or other) when its brief carries an ambiguous condition,
+    and `entry_points_changed` (yes or no) on a revision or a blocked step's
+    decision once acceptance checks exist. Left out, it reads `none`."""
+    issued = next((b for b in state.get("briefs") or []
+                   if b["worker"] == "planner" and b["n"] == n), {})
+    sets = issued.get("sets") or {}
+    issues = []
+    ambiguous = str(sets.get("ambiguous") or "none").strip().lower() not in NONE_WORDS
+    if ambiguous and data.get("reading", "none") == "none":
+        issues.append("reading is " + repr(data.get("reading")) + ": your brief names an "
+                      "ambiguous condition, so write `tester` (its checks test the reading "
+                      "PLAN.md now says) or `other`")
+    revising = data.get("next") in ("REVISED", "PLAN_REVISED", "UPDATE_OLD_TEST")
+    if revising and (ad / "acceptance" / "MANIFEST.md").is_file() and \
+            data.get("entry_points_changed", "none") == "none":
+        issues.append("entry_points_changed is " + repr(data.get("entry_points_changed"))
+                      + ": acceptance checks exist, so write `yes` when your revision "
+                      "changes an entry point a check calls, else `no`")
+    for key in PLANNER_VALUES:
+        data.setdefault(key, "none")
     return issues
 
 
@@ -1282,12 +1478,15 @@ FIX_SECTIONS = {"FIXED": "Changed", "NEEDS_CONSENT": "Proposal", "CANNOT_FIX": "
 
 
 def fixer_issues(nxt, ad, state, n):
-    """A fixer's report must say what it did: for FIXED, name every path it
-    changed (repo files, and the run's PLAN.md or acceptance checks as
-    `.auto-dev/<path>`; an acceptance check file it edited is committed as a
-    new tests commit by `next`); for NEEDS_CONSENT its proposal, for
-    CANNOT_FIX why. Whatever a fixer changed without fixing is put back by
-    `next`, so only FIXED is held to its list."""
+    """A fixer's report must be there, with HEAD where its brief found it: for
+    NEEDS_CONSENT its proposal, for CANNOT_FIX why. For FIXED, its list of
+    changes beyond the instruction (beyond_issues), and what an amended
+    MANIFEST.md left (amended_issues). The paths it changed are read from the
+    tree (an acceptance check file it edited is committed as a new tests
+    commit by `next`), never from its Changed section, except a file the
+    running app left, which it keeps only by naming it under Changed
+    (lib/appeared.py; stop 14). Whatever a fixer changed without fixing is
+    put back by `next`."""
     report = ad / overrides.FIX_DIR / f"fixer-{n}.md"
     if not report.is_file():
         return [f"{report} does not exist: write your report there"]
@@ -1309,9 +1508,8 @@ def fixer_issues(nxt, ad, state, n):
                 + ("what else the fix needs" if nxt == "NEEDS_CONSENT" else "why not")]
     if nxt != "FIXED":
         return []
-    if art.find_section(text, "Changed") is None:
-        return [(f"{report.name} has no `## Changed` section (write `none` in it when you "
-                 "changed no file)")]
+    # The paths it changed come from the tree, never from the report: one its
+    # Changed section leaves out is still kept, shown and judged as changed.
     scratch = tree_guard.scratch(wt, ad) or ".auto-dev"
     changed = []
     if issued.get("fix_tree"):
@@ -1321,11 +1519,7 @@ def fixer_issues(nxt, ad, state, n):
                     for p in overrides.changed_artifacts(ad, issued["artifacts"])]
     if settings_changed(state, issued):
         changed.append(f"{scratch}/state.json")
-    listed = set(re.findall(r"`([^`]+)`", body))
-    issues = [f"you changed {p} but your report's Changed section does not name it "
-              f"(as `{p}`): name every path you changed, with what and why"
-              for p in changed if p not in listed]
-    issues += beyond_issues(state, ad, text, report.name, changed, scratch)
+    issues = beyond_issues(state, ad, text, report.name, changed, scratch)
     issues += amended_issues(state, ad, issued)
     issues += tester_issues(state, ad)
     return issues
@@ -1444,31 +1638,34 @@ ASK_INSTEAD_RE = re.compile(r"[*_`#>\-\s]*ask instead\b", re.IGNORECASE)
 FILE_LINE_RE = re.compile(r"\S\.\w+:\d")
 
 
-def lookup_issues(nxt, answer):
-    """A lookup's `next` must agree with its answer file: an answer for
-    ANSWERED, and for OUT_OF_SCOPE only the `OUT_OF_SCOPE:` line (and an
-    `ask instead:` line), since the orchestrator acts on what a lookup says
-    without checking it. Blank lines and code fences don't count."""
+def lookup_issues(data, answer, notes):
+    """A lookup's answer file: an answer, or a decline (its first line
+    `OUT_OF_SCOPE: <why>`). Its `next` is read from the file: one that starts
+    with the decline is OUT_OF_SCOPE. Refused: no answer at all; an
+    OUT_OF_SCOPE whose file doesn't start with the decline; and a decline
+    with more than its `OUT_OF_SCOPE:` line (and an `ask instead:` line) or
+    citing a `file:line`, since the orchestrator acts on what a lookup says
+    without checking it, and a verdict must not reach it in a decline.
+    Blank lines and code fences don't count."""
+    nxt = data.get("next")
     text = answer.read_text(encoding="utf-8").strip() if answer.is_file() else ""
     lines = [line for line in text.splitlines()
              if line.strip() and not line.strip().startswith("```")]
-    declined = bool(lines) and DECLINE_RE.match(lines[0]) is not None
-    if nxt == "ANSWERED" and not text:
-        return [f"next is ANSWERED but {answer} holds no answer"]
-    if nxt == "ANSWERED" and declined:
-        return [(f"next is ANSWERED but {answer} starts with OUT_OF_SCOPE: return "
-                 "`next: OUT_OF_SCOPE`, or answer the question")]
-    if nxt != "OUT_OF_SCOPE":
+    if not lines:
+        return [f"next is {nxt} but {answer} holds no answer"
+                + ("" if nxt == "ANSWERED" else ": it holds no `OUT_OF_SCOPE: <why>` line")]
+    if DECLINE_RE.match(lines[0]) is None:
+        if nxt == "OUT_OF_SCOPE":
+            return [(f"next is OUT_OF_SCOPE but {answer} holds no `OUT_OF_SCOPE: <why>` "
+                     "line first: start it with that line, or return ANSWERED")]
         return []
-    if not declined:
-        return [f"next is OUT_OF_SCOPE but {answer} holds no `OUT_OF_SCOPE: <why>` line"]
-    rest = [line for line in lines[1:] if not ASK_INSTEAD_RE.match(line)]
-    if rest:
-        return [(f"next is OUT_OF_SCOPE but {answer} holds more than the `OUT_OF_SCOPE:` "
-                 "line: decline a verdict question in one line, with no part of an answer")]
+    read_as(data, "next", "OUT_OF_SCOPE", notes, f"{answer.name}, which declines")
+    if [line for line in lines[1:] if not ASK_INSTEAD_RE.match(line)]:
+        return [(f"{answer} declines, but holds more than the `OUT_OF_SCOPE:` line: "
+                 "decline a verdict question in one line, with no part of an answer")]
     if FILE_LINE_RE.search(lines[0]):
-        return [(f"next is OUT_OF_SCOPE but {answer}'s decline cites a `file:line`: decline "
-                 "a verdict question without reading the code, and give no part of an answer")]
+        return [(f"{answer}'s decline cites a `file:line`: decline a verdict question "
+                 "without reading the code, and give no part of an answer")]
     return []
 
 
@@ -1507,20 +1704,79 @@ def evidence_issues(state, ad):
     return issues
 
 
+def briefed_at(state, ad, worker, n):
+    """When job <worker>-<n> was first briefed (the first brief of a refused
+    job's retries, whose files a retry may start from), as its brief file's
+    mtime in ns; None with no brief file (a job recorded by hand)."""
+    briefs_ = {b["n"]: b for b in state.get("briefs") or [] if b.get("worker") == worker}
+    first, seen = n, set()
+    while briefs_.get(first, {}).get("retry") is not None and first not in seen:
+        seen.add(first)
+        first = briefs_[first]["retry"]
+    try:
+        return (ad / "briefs" / f"{worker}-{first}.md").stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+AMBIGUOUS_ID_RE = re.compile(r"^\s*[-*]?\s*(?:condition\s+)?(" + art.CONDITION_ID_PATTERN
+                             + r")\s*[.:)|]", re.IGNORECASE)
+
+
+def ambiguous_issues(state, ad, n, data, notes):
+    """The tester's ambiguous conditions are acceptance/AMBIGUOUS.md's when it
+    wrote that file in this job (one line per condition, starting with its
+    id), whatever it returned; refused when such a file can't be read or
+    names no condition. One it returned with no file, or with an earlier
+    job's file that has no line for it, is refused; an earlier job's file
+    settles nothing it didn't return."""
+    path = ad / "acceptance" / "AMBIGUOUS.md"
+    returned = str(data.get("ambiguous", "none")).strip().lower() not in NONE_WORDS
+    briefed = briefed_at(state, ad, "acceptance-tester", n)
+    try:
+        fresh = path.is_file() and (briefed is None or path.stat().st_mtime_ns >= briefed)
+    except OSError:
+        fresh = False
+    if not fresh and not returned:
+        return []  # an earlier job's file settles nothing for this one
+    if not path.is_file():
+        return [(f"ambiguous is {data.get('ambiguous')} but {path} does not exist: write "
+                "both readings of each condition there")]
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [f"{path} can't be read: {exc}"]
+    ids = []
+    for line in text.splitlines():
+        match = AMBIGUOUS_ID_RE.match(line)
+        if match and art.condition_id(match.group(1)) not in ids:
+            ids.append(art.condition_id(match.group(1)))
+    if not fresh:
+        # An earlier job's file: it holds the readings of each condition this
+        # job returns, or this job didn't write them.
+        named = [art.condition_id(x.strip()) for x in
+                 str(data.get("ambiguous")).split(",") if x.strip()]
+        lacking = [cid for cid in named if cid not in ids]
+        if lacking:
+            return [(f"ambiguous is {data.get('ambiguous')} but {path}, an earlier job's, "
+                    f"has no readings for {', '.join(lacking)}: write both readings of "
+                    "each condition there")]
+        return []
+    if not ids:
+        return [(f"{path} names no condition: write one `<id>. <reading you tested> | "
+                "<the other reading>` line per condition")]
+    read_as(data, "ambiguous", ", ".join(ids), notes, path.name)
+    return []
+
+
 def evidence_age_issues(state, ad, n):
     """The coder verified in this job: `verify prep` noted the tree it checked
     (evidence/tree-start.txt) after the job's brief (the first brief of a
     refused job's retries, whose files the retry may start from), that tree is
     SPEC_EVAL.md's, and the report was written after the brief too. Otherwise
     the report is an earlier job's, or verified other code."""
-    briefs_ = {b["n"]: b for b in state.get("briefs") or [] if b.get("worker") == "coder"}
-    first, seen = n, set()
-    while briefs_.get(first, {}).get("retry") is not None and first not in seen:
-        seen.add(first)
-        first = briefs_[first]["retry"]
-    try:
-        briefed = (ad / "briefs" / f"coder-{first}.md").stat().st_mtime_ns
-    except OSError:
+    briefed = briefed_at(state, ad, "coder", n)
+    if briefed is None:
         return []  # no brief file (a job recorded by hand): nothing to compare
     report, start = ad / "SPEC_EVAL.md", ad / "evidence" / "tree-start.txt"
     issues = []
@@ -1545,11 +1801,12 @@ def evidence_age_issues(state, ad, n):
     return issues
 
 
-def derive_reviewer(data, ad, state):
-    """The reviewer: its counts and `next` against the CODE_REVIEW.md that
+def derive_reviewer(data, ad, state, notes):
+    """The reviewer: its verdict and counts, read from the CODE_REVIEW.md that
     `review-build` wrote for this pass (its `Latest pass:` line; a stale one
-    means the reviewer ended before running it) and its SECURITY_REVIEW.md."""
-    nxt = data.get("next")
+    means the reviewer ended before running it) and its SECURITY_REVIEW.md.
+    MUST_FIX needs the required-changes file of each report with an open
+    must-fix finding."""
     n = state.get("phase6", {}).get("review_pass") or 1
     folder = ad / "review" / f"pass-{n}"
     issues = []
@@ -1563,18 +1820,19 @@ def derive_reviewer(data, ad, state):
                       + (f"pass {stamp.group(1)}'s" if stamp else "not stamped with a pass")
                       + f", not this pass's ({n}): run `autodev.py review-build` on your "
                       "JUDGMENT.md, which writes it, before you return")
-    open_rows = count_open(text)
-    if as_int(data, "must_fix_open") != open_rows:
-        issues.append(f"must_fix_open is {data.get('must_fix_open')} but CODE_REVIEW.md "
-                      f"has {open_rows} open must-fix rows")
-    security = security_open(art.read(ad / "SECURITY_REVIEW.md"))
-    if as_int(data, "must_fix") != security:
-        issues.append(f"must_fix is {data.get('must_fix')} but SECURITY_REVIEW.md has "
-                      f"{security} open must-fix findings")
+    open_rows = art.review_open(text)
+    security = art.security_open(art.read(ad / "SECURITY_REVIEW.md"))
+    read_as(data, "must_fix_open", str(open_rows), notes, "CODE_REVIEW.md")
+    read_as(data, "must_fix", str(security), notes, "SECURITY_REVIEW.md")
     want = "MUST_FIX" if open_rows or security else "CLEAN"
-    if nxt != want:
-        issues.append(f"next is {nxt} but the reports hold {open_rows} open must-fix "
-                      f"code finding(s) and {security} security one(s), which is {want}")
+    if data.get("next") == "MUST_FIX" and want == "CLEAN":
+        # The worker's own verdict is the stricter one: never take the laxer.
+        issues.append("next is MUST_FIX, but CODE_REVIEW.md and SECURITY_REVIEW.md hold no "
+                      "open must-fix finding: write each must-fix finding into its report "
+                      "(through JUDGMENT.md and `review-build` for the code review), or "
+                      "return CLEAN")
+    else:
+        read_as(data, "next", want, notes, "CODE_REVIEW.md and SECURITY_REVIEW.md")
     if open_rows:
         issues += coder_bound(folder / "corrections.md", ad,
                               f"review/pass-{n}/corrections.md")
@@ -1582,15 +1840,6 @@ def derive_reviewer(data, ad, state):
         issues += coder_bound(ad / "review" / "security-corrections.md", ad,
                               "review/security-corrections.md")
     return issues
-
-
-def security_open(text):
-    """SECURITY_REVIEW.md's open must-fix findings (a refuted one aside)."""
-    _, rows = art.first_table(art.find_section(text, "Findings") or "",
-                              ("ID", "Verdict", "Status"), "SECURITY_REVIEW.md")
-    return sum(1 for r in rows if r["Verdict"].strip().lower() == "must-fix"
-               and r["Status"].strip().lower().startswith("open")
-               and r.get("Verified", "").strip().lower() != "refuted")
 
 
 def unchanged_issues(state, ad, n):
@@ -1628,14 +1877,6 @@ def unchanged_issues(state, ad, n):
     return issues
 
 
-def count_open(text):
-    body = art.find_section(text, "Must-fix") or ""
-    for header, rows in art.tables(body):
-        if "Status" in header:
-            return sum(1 for r in rows if r.get("Status", "").strip().startswith("open"))
-    return 0
-
-
 def record(args):
     try:
         state = st.load(args.dir)
@@ -1671,12 +1912,14 @@ def record_job(state, worker, n):
             if moved:
                 raise Refused(exc.args[0], exc.args[1], moved + exc.args[2]) from None
             raise
+        notes = []
         try:
-            issues = moved + derive(worker, data, ad, state, n)
+            issues = moved + derive(worker, data, ad, state, n, notes)
         except art.ArtifactError as exc:
             issues = moved + [str(exc)]
         if issues:
-            raise Refused("MISMATCH", "the return and the artifacts disagree", issues)
+            raise Refused("MISMATCH", "a file the result needs is missing or invalid",
+                          issues)
     except Refused as exc:
         token, message, issues = exc.args
         if job(worker, n) not in state.get("refused", {}):  # not the same return again
@@ -1686,6 +1929,8 @@ def record_job(state, worker, n):
         state.setdefault("refused", {})[job(worker, n)] = issues
         st.add_note(state, f"{worker} #{n} refused ({token})")
         return token, message, issues, data
+    for line in notes:
+        st.add_note(state, f"{worker} #{n}: {line}")
     record_ok(state, ad, worker, n, data)
     note_end(state, worker, n, "accepted")
     return "RECORDED", f"{worker}-{n}", [], data
@@ -1866,21 +2111,58 @@ def check_file(path):
             return need_lines(text, ("**Overall confidence", "Latest pass:", "Tree:",
                                      "Must-fix:")) + need_sections(
                 text, ("Must-fix", "Advisory", "Noise", "Passes")
-            )
+            ) + open_count_problems(text, art.review_open(text))
         if name == "SECURITY_REVIEW.md":
-            return need_lines(text, ("**Overall confidence", "Tree:", "Must-fix:")) + \
+            problems = need_lines(text, ("**Overall confidence", "Tree:", "Must-fix:")) + \
                 need_sections(text, ("Findings", "Coverage"))
+            if problems:
+                return problems
+            return security_row_problems(text) or \
+                open_count_problems(text, art.security_open(text))
         if name.endswith("corrections.md"):
             return check_corrections(text)
         if parent == "returns" and name.endswith(".json"):
-            data = json.loads(text)
-            return return_problems(data.get("worker", "") if isinstance(data, dict) else "",
-                                   data)
+            # As `record` reads it: the worker and job from the file's name,
+            # the mode from the run's brief.
+            job_ = re.fullmatch(r"(.+)-(\d+)\.json", name)
+            if not job_:
+                return [f"{name} is not named <worker>-<n>.json"]
+            worker, n = job_.group(1), int(job_.group(2))
+            return read_return(text, worker, mode_of(path.parent.parent, worker, n),
+                               path)[1]
     except art.ArtifactError as exc:
         return [str(exc)]
     except ValueError as exc:
         return [f"not valid JSON: {exc}"]
     return [f"no template is known for {name}"]
+
+
+def security_row_problems(text):
+    """SECURITY_REVIEW.md's Findings rows whose Verdict or Status, read
+    leniently (art.cell_word), is none of its words: such a row can't be
+    counted, so it is never read as no must-fix."""
+    problems = []
+    for row in art.security_rows(text):
+        fid = row["ID"].strip()
+        if art.cell_word(row["Verdict"]) not in art.SECURITY_VERDICTS:
+            problems.append(f"row {fid}: Verdict `{row['Verdict'].strip()}` is not one of "
+                            + ", ".join(art.SECURITY_VERDICTS))
+        if not art.status_known(row["Status"]):
+            problems.append(f"row {fid}: Status `{row['Status'].strip()}` is not open, "
+                            "fixed (run <n>) or —")
+    return problems
+
+
+def open_count_problems(text, counted):
+    """A review report's `Must-fix: <n> open` line against its table's open
+    must-fix rows: when they disagree, which is meant can't be told."""
+    said = art.header_open(text)
+    if said is None:
+        return ["the `Must-fix:` line gives no `<n> open` count"]
+    if said != counted:
+        return [(f"the `Must-fix:` line says {said} open, but the table has {counted} "
+                "open must-fix row(s): make them agree")]
+    return []
 
 
 def run_state(path):
@@ -2021,13 +2303,15 @@ def plan_has_steps(text):
 
 
 def check_plan(path, text):
-    """PLAN.md: its headings in order (an OVERSIZED plan may stop at its size
-    check), each condition's lines, its `Risk:` and `Review effort:` lines."""
-    heads = [ln.strip() for ln in text.splitlines() if ln.startswith("## ")]
+    """PLAN.md: its headings, in any order (an OVERSIZED plan may stop at its
+    size check), each condition's Verify by line and its own code, its
+    `Risk:` and `Review effort:` lines."""
+    heads = {ln.strip() for ln in text.splitlines() if ln.startswith("## ")}
     oversized = plan_size(text) == "OVERSIZED"
     want = list(PLAN_HEADINGS) + ([] if oversized else list(STEP_HEADINGS))
-    problems = [] if [h for h in heads if h in want] == want else [
-        f"headings must be, in order: {', '.join(want)} (found: {', '.join(heads)})"]
+    missing = [h for h in want if h not in heads]
+    problems = [f"no {', '.join(f'`{h}`' for h in missing)} heading"
+                + ("s" if len(missing) > 1 else "")] if missing else []
     tier = art.risk(text)
     if tier not in art.RISKS:
         problems.append(f"`Risk:` must be {' or '.join(art.RISKS)} (found: {tier or 'nothing'})")
@@ -2039,6 +2323,8 @@ def check_plan(path, text):
 
 
 def check_conditions(path):
+    """Each condition has its own code and a Verify by line (how it is
+    checked); an Example or Edge line left out reads as none."""
     problems = []
     conditions = art.spec_conditions(path)
     ids = [c["id"] for c in conditions]
@@ -2046,20 +2332,20 @@ def check_conditions(path):
         problems.append(f"condition {cid} is numbered twice: give each condition its own "
                         "code (P1, P2, …; a criterion PS1, …)")
     for c in conditions:
-        needed = ("example", "verify") if art.is_security(c["id"]) \
-            else ("example", "edge", "verify")
-        for key in needed:
-            if not c[key]:
-                label = {"verify": "Verify by"}.get(key, key.title())
-                problems.append(f"condition {c['id']} has no `{label}:` line")
+        if not c["verify"]:
+            problems.append(f"condition {c['id']} has no `Verify by:` line")
     return problems
 
 
 def check_corrections(text):
+    """A required-changes file: numbered entries, or `None.` (its `# Required
+    changes` heading may be left out)."""
     lines = [ln for ln in text.splitlines() if ln.strip()]
-    if not lines or lines[0].strip() != "# Required changes":
-        return ["the first line must be `# Required changes`"]
-    body = "\n".join(lines[1:]).strip()
+    if lines and lines[0].strip().lower() == "# required changes":
+        lines = lines[1:]
+    if not lines:
+        return ["no numbered entry, and not `None.`"]
+    body = "\n".join(lines).strip()
     if body == "None.":
         return []
     if not re.search(r"^\d+\.\s", body, re.MULTILINE):

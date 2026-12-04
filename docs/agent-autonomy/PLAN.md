@@ -336,6 +336,63 @@ inventory rows it touches, since line numbers move.
    an edit to an acceptance check's lines without a reason, and the checks on
    the verification evidence and the tester's (rows R8, R21–R23, R28 and R39 in
    [scripts.md](scripts.md)).
+   - As built: `load_return` reads the result file leniently (JSON, fenced
+     JSON, or the block's `key: value` lines); the worker is the job's,
+     `status` and `next` are read by their first word in any case, and a
+     missing key reads `none`. MALFORMED is left for a file with no result
+     in it, a status that isn't ok/blocked/failed, a `next` the worker may
+     not return in its mode, and a planner `reading` or
+     `entry_points_changed` that is none of its values (`next` acts on
+     each). What the files settle is read from them into the recorded
+     result, with a note when the worker said otherwise: the reviewer's
+     `next` and must-fix counts from CODE_REVIEW.md and SECURITY_REVIEW.md
+     (R32), its `spec_problems` from its spec-problems file (R26; the
+     file's own lines and ids are still checked, and a worker that never
+     reports one has none), the planner's write-mode `next` from the Size
+     check (R12) and its tier from the `Risk:` line, high when PLAN.md has
+     security criteria (R11, R14), the coder's BLOCKED from its blocked
+     file (R24: a BUILT whose file lists a step is BLOCKED; a BLOCKED with
+     none is refused), and a lookup's decline from its answer file (R35;
+     the one-line and `file:line` refusals stay, since no verdict may reach
+     the orchestrator). The coder's `deviations`
+     count (R25) and the fixer's Changed-section check (R38) go: the
+     script reads the paths from the tree. A fixer's FIXED with a status
+     other than ok reads as no fix (R7). PLAN.md's headings may come in any
+     order, and a condition needs only its Verify by line (R10); a
+     required-changes file may leave out its heading (R40). The result
+     blocks lose the keys the script now reads: the coder's `blocked` and
+     `deviations`, the reviewer's `must_fix_open`, `must_fix` and
+     `spec_problems`, the planner's `risk` and the fixer's `changed`. Kept:
+     the integrity checks on the coder's evidence (SPEC_EVAL.md's rows,
+     verdicts, Tree line, levels, freshness and `verify prep`,
+     evidence/tree-start.txt; R30), the tester's (R9, R21, R22), the
+     reviewer's stale CODE_REVIEW.md and missing JUDGMENT.md or
+     required-changes file (R28), a judge's edit to PLAN.md (R6), the
+     fixer's HEAD, report and Beyond section, `amend-checks`' leftovers
+     (R36, R37, R39), a revision that says OVERSIZED (R13), AMBIGUOUS.md
+     (R20; its ids now settle `ambiguous`), UNCHANGED's files, and the planner's tree guard (R5, safety,
+     not form). Item 3's "an edit to an acceptance check's lines without a
+     reason" stays as #171 built it: shown as "no reason given" at the gates
+     and in the PR, and a must-fix for the reviewer, never a refusal (R8);
+     `record` refuses only an approved condition left with no check or an
+     added condition with a gap. The token MISMATCH keeps its name.
+   - After review (one rule: lenient about form, never more permissive
+     about substance; where the worker's own word is stricter, refuse
+     rather than read it down): a reviewer's MUST_FIX the reports hold no
+     open must-fix for is refused; Verdict and Status cells are read by
+     `art.cell_word` everywhere they are counted (record, `next`,
+     review-build, the PR body), and check-artifact refuses an unknown
+     security Verdict or Status and a `Must-fix: <n> open` line that
+     disagrees with the table. The planner's `reading` and
+     `entry_points_changed` never default: left out or none, they are
+     refused where they decide (an ambiguity revision; a revision once
+     checks exist). The tester's `ambiguous` is read from the AMBIGUOUS.md
+     it wrote in that job. `parse_return` reads a fenced block alone and
+     refuses a key given twice; `check-artifact` reads a result file with
+     the same `read_return`. BLOCKED counts only `- step <n>:` lines, and a
+     re-spawn's carried list goes to `blocked/coder-<n>.earlier.md`, which
+     counts for nothing. A spec-problems file that says only `none` is
+     none; `n/a` in `next` is none.
 8. **C10: the PR body's lint checks only what the orchestrator writes.** Text
    `pr generate` produces or quotes is never refused by `pr publish`.
 9. **D11: contract questions at the ready-for-review gate.** The coder's

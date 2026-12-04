@@ -1670,23 +1670,33 @@ def capped_reissue(c, b, cap, tries):
 
 
 def carry_lists(c, old, n):
-    """Copy coder #`old`'s deviations and blocked lists, the ones it wrote, to
-    coder #`n`'s (its deviations_file and blocked_file), so `record`'s count
-    check, the gate summaries' deviations and the planner's blocked spawn read
-    them from the coder that returns; the note's words for them, or ""."""
+    """Hand coder #`n`, the re-spawn of coder #`old` that ended with no result
+    file, the lists #`old` wrote: its deviations, copied to #`n`'s
+    deviations_file, which the gates show from the coder that returns; and
+    its blocked steps, copied apart to blocked/coder-<n>.earlier.md, never to
+    #`n`'s blocked_file, from which `record` reads BLOCKED: only a step the
+    re-spawn writes there itself is still stopped. The note's words for them,
+    or ""."""
     copied = []
-    for sub, slot in (("deviations", "deviations_file"), ("blocked", "blocked_file")):
-        src = c.ad / sub / f"coder-{old}.md"
-        dst = c.ad / sub / f"coder-{n}.md"
-        if src.is_file() and not dst.exists():
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(src, dst)
-            copied.append(f"your {slot} holds the lines that spawn wrote to {src.name}")
+    src = c.ad / "deviations" / f"coder-{old}.md"
+    dst = c.ad / "deviations" / f"coder-{n}.md"
+    if src.is_file() and not dst.exists():
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+        copied.append(f"your deviations_file holds the lines that spawn wrote to {src.name}: "
+                      "keep those lines, and update them for what you finish")
+    src = c.ad / "blocked" / f"coder-{old}.md"
+    dst = c.ad / "blocked" / f"coder-{n}.earlier.md"
+    if src.is_file() and not dst.exists():
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+        copied.append(f"the steps that spawn stopped are in {dst}: write each one still "
+                      "stopped to your blocked_file, which starts empty (a step not "
+                      "written there is read as built)")
     if not copied:
         return ""
     words = "; ".join(copied)
-    return (f" {words[0].upper()}{words[1:]}: keep those lines, and update them for "
-            "what you finish or stop.")
+    return f" {words[0].upper()}{words[1:]}."
 
 
 def pending_briefs(c):
@@ -3845,12 +3855,7 @@ def reconsider_text(file):
 
 
 def confirmed_security(c):
-    text = art.read(c.ad / "SECURITY_REVIEW.md")
-    _, rows = art.first_table(art.find_section(text, "Findings") or "",
-                              ("ID", "Verdict", "Status"), "SECURITY_REVIEW.md")
-    return sum(1 for r in rows if r["Verdict"].strip().lower() == "must-fix"
-               and r["Status"].strip().lower().startswith("open")
-               and r.get("Verified", "").strip().lower() != "refuted")
+    return art.security_open(art.read(c.ad / "SECURITY_REVIEW.md"))
 
 
 def must_fix(c, file, tag, rule, coder=True, security=False, also=None,
