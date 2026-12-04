@@ -9180,6 +9180,21 @@ class HumanAndMainGateTest(NextCase):
         self.assertFalse([a for a in asked if "bot" in a])  # never asked about a bot
         self.assertEqual(self.state()["phase6"]["gh_login"], RUN_LOGIN)
 
+    def test_a_reply_posted_before_next_was_cut_off_is_never_posted_again(self):
+        _, job = self.commented()
+        (self.dir / "comments").mkdir(exist_ok=True)
+        (self.dir / "comments" / f"replies-coder-{job[1]}.md").write_text(
+            "## IC_kwDOA1\nThey already sort last.\n\n## 902\nIt keeps the list.\n")
+        self.answer(*job, "UNCHANGED", blocked="0", test_changes="none")
+        state = self.state()  # a `next` posted the first, then was cut off
+        state["phase6"]["comments"][0]["replies"] = {"IC_kwDOA1": "posted"}
+        self.write_state(state)
+        self.next(5)
+        self.assertFalse([c for c in self.gh_calls() if c["args"][:2] == ["pr", "comment"]])
+        posts = [c["args"] for c in self.gh_calls() if c["args"][:2] == ["api", "--method"]]
+        self.assertEqual(len(posts), 1, posts)
+        self.assertIn("repos/{owner}/{repo}/pulls/12/comments/902/replies", posts[0])
+
     def test_a_reply_to_a_reply_in_a_thread_is_posted_to_the_thread(self):
         self.open_pr()
         answer = {"id": "904", "login": "maintainer", "in_reply_to": 902,

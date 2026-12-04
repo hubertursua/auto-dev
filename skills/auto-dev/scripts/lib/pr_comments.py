@@ -279,38 +279,47 @@ def replies(paths):
     return out
 
 
-def post(wt, ad, pr, comments, answers):
+def post(wt, ad, pr, comments, answers, done=None, saved=None):
     """Post each reply in `answers` ({id: text}) to its comment among
-    `comments` (a read's actionable ones). Returns {id: "posted" or why it
-    was not}; a reply to an id the coder was not given is never posted."""
+    `comments` (a read's actionable ones). Returns `done`, {id: "posted" or
+    why it was not}; a reply to an id the coder was not given is never
+    posted. An id `done` holds already is skipped, and `saved(id, outcome)`
+    is called as each one is settled, so a run cut off midway never posts a
+    reply twice."""
     from .cmd_pr import clean
     by_id = {c["id"]: c for c in comments}
     folder = Path(ad) / DIR
     folder.mkdir(parents=True, exist_ok=True)
-    done = {}
+    done = {} if done is None else done
     for cid, text in answers.items():
-        item = by_id.get(cid)
-        if item is None:
-            done[cid] = "not posted: no comment the coder was given has this id"
+        if cid in done:
             continue
-        if NO_REPLY_RE.fullmatch(text.strip()):
-            done[cid] = NO_REPLY  # the coder judged it needs none: nothing posted
-            continue
-        text = clean(text, wt).strip()[:REPLY_MAX]
-        if not text:
-            done[cid] = "not posted: nothing left to say once secret-looking lines went"
-            continue
-        path = folder / f"post-{re.sub(r'[^A-Za-z0-9_-]', '-', cid)}.md"
-        if item["kind"] == "line" and cid.isdigit():
-            path.write_text(f"{text}\n\n{marker()}\n", encoding="utf-8")
-            top = item.get("thread") or cid  # the thread's first comment
-            code, out, err = gh(wt, "api", "--method", "POST",
-                                (LINES % pr) + f"/{top}/replies", "-F", f"body=@{path}")
-        else:
-            link = item.get("url") or f"comment {cid}"
-            path.write_text(f"In reply to @{item['author']} ({link}):\n\n{text}\n\n"
-                            f"{marker()}\n", encoding="utf-8")
-            code, out, err = gh(wt, "pr", "comment", str(pr), "--body-file", str(path))
-        said = (err or out or "").strip().splitlines() or [f"gh exited {code}"]
-        done[cid] = "posted" if code == 0 else "not posted: " + said[-1][:200]
+        outcome = settle(wt, folder, pr, by_id.get(cid), cid, text, clean)
+        done[cid] = outcome
+        if saved:
+            saved(cid, outcome)
     return done
+
+
+def settle(wt, folder, pr, item, cid, text, clean):
+    """Post one reply; "posted", or why it was not."""
+    if item is None:
+        return "not posted: no comment the coder was given has this id"
+    if NO_REPLY_RE.fullmatch(text.strip()):
+        return NO_REPLY  # the coder judged it needs none: nothing posted
+    text = clean(text, wt).strip()[:REPLY_MAX]
+    if not text:
+        return "not posted: nothing left to say once secret-looking lines went"
+    path = folder / f"post-{re.sub(r'[^A-Za-z0-9_-]', '-', cid)}.md"
+    if item["kind"] == "line" and cid.isdigit():
+        path.write_text(f"{text}\n\n{marker()}\n", encoding="utf-8")
+        top = item.get("thread") or cid  # the thread's first comment
+        code, out, err = gh(wt, "api", "--method", "POST",
+                            (LINES % pr) + f"/{top}/replies", "-F", f"body=@{path}")
+    else:
+        link = item.get("url") or f"comment {cid}"
+        path.write_text(f"In reply to @{item['author']} ({link}):\n\n{text}\n\n"
+                        f"{marker()}\n", encoding="utf-8")
+        code, out, err = gh(wt, "pr", "comment", str(pr), "--body-file", str(path))
+    said = (err or out or "").strip().splitlines() or [f"gh exited {code}"]
+    return "posted" if code == 0 else "not posted: " + said[-1][:200]

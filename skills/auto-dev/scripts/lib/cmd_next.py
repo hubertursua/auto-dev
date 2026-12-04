@@ -4839,7 +4839,7 @@ def post_replies(c, rnd):
     correction is closed: each coder job of that correction wrote its
     replies to comments/replies-coder-<n>.md. A reply that could not be
     posted is noted in phase6.comments, for the main gate, never retried."""
-    if not rnd.get("file") or "replies" in rnd:
+    if not rnd.get("file") or rnd.get("posted"):
         return
     corr = closed_correction(c, f"comments-{rnd['k']}")
     if corr is None:
@@ -4848,17 +4848,22 @@ def post_replies(c, rnd):
             if b["worker"] == "coder" and b.get("seq", 0) >= corr["seq"]]
     files = [c.ad / pr_comments.DIR / f"replies-coder-{n}.md" for n in sorted(jobs)]
     answers = pr_comments.replies([f for f in files if f.is_file()])
+    done = rnd.setdefault("replies", {})  # what a cut-off `next` settled already
     if answers:
         c.would(f"post the coder's {len(answers)} reply(ies) on the PR",
                 "the comments' correction is closed and pushed: `next` posts the "
                 "coder's replies")
-        rnd["replies"] = pr_comments.post(c.wt, c.ad, c.p6.get("pr"),
-                                          rnd.get("actionable") or [], answers)
-        posted = sum(1 for v in rnd["replies"].values() if v == "posted")
+
+        def saved(_cid, _outcome):
+            if not c.readonly:
+                st.save(c.dir, c.state)  # each one as it is settled: never twice
+
+        pr_comments.post(c.wt, c.ad, c.p6.get("pr"), rnd.get("actionable") or [],
+                         answers, done=done, saved=saved)
+        posted = sum(1 for v in done.values() if v == "posted")
         st.add_note(c.state, f"PR comments round {rnd['k']}: {posted} of "
                     f"{len(answers)} reply(ies) posted")
-    else:
-        rnd["replies"] = {}
+    rnd["posted"] = True
     coder = next((r for r in reversed(c.recs("coder", after=corr["seq"] - 1))
                   if str((brief_entry(c, "coder", r["n"]) or {}).get("sets", {})
                          .get("comments") or "none") != "none"), None)
@@ -4871,7 +4876,7 @@ def post_replies(c, rnd):
                     "changed nothing, only answered")
     c.dirty = True
     if not c.readonly:
-        st.save(c.dir, c.state)  # posted: never post them twice
+        st.save(c.dir, c.state)
 
 
 def main_step(c, sha):
