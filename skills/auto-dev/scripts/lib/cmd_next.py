@@ -3654,11 +3654,17 @@ def utf8(text):
 
 def reviewer_sets(c, p):
     """The reviewer's brief: its pass's scope, the files it names, the tree it
-    reviews (review-build reads it from the brief) and the effort its
-    /code-review runs at (the pass's)."""
+    reviews (review-build reads it from the brief), the effort its
+    /code-review runs at (the pass's), and what a fixer changed beyond the
+    user's words or in CI, a dependency or the settings (`fixer_changes`),
+    for it to judge."""
     scope = p["scope"]
     sets = {"scope": scope, "tree": p["tree"],
             "review_effort": p.get("effort") or review_effort(c)}
+    fixed = [line for _, line in overrides.beyond_items(
+        c.state, "the user's", live=set(cmd_review.change_files(c.state, c.ad)))]
+    if fixed:
+        sets["fixer_changes"] = "\n".join(fixed)
     if scope in ("first", "outside"):
         sets["files"] = ", ".join(p["files"]) or "none"
     if scope == "outside":

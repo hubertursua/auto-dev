@@ -633,7 +633,9 @@ everything still open; after that (a red CI fix, a PR comment), a must-fix
 finding with no round left stops the run. The reviewer also judges every
 change the coder made to the contract (a check, a condition, a condition
 added), and a finding that a check or a condition is wrong goes to the coder
-like any other. A problem that lies in
+like any other. It is also told what a fixer changed beyond your words (and
+each manifest, CI, lock-file or settings change it made), and judges whether
+the fix needs each one and whether it hides a failure. A problem that lies in
 `PLAN.md`'s conditions rather than the code stops the run once the pass has
 settled, and asks you. Once a pass settles, the PR's description is published
 again with its results, and you decide at the ready-for-review gate whether

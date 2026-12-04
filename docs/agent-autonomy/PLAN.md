@@ -245,7 +245,10 @@ inventory rows it touches, since line numbers move.
      change the approved fixer made with "the fixer #n, on the user's
      approval of its proposal" and the proposal as its reason. At the
      ready-for-review gate a proposal is taken up by a new Fix these first,
-     whose words are the reason. No spawn on the happy path; off it, a
+     whose words are the reason. The reviewer's brief carries the same lines
+     (OPTIONAL slot `fixer_changes`, set by `reviewer_sets`), and it judges
+     whether the fix needs each and whether it hides a failure. No spawn on
+     the happy path; off it, a
      tooling change no longer costs a second fixer spawn and a user turn.
 5. **B7: safe git and CI chores in the scripts.** Everything is re-checked
    after it, none spends a round, and there is still no force-push.

@@ -143,6 +143,16 @@ Then do the two reviews in this order, each ending with its report written.
    wrong (it asserts what PLAN.md does not say, or can't fail when its
    condition is unmet). A change you find right, with its reason, is no
    finding.
+   What a fixer changed that the user's words did not name (the repo's
+   tooling, another module), each dependency manifest it changed, and what
+   it changed in CI's configuration, a lock file, `.auto-dev.yml` or the
+   run's settings at the user's words, each with its reason:
+   {{fixer_changes}}
+   For each, judge whether the fix needs it and whether it hides a failure
+   (an ignore or exclude entry, a skipped or loosened check, a weaker gate
+   command, a dependency pinned around a bug). One that hides a failure is
+   a `tests` finding; one the fix doesn't need is an advisory finding that
+   names it.
 4. Sort each finding by its origin (`git -C {{worktree}} diff` and
    `git -C {{worktree}} blame`): this change introduced it when it is in lines
    the change adds or modifies, or the change causes it; else it is

@@ -45,7 +45,7 @@ CALLER = {"repo", "draft_path", "scope", "mode", "report", "blocked",
           "question", "corrections_file", "instruction", "stopped"}
 OPTIONAL = {"ambiguous", "direction", "files", "since", "what_changed",
             "previous_issues", "spec_kept", "failing", "comments",
-            "review_effort", "claude_dir"}
+            "review_effort", "claude_dir", "fixer_changes"}
 # tree is AUTO (the tree at spawn time) for most workers; the reviewer needs the
 # tree its pass started on (review-build reads it from the brief), which only
 # the caller noted.

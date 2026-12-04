@@ -277,7 +277,9 @@ longer used).
   a package manager's lock file); `next` exits 2 when it can't read the
   section as it settles the fix. Once you approve a proposal at a stop, the
   contract changes the fixer makes show with the proposal as their reason
-  (`override approve` keeps it as the fix's `proposal`).
+  (`override approve` keeps it as the fix's `proposal`). The reviewer's
+  brief has a new optional `fixer_changes` line listing those changes, and
+  it judges whether the fix needs each one and whether it hides a failure.
 - **Instructions on demand.** The coder's and the acceptance tester's
   instructions for one mode, or for a step a setting turns off (the running-app
   pass, the runs on the old code, mutation), are in

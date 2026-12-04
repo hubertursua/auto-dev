@@ -12642,6 +12642,14 @@ class OverrideShipTest(OverrideCase):
         ci = ("The fixer changed `.gitlab-ci.yml` " + where
               + ": it is the repo's CI configuration")
         self.assertIn(line.format("the user's"), self.published())
+        # The review pass on the fix is told, to judge each one.
+        reviewers = [b for b in self.state()["briefs"] if b["worker"] == "reviewer"]
+        self.assertNotIn("fixer_changes", reviewers[0]["sets"])
+        told = reviewers[-1]["sets"]["fixer_changes"]
+        self.assertIn(line.format("the user's"), told)
+        self.assertIn("`.gitlab-ci.yml`", told)
+        brief = (self.dir / "briefs" / f"reviewer-{reviewers[-1]['n']}.md").read_text()
+        self.assertIn("fixer_changes: " + line.format("the user's").split(" (")[0], brief)
         decide = "\n".join(out["SUMMARY"]).split("\nChecks:")[0]
         self.assertIn(line.format("your"), decide)
         self.assertIn(ci, decide)
