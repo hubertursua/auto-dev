@@ -10502,6 +10502,60 @@ class BaseMergeTest(NextCase):
         self.assertEqual((bm["base"], bm["head"], bm["conflicts"]), (tip, verified, ["due.ts"]))
         self.assertIn("due.ts", Path(self.sets(*jobs[0])["corrections_file"]).read_text())
 
+    def merge_lost_during_the_correction(self, how):
+        """The coder resolves due.ts, and the merge in progress is lost (`how`:
+        git's command) before the gate and the review. Returns (the pushed
+        commit, the base's tip)."""
+        verified, tip = self.conflict_reported()
+        _, jobs = self.expect("coder")
+        (self.worktree / "due.ts").write_text("export const due = 3;\n")
+        self.sh("git", *how, cwd=self.worktree)
+        self.assertEqual(self.merging(), "")
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
+        return verified, tip
+
+    def test_a_merge_lost_mid_correction_is_never_committed_with_one_parent(self):
+        verified, tip = self.merge_lost_during_the_correction(["reset", "-q"])
+        out = self.next(4)
+        report = " ".join(out["REPORT"])
+        self.assertIn("no longer in progress", report)
+        self.assert_counted(24, "the base merge in progress was lost", 6)
+        r = self.autodev("commit", "--message", "x", "--dir", self.dir)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)  # `commit` refuses too
+        self.assertIn("BASE-MERGE-LOST", r.stdout + r.stderr)
+        self.assertEqual(self.head(), verified)
+        # The user merges the base again, keeping the resolution: the run goes on.
+        self.sh("git", "stash", "-q", cwd=self.worktree)
+        subprocess.run(["git", "merge", "--no-ff", "--no-commit", tip], cwd=self.worktree,
+                       env=self.env, capture_output=True, check=False)
+        self.sh("git", "checkout", "--theirs", "--", "due.ts", cwd=self.worktree)
+        (self.worktree / "due.ts").write_text("export const due = 3;\n")
+        self.sh("git", "add", "due.ts", cwd=self.worktree)
+        self.sh("git", "stash", "drop", "-q", cwd=self.worktree)
+        r = self.autodev("override", "retry", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for _ in range(4):
+            out = self.verified_if_asked(self.next(0))
+            if "quality-gate" in out.get("ACTION", ""):
+                r = self.autodev("quality-gate", "--dir", self.dir)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            elif self.spawned(out) and self.spawned(out)[0][0] == "reviewer":
+                self.reviewer_returns(self.spawned(out)[0])
+            else:
+                break
+        self.assertIn("commit the base merge", out.get("ACTION", ""), json.dumps(out, indent=2))
+
+    def test_a_merge_given_up_mid_correction_is_merged_again(self):
+        verified, tip = self.merge_lost_during_the_correction(["merge", "--abort"])
+        first = self.state()["phase6"]["base_merge"]["seq"]
+        self.assertEqual(self.head(), verified)
+        out, _ = self.expect("coder")  # forgotten, then merged again: a new correction
+        self.assertNotIn("REPORT", out, json.dumps(out, indent=2))
+        bm = self.state()["phase6"]["base_merge"]
+        self.assertGreater(bm["seq"], first)
+        self.assertEqual((self.head(), self.merging()), (verified, tip))
+        self.assertTrue([n for n in self.state()["notes"] if "given up" in n["text"]])
+
     def contract_items(self, path):
         sys.path.insert(0, str(SCRIPTS))
         contract = import_module("lib.contract")

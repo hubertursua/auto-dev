@@ -3170,7 +3170,7 @@ def phase6(c):
     p6.setdefault("corrections", [])
     if p6.get("merged"):  # nothing before the merge runs again on a merged branch
         return main_step(c, p6["merged"])
-    result = merge_pending_step(c)  # a base merge `next` made, not yet re-checked
+    result = merge_pending_step(c) or lost_merge_step(c)  # a base merge `next` made
     if result is not None:
         return result
     result = open_correction(c) or reverify_step(c) or respec_step(c)
@@ -4570,6 +4570,57 @@ def merge_pending_step(c):
     bm["committed"] = new
     st.add_note(c.state, f"committed the merge of the base as {new}")
     return recheck_merge(c, bm, new)
+
+
+LOST_RULE = "the base merge in progress was lost"
+
+
+def lost_merge_step(c):
+    """The base merge whose conflicts a correction is resolving, when git no
+    longer holds it (MERGE_HEAD gone: a reset, a stash, an abort while the
+    correction was out). Never committed with one parent, carrying the
+    base's changes: committed by hand (HEAD holds the base), it is re-checked
+    as such; given up with the tree back at the commit before it, it is
+    forgotten and the next CONFLICT merges again; else the run stops (#24)
+    until the user merges again or puts the tree back. None otherwise."""
+    bm = c.p6.get("base_merge")
+    if not bm or not bm.get("started") or bm.get("committed"):
+        return None
+    if not c.readonly:
+        base_merge.recover(c.wt)
+    if base_merge.merge_head(c.wt):
+        return None
+    head = head_of(c)
+    if is_ancestor(c, bm["base"], head):
+        c.would("record the base merge committed in the worktree", LOST_RULE)
+        bm["committed"] = head
+        c.dirty = True
+        return None
+    add, remove = changed_paths(c.wt)
+    if not add and not remove and head == bm["head"]:
+        c.would("forget the base merge given up in the worktree", LOST_RULE)
+        c.p6.pop("base_merge")
+        for corr in c.p6.get("corrections") or []:
+            if corr.get("entry") == "merge" and corr["seq"] >= bm["started"]:
+                corr["closed"] = True
+        mark_committed(c, "the base merge was given up in the worktree, its correction "
+                       "with it: a later conflict merges it again")
+        return None
+    base, tip = c.state["repo"]["base"], bm["base"][:12]
+    return stop([(f"The merge of the base ({base} at {tip}) that the coder's correction "
+                  "was resolving is no longer in progress: git holds no MERGE_HEAD (a "
+                  "reset, a stash or an abort in the worktree), yet the worktree still "
+                  "holds changes. The run never commits the base's changes with one "
+                  "parent, so nothing was committed or pushed. Tell the user: merge the "
+                  f"base again without committing (`git -C {q(c.wt)} merge --no-ff "
+                  f"--no-commit {bm['base']}`, the worktree's changes set aside first) "
+                  "and resolve the conflicts, or put the worktree back to the commit "
+                  f"before the merge (`git -C {q(c.wt)} checkout -- .` and remove the "
+                  "files it added), so the run merges it again; then choose _I fixed it "
+                  "myself_.")],
+                LOST_RULE, retry={"clear": ["commit_attempt"]},
+                no_signoff="the base's changes would be committed "
+                "with one parent", number=24)
 
 
 def recheck_merge(c, bm, head):

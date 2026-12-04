@@ -336,10 +336,12 @@ Every stop is exit 4 with its reason in `REPORT`
   rewritten branch themselves with the `git push --force-with-lease` command it
   names and say `auto-dev continue`. Never force-push it yourself, and never
   merge the old commits back in.
-- **The base merge could not start (#24):** the PR conflicts with its base,
-  and git refused to start the merge (a file in the worktree in the way, say);
-  nothing changed. Tell the user what git said, and ask its `QUESTION`: once
-  the cause is fixed, _I fixed it myself_ merges again. What a merge changes
+- **The base merge could not start, or was lost (#24):** the PR conflicts
+  with its base, and git refused to start the merge (a file in the worktree in
+  the way, say; nothing changed), or the merge the coder was resolving is no
+  longer in progress while the worktree still holds changes. Tell the user
+  what the `REPORT` says, and ask its `QUESTION`: once they fixed the cause
+  (or merged again, or put the worktree back), _I fixed it myself_ goes on. What a merge changes
   in the acceptance checks is no stop: it shows at the gates as a contract
   change, merged from the base.
 - **Conflict markers left in the base merge (#14):** the coder's correction

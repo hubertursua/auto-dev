@@ -426,6 +426,14 @@ def make_commit(args, state):
             and git(wt, "rev-parse", "HEAD").strip() == unverified:
         # An earlier run committed but could not finish checking the commit.
         return verify_commit(args, state, unverified, 0)
+    lost = phase6.get("base_merge") or {}
+    if not base_merge.merge_head(wt) and lost.get("started") and not lost.get("committed") and \
+            git(wt, "merge-base", "--is-ancestor", lost["base"], "HEAD",
+                check=False)[0] != 0:
+        raise Fail("the base merge a correction was resolving is no longer in progress "
+                   "(no MERGE_HEAD), and a commit now would carry the base's changes with "
+                   "one parent: run `next`, which says how to go on", FAILED,
+                   "BASE-MERGE-LOST")
     # Before freshness: a changed check also makes the reports stale, and
     # re-running them would not undo it.
     broken = changed_checks(state)
