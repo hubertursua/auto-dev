@@ -6328,6 +6328,29 @@ class PublishTest(NextCase):
         lines = " ".join(cmd_pr.review_lines(self.dir, self.state()))
         self.assertIn("Code review (one reviewer)", lines)
 
+    def test_generate_holds_its_own_words_to_the_lint_s_rules(self):
+        # The lint reads only what the orchestrator wrote, so generate checks
+        # what it writes itself: a breach outside what it quotes is a bug,
+        # could not run (exit 2), never published.
+        sha = self.sh("git", "rev-parse", "HEAD", cwd=self.worktree).strip()
+        state = self.state()
+        state["phase6"]["verified_sha"] = sha
+        self.write_state(state)
+        cmd_pr = self.cmd_pr()
+        from lib import state as st
+        from lib.output import Fail
+        real = cmd_pr.NOT_REVIEWED
+        self.addCleanup(setattr, cmd_pr, "NOT_REVIEWED", real)
+        cmd_pr.NOT_REVIEWED = ["Not reviewed yet: the held-out checks run later."]
+        with self.assertRaises(Fail) as raised:
+            cmd_pr.generate(st.load(self.dir), self.dir, sha, reviewed=False)
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("uses a pipeline term: held-out", str(raised.exception))
+        self.assertFalse((self.dir / "pr-body.md").exists())
+        cmd_pr.NOT_REVIEWED = real
+        cmd_pr.generate(st.load(self.dir), self.dir, sha, reviewed=False)
+        self.assertTrue((self.dir / "pr-body.md").exists())
+
     def test_only_lines_neither_generated_nor_on_the_pr_are_the_orchestrator_s(self):
         cmd_pr = self.cmd_pr()
         quoted = "A worker's words naming P1."

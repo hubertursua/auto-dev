@@ -30,9 +30,10 @@ template's testing heading, the profile's `pr_body.evidence_heading`, or
    description that are neither pr-body.md's, as generated, nor already on
    the PR (by_hand, lined up in order with difflib). What the script wrote or
    quotes (the workers', the reviews' and the user's words, test names,
-   commands and output, condition titles) is never refused. pr-body.md
-   itself is the script's: it must still be the text generated (its digest is
-   in state.json, `phase6.generated`), else nothing is published (EDITED) and
+   commands and output, condition titles) is never refused; generate holds
+   its own words to the same rules (own_prose_problems: a breach is exit 2).
+   pr-body.md itself is the script's: it must still be the text generated
+   (its digest is in state.json, `phase6.generated`), else nothing is published (EDITED) and
    `next` generates it again. The lint also checks the evidence
    the description shows from the running application (what `autodev.py app`
    recorded for each condition SPEC_EVAL.md says was exercised there): each
@@ -352,6 +353,13 @@ def generate(state, ad, sha, reviewed=True, ready=True):
     body.text(MARKER)
     text, comment = fit(body, sha)
     text, comment = clean(text, wt), clean(comment, wt)
+    # The lint no longer reads this text (by_hand), so generate holds its own
+    # words to the rules: a breach is a bug here, never published.
+    wrong = own_prose_problems(text, state, conditions, ad, wt)
+    if wrong:
+        raise Fail("the PR description generate wrote breaks its own wording rules "
+                   "outside what it quotes (a bug in auto-dev; nothing was written): "
+                   + "; ".join(wrong), CANNOT_RUN, "ERROR")
     from .cmd_ship import quoted_digests
     # The output blocks `pr publish` may cut to fit (cut_output).
     state.setdefault("phase6", {})["quoted"] = sorted(quoted_digests(text))
@@ -381,6 +389,45 @@ def generate(state, ad, sha, reviewed=True, ready=True):
     elif comment_path.exists():
         comment_path.unlink()
     return path
+
+
+def own_prose_problems(text, state, conditions, ad, wt):
+    """What the lint's wording checks (cmd_ship.wording_problems) find in the
+    words generate() writes itself: its evidence block without the regions it
+    quotes word for word (the workers', the reviews' and the user's words, test
+    names, commands and output) and without what it copies from elsewhere as
+    it stands (each condition's title and edge, each gate command and the
+    scoped form a lint report holds, the base branch's name). The rest of the
+    description is the repo's template, the WRITE lines and the ticket link."""
+    from .cmd_ship import QUOTED_RE, wording_problems
+    found = EVIDENCE_RE.search(text)
+    if not found:
+        return []
+    prose = QUOTED_RE.sub("", found.group(0))
+    copied = {f"**{t}**" for c in conditions for t in (c["text"], c["edge"]) if t} | \
+        {f"`{cmd_run.with_args(g['command'], ())}`"
+         for g in state["settings"].get("gate", [])} | \
+        {f"`{ran}`" for ran in scoped_commands(ad, state)} | \
+        {f"`{state['repo'].get('base', '')}`"}
+    for part in sorted({clean(x, wt) for x in copied}, key=len, reverse=True):
+        if part.strip("*`"):
+            prose = prose.replace(part, " ")
+    return wording_problems(prose, prose, state)
+
+
+def scoped_commands(ad, state):
+    """The command each gate check run on the change's tests ran, as its lint
+    report holds it (quality_gate shows it in place of the profile's)."""
+    out = []
+    for check in state["settings"].get("gate", []):
+        path = ad / "lint" / check.get("report", "")
+        if not path.is_file():
+            continue
+        found = art.lint_report(path)
+        if found["status"] != "skipped" and found["command"] and \
+                found["scope"].startswith(art.SCOPED_PREFIX):
+            out.append(found["command"])
+    return out
 
 
 def evidence(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows, ev, old,

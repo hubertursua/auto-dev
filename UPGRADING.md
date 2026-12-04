@@ -343,7 +343,10 @@ longer used).
   `pr-body.md` as generated nor already on the PR. A box ticked is no edit;
   a generated line the orchestrator changed or copied into its own section
   is its own. What a person wrote on GitHub is no longer linted on a
-  refresh. `pr-body.md` is the script's: `next` records its digest
+  refresh. The script holds its own words to the same rules instead: a
+  description whose evidence block, outside what it quotes and copies, uses a
+  run ID, a pipeline term, an evidence tier or a `.auto-dev/` path is a bug,
+  and `next` exits 2 rather than write it. `pr-body.md` is the script's: `next` records its digest
   (`phase6.generated` in state.json), and `pr publish` refuses one edited
   since (`EDITED`, exit 1) and `next` generates it again, once per commit
   (edited again, the run stops; a write pass already spent stays spent); the orchestrator

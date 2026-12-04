@@ -415,7 +415,12 @@ inventory rows it touches, since line numbers move.
      running-app evidence) still read the whole description: untouched
      generated text always passes them. The quoted-region and `verbatim`
      exemptions are gone from the lint (`phase6.verbatim` is dropped; the
-     quoted digests stay, for the output cut). A refusal only the wording
+     quoted digests stay, for the output cut). They moved into generate
+     itself (`own_prose_problems`): its evidence block, without the regions
+     it quotes and what it copies as it stands (condition titles and edges,
+     gate commands and their scoped forms, the base branch), is held to the
+     wording checks, and a breach is exit 2 (a bug, never written). The rest
+     of the description is the repo's template, so it isn't checked there. A refusal only the wording
      checks made (`publish_attempt.own`), like a WRITE line left, now goes
      back to the write step once (S30) before it stops; a form problem (the
      evidence included) stops as before, since on an open PR `pr-write.md`
