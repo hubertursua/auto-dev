@@ -81,7 +81,8 @@ record <worker> <n>
     and SECURITY_REVIEW.md (each Verdict and Status cell read leniently:
     `**Must-fix**` is must-fix; a MUST_FIX the reports hold no open must-fix
     for is refused, never read as CLEAN), and its `spec_problems` from
-    spec-problems/reviewer-<n>.md (no file is none; the file holds only `-
+    spec-problems/reviewer-<n>.md (no file, an empty one or one that says
+    only `none` is none; else the file holds only `-
     condition <id>: <why>` and `- missing: <why>` lines, each id a condition
     or criterion PLAN.md has; no other worker reports one); the planner's
     write-mode `next` from PLAN.md's size check (FITS or OVERSIZED, or it is
@@ -1098,6 +1099,11 @@ def mode_of(ad, worker, n):
 NONE_WORDS = ("", "none", "null", "n/a", "-")
 
 
+def says_none(text):
+    """Whether a file's whole text is a none-word: `none`, `None.`, `- none`."""
+    return str(text or "").strip().strip(" .`*_-").lower() in NONE_WORDS
+
+
 def word(value):
     """A value's first word, without the markdown a model wraps it in: `BUILT`,
     **BUILT**, "BUILT (all met)" all read BUILT. "" for none."""
@@ -1261,6 +1267,11 @@ def spec_problem_lines(path, spec):
     condition the run's PLAN.md does not have."""
     items = spec_problem_items(path)
     if not items:
+        try:
+            if says_none(Path(path).read_text(encoding="utf-8")):
+                return []  # it says none: no spec problem
+        except (OSError, UnicodeDecodeError):
+            pass
         return ["no `- condition <id>: <why>` or `- missing: <why>` line"]
     try:
         ids = {c["id"] for c in art.spec_conditions(spec)} if spec else None
@@ -1289,8 +1300,9 @@ def spec_problem_issues(worker, data, ad, n, notes):
         written = path.read_text(encoding="utf-8").strip() if path.exists() else ""
     except (OSError, UnicodeDecodeError) as exc:
         return [f"{path} can't be read: {exc}"]
-    if not written:
-        read_as(data, "spec_problems", "0", notes, f"{path.name}, which isn't there")
+    if not written or says_none(written):
+        read_as(data, "spec_problems", "0", notes,
+                f"{path.name}, which " + ("says none" if written else "isn't there"))
         return []
     problems = [f"{path.name}: {p}" for p in spec_problem_lines(path, ad / "PLAN.md")]
     if problems:

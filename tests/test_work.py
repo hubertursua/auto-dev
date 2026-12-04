@@ -2869,6 +2869,15 @@ class SpecProblemAndDeviationRecordTest(WorkCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("2: say what is wrong", r.stdout)
 
+    def test_a_spec_problems_file_that_says_none_holds_none(self):
+        for text in ("none\n", "None.\n", "- none\n", "`None`\n"):
+            with self.subTest(text=text):
+                r = self.judge(text)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(self.recorded("reviewer", "spec_problems"), "0")
+                path = self.dir / "spec-problems" / "reviewer-1.md"
+                self.assertEqual(self.cmd("check-artifact", path).returncode, 0)
+
     def test_only_the_reviewer_reports_a_spec_problem(self):
         self.assertEqual(self.cmd("brief", "coder", "--mode", "build").returncode, 0)
         self.write("spec-problems/coder-1.md", "- condition 2: the log says so\n")
