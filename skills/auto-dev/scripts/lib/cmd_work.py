@@ -202,6 +202,7 @@ from . import (
     contract,
     instructions,
     overrides,
+    questions,
     tree_guard,
 )
 from . import artifacts as art
@@ -232,8 +233,12 @@ CONTRACT_WORKERS = ("coder", "planner", "acceptance-tester", "fixer")
 # The planner's keys `next` acts on, compared word for word.
 PLANNER_VALUES = {"reading": {"none", "tester", "other"},
                   "entry_points_changed": {"none", "yes", "no"}}
+# A spec problem's line: `- condition <id>: <why>`, `- condition <id>
+# (blocking): <why>` (no change can meet the conditions together: the run
+# stops), or `- missing: <why>`.
 SPEC_PROBLEM_RE = re.compile(r"^\s*[-*]\s*(?:condition\s+(" + art.CONDITION_ID_PATTERN
-                             + r")|missing)\s*:\s*(.*)$", re.IGNORECASE)
+                             + r")(\s*[(\[]?\s*[*_]*blocking[*_]*\s*[)\]]?)?|missing)"
+                             r"\s*:\s*(.*)$", re.IGNORECASE)
 DEVIATION_RE = re.compile(r"^\s*[-*]\s+\S")
 # A blocked step's line: `- step <n>: <why>` (in any case, its words bold or not).
 STEP_LINE_RE = re.compile(r"^\s*[-*]\s+[*_`]*step\s+\d+[*_`]*\s*:", re.IGNORECASE)
@@ -1260,6 +1265,12 @@ LEFT_WITHOUT = "no check and no Not automatable row"
 
 def spec_problem_items(path):
     """[(condition id, or `missing`, why)] of a spec-problems file."""
+    return [(cid, why) for cid, why, _ in spec_problem_entries(path)]
+
+
+def spec_problem_entries(path):
+    """[(condition id, or `missing`, why, whether it is marked blocking)] of a
+    spec-problems file."""
     try:
         text = Path(path).read_text(encoding="utf-8")
     except OSError:
@@ -1269,7 +1280,7 @@ def spec_problem_items(path):
         match = SPEC_PROBLEM_RE.match(line)
         if match:
             cid = art.condition_id(match.group(1)) if match.group(1) else "missing"
-            items.append((cid, match.group(2).strip()))
+            items.append((cid, match.group(3).strip(), bool(match.group(2))))
     return items
 
 
@@ -1719,8 +1730,7 @@ def briefed_at(state, ad, worker, n):
         return None
 
 
-AMBIGUOUS_ID_RE = re.compile(r"^\s*[-*]?\s*(?:condition\s+)?(" + art.CONDITION_ID_PATTERN
-                             + r")\s*[.:)|]", re.IGNORECASE)
+AMBIGUOUS_ID_RE = questions.READING_RE
 
 
 def ambiguous_issues(state, ad, n, data, notes):

@@ -173,12 +173,16 @@ blocked twice running back to the worker that returned it: handle both the
 same way, before `next` re-spawns it or stops.
 
 **A stop** is not final. Some stops are the user's call by design: the
-reviewer found a PLAN.md condition wrong or missing, or CI is red for a cause
-the change didn't make (the coder read the logs; a person is needed). The
+reviewer found PLAN.md's conditions contradicting (no change can meet them
+together), or CI is red for a cause the change didn't make (the coder read the
+logs; a person is needed). The
 coder changes a check or a condition the build shows wrong itself, with its
 reason (a PR comment's ask too), and never stops for it: the reviewer judges each change, and the
 ready-for-review gate lists each one first, for the user to accept or reverse
-(_Fix these first_, naming it). When a stop prints a `QUESTION`, show the
+(_Fix these first_, naming it). The other contract questions wait for that
+gate too, right after them: the planner's reading of a condition that reads
+two ways, and a spec problem the reviewer raised that the build can go on
+around. When a stop prints a `QUESTION`, show the
 `SUMMARY` lines and ask it with AskUserQuestion. A typed answer (Other) is the user's
 instruction for the fixer: run the `"<a typed answer>"` `AFTER` line with
 their words, then `next`, which spawns the fixer to do that. For a

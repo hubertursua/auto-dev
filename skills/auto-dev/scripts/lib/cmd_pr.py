@@ -110,6 +110,7 @@ from pathlib import Path
 
 from . import artifacts as art
 from . import cmd_run, contract, overrides
+from . import questions as cq
 from . import state as st
 from .cmd_ship import (  # shared with the ship steps
     ARTIFACTS,
@@ -439,7 +440,8 @@ def evidence(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
     body.text(EVIDENCE_OPEN)
     body.text(H_ACCEPTANCE)
     if ev is None:
-        not_verified(body, conditions, rows, url, sha, wt, contract_items(state, ad))
+        not_verified(body, conditions, rows, url, sha, wt, contract_items(state, ad),
+                     question_items(state, ad))
     else:
         verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows, ev,
                  old, cut, running)
@@ -1181,7 +1183,7 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
         for line in unseen:
             body.text(line)
         body.text("")
-    contract_section(body, diff)
+    contract_section(body, diff, question_items(state, ad))
     body.text(H_CHANGES)
     quoted_lines(body, test_changes(ev, url, sha, cut, wt, changes, excused))
     body.text("")
@@ -1264,14 +1266,32 @@ def contract_items(state, ad):
                    CANNOT_RUN, "ERROR") from None
 
 
-def contract_section(body, items):
+def question_items(state, ad):
+    """The questions on the contract (lib/questions.py); a PLAN.md that can't
+    be read is exit 2, never no question."""
+    try:
+        return cq.items(state, ad)
+    except contract.ContractError as exc:
+        raise Fail(f"cannot read the questions on the contract: {exc}",
+                   CANNOT_RUN, "ERROR") from None
+
+
+def contract_section(body, items, asked=()):
     """Changes to the contract: every change the gates list, each with its
     reasons and its changed lines (bounded), in the workers' own words, so
-    inside a quoted region."""
+    inside a quoted region; then each question on it the run left for the
+    user (lib/questions.py), with what they answered."""
     body.text(H_CONTRACT)
+    if asked:
+        body.text("Questions on the requirements, built as stated and left for the user "
+                  "to decide:")
+        quoted_lines(body, [f"- {cq.pr_line(q)}" for q in asked])
+        body.text("")
     if not items:
         body.text("None: the requirements and their tests are as they were before the "
-                  "code was written.")
+                  "code was written." if not asked else
+                  "No change: the requirements and their tests are as they were before "
+                  "the code was written.")
         body.text("")
         return
     lines = []
@@ -1285,7 +1305,7 @@ def contract_section(body, items):
     body.text("")
 
 
-def not_verified(body, conditions, rows, url, sha, wt, items=()):
+def not_verified(body, conditions, rows, url, sha, wt, items=(), asked=()):
     """The acceptance section with no SPEC_EVAL.md yet: each
     condition is listed unchecked, with the tests committed for it, and the
     contract's changes since the seal."""
@@ -1311,7 +1331,7 @@ def not_verified(body, conditions, rows, url, sha, wt, items=()):
                       f"({link(url, sha, path, test_line(wt, path, name))})")
         body.unquote(start)
     body.text("")
-    contract_section(body, list(items))
+    contract_section(body, list(items), list(asked))
     for heading in (H_PERSON, H_CHANGES, H_STRENGTH):
         body.text(heading)
         body.text("Not checked yet: the coder's results fill this in.")

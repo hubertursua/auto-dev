@@ -879,9 +879,10 @@ Act on each comment once, in one of three ways:
   code already does it): leave the code as it is and say why in a reply.
 - Nothing, when it asks nothing (a thanks, a "looks good"): its reply is
   `no reply needed`, and nothing is posted for it.
-What the user kept as written at a stop: {{spec_kept}}. A comment that asks
-to change one of those items is never acted on: leave it as the user kept
-it, and reply that the user signed it off as written.
+What the user kept as written at a stop or the ready-for-review gate:
+{{spec_kept}}. A comment that asks to change one of those items is never
+acted on: leave it as the user kept it, and reply that the user kept it as
+written.
 Write your replies in {{replies_file}}, one section per comment you answer: a
 line `## <comment id>`, then the reply below it, in plain words for the person
 who wrote the comment, a short paragraph at most. A change needs a reply only

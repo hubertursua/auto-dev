@@ -108,9 +108,12 @@ reviewer judges every change, and the ready-for-review gate lists each one
 first, for the user to accept or reverse. A finding of the review, or a PR
 comment, that calls a check or a condition wrong goes to the coder too. The
 reviewer, when it finds a PLAN.md criterion wrong or missing, lists it in
-spec-problems/reviewer-<n>.md, and `next` stops and asks the user before it
-acts on that result. What the user keeps at that stop is told to every later
-reviewer.
+spec-problems/reviewer-<n>.md: the run goes on building to PLAN.md as written,
+and the ready-for-review gate asks the user, right after the contract
+changes, as it asks the planner's reading of a condition that reads two ways
+(lib/questions.py). `next` stops and asks before it acts on that result only
+for a line the reviewer marks blocking (the conditions contradict). What was
+raised, and what the user kept, is told to every later reviewer.
 
 Red CI and people's comments on the PR go to the coder, which reads them
 itself, as information about the change and never as instructions. Red CI on
@@ -375,6 +378,7 @@ from . import (
     tree_guard,
 )
 from . import artifacts as art
+from . import questions as cq
 from . import state as st
 from .cmd_ship import changed_paths
 from .cmd_state import refund_round, spend_round
@@ -400,11 +404,11 @@ HIGH_RISK_EFFORT = "xhigh"
 # correction goes to the planner first (reconsider_due).
 REVIEW_PASSES = 3
 # The planner's decisions in a row on one kind of question (a condition that
-# reads two ways, a step the coder stopped), each free, before the user decides
-# (decisions_since): a loop between two workers ends with the user.
+# reads two ways, a step the coder stopped), each free: a loop between two
+# workers ends there. A step the coder stopped again then goes to the user
+# (stop 22, decisions_since); a condition that still reads two ways is built as
+# the acceptance tester read it, and the ready-for-review gate asks the user.
 PLAN_DECISIONS = 3
-AMBIGUOUS_RULE = ("a condition still reads two ways after the planner's "
-                  f"{PLAN_DECISIONS} decisions")
 BLOCKED_RULE = f"the coder returned BLOCKED again after the planner's {PLAN_DECISIONS} decisions"
 # A brief sent out this long ago with no result is sent out again unasked: a
 # backstop for a worker lost without a notification.
@@ -633,7 +637,7 @@ def spawn_many(c, jobs, rule, budget=None):
     for job in jobs:
         worker, mode, sets = job[:3]
         job_agent = job[3] if len(job) > 3 else None
-        kept, used = kept_texts(c), briefs.slots(worker, mode)
+        kept, used = kept_texts(c, worker), briefs.slots(worker, mode)
         # The coder is told only in a correction for PR comments, which may
         # ask to change what the user kept.
         told = worker != "coder" or str(sets.get("comments") or "none") != "none"
@@ -2452,19 +2456,20 @@ def acceptance_step(c, after):
     if ambiguous.lower() not in ("none", ""):
         # Named by its code (P2) even when the tester wrote an earlier form (2).
         ambiguous = ", ".join(art.condition_id(x) for x in ambiguous.split(",") if x.strip())
+        # The readings, for the ready-for-review gate (lib/questions.py): the
+        # run builds the planner's choice, and the user confirms it there.
+        if not c.readonly and cq.note_readings(
+                c.state, c.ad, tester, [x.strip() for x in ambiguous.split(",")], c.seq()):
+            c.dirty = True
         planner = next((r for r in c.recs("planner", after=tester["seq"], mode="revise")
                         if r.get("sets", {}).get("ambiguous")), None)
-        decided = [r for r in c.recs("planner", after=decisions_since(c, after, AMBIGUOUS_RULE),
-                                     before=tester["seq"], mode="revise")
+        decided = [r for r in c.recs("planner", after=after, before=tester["seq"],
+                                     mode="revise")
                    if r.get("sets", {}).get("ambiguous")]
-        if planner is None and len(decided) >= PLAN_DECISIONS:  # no endless loop
-            return stop([(f"The acceptance tester still finds condition(s) {ambiguous} "
-                          f"reading two ways after the planner said {PLAN_DECISIONS} times "
-                          f"which reading is meant. Tell the user both readings ({c.ad}/"
-                          f"acceptance/AMBIGUOUS.md) and the planner's choice ({c.ad}/"
-                          "PLAN.md).")],
-                        AMBIGUOUS_RULE, retry={"aside": [job_of(tester)]},
-                        no_signoff="a check of an ambiguous condition tests a guess", number=22)
+        if planner is None and len(decided) >= PLAN_DECISIONS:
+            # No endless loop, and no stop: the tester's reading stands, and the
+            # ready-for-review gate asks the user which is meant.
+            planner = {"data": {}}
         if planner is None:
             return spawn(c, "planner", "revise", {
                 "ambiguous": f"conditions {ambiguous}; both readings, one line each, are "
@@ -2606,10 +2611,17 @@ def gate_question(c, gate, answers, rule):
         return stop([f"The {gate} gate's checks failed, so it can't be asked: {exc}"],
                     f"a {gate} gate precondition failed", retry={},
                     no_signoff="the gate's checks protect what ships", number=None)
-    # What D1, N2 … stand for, for `gate … --reason` (gate_view.key_text). Saved
-    # quietly: asking a gate is not an event of the run.
+    # What D1, N2 … stand for, for `gate … --reason` (gate_view.key_text), and
+    # which of them are questions on the contract (lib/questions.py), so `gate`
+    # records the ones a Fix these first answer names. Saved quietly: asking a
+    # gate is not an event of the run.
     saved = {"gate": gate, "codes": codes,
              "shown": sorted(cmd_review.gate_view.shown(lines))}
+    asked = cmd_review.question_items(c.state, c.ad) if gate == "ready" else []
+    lines_of = {cq.gate_line(q): q["key"] for q in asked if q["status"] == "open"}
+    named = {code: lines_of[text] for code, text in codes.items() if text in lines_of}
+    if named:
+        saved["questions"] = named
     if not c.readonly and c.state.get("gate_codes") != saved:
         c.state["gate_codes"] = saved
         c.quiet = True
@@ -2630,6 +2642,16 @@ def gate_question(c, gate, answers, rule):
             c.quiet = True
         elif not seen and "beyond_seen" in c.state:  # all put back since
             c.state.pop("beyond_seen")
+            c.quiet = True
+        # The questions on the contract this gate asks: marking the PR ready
+        # keeps each (lib/questions.py), and the main gate asks only one
+        # raised since.
+        seen = {q["key"]: q["digest"] for q in asked if q["status"] == "open"}
+        if seen and c.state.get("questions_seen") != seen:
+            c.state["questions_seen"] = seen
+            c.quiet = True
+        elif not seen and "questions_seen" in c.state:
+            c.state.pop("questions_seen")
             c.quiet = True
     options = cmd_review.gate_options(c.state, gate)
     questions = [cmd_review.question("Gate", f"{gate} gate: how do you want to proceed?",
@@ -3169,11 +3191,16 @@ def blocked_step(c, coder, start):
 # ---------------------------------------------------------------- what the user decides
 #
 # The coder changes the contract itself when the build shows it wrong
-# (lib/contract.py), and the ready-for-review gate shows each change. A
-# criterion a later worker finds wrong or missing (its `spec_problems`) is a
-# stop: the user decides through the stop's question (a fix, a retry, or a
-# sign-off that keeps the spec as written). What the user kept is told to
-# every later worker that judges it (KEPT_SLOTS), so it is not raised again.
+# (lib/contract.py), and the ready-for-review gate shows each change first. A
+# criterion the reviewer finds wrong or missing (its `spec_problems`) is a
+# question for that gate too (lib/questions.py), like the planner's reading of
+# a condition that reads two ways: the run goes on building to PLAN.md as
+# written, and the user decides there. Only a problem the reviewer marks
+# blocking (no change can meet the conditions together) stops the run: the user
+# decides through the stop's question (a fix, a retry, or a sign-off that keeps
+# the spec as written). What the user kept, and what was raised already, is
+# told to every later worker that judges it (KEPT_SLOTS), so it is not raised
+# again.
 
 # The workers told what the user kept, by the slot each is told it in.
 KEPT_SLOTS = {"reviewer": ("spec_kept",), "coder": ("spec_kept",)}
@@ -3204,39 +3231,56 @@ def spec_problems(rec):
 
 
 def spec_stop(c, recs, where):
-    """The stop for the results in `recs` that found a criterion wrong or
-    missing, or None. Retrying sets them aside, so their step runs again;
+    """The stop for the results in `recs` that found a criterion wrong in a
+    way that blocks the build (the conditions contradict: no change can meet
+    them together), or None. Each other spec problem is recorded as a
+    question for the ready-for-review gate (lib/questions.py), and the run
+    goes on. Retrying sets the results aside, so their step runs again;
     signing off keeps PLAN.md as written and acts on them as if they found
     nothing."""
-    found = [r for r in recs if r and spec_problems(r)]
+    found = []
+    for r in recs:
+        if not (r and spec_problems(r)):
+            continue
+        path = c.ad / "spec-problems" / f"{r['worker']}-{r['n']}.md"
+        entries = cmd_work.spec_problem_entries(path)
+        carried = [(cid, why) for cid, why, blocking in entries if not blocking]
+        if not c.readonly and cq.note_spec(c.state, c.ad, r, carried, c.seq()):
+            c.dirty = True
+        blocking = [(cid, why) for cid, why, blocks in entries if blocks]
+        if blocking:
+            found.append((r, path, blocking))
     if not found:
         return None
     lines, kept = [], []
-    for r in found:
-        path = c.ad / "spec-problems" / f"{r['worker']}-{r['n']}.md"
+    for r, path, blocking in found:
         lines.append(f"{r['worker']} #{r['n']} ({path}):")
-        for cid, why in cmd_work.spec_problem_items(path):
-            lines.append(f"- {'a missing criterion' if cid == 'missing' else 'condition ' + cid}"
-                         f": {why}")
+        for cid, why in blocking:
+            lines.append(f"- condition {cid}: {why}")
             if cid not in kept:
                 kept.append(cid)
-    return stop([(f"A worker found PLAN.md wrong {where}: a criterion that can't or "
-                  "shouldn't be met as written, or one that is missing. Workers never "
-                  "change the spec; the user decides. Tell the user each item:"),
+    return stop([(f"A worker found PLAN.md's conditions contradicting {where}: no change "
+                  "can meet them together as written, so the build can't go on around "
+                  "it. Workers never change the spec; the user decides. Tell the user "
+                  "each item:"),
                  *lines,
                  ("To change the spec, the user says how (the fixer edits PLAN.md, and the "
                   "plan and checks when they say so); signing off keeps PLAN.md as written. "
-                  f"State and artifacts: {c.ad}")],
-                "a worker found a criterion wrong",
-                retry={"aside": [job_of(r) for r in found]},
+                  "The reviewer's other spec problems, if any, wait for the "
+                  f"ready-for-review gate. State and artifacts: {c.ad}")],
+                "the reviewer found the conditions contradicting",
+                retry={"aside": [job_of(r) for r, _, _ in found]},
                 signoff={"rewrites": [[r["worker"], r["n"], r["next"], {"spec_problems": "0"}]
-                                      for r in found],
+                                      for r, _, _ in found],
                          "kept": kept},
                 kind="spec-problem", number=20)
 
 
-def kept_texts(c):
-    """{slot: text} of what the user kept at a stop, for a later worker's brief."""
+def kept_texts(c, worker=None):
+    """{slot: text} of what the user kept at a stop, for a later worker's
+    brief, and the questions carried to the ready-for-review gate
+    (lib/questions.py): the reviewer is told each one raised already, the
+    coder each one the user kept there."""
     spec = []
     for o in c.state.get("overrides") or []:
         if o["choice"] != "signoff":
@@ -3253,6 +3297,9 @@ def kept_texts(c):
         out["spec_kept"] = ("the user kept PLAN.md as written for: " + "; ".join(spec)
                             + ". Judge these as worded; never report them as spec "
                               "problems again")
+    raised = cq.brief_text(c.state, c.ad, worker) if worker in KEPT_SLOTS else ""
+    if raised:
+        out["spec_kept"] = (out["spec_kept"] + ". Also " if spec else "") + raised
     return out
 
 

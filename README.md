@@ -420,11 +420,18 @@ write the code judges that evidence against the diff.
   condition goes to the coder, which changes it with its reason (shown and
   judged like any contract change) or replies why not. A criterion the
   reviewer finds wrong or missing is listed in
-  `spec-problems/reviewer-<n>.md`, and the run stops and asks you before it
-  acts on that result. You say how to change it (the fixer does that, then
-  the coder verifies again), or sign off to keep it as written; every later
-  worker that judges it is told what you kept (`agents/coder.md`, _Changing
-  the contract_; `skills/auto-dev/scripts/lib/contract.py`).
+  `spec-problems/reviewer-<n>.md`, and the run doesn't stop for it: it goes
+  on building to `PLAN.md` as written, and the ready-for-review gate asks you,
+  right after the contract changes, to keep it as written or say how to change
+  it (the fixer does that). The same goes for a condition that reads two ways:
+  the planner picks a reading, the run builds it, and the gate asks you to
+  confirm it or use the other. The run stops mid-way only when the reviewer
+  marks a problem blocking: the conditions contradict, so no change can meet
+  them together. You say how to change them, or sign off to keep them as
+  written. Every later reviewer is told what was raised, and every later
+  worker that judges it what you kept (`agents/coder.md`, _Changing the
+  contract_; `skills/auto-dev/scripts/lib/contract.py`,
+  `skills/auto-dev/scripts/lib/questions.py`).
 - **Re-checked after every change.** After every correction or fix, the
   coder's verification and the quality gate run again, then a review pass
   checks the change before it is committed on top.
@@ -730,7 +737,14 @@ runs while the change is reviewed. The pipeline pauses for approval:
   each lowered tier, with the reasons given for it as it is now or "no
   reason given", for you to accept or
   have put back (*Fix these first*, naming it), so nothing merges without
-  you seeing them; the main gate asks first about any made since; it then
+  you seeing them; the main gate asks first about any made since; right after
+  them, it asks the contract questions the run carried here instead of
+  stopping: the planner's reading of a condition that reads two ways, which
+  the build follows (keep it, or use the other), and each spec problem the
+  reviewer raised that the build could go on around (keep `PLAN.md` as
+  written, or say how to change it); marking the PR ready keeps them, the PR
+  description lists each with your answer, and the main gate asks only one
+  raised since; it then
   names each condition the coder
   could not verify against the running system, with the reason, each
   behavior change no condition asked for that it saw against the old code,
@@ -750,7 +764,8 @@ runs while the change is reviewed. The pipeline pauses for approval:
 
 Every gate's summary is laid out the same way, for a person rather than for
 the workers: first **Needs your decision** (each item numbered #D1, #D2, …: a
-change the coder made to a check or a condition, always first, an
+change the coder made to a check or a condition, always first, then a
+reading the planner chose or a spec problem the reviewer raised, an
 assumption the plan made for you, a behavior change nobody asked for, an open
 must-fix finding, a pre-existing security finding, a deviation from the plan,
 a change a fixer made beyond your words, or to CI or a dependency at them),
@@ -1401,7 +1416,7 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `contract/` | `autodev.py`, when a brief or a gate needs it | `diff.md`: every change to the contract since the checks were sealed, each with its reasons and its whole unified diff, which the reviewer reads |
 | `merge/` | Phase 6, `autodev.py next` | the coder's required changes when the base merge `next` made left conflicts (`base-<n>.md`): the files to resolve |
 | `deviations/` | Phases 4–6, coder | each plan step the coder built differently, and each change it made to the contract (a check changed, a condition added or changed), and why (`coder-<n>.md`), for the reviewer and the ready-for-review gate |
-| `spec-problems/` | Phase 6, the reviewer | a condition the reviewer found wrong or missing in `PLAN.md` (`reviewer-<n>.md`), for you to decide |
+| `spec-problems/` | Phase 6, the reviewer | a condition the reviewer found wrong or missing in `PLAN.md` (`reviewer-<n>.md`; one marked `(blocking)` stops the run), for you to decide at the ready-for-review gate |
 | `lookups/` | any phase | lookup answers |
 | `tree/` | `autodev.py record` | a repo file a worker that never changes the repo changed anyway, as the worker left it, before `record` put it back (`tree/<worker>-<n>/<path>`) |
 | `override/` | at a stop or the ready-for-review gate's fix, the fixer and `autodev.py next` | the fixer's report (`fixer-<n>.md`: what it changed, what of that went beyond your words, or its proposal); the run's `PLAN.md` and checks as they were before it ran (`fixer-<n>.before/`), and, when it ended without fixing, the repo files it changed, as it left them, before they were put back (`fixer-<n>.after/`) |
@@ -1418,7 +1433,10 @@ Autonomous but bounded:
   round. The tester's one more go for gaps is free, once; the planner's
   decisions on a condition that reads two ways or a `BLOCKED` step are free,
   up to three in a row each; and a red gate's corrections (up to two) are
-  free: past that the run stops and asks you. When the budget runs out the run
+  free: past that the run stops and asks you (a condition that still reads
+  two ways doesn't stop it: the run builds the tester's reading, and the
+  ready-for-review gate asks you). A question carried to that gate costs no
+  round. When the budget runs out the run
   stops, names what is still open and asks how to go on: add 1, 2 or 3 rounds
   (or type a number, up to 10), and the run carries on from the step that
   stopped; tell a fixer what to do instead; or leave it. Review findings
@@ -1461,7 +1479,9 @@ Autonomous but bounded:
   can't read stops the gate (exit 2), never shows as no change. Workers are
   told never to edit `state.json`; the copy's stamp catches an accidental
   edit, which the gates name, not a worker set on forging it. The reviewer,
-  when it finds a criterion wrong or missing, reports it and the run stops.
+  when it finds a criterion wrong or missing, reports it, and the
+  ready-for-review gate asks you before the PR leaves draft; the run stops
+  mid-way only when it finds the conditions contradicting.
   CI logs and PR comments reach only the coder, and only the comments of
   people with write access to the repository; the script decides who those
   are, never a worker. The coder may build a plan step differently only to make

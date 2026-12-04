@@ -12,6 +12,7 @@ import subprocess
 import sys
 import unittest
 from datetime import datetime
+from importlib import import_module
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -2905,6 +2906,21 @@ class SpecProblemAndDeviationRecordTest(WorkCase):
                        "- missing: a todo with no date sorts last\n")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.recorded("reviewer", "spec_problems"), "2")
+
+    def test_a_blocking_spec_problem_is_recorded_and_read_as_blocking(self):
+        # `- condition <id> (blocking):` is a spec problem like any other for
+        # `record`; `next` stops only on those (stop 20).
+        text = ("- condition 2 (blocking): it can't sort both ways, as condition 1 asks\n"
+                "- condition 1: the ticket asks for newest first\n")
+        r = self.judge(text)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.recorded("reviewer", "spec_problems"), "2")
+        sys.path.insert(0, str(SCRIPTS))
+        cmd_work = import_module("lib.cmd_work")
+        self.assertEqual(cmd_work.spec_problem_entries(
+            self.dir / "spec-problems" / "reviewer-1.md"),
+            [("P2", "it can't sort both ways, as condition 1 asks", True),
+             ("P1", "the ticket asks for newest first", False)])
 
     def test_the_spec_problem_count_is_read_from_its_file(self):
         r = self.judge(None, spec_problems="1")  # no file: none

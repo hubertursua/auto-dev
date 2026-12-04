@@ -360,6 +360,26 @@ longer used).
   `phase6.verbatim` is gone. A 6.0 run in flight resumes: a description
   generated before this change has no digest, so `next` generates it again
   before its publish.
+- **Contract questions wait for the ready-for-review gate.** A spec problem
+  the reviewer raises no longer stops the run: the run goes on building to
+  PLAN.md as written (the pass's correction for any open finding as usual),
+  and the ready-for-review gate asks it right after the contract changes,
+  before every other decision: keep PLAN.md as written (going on), or answer
+  _Fix these first_ naming it and say how to change it. The planner's
+  reading of a condition that reads two ways is asked there the same way:
+  keep it, or use the other (the fixer changes the condition, its checks and
+  the code). A condition that still reads two ways after the planner's third
+  decision in a row no longer stops (#22): the tester's reading stands and
+  the gate asks. Stop #20 now comes only for a line the reviewer marks
+  `- condition <id> (blocking): …`, when the conditions contradict so no
+  change can meet them together. Later reviewers are told each question
+  raised (in `spec_kept`), the PR description lists each with your answer,
+  and the main gate asks only one raised since. None costs a round. state.json
+  gains `questions` and `questions_seen`, and a ready gate's fix answer its
+  `questions`. A 6.0 run in flight resumes: one stopped at #20 goes on, and
+  the reviewer's problems are asked at the ready-for-review gate instead (none
+  was marked blocking before); one stopped at #22 on a condition that reads
+  two ways goes on with the tester's reading, asked at the gate the same way.
 - **Instructions on demand.** The coder's and the acceptance tester's
   instructions for one mode, or for a step a setting turns off (the running-app
   pass, the runs on the old code, mutation), are in
