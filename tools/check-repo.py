@@ -19,7 +19,7 @@ Checks:
   exists; every worker in briefs.RESULTS has an agent file and vice versa;
 - no agent file tells a worker to run `cd … && git`, a `$(…)`
   substitution or a shell variable, which a headless permission check refuses,
-  or (outside profiler, lookup and triager, whose reply is read) to end with a
+  or (outside profiler and lookup, whose reply is read) to end with a
   prose summary (`Return: …`, `Say what you changed`), which nothing reads: a
   worker's reply is its result block;
 - every part file under templates/instructions/<worker>/ (the parts of a
@@ -172,7 +172,7 @@ REFUSED_FORMS = [(re.compile(r"\$\((?!…\))"), "a `$(…)` substitution"),
 
 # The orchestrator reads a worker's result block and files, never a summary
 # above it; writing one costs the worker time and the orchestrator context.
-REPLY_READ = {"profiler.md", "lookup.md", "triager.md"}  # their reply is the answer
+REPLY_READ = {"profiler.md", "lookup.md"}  # their reply is the answer
 SUMMARY_ASK = re.compile(r"\bReturn(?::\s| a (?:structured )?summary| the findings)"
                          r"|\b(?:Say|Report) what (?:you )?changed")
 

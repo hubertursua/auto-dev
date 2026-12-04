@@ -107,7 +107,7 @@ class FixtureFilesTest(unittest.TestCase):
         sessions = [e.get("session", "") for e in EVALS["evals"]]
         for label in ("Build (contradicting conditions: the coder changes one)",
                       "Ship (a contract change reversed at the gate)",
-                      "Ship (spec problem: a PR comment)",
+                      "Ship (a PR comment that asks to delete a condition)",
                       "Build, Ship (a deviation from the plan)",
                       "Build (a check the coder changes)"):
             self.assertTrue(any(s.startswith(label) for s in sessions), label)

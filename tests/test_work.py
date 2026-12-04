@@ -40,7 +40,7 @@ PLANNED = {"risk": "high", "reading": "none", "entry_points_changed": "no"}
 
 
 # The result keys most tests leave at their default: nothing found.
-DEFAULT_KEYS = {"coder": {"deviations": "0"}, "triager": {"spec_problems": "0"}}
+DEFAULT_KEYS = {"coder": {"deviations": "0"}}
 CORRECTION = ("# Required changes\n1. Show the due date next to the title in src/list.ts\n"
               "   Where: `src/list.ts:12` — the row renderer\n")
 
@@ -1077,12 +1077,13 @@ class InstructionsOnDemandTest(WorkCase):
     def test_a_coder_with_everything_on_gets_every_part_and_reads_as_whole(self):
         self.recipe_on()
         self.kept_mutant_set()
-        values, _ = self.brief("coder", "correction", corrections_file="x.md")
+        values, _ = self.brief("coder", "correction", corrections_file="x.md",
+                               failing="test: fail", comments="comments/round-1.md")
         self.assertTrue(all(self.applied("coder", values).values()),
                         self.applied("coder", values))
         self.assertEqual(sorted(k for k in values if k.startswith("part_")),
-                         ["part_mutation", "part_mutation_recheck", "part_old_code",
-                          "part_running_system"])
+                         ["part_ci", "part_comments", "part_mutation",
+                          "part_mutation_recheck", "part_old_code", "part_running_system"])
         self.assert_as_whole("coder", values)
 
     def test_each_coder_part_is_left_out_when_its_setting_turns_it_off(self):
@@ -1176,8 +1177,8 @@ class InstructionsOnDemandTest(WorkCase):
     def test_a_part_reaches_only_its_worker_and_a_worker_without_parts_gets_none(self):
         values, _ = self.brief("coder", "build")
         self.assertEqual(sorted(k for k in values if k.startswith("part_")),
-                         ["part_mutation", "part_mutation_recheck", "part_old_code",
-                          "part_running_system"])
+                         ["part_ci", "part_comments", "part_mutation",
+                          "part_mutation_recheck", "part_old_code", "part_running_system"])
         values, _ = self.brief("planner", "write")
         self.assertEqual([k for k in values if k.startswith("part_")], [])
 
@@ -1664,37 +1665,63 @@ class RecordTest(WorkCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("which is CLEAN", r.stdout)
 
-    def test_a_triaged_blocker_needs_a_required_change(self):
-        self.assertEqual(self.cmd("brief", "triager", "--mode", "human").returncode, 0)
-        self.returned("triager", 1, next="TRIAGED", blockers="1", acceptance_checks="0",
-                      triage_file=str(self.dir / "triage" / "human-1.md"),
-                      checks_file="none")
-        r = self.cmd("record", "triager", "1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("human-1.md holds no required change", r.stdout)
-        (self.dir / "triage" / "human-1.md").write_text(
-            "# Required changes\n1. c-77: keep the field name when it is empty\n")
-        self.assertEqual(self.cmd("record", "triager", "1").returncode, 0)
+    def unchanged(self, n=1, **sets):
+        """Brief coder job <n> in correction mode with `sets` and have it
+        return UNCHANGED over the evidence of the code as it is; returns
+        `record`'s run."""
+        args = [a for k, v in sets.items() for a in ("--set", f"{k}={v}")]
+        self.assertEqual(self.cmd("brief", "coder", "--mode", "correction", *args)
+                         .returncode, 0)
+        self.evidence()
+        self.returned("coder", n, evidence=False, next="UNCHANGED", blocked="0",
+                      test_changes="none")
+        return self.cmd("record", "coder", str(n))
 
-    def test_a_triage_file_named_through_a_symlink_is_this_triages_file(self):
-        self.assertEqual(self.cmd("brief", "triager", "--mode", "human").returncode, 0)
-        self.write("triage/human-1.md",
-                   "# Required changes\n1. c-77: keep the field name when it is empty\n")
-        self.write("triage/human-1-checks.md", "# Required changes\n1. 12345: the sort "
-                   "check compares titles, not dates\n")
-        link = self.tmp / "link"
-        link.symlink_to(self.dir)
-        self.returned("triager", 1, next="TRIAGED", blockers="1", acceptance_checks="1",
-                      triage_file=str(link / "triage" / "human-1.md"),
-                      checks_file=str(link / "triage" / "human-1-checks.md"))
-        r = self.cmd("record", "triager", "1")
+    def test_unchanged_for_red_ci_needs_the_coder_s_summary(self):
+        r = self.unchanged(corrections_file="none", failing="test (ubuntu)")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("ci/coder-1.md is missing or empty", r.stdout)
+        self.write("ci/coder-1.md", "- test (ubuntu): the runner lost its network — "
+                   "needs a person: the log ends on a DNS error\n")
+        r = self.cmd("record", "coder", "1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.returned("triager", 1, next="TRIAGED", blockers="1", acceptance_checks="0",
-                      triage_file=os.path.relpath(self.dir / "triage" / "human-1.md"),
-                      checks_file="none")
-        r = self.cmd("record", "triager", "1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("not this triage's file", r.stdout)
+
+    def test_unchanged_for_comments_needs_the_coder_s_replies(self):
+        r = self.unchanged(corrections_file="none", comments="comments/round-1.md")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("replies-coder-1.md is missing or empty", r.stdout)
+        self.write("comments/replies-coder-1.md",
+                   "## 901\nThe sort already keeps undated todos last; see its test.\n")
+        self.assertEqual(self.cmd("record", "coder", "1").returncode, 0)
+
+    def test_unchanged_is_only_for_a_correction_with_nothing_but_ci_or_comments(self):
+        r = self.unchanged(corrections_file="review/pass-1/corrections.md",
+                           failing="test (ubuntu)")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("not a correction for red CI or the PR's comments alone", r.stdout)
+        r = self.unchanged(2, corrections_file="none")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("not a correction for red CI", r.stdout)
+        self.assertEqual(self.cmd("brief", "coder", "--mode", "build").returncode, 0)
+        self.returned("coder", 3, evidence=False, next="UNCHANGED", blocked="0",
+                      test_changes="none")
+        r = self.cmd("record", "coder", "3")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("is not one of BLOCKED, BUILT, MUTATION_LEFT_CHANGES (in build mode)",
+                      r.stdout)
+
+    def test_unchanged_keeps_its_evidence_honest(self):
+        self.write("ci/coder-1.md", "- lint: a token expired — needs a person: x\n")
+        self.assertEqual(self.cmd("brief", "coder", "--mode", "correction", "--set",
+                                  "corrections_file=none", "--set", "failing=lint")
+                         .returncode, 0)
+        self.evidence()
+        (self.worktree / "app.ts").write_text("export const one = 2;\n")  # changed after
+        self.returned("coder", 1, evidence=False, next="UNCHANGED", blocked="0",
+                      test_changes="none")
+        r = self.cmd("record", "coder", "1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("the evidence is for other code", r.stdout)
 
     def test_a_security_review_must_follow_its_template(self):
         from test_next import CLEAN_REVIEW
@@ -1754,23 +1781,6 @@ class RecordTest(WorkCase):
         self.returned("planner", 1, next="FITS", **{**PLANNED, "risk": "High"})
         self.assertEqual(self.cmd("record", "planner", "1").returncode, 0)
         self.assertTrue(self.state()["high_risk"])
-
-    def test_triager_check_comments_go_to_the_checks_file(self):
-        triage = self.dir / "triage" / "human-1.md"
-        checks = self.dir / "triage" / "human-1-checks.md"
-        self.write("triage/human-1.md", "# Required changes\nNone.\n")
-        self.returned("triager", 1, next="TRIAGED", blockers="0", acceptance_checks="1",
-                      triage_file=str(triage), checks_file=str(checks))
-        r = self.cmd("record", "triager", "1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("holds no entry", r.stdout)
-        self.write("triage/human-1-checks.md", "# Required changes\n1. 12345: the sort "
-                   "check compares titles, not dates\n")
-        r = self.cmd("record", "triager", "1")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.returned("triager", 1, next="TRIAGED", blockers="1", acceptance_checks="1",
-                      triage_file=str(triage), checks_file=str(checks))
-        self.assertEqual(self.cmd("record", "triager", "1").returncode, 1)
 
     def checks(self, *paths):
         for rel in paths:
@@ -2128,8 +2138,8 @@ class RecordTest(WorkCase):
 
 
 class TreeGuardTest(WorkCase):
-    """A worker that never changes the repo (the planner, the review judge,
-    the triager) is held to the tree it was briefed on: `record` refuses a
+    """A worker that never changes the repo (the planner) is held to the
+    tree it was briefed on: `record` refuses a
     change outside .auto-dev/ and puts it back, but only a change the worker
     could have made."""
 
@@ -2188,8 +2198,7 @@ class TreeGuardTest(WorkCase):
         self.assertEqual(self.record(n).returncode, 0)
 
     def test_each_worker_that_never_changes_the_repo_is_checked(self):
-        guarded = [("planner", "write", {}),
-                   ("triager", "ci", {"failing": "test"})]
+        guarded = [("planner", "write", {})]
         for worker, as_mode, sets in guarded:
             n = self.job(worker, as_mode, **sets)
             (self.worktree / "app.ts").write_text(f"// {worker}\n")
@@ -2451,53 +2460,64 @@ class SpecProblemAndDeviationRecordTest(WorkCase):
     files they count, and a worker that judges against PLAN.md to the spec as
     it was at its brief."""
 
-    def triage(self, problems=None, **data):
-        self.assertEqual(self.cmd("brief", "triager", "--mode", "human").returncode, 0)
+    def judge(self, problems=None, **data):
+        """The reviewer, briefed on a first pass, returns `data` with the
+        spec problems file `problems` (none when None)."""
+        from test_next import CLEAN_REVIEW
+        self.assertEqual(self.cmd("brief", "reviewer", "--set", "scope=first", "--set",
+                                  "tree=" + "0" * 40, "--set", "files=src/sort.ts")
+                         .returncode, 0)
         if problems is not None:
-            self.write("spec-problems/triager-1.md", problems)
-        self.returned("triager", 1, next="TRIAGED", blockers="0", acceptance_checks="0",
-                      triage_file="none", checks_file="none", **data)
-        return self.cmd("record", "triager", "1")
+            self.write("spec-problems/reviewer-1.md", problems)
+        state = self.state()
+        state["phase6"] = {"review_pass": 1}
+        self.write_state(state)
+        self.write("review/pass-1/JUDGMENT.md",
+                   "# Judgment — pass 1\n\n## Earlier must-fix\nnone\n")
+        self.write("CODE_REVIEW.md", CLEAN_REVIEW.format(tree="0" * 40))
+        self.write("SECURITY_REVIEW.md", SECURITY_REVIEW.format(tree="0" * 40))
+        self.returned("reviewer", 1, **{"next": "CLEAN", "must_fix_open": "0",
+                                        "must_fix": "0", "spec_problems": "0", **data})
+        return self.cmd("record", "reviewer", "1")
 
     def test_a_spec_problem_is_recorded_with_its_file(self):
-        r = self.triage("- condition 2: comment 77: it asks for newest first\n"
-                        "- missing: comment 78: a todo with no date sorts last\n",
-                        spec_problems="2")
+        r = self.judge("- condition 2: the ticket asks for newest first\n"
+                       "- missing: a todo with no date sorts last\n",
+                       spec_problems="2")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_a_spec_problem_count_must_match_its_file(self):
-        r = self.triage(None, spec_problems="1")
+        r = self.judge(None, spec_problems="1")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("spec-problems/triager-1.md does not exist", r.stdout)
-        r = self.triage("- condition 2: it asks for newest first\n", spec_problems="2")
+        self.assertIn("spec-problems/reviewer-1.md does not exist", r.stdout)
+        r = self.judge("- condition 2: it asks for newest first\n", spec_problems="2")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("spec_problems is 2 but triager-1.md lists 1", r.stdout)
+        self.assertIn("spec_problems is 2 but reviewer-1.md lists 1", r.stdout)
 
     def test_a_spec_problem_on_a_condition_the_spec_lacks_is_refused(self):
-        r = self.triage("- condition 9: it asks for something else\n", spec_problems="1")
+        r = self.judge("- condition 9: it asks for something else\n", spec_problems="1")
         self.assertEqual(r.returncode, 1)
         self.assertIn("condition P9 is not in PLAN.md", r.stdout)
-        r = self.triage("- condition 2:\n", spec_problems="1")
+        r = self.judge("- condition 2:\n", spec_problems="1")
         self.assertEqual(r.returncode, 1)
         self.assertIn("2: say what is wrong", r.stdout)
 
-    def test_a_ci_triager_never_reports_a_spec_problem(self):
-        self.assertEqual(self.cmd("brief", "triager", "--mode", "ci",
-                                  "--set", "failing=test").returncode, 0)
-        self.write("triage/ci-1.md", "# Required changes\n1. fix the sort in src/sort.ts\n")
-        self.write("spec-problems/triager-1.md", "- condition 2: the log says so\n")
-        self.returned("triager", 1, next="CODE", blockers="0", acceptance_checks="0",
-                      triage_file=str(self.dir / "triage" / "ci-1.md"), checks_file="none",
+    def test_only_the_reviewer_reports_a_spec_problem(self):
+        self.assertEqual(self.cmd("brief", "coder", "--mode", "build").returncode, 0)
+        self.write("spec-problems/coder-1.md", "- condition 2: the log says so\n")
+        self.returned("coder", 1, next="BUILT", blocked="0", test_changes="none",
                       spec_problems="1")
-        r = self.cmd("record", "triager", "1")
+        r = self.cmd("record", "coder", "1")
         self.assertEqual(r.returncode, 1)
         self.assertIn("never reports a spec problem", r.stdout)
 
     def test_a_worker_that_edits_spec_md_is_refused_whatever_it_returns(self):
-        self.assertEqual(self.cmd("brief", "triager", "--mode", "human").returncode, 0)
+        self.assertEqual(self.cmd("brief", "reviewer", "--set", "scope=first", "--set",
+                                  "tree=" + "0" * 40, "--set", "files=src/sort.ts")
+                         .returncode, 0)
         (self.dir / "PLAN.md").write_text(PLAN.replace("earliest first", "latest first"))
-        self.returned("triager", 1, status="failed")
-        r = self.cmd("record", "triager", "1")
+        self.returned("reviewer", 1, status="failed")
+        r = self.cmd("record", "reviewer", "1")
         self.assertEqual(r.returncode, 1)
         self.assertIn("PLAN.md changed since your brief", r.stdout)
 
@@ -3590,7 +3610,8 @@ class CheckArtifactTest(WorkCase):
     def test_corrections(self):
         self.assertEqual(self.check("evidence/corrections.md", "# Required changes\nNone.\n")
                          .returncode, 0)
-        self.assertEqual(self.check("triage/ci-1.md", "Fix the build\n").returncode, 1)
+        self.assertEqual(self.check("review/pass-1/corrections.md", "Fix the build\n")
+                         .returncode, 1)
 
     def test_reports(self):
         review = (FIXTURES / "CODE_REVIEW.md").read_text().format(tree="0" * 40)
@@ -3698,7 +3719,7 @@ class WorkerWaitRuleTest(unittest.TestCase):
 
     def test_no_worker_file_says_5_minutes(self):
         names = sorted(p.stem for p in self.AGENTS.glob("*.md"))
-        self.assertGreaterEqual(len(names), 8, names)
+        self.assertGreaterEqual(len(names), 7, names)
         for name in names:
             text = self.text(name)
             self.assertIn("under 3 minutes", text, name)

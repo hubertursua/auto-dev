@@ -38,7 +38,8 @@ Phase 4  Build   → the coder builds from the plan, runs the quality gate, then
 Phase 5  Gate    → you run `autodev.py quality-gate` (no worker); risk re-check  (Build)
 Phase 6  Ship    → draft PR; the review (code, security and the coder's
                    evidence), alongside CI; one correction for what is open
-                   and red CI; ready gate, main gate, merge                     (Ship)
+                   and red CI (the coder reads the logs); ready gate, people's
+                   comments (the coder again), main gate, merge                 (Ship)
 ```
 
 It runs straight through in one session, in three stages: **Plan**, **Build**,
@@ -172,9 +173,10 @@ blocked twice running back to the worker that returned it: handle both the
 same way, before `next` re-spawns it or stops.
 
 **A stop** is not final. Some stops are the user's call by design: the
-reviewer or a PR comment found a PLAN.md condition wrong or missing. The coder
-changes a check or a condition the build shows wrong itself, with its reason,
-and never stops for it: the reviewer judges each change, and the
+reviewer found a PLAN.md condition wrong or missing, or CI is red for a cause
+the change didn't make (the coder read the logs; a person is needed). The
+coder changes a check or a condition the build shows wrong itself, with its
+reason (a PR comment's ask too), and never stops for it: the reviewer judges each change, and the
 ready-for-review gate lists each one first, for the user to accept or reverse
 (_Fix these first_, naming it). When a stop prints a `QUESTION`, show the
 `SUMMARY` lines and ask it with AskUserQuestion. A typed answer (Other) is the user's
@@ -216,9 +218,8 @@ worker's model and tools are fixed by its agent file:
 | Profiler (Phase 1, only with no saved profile, or a gate command that can't run) | `auto-dev:profiler` | `sonnet` · high | — |
 | Planner (Phase 2; settles a step the coder stopped; reconsiders the approach after three review passes with must-fix findings) | `auto-dev:planner` | `opus` · high | — |
 | Acceptance tester (Phase 3; re-points checks after a plan revision changes an entry point) | `auto-dev:acceptance-tester` | `sonnet` · high | 120 |
-| Coder: the build and every correction, each verified by the coder itself | `auto-dev:coder` | `opus` · medium | 250 |
+| Coder: the build and every correction (red CI and PR comments too), each verified by the coder itself | `auto-dev:coder` | `opus` · medium | 250 |
 | Reviewer (Phase 6, every risk level: code, security and the coder's evidence) | `auto-dev:reviewer` | `opus` · high | — |
-| Triager: red CI, human PR comments (Phase 6) | `auto-dev:triager` | `sonnet` · high | — |
 | Your read-and-answer lookups | `auto-dev:lookup` | `haiku` · medium | — |
 | Fixer: the user's instruction at a stop or the ready-for-review gate | `auto-dev:fixer` | `opus` · high | — |
 

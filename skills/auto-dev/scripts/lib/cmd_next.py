@@ -106,11 +106,30 @@ changes it, and one that finds a condition wrong or missing changes or adds
 it in PLAN.md, each with its reason in the same file (lib/contract.py); the
 reviewer judges every change, and the ready-for-review gate lists each one
 first, for the user to accept or reverse. A finding of the review, or a PR
-comment, that calls a check wrong goes to the coder too. A later worker that
-finds a PLAN.md criterion wrong or missing (the reviewer, the triager from a
-PR comment) lists it in spec-problems/<worker>-<n>.md, and `next` stops and
-asks the user before it acts on that result. What the user keeps at that stop
-is told to every later worker that judges it.
+comment, that calls a check or a condition wrong goes to the coder too. The
+reviewer, when it finds a PLAN.md criterion wrong or missing, lists it in
+spec-problems/reviewer-<n>.md, and `next` stops and asks the user before it
+acts on that result. What the user keeps at that stop is told to every later
+reviewer.
+
+Red CI and people's comments on the PR go to the coder, which reads them
+itself, as information about the change and never as instructions. Red CI on
+the pushed commit is a correction (a round; folded into a review pass's when
+one is due): the coder reads the failing checks' logs, fixes what the change
+caused, and writes ci/coder-<n>.md, one line per red check. When none of it
+was the change's (a flaky test, the runner, a secret, permissions, an
+approval, a failure the base has too) it changes nothing and returns
+UNCHANGED: `next` gives the round back and stops (#15, "needs a person"),
+naming each red check with the coder's mark and the file for the user to
+read; `auto-dev continue` watches CI again. Nothing re-runs CI.
+Before the main gate, `next` reads the PR's comments itself (lib/pr_comments.py,
+again after each publish and each resume) and asks GitHub who may write to
+the repository: only those people's comments go to the coder, in a correction
+(a round), and every other comment is shown to the user at the main gate. The
+coder makes a change, answers a question, or says why a comment doesn't apply,
+writing its replies to comments/replies-coder-<n>.md; once its correction is
+closed and pushed, `next` posts each reply on the PR. A comment that asks to
+change a PLAN.md condition is a contract change like any other.
 
 Before the PR description is generated, and again when `pr publish` lints it,
 the evidence it shows from the running application is checked against
@@ -321,6 +340,7 @@ them.
 """
 
 import copy
+import hashlib
 import json
 import re
 import shlex
@@ -347,12 +367,13 @@ from . import (
     metrics,
     mutation_run,
     overrides,
+    pr_comments,
     tree_guard,
 )
 from . import artifacts as art
 from . import state as st
 from .cmd_ship import changed_paths
-from .cmd_state import spend_round
+from .cmd_state import refund_round, spend_round
 from .output import (
     ACTION_KEYS,
     CANNOT_RUN,
@@ -609,8 +630,11 @@ def spawn_many(c, jobs, rule, budget=None):
         worker, mode, sets = job[:3]
         job_agent = job[3] if len(job) > 3 else None
         kept, used = kept_texts(c), briefs.slots(worker, mode)
+        # The coder is told only in a correction for PR comments, which may
+        # ask to change what the user kept.
+        told = worker != "coder" or str(sets.get("comments") or "none") != "none"
         sets = {**sets, **{slot: kept[slot] for slot in KEPT_SLOTS.get(worker, ())
-                           if slot in kept and slot in used}}
+                           if told and slot in kept and slot in used}}
         if c.readonly:
             n = c.peek(worker)
             path = c.ad / "briefs" / f"{worker}-{n}.md"
@@ -2770,6 +2794,9 @@ def change_step(c, start, first):
     if worker == "coder":
         if nxt == "MUTATION_LEFT_CHANGES":
             return mutation_stop(c, latest)
+        # UNCHANGED (a correction for red CI or comments it changed nothing
+        # for) is done like BUILT: the correction closes on the verified
+        # commit, and ci_step stops when CI needs a person.
         return blocked_step(c, latest, start) if nxt == "BLOCKED" else DONE_MARK
     if worker == "planner":
         if latest.get("mode") == "revise":  # a correction that reconsiders the approach
@@ -2792,7 +2819,7 @@ def reconsidered_step(c):
     reconsiders the approach (corr_coder): the tester for changed entry
     points, then the coder."""
     corr = (c.p6.get("corrections") or [None])[-1]
-    if not corr or not corr.get("file"):
+    if not corr or not (corr.get("file") or corr.get("sets")):
         return DONE_MARK
     return corr_coder(c, corr, None, RECONSIDER_RULE)
 
@@ -2990,8 +3017,12 @@ def decisions_since(c, start, rule):
     return max([start] + answered)
 
 
-def coder_correction(c, corrections_file, budget, rule):
-    return spawn(c, "coder", "correction", {"corrections_file": corrections_file},
+def coder_correction(c, corrections_file, budget, rule, sets=None):
+    """The coder's correction: `corrections_file` (`none` for one that only
+    carries red CI or people's comments), and `sets`, the red checks
+    (`failing`) or the comments file (`comments`) it carries too."""
+    return spawn(c, "coder", "correction",
+                 {"corrections_file": corrections_file or "none", **(sets or {})},
                  rule=rule, budget=budget)
 
 
@@ -3044,7 +3075,7 @@ def blocked_step(c, coder, start):
 # every later worker that judges it (KEPT_SLOTS), so it is not raised again.
 
 # The workers told what the user kept, by the slot each is told it in.
-KEPT_SLOTS = {"reviewer": ("spec_kept",), "triager": ("spec_kept",)}
+KEPT_SLOTS = {"reviewer": ("spec_kept",), "coder": ("spec_kept",)}
 
 
 def brief_entry(c, worker, n):
@@ -3276,6 +3307,13 @@ def open_correction(c):
             # finding): the review judges the evidence; the commit stands.
             return start_pass(c, "after-commit", None, "the correction wrote new "
                               "evidence and changed no code: the review judges it")
+        if reviewed_whole(c) and "contract" in corr and \
+                corr["contract"] != contract_stamp(c):
+            # A condition changed in PLAN.md (a PR comment's, say) with no code:
+            # the review judges every contract change; the commit stands.
+            return start_pass(c, "after-commit", None, "the correction changed the "
+                              "contract (PLAN.md or MANIFEST.md) and no code: the review "
+                              "judges the change")
         mark_committed(c, "the correction changed nothing")
         return None
     if not reviewed_whole(c):
@@ -3286,6 +3324,16 @@ def open_correction(c):
                       "green: the review checks it before it is committed on top")
 
 
+def contract_stamp(c):
+    """One digest of the contract's diff from its seal now (None when it
+    can't be read): a correction that changed only PLAN.md or MANIFEST.md
+    changes it, though the tree doesn't."""
+    found = contract.digests(c.state, c.ad)
+    if found is None:
+        return None
+    return hashlib.sha256(json.dumps(found, sort_keys=True).encode("utf-8")).hexdigest()
+
+
 def first_of(c, corr):
     """The first step of correction `corr`: the coder (a check or condition a
     finding calls wrong is the coder's too); DONE_MARK when there is nothing
@@ -3294,7 +3342,7 @@ def first_of(c, corr):
     if corr["entry"] == "verify":
         return spawn(c, "coder", "verify", {"what_changed": corr.get("why") or REVERIFY_WHY},
                      rule=corr["rule"])
-    if corr["entry"] == "outside" or not corr.get("file"):
+    if corr["entry"] == "outside" or not (corr.get("file") or corr.get("sets")):
         return DONE_MARK
     return corr_coder(c, corr, corr.get("budget"), corr["rule"])
 
@@ -3360,7 +3408,7 @@ def corr_coder(c, corr, budget, rule):
                           f"{c.ad}/PLAN.md"},
                 rule="the revised plan changed the checks' entry points (the same round)")
         budget, rule = None, RECONSIDER_RULE
-    return coder_correction(c, corr["file"], budget, rule)
+    return coder_correction(c, corr["file"], budget, rule, corr.get("sets"))
 
 
 def closed_correction(c, spend_id):
@@ -3410,9 +3458,13 @@ def marked_ready(c):
 
 
 def start_correction(c, entry, file, spend_id, rule, why="", since=None,
-                     also=None, red=None, found=False, reconsider=None, evidence=False):
-    """A Phase 6 correction: the coder gets `file` (when given). `why`
-    goes into the report when no round is left (the red checks, for CI).
+                     also=None, red=None, found=False, reconsider=None, evidence=False,
+                     sets=None, what=None):
+    """A Phase 6 correction: the coder gets `file` (when given) and `sets`,
+    what its brief carries besides (red CI's checks as `failing`, the PR's
+    comments file as `comments`): a correction with either goes to the
+    coder. `why` goes into the report when no round is left (the red checks,
+    for CI), and `what` names what is open there (`file` when not given).
     `since` (an outside correction only): the outside changes are the commits
     after it, so the review pass that follows reviews `git diff <since>`.
     `found` (a review correction): the review found must-fix issues, which
@@ -3426,7 +3478,7 @@ def start_correction(c, entry, file, spend_id, rule, why="", since=None,
     budget = None
     if spend_id:
         budget = c.spend(spend_id, f"{entry} correction")
-        what = file
+        what = what or file
         if budget is None and entry == "review" and not marked_ready(c):
             c.p6["exhausted"] = {"seq": c.seq(), "open": [what]}
             c.dirty = True
@@ -3436,7 +3488,7 @@ def start_correction(c, entry, file, spend_id, rule, why="", since=None,
                              (f"{why} " if why else "") + f"Tell the user what is open: {what}")
     # After the budget check (in memory only under --explain or a probe), so a
     # budget-exhausted stop is never hidden behind the step that would follow.
-    c.would(f"start a {entry} correction ({file or 'the fixer'})", rule)
+    c.would(f"start a {entry} correction ({file or what or 'the fixer'})", rule)
     corr = {"entry": entry, "file": file, "seq": c.seq(),
             "after_commit": after_commit, "rule": rule, "budget": budget,
             "spend_id": spend_id, "report": cmd_work.digest(c.ad / "SPEC_EVAL.md")}
@@ -3448,6 +3500,10 @@ def start_correction(c, entry, file, spend_id, rule, why="", since=None,
         corr["since"] = since
     if also:  # red CI folded in: its own correction id is settled by this one
         corr["also"] = also
+    if sets:  # what the coder's brief carries besides the file (corr_coder)
+        corr["sets"] = sets
+    if c.state.get("contract"):  # the contract as it starts: a change shows (open_correction)
+        corr["contract"] = contract_stamp(c)
     if red:  # a red whole gate's: the run it corrects, to tell progress by
         corr["red"] = {k: red.get(k) for k in ("seq", "failing", "outputs")}
     if found:
@@ -3585,18 +3641,19 @@ def settle_pass(c, p, rows, sec, spent_out):
         return DONE_MARK
     if spent_out:
         return None
-    ci, triage = ci_fold(c)
+    ci, red = ci_fold(c)
     if ci is not None:
         return ci
-    return review_correction(c, p, rows, sec, triage)
+    return review_correction(c, p, rows, sec, red)
 
 
 def ci_fold(c):
-    """(an action or stop to take first, or None; the CI triage to fold into
-    the correction, or None). Before a pass's correction, CI settles on the
-    pushed commit, so one correction takes red CI too; not while a PR head
-    pushed outside the run is under re-check, and a newly moved head is
-    re-checked (moved_head) before any wait."""
+    """(an action or stop to take first, or None; the red CI watch to fold
+    into the correction, or None). Before a pass's correction, CI settles on
+    the pushed commit, so one correction takes red CI too, and the coder
+    reads its logs in the same job; not while a PR head pushed outside the
+    run is under re-check, and a newly moved head is re-checked (moved_head)
+    before any wait."""
     if c.state["settings"].get("ci", "none") == "none":
         return None, None
     outside = next((k for k in reversed(c.p6["corrections"]) if k["entry"] == "outside"),
@@ -3615,36 +3672,48 @@ def ci_fold(c):
                         "one correction takes red CI too", sha), None
     if ci.get("status") != "red":
         return None, None
-    triage = c.last("triager", after=ci["seq"], mode="ci")
-    if triage is None or triage["next"] != "CODE":
-        return ci_step(c, sha), None  # the triager, or its stop
-    if closed_correction(c, f"ci-{triage['n']}"):
+    if closed_correction(c, ci_spend(ci)):
+        # A correction took this red CI already. Its change may not be
+        # committed yet (a pass on it found more): never fold it again, and
+        # never judge here that it changed nothing. CI is watched again once
+        # its commit is pushed; only ci_step, after that, may stop.
         return None, None
-    return None, triage
+    return None, ci
 
 
-def review_correction(c, p, rows, sec, triage=None):
+def ci_spend(ci):
+    """The round id of the correction for the red CI watch `ci`."""
+    return f"ci-{ci['seq']}"
+
+
+def ci_sets(c, ci):
+    """The coder's brief lines for the red CI watch `ci`: its red checks."""
+    return {"failing": ("\n".join(ci.get("failing", [])) or "see `gh pr checks`")
+            + base_ci_note(c)}
+
+
+def review_correction(c, p, rows, sec, red=None):
     """One correction, one round, for what pass p left open: the open must-fix
     rows (the coder's evidence among them), the security review's confirmed
-    must-fix findings (when `sec` is given), and red CI the triager put on the
-    code (when `triage` is given)."""
+    must-fix findings (when `sec` is given), and red CI on the pushed commit
+    (when `red`, its watch, is given), whose logs the coder reads in the same
+    job."""
     files, why = [], []
     if rows:  # every open must-fix row, a `contract` one on a check or condition too
         files.append(f"{c.ad}/review/pass-{p['n']}/corrections.md")
     if sec:
         files.append(f"{c.ad}/review/security-corrections.md")
-    if triage is not None:
-        files.append(triage_file(c, triage))
     if rows:
         why.append(f"pass {p['n']} left {len(rows)} must-fix finding(s) open")
     if sec:
         why.append("the security review found a confirmed must-fix finding")
-    if triage is not None:
-        why.append("CI is red because of the code")
+    if red is not None:
+        why.append("CI is red on the pushed commit")
     return must_fix(c, " and ".join(files) or f"{c.ad}/CODE_REVIEW.md", f"pass-{p['n']}",
                     " and ".join(why), coder=bool(files),
                     security=bool(sec),
-                    also=[f"ci-{triage['n']}"] if triage is not None else None,
+                    also=[ci_spend(red)] if red is not None else None,
+                    sets=ci_sets(c, red) if red is not None else None,
                     found=bool(sec) or any(_category(r) != "evidence" for r in rows),
                     evidence=any(_category(r) == "evidence" for r in rows))
 
@@ -3692,7 +3761,7 @@ def confirmed_security(c):
 
 
 def must_fix(c, file, tag, rule, coder=True, security=False, also=None,
-             found=False, evidence=False):
+             found=False, evidence=False, sets=None):
     """The correction for review pass `tag`'s open items, or the stop when the
     one before it changed nothing. `found`: the review found must-fix issues
     other than in the coder's evidence alone (`evidence`: it found some there,
@@ -3721,7 +3790,7 @@ def must_fix(c, file, tag, rule, coder=True, security=False, also=None,
                  "planner reconsiders the approach first")
     return start_correction(c, "review", file if coder else None, spend_id,
                             rule, also=also, found=found, evidence=evidence,
-                            reconsider=reconsider)
+                            reconsider=reconsider, sets=sets)
 
 
 def open_must_fix(text):
@@ -3915,9 +3984,9 @@ def ship_step(c, sha):
     ci = ci_step(c, sha)
     if ci is not None:
         return ci
-    human = human_step(c)
-    if human:
-        return human
+    comments = comments_step(c)
+    if comments:
+        return comments
     return main_step(c, sha)
 
 
@@ -4335,40 +4404,86 @@ def ci_step(c, sha):
         return base_merge_step(c, sha)
     if ci["status"] != "red":
         return None  # green: the main gate says so
-    triage = c.last("triager", after=ci["seq"], mode="ci")
-    if triage is None:
-        return spawn(c, "triager", "ci", {"failing": ("\n".join(ci.get("failing", []))
-                                                      or "see `gh pr checks`")
-                                          + base_ci_note(c)},
-                     rule="CI is red: the triager reads the logs (you don't)")
-    kind = triage["next"]
     red = "; ".join(ci.get("failing", [])) or "see `gh pr checks`"
-    if kind == "CODE":
-        if closed_correction(c, f"ci-{triage['n']}"):  # it changed nothing
-            return stop([("CI is red because of the code, and the correction changed "
-                         f"nothing. Tell the user the red checks ({red}) and what the "
-                         f"triager found ({triage_file(c, triage)}); never merge over it."
-                         + base_ci_note(c))],
-                        "a CI correction changed nothing",
-                        retry={"reopen": f"ci-{triage['n']}"},
-                        no_signoff="never merge over red CI", number=None)
-        return start_correction(c, "ci", triage_file(c, triage), f"ci-{triage['n']}",
-                                "CI is red because of the code (a round)",
-                                why=f"Red checks: {red}.")
-    if kind == "SECRET":
-        return stop([("CI failed on a secret or credential problem. Tell the user the "
-                     f"red checks ({red}) and what the triager said "
-                     f"({triage_file(c, triage)}). Once the secret is fixed and CI re-run, "
-                     "`auto-dev continue` watches it again." + base_ci_note(c))],
-                    "the triager returned SECRET", retry={"lift": True},
-                    no_signoff="never merge over red CI", number=15)
-    # INFRA, FLAKY or UNKNOWN: not the coder's to fix. Stop here, before Jira
-    # moves on a red build; a resume watches CI again.
-    return stop([(f"CI is red, and the triager classed it {kind}: not something the code "
-                 f"can fix. Tell the user the red checks ({red}) and what the triager "
-                 f"found ({triage_file(c, triage)}). The run stops here; once CI is fixed "
-                 "or re-run, `auto-dev continue` watches it again." + base_ci_note(c))],
-                f"the triager returned {kind}", retry={"lift": True},
+    spend_id = ci_spend(ci)
+    done = closed_correction(c, spend_id)
+    if done is None:
+        return start_correction(c, "ci", None, spend_id,
+                                "CI is red on the pushed commit: the coder reads the failing "
+                                "checks' logs and fixes what the change caused (a round)",
+                                why=f"Red checks: {red}.", sets=ci_sets(c, ci),
+                                what=f"the red CI checks ({red})")
+    # A correction took this red CI and the code is still the commit CI ran on
+    # (a change would have been pushed and watched again): it found nothing in
+    # the change to fix. Stop here, before Jira moves on a red build. Only
+    # with the worktree clean at that very commit: anything else is a change
+    # not yet pushed, which a later watch judges.
+    if not unchanged(c) or head_of(c) != ci.get("sha"):
+        return None
+    return needs_person(c, ci, done, red)
+
+
+# The mark a line of the coder's CI summary ends on (templates/instructions/
+# coder/ci.md): `- <check>: <what failed> — <mark>: <why or what changed>`.
+CI_MARK_RE = re.compile(r"[—-]\s*(needs a person|caused by the change)\s*:")
+
+
+def ci_marks(path, checks):
+    """{check: "needs a person" | "caused by the change" | "not said"} from
+    the coder's CI summary at `path`, for each red check name in `checks`
+    (the script's own CI data): only the mark its `- <check>: … — <mark>:`
+    line ends on, never the coder's words, which stay in the file."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines() if path else []
+    except (OSError, UnicodeDecodeError):
+        lines = []
+    marks = {}
+    for check in checks:
+        said = [ln.lower() for ln in lines
+                if ln.strip().startswith(f"- {check}:")]
+        found = {m.group(1) for ln in said for m in CI_MARK_RE.finditer(ln)}
+        marks[check] = found.pop() if len(found) == 1 else "not said"
+    return marks
+
+
+def ci_coder(c, corr):
+    """The number of the last coder job correction `corr` briefed with red
+    CI (`failing` in its sets): the one whose summary says why. Not a later
+    coder of the same correction (a verify-mode one, say), which wrote none."""
+    found = [b["n"] for b in c.state.get("briefs") or []
+             if b["worker"] == "coder" and b.get("seq", 0) >= corr["seq"]
+             and str((b.get("sets") or {}).get("failing") or "none").strip() != "none"]
+    return found[-1] if found else None
+
+
+def needs_person(c, ci, corr, red):
+    """Stop #15: CI is red and the coder's correction for it changed nothing,
+    so a person is needed. The report names the red checks (the script's own
+    CI data), each with the mark the coder gave it, and the coder's summary
+    (ci/coder-<n>.md, one line per red check) for the user to read: what the
+    coder wrote from the logs never reaches the orchestrator. A correction
+    for red CI alone gives its round back: it fixed nothing."""
+    if corr.get("spend_id") == ci_spend(ci) and refund_round(c.state, ci_spend(ci)):
+        st.add_note(c.state, f"round `{ci_spend(ci)}` given back: the CI correction "
+                    "changed nothing")
+        c.dirty = True
+    coder = ci_coder(c, corr)
+    path = c.ad / "ci" / f"coder-{coder}.md" if coder else None
+    written = bool(path and path.is_file())
+    names = [str(f).split(" — ")[0].strip() for f in ci.get("failing") or []]
+    marks = ci_marks(path, names)
+    listed = "; ".join(f"{n} ({marks[n]})" for n in names) or red
+    pr = c.p6.get("pr")
+    return stop([(f"CI is red on PR #{pr}, and the coder found nothing in the change to "
+                  f"fix: a person is needed. The red checks, as the coder marked them: "
+                  f"{listed}. "
+                  + (f"Tell the user the coder's summary of what failed and why is in "
+                     f"{path}, for them to read (you never read it)."
+                     if written else "The coder wrote no summary; `gh pr checks` lists "
+                     "the red checks, for the user to read.")),
+                 ("Once the cause is fixed (or CI re-run on GitHub), `auto-dev continue` "
+                  "watches CI again; nothing re-runs CI by itself." + base_ci_note(c))],
+                "CI is red and needs a person", retry={"lift": True},
                 no_signoff="never merge over red CI", number=15)
 
 
@@ -4663,60 +4778,105 @@ def conflicts_file(c, bm, paths):
     return str(path)
 
 
-def triage_file(c, triage, key="triage_file"):
-    """The triager's file: its result's path, else the one its brief named."""
-    given = str(triage.get("data", {}).get(key) or "").strip()
-    if given not in NONE:
-        return given
-    suffix = "-checks" if key == "checks_file" else ""
-    return str(c.ad / "triage" / f"{triage.get('mode') or 'triage'}-{triage['n']}{suffix}.md")
+COMMENTS_RULE = ("people with write access to the repository commented on the PR: the "
+                 "coder acts on each comment (a change, a reply, or why it doesn't "
+                 "apply) in a correction (a round)")
 
 
-def human_step(c):
+def comments_step(c):
+    """Before the main gate: people's comments on the PR (lib/pr_comments.py).
+    `next` reads them itself, once after each publish of the description and
+    again after a resume, and gives the comments of people with write access
+    to the coder in one correction (a round); the coder's replies are posted
+    once that correction is closed (and its change pushed: ship_step only
+    runs then). None once nothing is left to act on: the main gate follows,
+    and shows the comments nobody acted on."""
+    rounds = c.p6.get("comments") or []
+    last = rounds[-1] if rounds else None
+    if last is not None:
+        post_replies(c, last)
     published = (c.p6.get("body") or {}).get("published_seq", 0)
-    triage = c.last("triager", after=published, mode="human")
-    if triage is None:
-        earlier = earlier_triage(c)
-        return spawn(c, "triager", "human", sets={"earlier": earlier} if earlier else None,
-                     rule="before the main gate, the triager sorts what people said on "
-                     "the PR (you never read it)")
-    spend_id = f"human-{triage['n']}"
-    if closed_correction(c, spend_id):
-        return None  # handled; a change would have re-published and re-triaged
-    spec = spec_stop(c, [triage], "from a comment on the PR")
-    if spec is not None:
-        return spec
-    files = []
-    if _int(triage["data"].get("blockers")):
-        files.append(triage_file(c, triage))
-    if _int(triage["data"].get("acceptance_checks")):
-        # A comment that calls a check wrong is the coder's: it changes the
-        # check with its reason, or says why it stands (agents/coder.md).
-        files.append(triage_file(c, triage, "checks_file"))
-    if files:
-        return start_correction(c, "human", " and ".join(files), spend_id,
-                                "people's comments on the PR need a correction (a "
-                                "round): the coder takes the blockers and the comments "
-                                "on acceptance checks")
-    return None
+    if last is None or last["seq"] < max(published, c.resumed()):
+        last = read_comments(c, rounds)
+    if not last.get("file"):
+        return None
+    spend_id = f"comments-{last['k']}"
+    if any(k.get("spend_id") == spend_id and not k.get("aside")
+           for k in c.p6.get("corrections") or []):
+        return None  # closed (an open one is open_correction's): its replies are posted
+    count = len(last.get("actionable") or [])
+    return start_correction(c, "comments", None, spend_id, COMMENTS_RULE,
+                            why=f"{count} comment(s) on the PR to act on.",
+                            sets={"comments": last["file"]},
+                            what=f"the comments on the PR in {last['file']}")
 
 
-def earlier_triage(c):
-    """Each earlier human triage whose correction closed: its files and what
-    became of them, so the next triager doesn't sort the same comments again."""
-    rounds = []
-    for t in c.recs("triager", mode="human"):
-        corr = closed_correction(c, f"human-{t['n']}")
-        if corr is None:
-            continue
-        done = []
-        if corr.get("file"):
-            done.append(f"the coder worked on the comments in {corr['file']}")
-        at = next((b.get("at") for b in c.state.get("briefs", [])
-                   if b["worker"] == "triager" and b["n"] == t["n"]), None)
-        rounds.append(f"human-{t['n']}" + (f" (triaged {at})" if at else "") + ": "
-                      + "; ".join(done))
-    return "\n".join(rounds)
+def read_comments(c, rounds):
+    """Read the PR's comments as a new round, saved in phase6.comments."""
+    c.would("read the PR's comments and who may write to the repository",
+            "before the main gate, `next` reads people's comments on the PR (you never "
+            "read them)")
+    handled = {}  # what a closed correction gave the coder, as it read then
+    for r in rounds:
+        if closed_correction(c, f"comments-{r['k']}"):
+            for item in r.get("actionable") or []:
+                handled[item["id"]] = item.get("digest")
+    k = len(rounds) + 1
+    if not c.p6.get("gh_login"):  # whose marked comments are the run's own
+        c.p6["gh_login"] = pr_comments.login(c.wt)
+    found = pr_comments.read(c.wt, c.ad, c.p6.get("pr"), handled, k, c.p6["gh_login"])
+    found["seq"] = c.seq()
+    c.p6.setdefault("comments", []).append(found)
+    acted, others = len(found["actionable"]), len(found["others"])
+    st.add_note(c.state, f"PR comments read (round {k}): {acted} to act on from people "
+                f"with write access, {others} not acted on")
+    c.dirty = True
+    return found
+
+
+def post_replies(c, rnd):
+    """Post the coder's replies to round `rnd`'s comments, once its
+    correction is closed: each coder job of that correction wrote its
+    replies to comments/replies-coder-<n>.md. A reply that could not be
+    posted is noted in phase6.comments, for the main gate, never retried."""
+    if not rnd.get("file") or rnd.get("posted"):
+        return
+    corr = closed_correction(c, f"comments-{rnd['k']}")
+    if corr is None:
+        return
+    jobs = [b["n"] for b in c.state.get("briefs") or []
+            if b["worker"] == "coder" and b.get("seq", 0) >= corr["seq"]]
+    files = [c.ad / pr_comments.DIR / f"replies-coder-{n}.md" for n in sorted(jobs)]
+    answers = pr_comments.replies([f for f in files if f.is_file()])
+    done = rnd.setdefault("replies", {})  # what a cut-off `next` settled already
+    if answers:
+        c.would(f"post the coder's {len(answers)} reply(ies) on the PR",
+                "the comments' correction is closed and pushed: `next` posts the "
+                "coder's replies")
+
+        def saved(_cid, _outcome):
+            if not c.readonly:
+                st.save(c.dir, c.state)  # each one as it is settled: never twice
+
+        pr_comments.post(c.wt, c.ad, c.p6.get("pr"), rnd.get("actionable") or [],
+                         answers, done=done, saved=saved)
+        posted = sum(1 for v in done.values() if v == "posted")
+        st.add_note(c.state, f"PR comments round {rnd['k']}: {posted} of "
+                    f"{len(answers)} reply(ies) posted")
+    rnd["posted"] = True
+    coder = next((r for r in reversed(c.recs("coder", after=corr["seq"] - 1))
+                  if str((brief_entry(c, "coder", r["n"]) or {}).get("sets", {})
+                         .get("comments") or "none") != "none"), None)
+    if coder and coder["next"] == "UNCHANGED" and unchanged(c) and \
+            corr.get("contract") == (contract_stamp(c) if "contract" in corr else None) \
+            and refund_round(c.state, f"comments-{rnd['k']}"):
+        # Answered with replies alone, the code as it was: no fix, no round.
+        # The round's comments stay handled, so they are not read again.
+        st.add_note(c.state, f"round `comments-{rnd['k']}` given back: the coder "
+                    "changed nothing, only answered")
+    c.dirty = True
+    if not c.readonly:
+        st.save(c.dir, c.state)
 
 
 def main_step(c, sha):

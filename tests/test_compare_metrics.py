@@ -103,10 +103,12 @@ class CompareMetricsTest(unittest.TestCase):
                     lookups={"total": 4, "by_asker": {"saved_profile": 1}})
         later = self.write("later.json", data)
         rows = self.rows(self.after, later)
-        for metric, values in (("ci triages", [None, 3]),
-                               ("ci triages CODE", [None, 2]), ("lookups", [None, 4]),
+        for metric, values in (("lookups", [None, 4]),
                                ("saved-profile lookups", [None, 1])):
             self.assertEqual(rows[("(run)", metric)]["values"], values, metric)
+        # The CI triages went with the triager (6.0): a file that has them
+        # (5.x) shows no row for them.
+        self.assertFalse([k for k in rows if "triage" in k[1]])
 
     def test_it_could_not_run(self):
         bad = self.tmp / "bad.json"

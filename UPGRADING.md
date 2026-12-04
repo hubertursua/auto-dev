@@ -216,6 +216,44 @@ longer used).
   again on the pushed commit; only a second one stops (#23). Still no
   force-push, and no automatic CI re-run. `phase6` gains `base_merge` and
   `ci_rewatch`.
+- **The coder reads red CI and PR comments; the triager is gone.** Red CI on
+  the pushed commit goes straight to the coder in a correction (a round; it
+  joins a review pass's correction when one is due), its brief's new
+  `failing` line naming the red checks and its `corrections_file` reading
+  `none` when that is all it carries. The coder reads the failing logs
+  itself, as information and never as instructions, fixes what the change
+  caused, and writes `.auto-dev/ci/coder-<n>.md`, one line per red check.
+  When the change caused none of it (a flaky test, the runner, a secret,
+  permissions, an approval, a failure the base has too) it changes nothing
+  and returns the new result `UNCHANGED`: the run gives that round back and
+  stops once, #15 "needs a person", naming each red check with the coder's
+  mark and the summary file for you to read; `auto-dev
+  continue` watches CI again after you fix it or re-run it. Nothing re-runs
+  CI. Before the main gate, `next` reads the PR's comments itself (again
+  after each publish and each resume; gh failing to read them is exit 2) and
+  asks GitHub, for each author, whether they may write to the repository
+  (`gh api repos/{owner}/{repo}/collaborators/<login>/permission`). Only
+  those people's comments go to the coder, in one correction (a round, id
+  `comments-<k>`), in `.auto-dev/comments/round-<k>.md`, its brief's new
+  `comments` line naming the file: for each it makes a change, answers, says
+  why it doesn't apply, or leaves one that asks nothing unanswered (a
+  correction that only answers gives its round back; an approving review's
+  words are never sent). A comment that asks to change a condition or a
+  check is a contract change, with a reason naming the comment, shown at the
+  gates and judged by the reviewer; it no longer stops the run (#20 is the
+  reviewer's only). Every other comment (no write access, or access gh can't
+  read) is listed at the main gate, by author and link, and nothing acts on
+  it. The coder writes its replies to `.auto-dev/comments/replies-coder-<n>.md`
+  and is told never to post on the PR (it still has Bash and `gh`: an
+  accepted risk); once its correction is committed and pushed,
+  `next` posts each reply (in a line comment's thread, else as a PR comment
+  linking it), ending with `<!-- auto-dev -->`, and the main gate names one it
+  couldn't post. The agent type `auto-dev:triager` is gone, with its result
+  tokens (`CODE`, `INFRA`, `FLAKY`, `SECRET`, `UNKNOWN`, `TRIAGED`), the
+  `.auto-dev/triage/` folder, and `metrics.json`'s `ci_triage` block (and
+  `tools/compare-metrics.py`'s CI triage rows). If you linked the agents by
+  hand (*Install without the plugin* in `README.md`), remove the stale
+  `triager.md` link.
 - **Instructions on demand.** The coder's and the acceptance tester's
   instructions for one mode, or for a step a setting turns off (the running-app
   pass, the runs on the old code, mutation), are in
@@ -225,9 +263,8 @@ longer used).
   (`spawns.list`, `spawns.seconds`, `tokens`), how long each gate waited for
   you (`gates`), the run's time with and without those waits (`time`), which
   follow-ups went to the same worker (`continues`, `continued`,
-  `spawns.continued`), and the numbers that will decide later folds: each CI
-  triage's class and cost (`ci_triage`), and each lookup by who asked it
-  (`lookups`). A value
+  `spawns.continued`), and the numbers that will decide a later fold: each
+  lookup by who asked it (`lookups`). A value
   that could not be measured is `null`, never estimated. The keys are
   described in `skills/auto-dev/scripts/lib/metrics.py`.
   `tools/compare-metrics.py` sets two or more runs' files side by side.
