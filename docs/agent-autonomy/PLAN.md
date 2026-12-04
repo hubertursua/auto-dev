@@ -426,7 +426,10 @@ inventory rows it touches, since line numbers move.
       reaches the coder: the main gate lists who approved. A correction that
       changed the contract (PLAN.md or MANIFEST.md, compared by a stamp of the
       contract diff taken as it starts) and no code gets an after-commit
-      review pass, as new evidence does, so the reviewer judges it. The main gate lists
+      review pass, as new evidence does, so the reviewer judges it.
+      What the user kept at a #20 stop (`spec_kept`) reaches the coder's
+      brief when it carries comments, so it never undoes a signed-off
+      condition for a comment: it replies that the user signed it off. The main gate lists
       the comments not acted on (count and authors, the others file). The
       triager, its parts, `triage/`, `triage_file`/`checks_file`/`earlier`,
       the `TRIAGED` result, the spec-problem route from a comment (#20 is the

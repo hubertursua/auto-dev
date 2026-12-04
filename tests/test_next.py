@@ -9140,6 +9140,25 @@ class HumanAndMainGateTest(NextCase):
         self.assertIn("Condition P2 changed",
                       (self.dir / "briefs" / f"reviewer-{rev[1]}.md").read_text())
 
+    def test_the_coder_is_told_what_the_user_kept_when_a_comment_may_ask_to_change_it(self):
+        self.open_pr()
+        state = self.state()  # the user signed off a spec problem on P2 earlier
+        state.setdefault("overrides", []).append({
+            "choice": "signoff", "text": "the order stays as written", "seq": 1,
+            "stop": {"kind": "spec-problem", "rule": "a worker found a criterion wrong",
+                     "signoff": {"kept": ["2"]}}})
+        self.write_state(state)
+        coders = [b["n"] for b in state["briefs"] if b["worker"] == "coder"]
+        self.comments_on_pr([{"id": "IC_6", "login": "maintainer",
+                              "body": "P2 should sort newest first."}])
+        _, jobs = self.expect("coder")
+        sets = self.sets(*jobs[0])
+        self.assertIn("the user kept PLAN.md as written for: P2", sets["spec_kept"])
+        brief = (self.dir / "briefs" / f"coder-{jobs[0][1]}.md").read_text()
+        self.assertIn("reply that the user signed it off as written", brief)
+        for n in coders:  # the build's coder was never told: no comments then
+            self.assertNotIn("spec_kept", self.sets("coder", n))
+
     def test_a_reply_to_a_reply_in_a_thread_is_posted_to_the_thread(self):
         self.open_pr()
         answer = {"id": "904", "login": "maintainer", "in_reply_to": 902,

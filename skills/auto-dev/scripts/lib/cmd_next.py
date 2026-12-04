@@ -630,8 +630,11 @@ def spawn_many(c, jobs, rule, budget=None):
         worker, mode, sets = job[:3]
         job_agent = job[3] if len(job) > 3 else None
         kept, used = kept_texts(c), briefs.slots(worker, mode)
+        # The coder is told only in a correction for PR comments, which may
+        # ask to change what the user kept.
+        told = worker != "coder" or str(sets.get("comments") or "none") != "none"
         sets = {**sets, **{slot: kept[slot] for slot in KEPT_SLOTS.get(worker, ())
-                           if slot in kept and slot in used}}
+                           if told and slot in kept and slot in used}}
         if c.readonly:
             n = c.peek(worker)
             path = c.ad / "briefs" / f"{worker}-{n}.md"
@@ -3072,7 +3075,7 @@ def blocked_step(c, coder, start):
 # every later worker that judges it (KEPT_SLOTS), so it is not raised again.
 
 # The workers told what the user kept, by the slot each is told it in.
-KEPT_SLOTS = {"reviewer": ("spec_kept",)}
+KEPT_SLOTS = {"reviewer": ("spec_kept",), "coder": ("spec_kept",)}
 
 
 def brief_entry(c, worker, n):
