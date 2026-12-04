@@ -2205,6 +2205,27 @@ class FixerBeyondRecordTest(WorkCase):
                      "docs/requirements.md", "my-requirements.txt"):
             self.assertFalse(overrides.lock_file(name), name)
 
+    def test_ci_configuration_is_known_by_path_across_ci_systems(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import overrides
+        ci = [".github/workflows/ci.yml", ".github/actions/setup/action.yaml",
+              ".gitlab/ci/test.yml", ".circleci/config.yml", ".buildkite/pipeline.yml",
+              ".woodpecker/test.yaml", ".semaphore/semaphore.yml", ".tekton/run.yaml",
+              ".gitea/workflows/ci.yml", ".forgejo/workflows/ci.yml",
+              ".azure-pipelines/build.yml", ".travis/deploy.sh", "Jenkinsfile",
+              "ci/Jenkinsfile", "Jenkinsfile.release", "./Jenkinsfile"]
+        for stem in overrides.CI_FILES:
+            ci += [f"{stem}.yml", f"{stem}.yaml"]
+        for path in ci:
+            self.assertTrue(overrides.ci_file(path), path)
+            self.assertEqual(overrides.needs_consent(path), "it is the repo's CI configuration")
+        for path in (".github/CODEOWNERS", ".github/dependabot.yml", "docs/appveyor.yml",
+                     "src/cloudbuild.ts", "appveyor.md", "MyJenkinsfileNotes.md",
+                     ".gitlab-ci.yml.bak"):
+            self.assertFalse(overrides.ci_file(path), path)
+        for name in ("npm-shrinkwrap.json", "packages.lock.json", "Package.resolved"):
+            self.assertTrue(overrides.lock_file(name), name)
+
     def test_a_dependency_manifest_is_one_by_name_across_stacks(self):
         sys.path.insert(0, str(SCRIPTS))
         from lib import overrides

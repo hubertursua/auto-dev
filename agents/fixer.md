@@ -90,8 +90,10 @@ The user's instruction:
      consent. A dependency is a package the repo installs: adding, removing or
      changing the version of one, in a dependency manifest or lockfile, or
      installing one. CI is the configuration the repo's CI runs from (a
-     `.github/workflows/` file, `.gitlab-ci.yml`, and the like); the repo's
-     `.auto-dev.yml` counts with it, since it runs commands. Change
+     `.github/workflows/` file, `.gitlab-ci.yml`, a `Jenkinsfile`, and the
+     like: `CI_DIRS`, `CI_FILES` and `CI_NAMES` in
+     `{{skill_dir}}/scripts/lib/overrides.py` list what `record` checks);
+     the repo's `.auto-dev.yml` counts with it, since it runs commands. Change
      nothing: write the changes the fix needs in your report's Proposal
      section, plainly enough for the user to approve as written, and return
      `NEEDS_CONSENT`. The user approves it or says something else.

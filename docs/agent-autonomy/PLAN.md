@@ -219,8 +219,9 @@ inventory rows it touches, since line numbers move.
      (`overrides.needs_consent`): under the run's dir (PLAN.md, MANIFEST.md,
      its settings), an acceptance check file (MANIFEST.md's rows and the
      sealed files), `.auto-dev.yml` (it runs commands), a CI configuration
-     path (`.github/workflows/`, `.gitlab-ci.yml`, `.circleci/` and the
-     like), or a package manager's lock file (`overrides.LOCKFILE_RE`:
+     path (`overrides.ci_file`: the folders, root `.yml`/`.yaml` files and
+     names of the CI systems auto-dev knows, such as `.github/workflows/`,
+     `.gitlab-ci.yml` and a `Jenkinsfile` anywhere), or a package manager's lock file (`overrides.LOCKFILE_RE`:
      `*.lock`, `*-lock.json`, `go.sum` and the like; stricter than the risk
      re-check's rule, so `src/lock.ts` is another module). Which manifest
      line names a dependency is the stack's own, so the fixer's instructions

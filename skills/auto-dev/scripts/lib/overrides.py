@@ -95,11 +95,18 @@ MANIFEST_NAMES = frozenset((
     "stack.yaml", "cpanfile", "DESCRIPTION", "Project.toml", "vcpkg.json",
     "conanfile.txt", "conanfile.py", "elm.json", "shard.yml", "dune-project"))
 MANIFEST_RE = re.compile(r"\.(csproj|fsproj|vbproj|gemspec|cabal|opam|nimble)$", re.IGNORECASE)
-# Where CI reads its configuration, in the CI systems auto-dev knows of:
-# a change there needs the user's consent. A directory ends in `/`.
-CI_PATHS = (".github/workflows/", ".github/actions/", ".gitlab-ci.yml", ".circleci/",
-            "azure-pipelines.yml", ".travis.yml", "bitbucket-pipelines.yml",
-            "Jenkinsfile", ".buildkite/")
+# Where CI reads its configuration, in the CI systems auto-dev knows of: a
+# change there needs the user's consent. CI_DIRS hold it anywhere under them;
+# CI_FILES are root files, as `.yml` or `.yaml`; CI_NAMES match a file's name
+# in any folder (`Jenkinsfile`, `Jenkinsfile.<x>`).
+CI_DIRS = (".github/workflows/", ".github/actions/", ".gitlab/", ".circleci/",
+           ".buildkite/", ".woodpecker/", ".semaphore/", ".tekton/", ".gitea/workflows/",
+           ".forgejo/workflows/", ".azure-pipelines/", ".travis/")
+CI_FILES = (".gitlab-ci", "azure-pipelines", ".travis", "bitbucket-pipelines", ".drone",
+            "appveyor", ".appveyor", ".woodpecker", ".cirrus", "bitrise", "cloudbuild",
+            "codemagic", "buildspec", ".gitpod", "wercker", ".codeship-steps",
+            "codeship-services")
+CI_NAMES = ("Jenkinsfile",)
 
 
 def add_arguments(parser, name=None):
@@ -547,6 +554,18 @@ def lock_file(path):
     return bool(LOCKFILE_RE.search(Path(path).name))
 
 
+def ci_file(path):
+    """Whether `path` (relative to the worktree) is CI's configuration:
+    CI_DIRS, CI_FILES and CI_NAMES."""
+    p = clean_path(path)
+    name = p.rsplit("/", 1)[-1]
+    if any(p.startswith(d) for d in CI_DIRS):
+        return True
+    if "/" not in p and any(p in (f"{f}.yml", f"{f}.yaml") for f in CI_FILES):
+        return True
+    return any(name == n or name.startswith(n + ".") for n in CI_NAMES)
+
+
 def manifest_file(path):
     """Whether `path` is a dependency manifest (MANIFEST_NAMES, MANIFEST_RE)."""
     name = Path(path).name
@@ -569,7 +588,7 @@ def needs_consent(path, scratch=".auto-dev", checks=()):
         return "it is an acceptance check file"
     if p == ".auto-dev.yml":
         return "it is the repo's auto-dev configuration, which runs commands"
-    if any(p == c or (c.endswith("/") and p.startswith(c)) for c in CI_PATHS):
+    if ci_file(p):
         return "it is the repo's CI configuration"
     if lock_file(p):
         return "it is a dependency lock file: the change changes a dependency"
