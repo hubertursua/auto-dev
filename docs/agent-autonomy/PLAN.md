@@ -359,12 +359,67 @@ inventory rows it touches, since line numbers move.
     infrastructure, a failure the base branch has too) goes to the user as one
     "needs a person" stop with a summary of what failed and why. The triager's
     CI mode goes; its human mode moves to the coder too (item 14).
+    - As built: red CI on the pushed commit starts a `ci` correction (round id
+      `ci-<watch seq>`, one per red watch) whose coder brief carries
+      `corrections_file: none` and `failing` (the red checks, with the base
+      sign-off note), which brings the coder the instructions part
+      `templates/instructions/coder/ci.md`; folded into a review pass's
+      correction, the same `failing` line rides on that correction (`also`
+      names the CI id). The coder reads the logs (`gh pr checks`, `gh run
+      view --log-failed`), fixes what the change caused, and writes
+      `ci/coder-<n>.md`, one line per red check (`caused by the change` or
+      `needs a person`). When nothing was the change's it changes nothing and
+      returns the new token `UNCHANGED` (only on a correction with no
+      required-changes file that carries `failing` or `comments`; `record`
+      checks the summary is written and SPEC_EVAL.md still matches the tree).
+      The correction then closes on the verified commit, and `ci_step` (or
+      `ci_fold`), seeing a closed correction for this watch with CI still red
+      on the same commit, stops once: #15, "needs a person", quoting the
+      coder's lines (`next` reads the file; at most 20 lines), no sign-off,
+      lifted by a retry or resume, which watches CI again. A correction for
+      red CI alone gives its round back there (`cmd_state.refund_round`), so a
+      flaky or infrastructure failure costs no round, as with the triager.
+      The old classes (CODE, INFRA, FLAKY, SECRET, UNKNOWN), the "CI correction
+      changed nothing" stop (folded into #15) and metrics.json's `ci_triage`
+      block (and its compare-metrics rows) are gone. Nothing re-runs CI.
 14. **E16: PR review comments.** The coder reads the PR's review comments
     itself and acts on each one: a change it makes, a reply that answers a
     question, or a reason it doesn't apply. It acts only on comments from
     people with write access to the repo; any other comment is shown to the
     user, not acted on. A comment that asks to change a PLAN.md condition is a
     contract change (item 3). With item 13, the `triager` worker goes.
+    - As built: `lib/pr_comments.py`. In `ship_step`, after CI and before the
+      main gate, `comments_step` has `next` read the comments itself, in
+      process (`gh pr view --json comments,reviews` and `gh api --paginate
+      repos/{owner}/{repo}/pulls/<pr>/comments`), once after each publish of
+      the description and again after a resume or lift; gh failing is exit 2,
+      never "no comments". It skips the pipeline's own posts (the MARKER), a
+      review with no text, and a comment a closed earlier round gave the coder
+      with the same text (an edit reads as new). For each author it asks
+      `gh api repos/{owner}/{repo}/collaborators/<login>/permission`: `admin`
+      or `write` (maintain reads as write) is actionable; anything else, or an
+      unreadable answer, is not. Actionable comments go whole to
+      `comments/round-<k>.md` (fenced, the author, where it points, the link),
+      the rest by author and link only to `comments/others-<k>.md`; the round
+      is saved in `phase6.comments`. Actionable ones start a `comments`
+      correction (round id `comments-<k>`) whose brief carries `comments`,
+      bringing `templates/instructions/coder/comments.md`: the coder makes a
+      change, replies, or says why it doesn't apply; a condition or check
+      change is a contract change with a reason naming the comment. Replies:
+      **the script posts them, not the coder** (it has no GitHub write
+      access): the coder writes `comments/replies-coder-<n>.md` (`## <comment
+      id>` then the reply), and once that correction is closed and its change
+      pushed (`ship_step` runs only then), `next` posts each reply in process,
+      cleaned of secret-looking lines and ending with the MARKER: a line
+      comment's in its thread (`POST …/pulls/<pr>/comments/<id>/replies`),
+      any other as a PR comment that links it; a reply to an id the coder
+      wasn't given is never posted; each outcome is kept and the main gate
+      names any not posted, never retried. A correction that only replies
+      returns `UNCHANGED` and needs no new verification. The main gate lists
+      the comments not acted on (count and authors, the others file). The
+      triager, its parts, `triage/`, `triage_file`/`checks_file`/`earlier`,
+      the `TRIAGED` result, the spec-problem route from a comment (#20 is the
+      reviewer's alone) and tree_guard's guard on it are gone.
 15. **E17: the planner reviews its own plan.** In write mode, once the
     planner has written PLAN.md, it reads a self-review checklist from
     `skills/auto-dev/templates/plan-self-review.md` (its write-mode

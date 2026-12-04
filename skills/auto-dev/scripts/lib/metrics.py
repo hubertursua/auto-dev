@@ -53,27 +53,18 @@ install there is no hook, so every attempt is null.
 `tokens.by_worker` and `tokens.total` sum the measured attempts (`measured`,
 `unmeasured` say how many of each), and are null when none was measured.
 
-Two blocks hold the numbers that decide whether a later release folds a worker
-away (each fold is kept only if these numbers say it costs nothing).
-`ci_triage` lists each CI triage by the triager: its class (null when it gave
-none), seconds and tokens (its job's attempts, retries included), and for a
-CODE triage the coder spawns of the correction it led to (`with_review` when
-that correction also carried a review pass's findings). `lookups` lists each
-lookup by who asked: `saved_profile` (the gate-tool check `next --repo` asks
+One block holds the numbers that decide whether a later release folds a
+worker away (a fold is kept only if these numbers say it costs nothing).
+`lookups` lists each lookup by who asked: `saved_profile` (the gate-tool check `next --repo` asks
 before the run exists, from profile-origin.json's `lookups`: its seconds from
 the first send to when setup read the result; tokens null, as no run existed
 for the hook to find) or `orchestrator` (a `brief lookup` in the run). A
 lookup briefed with --out before the run exists is recorded nowhere, so it is
 not counted.
 
-What each block decides, so a later release need not guess (each fold is its
-own PR, kept only if the measured set of runs holds; the thresholds are
-starting points, to change with the data):
-- The coder reads red CI itself, without the triager: try it when most
-  triages return CODE and the triager's seconds are a large share of the
-  correction's; leave it when the other classes are common (they never reach
-  the coder) or the saving is small. The triager has no write access and
-  reads untrusted text, which is worth some seconds.
+What it decides, so a later release need not guess (the fold is its own PR,
+kept only if the measured set of runs holds; the threshold is a starting
+point, to change with the data):
 - A script answers the saved-profile lookup: try it when that lookup is most
   of the lookups and its fixed question can be answered from the profile and
   the repo's files; leave it when its answers vary in ways a script can't
@@ -204,8 +195,7 @@ def build(state, ad):
                     "by_token": tally(refusals, lambda r: r.get("token"))},
         "code_review": code_review(state, ad),
         "security_review": security_review(ad),
-        # The numbers that decide two later folds (see the module docstring).
-        "ci_triage": guarded(ci_triage, state, attempts_),
+        # The numbers that decide a later fold (see the module docstring).
         "lookups": guarded(lookups, state, ad, attempts_),
         "diff": diff(state),
     }
@@ -485,57 +475,6 @@ def results(state, worker):
     """{brief n: the `next` of its accepted ok return} for `worker`."""
     return {e["n"]: e.get("next") for e in state.get("log") or []
             if e["worker"] == worker and e.get("status") == "ok"}
-
-
-TRIAGE_CLASSES = ("CODE", "INFRA", "FLAKY", "SECRET", "UNKNOWN")
-
-
-def ci_triage(state, attempts_):
-    """Each CI triage: its class, its cost, and for CODE its correction's coder."""
-    said = results(state, "triager")
-    items = []
-    for chain in chains(state, "triager", "ci"):
-        ns = [b["n"] for b in chain]
-        answered = [n for n in ns if said.get(n) in TRIAGE_CLASSES]
-        cls = said[answered[-1]] if answered else None
-        _, seconds, tokens = job_cost(attempts_, "triager", ns)
-        items.append({"class": cls, "seconds": seconds, "tokens": tokens,
-                      "correction": (triage_correction(state, attempts_, answered[-1])
-                                     if cls == "CODE" else None)})
-    by_class = dict.fromkeys(TRIAGE_CLASSES + ("none",), 0)
-    for item in items:
-        by_class[item["class"] or "none"] += 1
-    return {"total": len(items), "by_class": by_class, "list": items}
-
-
-def triage_correction(state, attempts_, n):
-    """The coder spawns of every correction CI triage <n> led to (its own, or
-    a review pass's correction that took it on), a set-aside one included (it
-    changed nothing and the user went on: its coder still ran): {spawns,
-    seconds, tokens, with_review}, or None when none was started for it. A
-    coder counts when briefed from a correction's start until the next
-    correction or pass."""
-    p6 = state.get("phase6") or {}
-    corrections = p6.get("corrections") or []
-    spend = f"ci-{n}"
-    ns, with_review, found = [], False, False
-    for i, corr in enumerate(corrections):
-        if corr.get("spend_id") != spend and spend not in (corr.get("also") or []):
-            continue
-        found = True
-        with_review = with_review or corr.get("spend_id") != spend
-        start = corr.get("seq", 0)
-        later = [k.get("seq", 0) for k in corrections[i + 1:]] + \
-            [p.get("seq", 0) for p in p6.get("passes") or [] if p.get("seq", 0) > start]
-        end = min(later, default=None)
-        ns += [b["n"] for b in state.get("briefs") or [] if b["worker"] == "coder"
-               and b.get("seq", 0) >= start and (end is None or b.get("seq", 0) < end)
-               and b["n"] not in ns]
-    if not found:
-        return None
-    spawns, seconds, tokens = job_cost(attempts_, "coder", ns)
-    return {"spawns": spawns, "seconds": seconds, "tokens": tokens,
-            "with_review": with_review}
 
 
 LOOKUP_RESULTS = ("ANSWERED", "OUT_OF_SCOPE")

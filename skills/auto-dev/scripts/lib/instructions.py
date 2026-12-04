@@ -56,6 +56,12 @@ def _recheck(s):
     return _mutation_on(s)
 
 
+def _given(slot):
+    """A part for a correction that carries `slot` (red CI's checks, the PR's
+    comments file): set by `next`, never by the worker."""
+    return lambda s: str(s.sets.get(slot) or NONE).strip() != NONE
+
+
 def _sensitive(s):
     """A high-risk run whose change touches sensitive paths: PLAN.md has
     Security/Compliance criteria (the planner writes them only for a
@@ -81,6 +87,8 @@ PARTS = (
     Part("coder", "mutation", "part_mutation", _mutation_on),
     Part("coder", "mutation-recheck", "part_mutation_recheck", _recheck),
     Part("coder", "running-system", "part_running_system", _recipe_on),
+    Part("coder", "ci", "part_ci", _given("failing")),
+    Part("coder", "comments", "part_comments", _given("comments")),
     Part("reviewer", "sensitive", "part_sensitive", _sensitive),
 )
 

@@ -680,6 +680,7 @@ def main_summary(state, ad, args):
     elif decision not in ("none", "APPROVED"):
         view.decide(f"GitHub's review decision is {decision}, and nobody has reviewed or "
                     "commented yet: the merge may be refused until someone does")
+    comment_lines(state, view)
     review_block(ad, view, known, triage=False, state=state)
     view.checks.append(f"Review decision: {decision}; {len(people)} human "
                        "review(s)/comment(s)")
@@ -697,6 +698,35 @@ def main_summary(state, ad, args):
     view.checks += overrides.summary_lines(state)
     view.details.append(f"the PR description: {info.get('url', '#' + pr)}")
     return view.lines(after_build=False), [], view.codes()
+
+
+def comment_lines(state, view):
+    """The main gate's lines on people's comments (cmd_next.comments_step):
+    those the run did not act on, as the latest read found them, and replies
+    of the coder's that could not be posted."""
+    rounds = (state.get("phase6") or {}).get("comments") or []
+    if not rounds:
+        return
+    last = rounds[-1]
+    others = last.get("others") or []
+    if others:
+        authors = sorted({o.get("author") or "unknown" for o in others})
+        view.decide(f"{len(others)} comment(s) on the PR the run did not act on: only "
+                    "comments from people with write access to the repository go to "
+                    f"the coder (from: {', '.join(authors)}). Read them on the PR "
+                    f"({last.get('others_file')})")
+    unposted = [f"{cid} ({why})" for r in rounds
+                for cid, why in (r.get("replies") or {}).items() if why != "posted"]
+    if unposted:
+        view.decide(f"{len(unposted)} of the coder's replies to comments could not be "
+                    "posted on the PR: " + "; ".join(unposted[:5])
+                    + ("; …" if len(unposted) > 5 else "")
+                    + ". Its replies files are under comments/")
+    acted = sum(len(r.get("actionable") or []) for r in rounds)
+    posted = sum(1 for r in rounds for why in (r.get("replies") or {}).values()
+                 if why == "posted")
+    view.checks.append(f"PR comments: {acted} from people with write access acted on by "
+                       f"the coder, {posted} reply(ies) posted")
 
 
 # ---------------------------------------------------------------- review-build

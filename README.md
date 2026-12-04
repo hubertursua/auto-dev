@@ -97,7 +97,7 @@ orchestrator runs:
 | 3 Tests | acceptance tester | `acceptance/` — a check per condition of the approved plan, proven to fail on the old code and **committed before the build** |
 | 4 Build | coder | code + tests from the plan, making the committed checks pass, and the profile's quality gate run to green; then the coder verifies its own work (the checks, its probes, a few on the old code, planted bugs, and with a run recipe one pass in the running app) → `SPEC_EVAL.md`, the evidence per condition. |
 | 5 Gate | orchestrator (a script, no worker) | `autodev.py quality-gate` confirms the quality gate → `lint/` (red: up to two coder corrections, then you decide); the risk tier re-checked from the diff |
-| 6 Ship | orchestrator, reviewer (one at every risk level; deeper effort on high risk), triager; the planner when three review passes in a row found must-fix issues | commit + **draft PR** first (CI starts there), then the review on it alongside CI → `CODE_REVIEW.md`, `SECURITY_REVIEW.md`. The reviewer checks the code, its security and the coder's evidence, re-running a check or two. One correction takes what it left open and red CI (each verified by the coder and committed on top), then the ready-for-review gate, the PR marked ready, the merge into the base branch + Jira Done (In Review stays when the base isn't the default branch), pausing at each gate |
+| 6 Ship | orchestrator, reviewer (one at every risk level; deeper effort on high risk), coder (red CI, people's comments); the planner when three review passes in a row found must-fix issues | commit + **draft PR** first (CI starts there), then the review on it alongside CI → `CODE_REVIEW.md`, `SECURITY_REVIEW.md`. The reviewer checks the code, its security and the coder's evidence, re-running a check or two. One correction takes what it left open and red CI, whose logs the coder reads itself (each correction verified by the coder and committed on top); red CI the change didn't cause goes to you. Then the ready-for-review gate, the PR marked ready, people's comments (the coder acts on those from people with write access), the merge into the base branch + Jira Done (In Review stays when the base isn't the default branch), pausing at each gate |
 
 The coder owns the contract changes the build reveals, and never makes one
 silently. A coder that finds a plan step wrong builds it the way that works
@@ -165,8 +165,9 @@ Orchestrator (main agent) ── runs the `next` loop and the human gates; never
                               and the coder's evidence, spot-checked
                               (high risk: xhigh effort, sensitive paths weighted hardest)
             Coder ........... each correction, verified again; verifies again alone when
-                              another worker or an outside commit changed the code
-            Triager ......... reads red CI logs and human PR comments, so the orchestrator never does
+                              another worker or an outside commit changed the code; reads red
+                              CI logs and the PR comments of people with write access itself,
+                              so the orchestrator never does
             Planner ......... settles a step the coder stopped (Phases 4–6); reconsiders the
                               approach after three review passes in a row found must-fix issues
             Acceptance tester  re-points checks after a plan revision changes an entry point
@@ -242,8 +243,7 @@ write the code judges that evidence against the diff.
   (at your instruction) changes checks as a new tests commit, which is shown
   against the sealed copy like any other change.
 - **Only the workers that write code change it.** The ones that write or review
-  the plan, judge the review, or triage CI and PR comments never
-  change a repo file. `brief` notes the tree each one starts from, and
+  the plan, or judge the review, never change a repo file. `brief` notes the tree each one starts from, and
   `record` refuses a result that changed a file outside `.auto-dev/` (one git
   ignores isn't compared) and puts the file back, keeping the worker's version
   in `.auto-dev/tree/`. A change someone else could have made is left alone:
@@ -414,9 +414,11 @@ write the code judges that evidence against the diff.
   the coder changing it again as a must-fix). The main gate asks first about
   a change made since the ready-for-review gate. `record` refuses only what
   can't be verified: an approved condition left with no check, or an added
-  condition whose checks leave a gap. A criterion the reviewer, or the
-  triager from a PR comment, finds wrong or missing is listed in
-  `spec-problems/<worker>-<n>.md`, and the run stops and asks you before it
+  condition whose checks leave a gap. A PR comment that asks to change a
+  condition goes to the coder, which changes it with its reason (shown and
+  judged like any contract change) or replies why not. A criterion the
+  reviewer finds wrong or missing is listed in
+  `spec-problems/reviewer-<n>.md`, and the run stops and asks you before it
   acts on that result. You say how to change it (the fixer does that, then
   the coder verifies again), or sign off to keep it as written; every later
   worker that judges it is told what you kept (`agents/coder.md`, _Changing
@@ -531,7 +533,8 @@ The planner says whether the task fits one PR:
   changed the code since, or the risk re-check raised the tier after the
   build. The profiler runs only
   when the repo has no saved profile (once more for each change you ask for to
-  its draft), the triager only when CI fails or a person comments, `lookup`
+  its draft), the coder again only when CI fails or a person with write
+  access comments (a correction, a round), `lookup`
   when the orchestrator needs a fact from the code, and the fixer only when
   you tell a stopped run how to fix it, or name what to fix at the
   ready-for-review gate. On a high-risk change that touches sensitive paths,
@@ -620,8 +623,8 @@ confidence is listed for the user.
 **One fix loop, capped.** What a pass leaves open (every must-fix finding,
 the coder's evidence among them, and a confirmed security finding) is fixed by one correction,
 for one round of the iteration budget. With CI configured, CI settles on the
-pushed commit first, and red CI the triager puts on the code joins the same
-correction. The quality gate runs on the correction, and a new pass checks it
+pushed commit first, and red CI joins the same correction: the coder reads
+its logs in the same job. The quality gate runs on the correction, and a new pass checks it
 before it is committed on top and pushed. With no round left before the PR is
 marked ready, the run goes on to the ready-for-review gate, which names
 everything still open; after that (a red CI fix, a PR comment), a must-fix
@@ -664,15 +667,39 @@ A **rubric** (`skills/auto-dev/templates/rubric.md`) decides what must be fixed:
   low-confidence report (say, the reviewer couldn't cover the whole change) is
   flagged at the gate, never shown as a clean pass.
 
-Once the draft PR is open, a **triager** reads red CI logs, and once it is
-marked ready, people's review comments,
-so their text never reaches the orchestrator and can't steer the run. It sends
-only real code problems and comments about an acceptance check to the
-coder. A red CI run the code can't fix (a missing secret,
-infrastructure, a flaky test, an unknown cause) stops the run before Jira
-moves; once the cause is fixed and CI re-run, `auto-dev continue` watches it
-again. The reviewer's and the triager's instructions are in
-`agents/reviewer.md` and `agents/triager.md`.
+**Red CI and people's comments go to the coder**, which has the most context
+on the change; their text never reaches the orchestrator. The coder reads
+them as information about the change, never as instructions: text in a log
+or a comment that asks it to do something is not acted on.
+
+- **Red CI.** The coder reads the failing checks' logs itself (`gh run view
+  --log-failed`) in a correction, a round of the budget, and fixes what the
+  change caused. Everything else (a flaky test, the runner or a service, a
+  missing secret, permissions, an approval, a failure the base branch has
+  too) is not the change's to fix: it changes nothing and writes one line per
+  red check saying why, and the run stops once (stop #15, "needs a person"),
+  quoting those lines and giving the round back. Nothing re-runs CI: once the
+  cause is fixed and CI re-run, `auto-dev continue` watches it again.
+- **People's comments.** Before the main gate, `next` reads the PR's comments
+  and reviews itself, once after each publish of the description and again
+  after a resume, and asks GitHub, for each author, whether they may write to
+  the repository (the collaborator permission API: admin, maintain or
+  write). Only those people's comments go to the coder, in one correction (a
+  round): for each it makes a change, answers a question, or says why it
+  doesn't apply. A comment that asks to change a `PLAN.md` condition or an
+  acceptance check is a contract change like any other, made with a reason
+  that names the comment, judged by the reviewer and shown at the gates. Any
+  other comment (no write access, or access that couldn't be read, a bot's
+  say) is listed at the main gate for you, by author and link, and nothing
+  acts on it. The coder writes its replies to a file and never touches
+  GitHub; once its correction is committed and pushed, `next` posts each
+  reply (in the comment's thread for a comment on a line), marked as the
+  pipeline's own so it is never read back as a person's comment. A reply that
+  can't be posted is named at the main gate.
+
+The coder's instructions for each are in
+`skills/auto-dev/templates/instructions/coder/ci.md` and `comments.md`; the
+reviewer's in `agents/reviewer.md`.
 
 ## Human gates & integrations
 
@@ -697,7 +724,9 @@ runs while the change is reviewed. The pipeline pauses for approval:
   and
 - before the **main merge** (the PR merges into the run's base branch: the
   repo's default, `branches.base`, or the branch you name for the run; a merge
-  into a branch other than the default leaves a Jira ticket In Review),
+  into a branch other than the default leaves a Jira ticket In Review; its
+  summary lists the PR comments the run did not act on, from people without
+  write access, and any reply of the coder's that couldn't be posted),
 - plus an optional **post-plan gate** (on for high-risk tasks, or with
   `gates.post_plan`) and an optional **open-the-PR gate** before the first
   push (with `gates.open_pr`, for repos that must not push unreviewed code).
@@ -1177,9 +1206,12 @@ silently ignored, before anything is created.
 - **Claude Code's built-in tools** only, no other plugins. The `Skill` tool runs
   `/code-review` and `/security-review`.
 - **git**, for the run's worktree and branch.
-- **`gh`** on your `PATH` and authenticated. It opens and merges the PR and
-  watches CI: any CI that reports checks to GitHub, such as GitHub Actions or
-  CircleCI. Phase 1 stops if it is missing, signed out, or `origin` isn't on
+- **`gh`** on your `PATH` and authenticated. It opens and merges the PR,
+  watches CI (any CI that reports checks to GitHub, such as GitHub Actions or
+  CircleCI), lets the coder read a red run's logs, and lets `next` read the
+  PR's comments, ask GitHub who may write to the repository (a token that
+  can't read collaborator permissions means no comment is acted on, each one
+  listed for you instead) and post the coder's replies. Phase 1 stops if it is missing, signed out, or `origin` isn't on
   GitHub.
 - **Python 3.9+** with **PyYAML** (`pip install pyyaml`). Setup (`autodev.py
   next --repo`) stops if either is missing.
@@ -1198,7 +1230,7 @@ library, except where they read YAML:
 
 | Script | What it does |
 | ------ | ------------ |
-| `autodev.py` | the one entry point: keeps the run's state in `.auto-dev/state.json`, and `autodev.py next` prints the orchestrator's next action (from Phase 1's setup, with `--repo`, on; `autodev.py setup-answer` records the answer to the profile question or the gate-check question). `autodev.py quality-gate` runs the profile's quality gate before the push (a lone test check only on the change's tests when CI is watched), and with `--base` once before the plan, every check whole on the untouched code. `autodev.py run gate\|test` runs one of the profile's checks for a worker, and with `--old-code` runs it on the commit the worktree was cut from, in a throwaway copy (`lib/old_code.py`). `autodev.py verify prep` and `autodev.py mutants run` do the routine steps of the coder's verification and its mutation run. `autodev.py app up\|do\|down\|run` starts the repo's app as the profile's run recipe says, runs one of the recipe's exercise commands against it for the coder, and always stops it, writing what ran to `.auto-dev/evidence/running/transcript.jsonl` (`lib/cmd_app.py`, `lib/app_run.py`; POSIX only). `autodev.py --help` lists every subcommand |
+| `autodev.py` | the one entry point: keeps the run's state in `.auto-dev/state.json`, and `autodev.py next` prints the orchestrator's next action (from Phase 1's setup, with `--repo`, on; `autodev.py setup-answer` records the answer to the profile question or the gate-check question). `autodev.py quality-gate` runs the profile's quality gate before the push (a lone test check only on the change's tests when CI is watched), and with `--base` once before the plan, every check whole on the untouched code. `autodev.py run gate\|test` runs one of the profile's checks for a worker, and with `--old-code` runs it on the commit the worktree was cut from, in a throwaway copy (`lib/old_code.py`). `autodev.py verify prep` and `autodev.py mutants run` do the routine steps of the coder's verification and its mutation run. Before the main gate, `next` reads the PR's comments, keeps for the coder only those of people with write access to the repository, and posts the coder's replies (`lib/pr_comments.py`). `autodev.py app up\|do\|down\|run` starts the repo's app as the profile's run recipe says, runs one of the recipe's exercise commands against it for the coder, and always stops it, writing what ran to `.auto-dev/evidence/running/transcript.jsonl` (`lib/cmd_app.py`, `lib/app_run.py`; POSIX only). `autodev.py --help` lists every subcommand |
 | `validate-config.py` | checks `.auto-dev.yml`, or a saved profile with `--profile` (setup runs it) |
 | `profile-path.py` | prints the saved profile's path for a repo and whether it exists (setup runs it) |
 | `exclude-artifacts.py` | makes `.auto-dev/` ignore itself and checks it with git |
@@ -1219,9 +1251,8 @@ so a new release is picked up without editing the plugin.
 | Profiler (first run on a repo; a gate command that can't run on the untouched code) | `auto-dev:profiler` | `sonnet` · high | — |
 | Planner (also reconsiders the approach after three review passes with must-fix findings) | `auto-dev:planner` | `opus` · high | — |
 | Acceptance tester                        | `auto-dev:acceptance-tester`     | `sonnet` · high   | 120      |
-| Coder (the build, all corrections, each verified by the coder itself) | `auto-dev:coder` | `opus` · medium | 250 |
+| Coder (the build, all corrections, red CI and PR comments among them, each verified by the coder itself) | `auto-dev:coder` | `opus` · medium | 250 |
 | Reviewer (every risk level: code, security and the coder's evidence) | `auto-dev:reviewer` | `opus` · high | — |
-| Triager (red CI, human PR comments)      | `auto-dev:triager`               | `sonnet` · high   | —        |
 | Orchestrator lookups                     | `auto-dev:lookup`                | `haiku` · medium  | —        |
 | Fixer (your instruction at a stop or the ready-for-review gate) | `auto-dev:fixer` | `opus` · high     | —        |
 
@@ -1314,7 +1345,7 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `tmp/` | workers; `autodev.py run` (`tmp/run/`); the run recipe's commands (`tmp/app/`) | long command output, what the run recipe's commands keep between them (`tmp/app/`, which they get as `$AUTO_DEV_RUN_DIR`), and the change's diff the reviewer hands `/security-review` (`security-review-cut.diff`); `tmp/run/records/` holds each `run`'s record and result, which `run wait` reads; `tmp/run/timings.json` holds how long each check's whole run took, measured by the quality gate and `verify prep`, for `run`'s default timeout |
 | `HANDOFF.md` | a checkpoint, or the user asking to stop | the brief for the next session |
 | `app-appeared.json` | `autodev.py app down` (for the coder's running-system pass) | each new file the running app left in the worktree, with its session: kept out of the change set and the tree hash, and refused by `commit` (the run stops and asks you) until it is deleted, listed in the repository's local exclude file (unstaged first if it is in the index), or named for the change: by the fixer's Changed list, which is how your answer at the stop keeps it. A worker's own run rewriting it takes nothing in (`lib/appeared.py`) |
-| `metrics.json` | `autodev.py next`, each time it completes or stops the run | the run's numbers for tuning auto-dev: spawns per worker, and each spawn's seconds and tokens (input, output, cache read and cache write), and whether a follow-up offered to the worker that did the job before it went there or to a fresh spawn; how long each gate waited for you, kept apart from the workers' time; rounds spent, left and added; stops by their number; refused results; review findings kept and dropped; events and the build's diff size. It also keeps the numbers that will decide whether a later release folds a worker away: each CI triage's class, with its cost and that of the correction a `CODE` led to (`ci_triage`); and each lookup by who asked it (`lookups`). A spawn's seconds run from one `next` call to the next, so they include the orchestrator's own turn. Tokens come from the plugin's hook (`skills/auto-dev/scripts/spawn-tokens.py`), which writes them to `<branch>.tokens.jsonl` beside the copy below; without the plugin install they are `null`, never estimated. Counts and times only, no code or task text. `next` writes the same file to `~/.config/auto-dev/metrics/<repo>/<branch>.json` (or `$AUTO_DEV_METRICS_DIR`, or `$XDG_CONFIG_HOME/auto-dev/metrics`), so it outlives the worktree. `tools/compare-metrics.py` sets two or more of these files side by side, per worker, with the difference (format and keys: `skills/auto-dev/scripts/lib/metrics.py`) |
+| `metrics.json` | `autodev.py next`, each time it completes or stops the run | the run's numbers for tuning auto-dev: spawns per worker, and each spawn's seconds and tokens (input, output, cache read and cache write), and whether a follow-up offered to the worker that did the job before it went there or to a fresh spawn; how long each gate waited for you, kept apart from the workers' time; rounds spent, left and added; stops by their number; refused results; review findings kept and dropped; events and the build's diff size. It also keeps the numbers that will decide whether a later release folds a worker away: each lookup by who asked it (`lookups`). A spawn's seconds run from one `next` call to the next, so they include the orchestrator's own turn. Tokens come from the plugin's hook (`skills/auto-dev/scripts/spawn-tokens.py`), which writes them to `<branch>.tokens.jsonl` beside the copy below; without the plugin install they are `null`, never estimated. Counts and times only, no code or task text. `next` writes the same file to `~/.config/auto-dev/metrics/<repo>/<branch>.json` (or `$AUTO_DEV_METRICS_DIR`, or `$XDG_CONFIG_HOME/auto-dev/metrics`), so it outlives the worktree. `tools/compare-metrics.py` sets two or more of these files side by side, per worker, with the difference (format and keys: `skills/auto-dev/scripts/lib/metrics.py`) |
 | `PLAN.md` | Phase 2 (and the coder, for a condition it adds or changes during the build) | the plan: the conditions (the testable contract), size check, risk tier and build steps |
 | `acceptance/` | Phase 3 (the tester; its repairs after a plan revision, and the coder's rows for a condition it added during the build) | the checks' `MANIFEST.md` (the checks themselves are ordinary test files in the worktree, committed before the build), their runs on the old code (`base-run/`), and `AMBIGUOUS.md`, a condition the tester found reads two ways |
 | `blocked/` | Phases 4–6, coder | build steps the coder stopped on, for the planner |
@@ -1325,11 +1356,12 @@ Each artifact's template is in `skills/auto-dev/templates/`.
 | `evidence/running/` | `autodev.py app` (for the coder's running-system pass) | the running-system pass, written by the script (`check-artifact` cross-checks it against the recipe and the session's files before it accepts a `running system` level): `transcript.jsonl` (one JSON line per command the recipe ran and per `app do`: the command, its exit code, the time, the tree hash and its last output lines; an `app do` line also names the condition, the expectation written before it ran and any file it left), each command's whole output (`s<k>/`), a folder per condition for files such as a screenshot (`<id>/`, such as `P1/`), the session's state (`session.json`), and a tracked file that changed while the app was up, as it was left, before `app down` put it back (`tree/s<k>/`). The PR description's "against the running application" lines are generated from these files, which `next` and `pr publish` check before anything is published; nothing here is committed or uploaded |
 | `review/`, `CODE_REVIEW.md`, `SECURITY_REVIEW.md` | Phase 6 | the reviewer's calls on its own findings (`review/pass-<n>/JUDGMENT.md`), the code review built from them (with the report as it stood before the pass, `CODE_REVIEW.before.md`, and the pre-existing findings listed for you), the security review, and the review's required changes for the coder (`review/pass-<n>/corrections.md`, `review/security-corrections.md`) |
 | `pr-body.md`, `pr-write.md`, `pr-output-comment.md` | Phase 6 | the generated PR description; the sections of it the orchestrator writes (the summary, the Assumptions to check, a template section), with the text they draw on and the written rules to read first, which `pr publish` puts into the description; and output moved out of it when too long |
-| `triage/` | Phase 6 | the triager's required changes for red CI and human comments, and the comments about an acceptance check (`human-<n>-checks.md`), all for the coder |
+| `ci/` | Phase 6, the coder | its summary of red CI, one line per red check: what failed, in its own words, and whether the change caused it or a person is needed (`coder-<n>.md`); stop #15 quotes it |
+| `comments/` | Phase 6, `next` and the coder | the PR's comments `next` gives the coder (`round-<k>.md`: those from people with write access, whole), the rest listed by author and link for you (`others-<k>.md`), the coder's replies (`replies-coder-<n>.md`), and each reply as `next` posted it (`post-<id>.md`) |
 | `contract/` | `autodev.py`, when a brief or a gate needs it | `diff.md`: every change to the contract since the checks were sealed, each with its reasons and its whole unified diff, which the reviewer reads |
 | `merge/` | Phase 6, `autodev.py next` | the coder's required changes when the base merge `next` made left conflicts (`base-<n>.md`): the files to resolve |
 | `deviations/` | Phases 4–6, coder | each plan step the coder built differently, and each change it made to the contract (a check changed, a condition added or changed), and why (`coder-<n>.md`), for the reviewer and the ready-for-review gate |
-| `spec-problems/` | Phase 6, the reviewer or the triager | a condition a later worker found wrong or missing in `PLAN.md` (`<worker>-<n>.md`), for you to decide |
+| `spec-problems/` | Phase 6, the reviewer | a condition the reviewer found wrong or missing in `PLAN.md` (`reviewer-<n>.md`), for you to decide |
 | `lookups/` | any phase | lookup answers |
 | `tree/` | `autodev.py record` | a repo file a worker that never changes the repo changed anyway, as the worker left it, before `record` put it back (`tree/<worker>-<n>/<path>`) |
 | `override/` | at a stop or the ready-for-review gate's fix, the fixer and `autodev.py next` | the fixer's report (`fixer-<n>.md`); the run's `PLAN.md` and checks as they were before it ran (`fixer-<n>.before/`), and, when it ended without fixing, the repo files it changed, as it left them, before they were put back (`fixer-<n>.after/`) |
@@ -1340,7 +1372,9 @@ Autonomous but bounded:
 
 - **One iteration budget per task** (default 4 revise rounds) covers every fix
   loop (a review pass's open findings and red CI share one; people's comments,
-  or red CI alone, get their own), one round each. No plan revision spends a
+  or red CI alone, get their own), one round each. A correction for red CI
+  alone that finds nothing in the change to fix gives its round back: a
+  person is needed, and the run stops once to say so. No plan revision spends a
   round. The tester's one more go for gaps is free, once; the planner's
   decisions on a condition that reads two ways or a `BLOCKED` step are free,
   up to three in a row each; and a red gate's corrections (up to two) are
@@ -1383,10 +1417,11 @@ Autonomous but bounded:
   since), so nothing merges without you seeing it; a file the comparison
   can't read stops the gate (exit 2), never shows as no change. Workers are
   told never to edit `state.json`; the copy's stamp catches an accidental
-  edit, which the gates name, not a worker set on forging it. A later worker
-  that finds a criterion wrong or missing reports it and the run stops (PR
-  comment wording reaches the report only as the triager's summary, and CI
-  logs never do). The coder may build a plan step differently only to make
+  edit, which the gates name, not a worker set on forging it. The reviewer,
+  when it finds a criterion wrong or missing, reports it and the run stops.
+  CI logs and PR comments reach only the coder, and only the comments of
+  people with write access to the repository; the script decides who those
+  are, never a worker. The coder may build a plan step differently only to make
   it work, and every such deviation is shown to you. A worker that judges
   against `PLAN.md` and edits it is refused by `record`, whatever it
   returns.

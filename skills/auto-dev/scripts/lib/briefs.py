@@ -37,15 +37,14 @@ AUTO = {"worktree", "artifact_dir", "skill_dir", "base", "branch", "task", "tick
         "gate_commands", "acceptance_paths", "survivors", "result_file",
         "symbol_lookup", "property_testing", "run_recipe", "old_code_runs",
         "pass", "base_red",
-        "tree", "cut", "pr",
-        "triage_file", "checks_file",
+        "tree", "cut", "pr", "ci_file", "replies_file",
         "answer_file", "blocked_file", "deviations_file", "spec_problem_file",
         "fix_report", "contract_changes", "contract_kept", "contract_diff",
         "contract_seal", "contract_files"}
-CALLER = {"repo", "draft_path", "scope", "mode", "report", "blocked", "failing",
+CALLER = {"repo", "draft_path", "scope", "mode", "report", "blocked",
           "question", "corrections_file", "instruction", "stopped"}
 OPTIONAL = {"ambiguous", "direction", "files", "since", "what_changed",
-            "previous_issues", "earlier", "spec_kept",
+            "previous_issues", "spec_kept", "failing", "comments",
             "review_effort", "claude_dir"}
 # tree is AUTO (the tree at spawn time) for most workers; the reviewer needs the
 # tree its pass started on (review-build reads it from the brief), which only
@@ -57,9 +56,8 @@ RESULTS = {
     "planner": {"FITS", "OVERSIZED", "REVISED", "PLAN_REVISED", "UPDATE_OLD_TEST",
                 "SPEC_IMPOSSIBLE"},
     "acceptance-tester": {"WRITTEN", "REPAIRED", "STANDS"},
-    "coder": {"BUILT", "BLOCKED", "MUTATION_LEFT_CHANGES"},
+    "coder": {"BUILT", "BLOCKED", "MUTATION_LEFT_CHANGES", "UNCHANGED"},
     "reviewer": {"CLEAN", "MUST_FIX"},
-    "triager": {"CODE", "INFRA", "FLAKY", "SECRET", "UNKNOWN", "TRIAGED"},
     "lookup": {"ANSWERED", "OUT_OF_SCOPE"},
     "fixer": {"FIXED", "NEEDS_CONSENT", "CANNOT_FIX"},
 }
@@ -71,8 +69,8 @@ MODE_RESULTS = {
     ("planner", "blocked"): {"PLAN_REVISED", "UPDATE_OLD_TEST", "SPEC_IMPOSSIBLE"},
     ("acceptance-tester", "write"): {"WRITTEN"},
     ("acceptance-tester", "repair"): {"REPAIRED", "STANDS"},
-    ("triager", "ci"): {"CODE", "INFRA", "FLAKY", "SECRET", "UNKNOWN"},
-    ("triager", "human"): {"TRIAGED"},
+    ("coder", "build"): {"BUILT", "BLOCKED", "MUTATION_LEFT_CHANGES"},
+    ("coder", "verify"): {"BUILT", "BLOCKED", "MUTATION_LEFT_CHANGES"},
 }
 STATUSES = {"ok", "blocked", "failed"}
 

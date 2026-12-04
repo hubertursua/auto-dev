@@ -52,8 +52,8 @@ template's testing heading, the profile's `pr_body.evidence_heading`, or
    enough, whole blocks; their full output goes to that comment, which stays
    within the same limit. Only text written by hand left over the limit is
    refused.
- - Everything it posts ends with the line `<!-- auto-dev -->`, so the triager
-   knows the pipeline wrote it.
+ - Everything it posts ends with the line `<!-- auto-dev -->`, so `next`
+   knows the pipeline wrote it when it reads people's comments.
  - Then it reads the PR back and checks it names the verified commit.
  - A refusal (exit 1) is recorded in state.json as `publish_attempt`, so `next`
    stops and shows what was wrong instead of asking to publish again (a
@@ -148,8 +148,8 @@ NOT_REVIEWED = [("Not reviewed yet. This draft opened as soon as the build passe
                 ("while the review runs; this section is updated when it "
                  "finishes.")]
 COMMENT_HEAD = "Command output for commit"
-# The last line of every body and comment the pipeline posts: the triager
-# skips a comment that carries it.
+# The last line of every body and comment the pipeline posts: `next` skips a
+# comment that carries it when it reads people's comments (lib/pr_comments.py).
 MARKER = "<!-- auto-dev -->"
 # Around what a description quotes word for word (test names, commands, their
 # output, and what the workers wrote: the coder's Expected line, plain words

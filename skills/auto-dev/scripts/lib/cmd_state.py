@@ -242,6 +242,18 @@ def spend_round(state, spend_id, what=""):
     return "spent"
 
 
+def refund_round(state, spend_id):
+    """Give back the round `spend_id` spent (a correction that fixed nothing,
+    `cmd_next.needs_person`), in `state` (not saved): whether one was."""
+    b = state["budget"]
+    kept = [s for s in b["spends"] if s["id"] != spend_id]
+    if len(kept) == len(b["spends"]):
+        return False
+    b["spends"] = kept
+    b["remaining"] += 1
+    return True
+
+
 def mark(args):
     triage = TRIAGE_RE.fullmatch(args.step)
     if args.step not in MARKS and not triage:

@@ -26,11 +26,10 @@ brief lookup --out <dir> --set worktree=<repo> --set question='<question>'
     overrides), and job N is marked replaced, so `next` never re-spawns it
     too. Without --retry it is `none`. It refuses when a slot the worker needs has no value.
     A brief for a worker that judges against PLAN.md and may report it wrong
-    (the reviewer, the triager)
+    (the reviewer)
     keeps PLAN.md's digest on its state entry (a --retry keeps the first
     brief's): `record` refuses a return that changed PLAN.md.
-    A brief for a worker that never changes the repo (the planner, the
-    triager)
+    A brief for a worker that never changes the repo (the planner)
     keeps the worktree's HEAD and the content of every file `git status` lists
     outside the artifact dir on its state entry, for `record`. A retry takes
     its own, and so does a brief `next` sends out again.
@@ -67,10 +66,12 @@ record <worker> <n>
     that is the code as it is at `record` (the evidence is for the code it
     returned), and passing check-artifact; the reviewer's `next` and
     must-fix counts against CODE_REVIEW.md (which must be this pass's, as its
-    `Latest pass:` line says) and SECURITY_REVIEW.md; the
-    triager's class and counts
-    against its triage files (blockers in `triage_file`, acceptance check
-    comments in `checks_file`); the lookup's answer at lookups/<n>.md; for
+    `Latest pass:` line says) and SECURITY_REVIEW.md; the coder's
+    UNCHANGED only on a correction with no required-changes file that
+    carries red CI (its brief's `failing`) or the PR's comments (`comments`),
+    with its summary of the red checks at ci/coder-<n>.md for red CI and its
+    replies at comments/replies-coder-<n>.md for comments, and its last
+    SPEC_EVAL.md still for the code as it is; the lookup's answer at lookups/<n>.md; for
     the acceptance tester, that each file MANIFEST.md names is in the
     worktree (it leaves its checks there; `next` commits them). A coder may
     change the contract: its changes are shown and judged, never refused
@@ -81,16 +82,15 @@ record <worker> <n>
     result (the coder's too) notes each contract change it moved, with its
     new digest, who and why (state's contract_log, the coder's reasons from
     its deviations lines; the fixer's as kept): shown, never enforced here.
-    A required-changes file that reaches the coder unedited (the reviewer's,
-    the triager's) must follow its template.
+    A required-changes file that reaches the coder unedited (the reviewer's)
+    must follow its template.
     The planner's result must agree with PLAN.md (its size check and its
     `Risk:` tier, which is high when it has Security/Compliance criteria).
     Every other file the return says the worker wrote must pass
     check-artifact: SPEC_EVAL.md, CODE_REVIEW.md and SECURITY_REVIEW.md. Each
     must exist.
     Spec problems (spec-problems/<worker>-<n>.md, counted by the result's
-    `spec_problems` key): only the reviewer and the triager in
-    human mode may report one;
+    `spec_problems` key): only the reviewer may report one;
     the count must match the file's `- condition <id>: <why>` and `- missing:
     <why>` lines, and each id must be a condition or criterion PLAN.md has.
     Such a worker's return is refused, whatever its status, when PLAN.md
@@ -134,7 +134,7 @@ check-artifact <file>
     running system was verified; and, when the run has a run recipe, no
     condition met at Strong whose cell says it was not verified against the
     running system), CODE_REVIEW.md, SECURITY_REVIEW.md, lint/<CHECK>.md, a
-    required-changes file (corrections.md, triage/*.md), a spec-problems file
+    required-changes file (corrections.md), a spec-problems file
     (spec-problems/<worker>-<n>.md, held to the run's PLAN.md), the coder's
     deviations (deviations/coder-<n>.md: a contract line is noted when it
     gives no reason, or names a condition the run's PLAN.md lacks), or a
@@ -182,7 +182,7 @@ STEP_HEADINGS = ("## Files", "## Design", "## Build sequence", "## Test plan",
 VERDICTS = {"met", "partial", "unmet", "manual"}
 # The workers that judge against PLAN.md and may report a criterion wrong or
 # missing (spec-problems/<worker>-<n>.md); they never edit PLAN.md.
-SPEC_JUDGES = ("reviewer", "triager")
+SPEC_JUDGES = ("reviewer",)
 # The workers that may change the contract after the seal: the coder, the
 # planner and the tester (a plan revision), and the fixer (the user's words).
 # Their brief notes the diff, so each change they make is shown with who made
@@ -490,8 +490,8 @@ def auto_values(worker, n, state, ad, mode):
         "result_file": str(ad / "returns" / f"{worker}-{n}.json"),
         "pr": str(phase6.get("pr") or "none"),
         "pass": str(phase6.get("review_pass") or 1),
-        "triage_file": str(ad / "triage" / f"{mode or 'triage'}-{n}.md"),
-        "checks_file": str(ad / "triage" / f"{mode or 'triage'}-{n}-checks.md"),
+        "ci_file": str(ad / "ci" / f"coder-{n}.md"),
+        "replies_file": str(ad / "comments" / f"replies-coder-{n}.md"),
         "answer_file": str(ad / "lookups" / f"{n}.md"),
         "blocked_file": str(ad / "blocked" / f"coder-{n}.md"),
         "deviations_file": str(ad / "deviations" / f"coder-{n}.md"),
@@ -854,8 +854,8 @@ def write_brief(state, where, worker, mode, given, retry=None, note=None):
                    f"{', '.join(unknown)}", FAILED, "REFUSED")
     directory.mkdir(parents=True, exist_ok=True)
     if ad is not None:
-        for sub in ("returns", "triage", "lookups", "blocked", "deviations",
-                    "spec-problems", overrides.FIX_DIR):
+        for sub in ("returns", "lookups", "blocked", "deviations", "spec-problems",
+                    overrides.FIX_DIR):
             (ad / sub).mkdir(exist_ok=True)
     path = directory / f"{worker}-{n}.md"
     path.write_text(briefs.render(worker, n, mode, values), encoding="utf-8")
@@ -1025,11 +1025,6 @@ def run_autodev(*args):
     return out.returncode, out.stdout, out.stderr
 
 
-def entries(path):
-    text = Path(path).read_text(encoding="utf-8") if Path(path).exists() else ""
-    return len(re.findall(r"^\d+\.\s", text, re.MULTILINE))
-
-
 def derive(worker, data, ad, state, n):
     """Return a list of disagreements between the return and the artifacts."""
     issued = next((b for b in state.get("briefs", [])
@@ -1136,7 +1131,7 @@ def spec_problem_issues(worker, mode, data, ad, n):
     count = as_int(data, "spec_problems")
     if count == 0:
         return []
-    if worker not in SPEC_JUDGES or (worker, mode) == ("triager", "ci"):
+    if worker not in SPEC_JUDGES:
         return [(f"spec_problems is {count}, but {worker} ({mode or 'no mode'}) never "
                  "reports a spec problem: return 0")]
     path = ad / "spec-problems" / f"{worker}-{n}.md"
@@ -1229,10 +1224,10 @@ def result_issues(worker, data, ad, state, n):
             issues.append(f"next is BLOCKED but {listed} does not exist")
         if nxt == "BUILT" and (ad / "SPEC_EVAL.md").is_file():
             issues += evidence_issues(state, ad) + evidence_age_issues(state, ad, n)
+        if nxt == "UNCHANGED":
+            issues += unchanged_issues(state, ad, n)
     elif worker == "reviewer":
         issues += derive_reviewer(data, ad, state)
-    elif worker == "triager":
-        issues += derive_triager(data, ad, n)
     elif worker == "lookup":
         issues += lookup_issues(nxt, ad / "lookups" / f"{n}.md")
     elif worker == "fixer":
@@ -1555,36 +1550,39 @@ def security_open(text):
                and r.get("Verified", "").strip().lower() != "refuted")
 
 
-def derive_triager(data, ad, n):
-    nxt = data.get("next")
-    triage = ad / "triage"
+def unchanged_issues(state, ad, n):
+    """The coder's UNCHANGED: only on a correction with no required-changes
+    file that carries red CI (`failing` in its brief) or the PR's comments
+    (`comments`); with its summary of the red checks for the user (red CI) or
+    its replies (comments); and with the code as its last SPEC_EVAL.md
+    verified it (it changed nothing, so that evidence stands)."""
+    entry = next((b for b in state.get("briefs") or []
+                  if b.get("worker") == "coder" and b.get("n") == n), {})
+    sets = entry.get("sets") or {}
+
+    def given(key):
+        return str(sets.get(key) or "none").strip() not in ("", "none")
+    if entry.get("mode") != "correction" or given("corrections_file") or \
+            not (given("failing") or given("comments")):
+        return [("next is UNCHANGED, but this job is not a correction for red CI or the "
+                 "PR's comments alone: make the changes it asks for and return BUILT")]
     issues = []
-    expected = {str(triage / f"{m}-{n}.md") for m in ("ci", "human")}
-    triage_file = str(data.get("triage_file", "")).strip()
-    checks_file = str(data.get("checks_file", "none")).strip()
-    if nxt == "CODE" or (nxt == "TRIAGED" and as_int(data, "blockers") > 0):
-        if not any(same_path(triage_file, e) for e in expected):
-            issues.append(f"triage_file is {triage_file!r}, not this triage's file "
-                          f"({' or '.join(sorted(expected))})")
-        elif entries(triage_file) == 0:
-            issues.append(f"next is {nxt} but {triage_file} holds no required change")
-        else:
-            issues += coder_bound(Path(triage_file), ad, triage_file)
-    if nxt == "TRIAGED" and as_int(data, "acceptance_checks") > 0:
-        want = str(triage / f"human-{n}-checks.md")
-        if not same_path(checks_file, want):
-            issues.append(f"checks_file is {checks_file!r}, not {want}")
-        elif entries(checks_file) == 0:
-            issues.append(f"acceptance_checks is {data.get('acceptance_checks')} but "
-                          f"{checks_file} holds no entry")
+    for key, path, what in (
+            ("failing", ad / "ci" / f"coder-{n}.md",
+             "one line per red check, what failed and why it needs a person"),
+            ("comments", ad / "comments" / f"replies-coder-{n}.md",
+             "a `## <comment id>` section answering each comment you changed nothing for")):
+        if not given(key):
+            continue
+        try:
+            written = path.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeDecodeError):
+            written = ""
+        if not written:
+            issues.append(f"next is UNCHANGED but {path} is missing or empty: write {what}")
+    if (ad / "SPEC_EVAL.md").is_file():
+        issues += evidence_issues(state, ad)
     return issues
-
-
-def same_path(given, want):
-    """Whether an absolute path a worker returned names `want`, through any
-    symlink (on macOS the temp dir's /var is /private/var). A relative path never
-    does: the coder it is handed to may run in another directory."""
-    return os.path.isabs(given) and os.path.realpath(given) == os.path.realpath(want)
 
 
 def count_open(text):
@@ -1829,7 +1827,7 @@ def check_file(path):
         if name == "SECURITY_REVIEW.md":
             return need_lines(text, ("**Overall confidence", "Tree:", "Must-fix:")) + \
                 need_sections(text, ("Findings", "Coverage"))
-        if name.endswith("corrections.md") or parent == "triage":
+        if name.endswith("corrections.md"):
             return check_corrections(text)
         if parent == "returns" and name.endswith(".json"):
             data = json.loads(text)

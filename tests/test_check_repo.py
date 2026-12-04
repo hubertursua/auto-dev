@@ -227,7 +227,7 @@ class CheckRepoTest(unittest.TestCase):
     def test_a_worker_whose_reply_is_read_may_ask_for_one(self):
         tool = load_tool()
         with tempfile.TemporaryDirectory() as tmp:
-            for name in ("profiler.md", "lookup.md", "triager.md"):
+            for name in ("profiler.md", "lookup.md"):
                 (Path(tmp) / name).write_text("Return: the draft profile.\n", encoding="utf-8")
             tool.check_agent_commands(Path(tmp))
         self.assertEqual(tool.errors, [])
