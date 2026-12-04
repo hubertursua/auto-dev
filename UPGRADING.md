@@ -235,8 +235,10 @@ longer used).
   (`gh api repos/{owner}/{repo}/collaborators/<login>/permission`). Only
   those people's comments go to the coder, in one correction (a round, id
   `comments-<k>`), in `.auto-dev/comments/round-<k>.md`, its brief's new
-  `comments` line naming the file: for each it makes a change, answers, or
-  says why it doesn't apply. A comment that asks to change a condition or a
+  `comments` line naming the file: for each it makes a change, answers, says
+  why it doesn't apply, or leaves one that asks nothing unanswered (a
+  correction that only answers gives its round back; an approving review's
+  words are never sent). A comment that asks to change a condition or a
   check is a contract change, with a reason naming the comment, shown at the
   gates and judged by the reviewer; it no longer stops the run (#20 is the
   reviewer's only). Every other comment (no write access, or access gh can't

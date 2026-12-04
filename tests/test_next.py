@@ -306,7 +306,7 @@ class NextCase(RunCase):
             self.assertIn("could not carry out the instruction", summary)
             self.assertNotIn("Approve the fixer's proposal", options)
 
-    def comments_on_pr(self, conversation=(), lines=(), access=None):
+    def comments_on_pr(self, conversation=(), lines=(), access=None, reviews=()):
         """GitHub holds these comments on PR 12 from now on: `conversation`
         ({id, login, body}) and `lines` (comments on a line: {id, login, body,
         path, line}), and `access` ({login: permission}, `write` for any
@@ -315,12 +315,15 @@ class NextCase(RunCase):
         url = "https://github.com/acme/app/pull/12"
         said = {"comments": [{"id": c["id"], "author": {"login": c["login"]},
                               "body": c["body"], "url": f"{url}#issuecomment-{c['id']}"}
-                             for c in conversation], "reviews": []}
+                             for c in conversation],
+                "reviews": [{"id": r["id"], "author": {"login": r["login"]}, "body": r["body"],
+                             "state": r.get("state", "COMMENTED"), "url": f"{url}#{r['id']}"}
+                            for r in reviews]}
         on_lines = [{"id": int(c["id"]), "user": {"login": c["login"]}, "body": c["body"],
                      "path": c.get("path", "src/sort.ts"), "line": c.get("line", 4),
                      "in_reply_to_id": c.get("in_reply_to"),
                      "html_url": f"{url}#discussion_r{c['id']}"} for c in lines]
-        logins = {c["login"] for c in (*conversation, *lines)}
+        logins = {c["login"] for c in (*conversation, *lines, *reviews)}
         access = {login: "write" for login in logins} | dict(access or {})
         self.script_gh([
             {"args": ["pr", "view", "12", "--json", "comments,reviews"],
@@ -9086,6 +9089,33 @@ class HumanAndMainGateTest(NextCase):
         self.next(5)
         self.assertEqual(len([c for c in self.gh_calls() if c["args"][:2] == [
             "pr", "comment"]]), 1)  # never posted twice
+
+    def test_an_approval_and_a_thanks_cost_no_round_and_post_nothing(self):
+        self.open_pr()
+        left = self.state()["budget"]["remaining"]
+        self.comments_on_pr([{"id": "IC_9", "login": "maintainer", "body": "Thanks!"}],
+                            reviews=[{"id": "PRR_1", "login": "lead", "body": "LGTM",
+                                      "state": "APPROVED"}])
+        _, jobs = self.expect("coder")  # the thanks; never the approval
+        given = (self.dir / "comments" / "round-1.md").read_text()
+        self.assertIn("## IC_9", given)
+        self.assertNotIn("PRR_1", given)
+        self.assertNotIn("LGTM", given)
+        (self.dir / "comments").mkdir(exist_ok=True)
+        (self.dir / "comments" / f"replies-coder-{jobs[0][1]}.md").write_text(
+            "## IC_9\nno reply needed\n")
+        self.answer(*jobs[0], "UNCHANGED", blocked="0", test_changes="none")
+        out = self.next(5)
+        self.assertIn("main gate", out["QUESTION"])
+        self.assertFalse([c for c in self.gh_calls() if c["args"][:2] in (
+            ["pr", "comment"], ["api", "--method"])])
+        self.assertEqual(self.state()["budget"]["remaining"], left)  # given back
+        summary = "\n".join(out["SUMMARY"])
+        self.assertIn("Approved on the PR by: lead", summary)
+        self.assertNotIn("could not be posted", summary)
+        self.resume()  # read again: the thanks was handled, nothing new
+        self.assertIn("main gate", self.next(5)["QUESTION"])
+        self.assertEqual(len(self.state()["phase6"]["comments"]), 2)
 
     def test_a_reply_to_a_reply_in_a_thread_is_posted_to_the_thread(self):
         self.open_pr()

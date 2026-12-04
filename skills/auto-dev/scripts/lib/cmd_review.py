@@ -716,12 +716,18 @@ def comment_lines(state, view):
                     f"the coder (from: {', '.join(authors)}). Read them on the PR "
                     f"({last.get('others_file')})")
     unposted = [f"{cid} ({why})" for r in rounds
-                for cid, why in (r.get("replies") or {}).items() if why != "posted"]
+                for cid, why in (r.get("replies") or {}).items()
+                if str(why).startswith("not posted")]
     if unposted:
         view.decide(f"{len(unposted)} of the coder's replies to comments could not be "
                     "posted on the PR: " + "; ".join(unposted[:5])
                     + ("; …" if len(unposted) > 5 else "")
                     + ". Its replies files are under comments/")
+    approvals = sorted({a.get("author") or "unknown" for r in rounds
+                        for a in r.get("approvals") or []})
+    if approvals:
+        view.checks.append(f"Approved on the PR by: {', '.join(approvals)} (an approval's "
+                           "words go to no one)")
     acted = sum(len(r.get("actionable") or []) for r in rounds)
     posted = sum(1 for r in rounds for why in (r.get("replies") or {}).values()
                  if why == "posted")

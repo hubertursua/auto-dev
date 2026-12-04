@@ -28,8 +28,9 @@ coder changes too), the planner's revision that
 reconsiders the approach once three review passes in a row have each found
 must-fix issues (it costs no round of its own), and red CI on the pushed
 commit, which joins it), for people's comments on the PR (those of people
-with write access, which the coder acts on), or for red CI alone (given back
-when the coder finds nothing in the change to fix: stop #15).
+with write access, which the coder acts on; given back when the coder only
+answers them, changing nothing), or for red CI alone (given back when the
+coder finds nothing in the change to fix: stop #15).
 No plan revision spends a round.
 
 When none is left, `next` stops (#11): its `REPORT` names what is still open,

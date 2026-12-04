@@ -21,6 +21,8 @@ Act on each comment once, in one of three ways:
 - A reply that answers a question.
 - A reason it doesn't apply (it asks for what the task doesn't need, or the
   code already does it): leave the code as it is and say why in a reply.
+- Nothing, when it asks nothing (a thanks, a "looks good"): its reply is
+  `no reply needed`, and nothing is posted for it.
 Write your replies in {{replies_file}}, one section per comment you answer: a
 line `## <comment id>`, then the reply below it, in plain words for the person
 who wrote the comment, a short paragraph at most. A change needs a reply only

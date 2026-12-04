@@ -420,7 +420,10 @@ inventory rows it touches, since line numbers move.
       any other as a PR comment that links it; a reply to an id the coder
       wasn't given is never posted; each outcome is kept and the main gate
       names any not posted, never retried. A correction that only replies
-      returns `UNCHANGED` and needs no new verification. The main gate lists
+      returns `UNCHANGED` and needs no new verification, and gives its round
+      back (the comments stay handled, so they are not read again); a reply
+      of `no reply needed` posts nothing. An APPROVED review's text never
+      reaches the coder: the main gate lists who approved. The main gate lists
       the comments not acted on (count and authors, the others file). The
       triager, its parts, `triage/`, `triage_file`/`checks_file`/`earlier`,
       the `TRIAGED` result, the spec-problem route from a comment (#20 is the

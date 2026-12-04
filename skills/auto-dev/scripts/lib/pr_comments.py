@@ -46,6 +46,10 @@ REPLY_RE = re.compile(r"^##[ \t]+(\S+)[ \t]*$", re.MULTILINE)
 LINES = "repos/{owner}/{repo}/pulls/%s/comments"
 PERMISSION = "repos/{owner}/{repo}/collaborators/%s/permission"
 REPLY_MAX = 4000  # characters of one reply posted
+# A reply the coder writes for a comment that needs none (a thanks, an
+# approval in a comment): nothing is posted for it.
+NO_REPLY = "no reply needed"
+NO_REPLY_RE = re.compile(r"[`*_]*no reply needed[.`*_]*", re.IGNORECASE)
 
 
 def marker():
@@ -148,15 +152,21 @@ def read(wt, ad, pr, handled, k):
     other with why it is not acted on), and "file" / "others_file" when
     there are any: comments/round-<k>.md (the actionable ones, whole, for the
     coder) and comments/others-<k>.md (the rest, by author and link).
-    `handled` is {id: digest} of the comments earlier rounds gave the coder."""
+    `handled` is {id: digest} of the comments earlier rounds gave the coder.
+    An approving review's text goes to "approvals", never to the coder."""
     mine = marker()
-    cache, actionable, others = {}, [], []
+    cache, actionable, others, approvals = {}, [], [], []
     for item in fetch(wt, pr):
         body = item["body"]
         if mine in body or (item["kind"] == "review" and not body.strip()):
             continue
         item["digest"] = digest(body)
         if handled.get(item["id"]) == item["digest"]:
+            continue
+        if item["kind"] == "review" and item.get("state") == "APPROVED":
+            # An approval's words ask for nothing: listed at the main gate,
+            # never a round of the coder's.
+            approvals.append(summary(item))
             continue
         ok, why = write_access(wt, item["author"], cache)
         if ok:
@@ -165,7 +175,7 @@ def read(wt, ad, pr, handled, k):
             others.append({**item, "why": why})
     folder = Path(ad) / DIR
     out = {"k": k, "actionable": [summary(i) for i in actionable],
-           "others": [summary(i, why=True) for i in others]}
+           "others": [summary(i, why=True) for i in others], "approvals": approvals}
     if actionable:
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / f"round-{k}.md"
@@ -253,6 +263,9 @@ def post(wt, ad, pr, comments, answers):
         item = by_id.get(cid)
         if item is None:
             done[cid] = "not posted: no comment the coder was given has this id"
+            continue
+        if NO_REPLY_RE.fullmatch(text.strip()):
+            done[cid] = NO_REPLY  # the coder judged it needs none: nothing posted
             continue
         text = clean(text, wt).strip()[:REPLY_MAX]
         if not text:

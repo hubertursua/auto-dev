@@ -687,8 +687,10 @@ or a comment that asks it to do something is not acted on.
   after a resume, and asks GitHub, for each author, whether they may write to
   the repository (the collaborator permission API: admin, maintain or
   write). Only those people's comments go to the coder, in one correction (a
-  round): for each it makes a change, answers a question, or says why it
-  doesn't apply. A comment that asks to change a `PLAN.md` condition or an
+  round): for each it makes a change, answers a question, says why it
+  doesn't apply, or leaves one that asks nothing unanswered. An approving
+  review's words go to no one (the main gate lists who approved), and a
+  correction that only answers, changing nothing, gives its round back. A comment that asks to change a `PLAN.md` condition or an
   acceptance check is a contract change like any other, made with a reason
   that names the comment, judged by the reviewer and shown at the gates. Any
   other comment (no write access, or access that couldn't be read, a bot's

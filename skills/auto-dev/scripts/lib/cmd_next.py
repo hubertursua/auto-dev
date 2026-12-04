@@ -4834,6 +4834,15 @@ def post_replies(c, rnd):
                     f"{len(answers)} reply(ies) posted")
     else:
         rnd["replies"] = {}
+    coder = next((r for r in reversed(c.recs("coder", after=corr["seq"] - 1))
+                  if str((brief_entry(c, "coder", r["n"]) or {}).get("sets", {})
+                         .get("comments") or "none") != "none"), None)
+    if coder and coder["next"] == "UNCHANGED" and unchanged(c) and \
+            refund_round(c.state, f"comments-{rnd['k']}"):
+        # Answered with replies alone, the code as it was: no fix, no round.
+        # The round's comments stay handled, so they are not read again.
+        st.add_note(c.state, f"round `comments-{rnd['k']}` given back: the coder "
+                    "changed nothing, only answered")
     c.dirty = True
     if not c.readonly:
         st.save(c.dir, c.state)  # posted: never post them twice
