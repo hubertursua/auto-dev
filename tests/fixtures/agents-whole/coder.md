@@ -72,6 +72,11 @@ and the binding rules ({{binding_rules}}) — follow the repo's security and cod
 guidelines, never log/expose sensitive data, never hardcode secrets, use
 synthetic/test data only.
 
+A condition that read two ways may have its checks' reading stand over what
+PLAN.md's Assumptions say: {{checks_reading}}. When set, build each condition
+it names as its acceptance checks read it: the user decides at the
+ready-for-review gate.
+
 Work test-first: for each step, add or extend the test the plan calls for, run
 it and see it FAIL, then make it pass. Prove a test by seeing it fail before the
 code exists. Never write mutants of your own, or revert, stash or break your
@@ -879,9 +884,10 @@ Act on each comment once, in one of three ways:
   code already does it): leave the code as it is and say why in a reply.
 - Nothing, when it asks nothing (a thanks, a "looks good"): its reply is
   `no reply needed`, and nothing is posted for it.
-What the user kept as written at a stop: {{spec_kept}}. A comment that asks
-to change one of those items is never acted on: leave it as the user kept
-it, and reply that the user signed it off as written.
+What the user kept as written at a stop or the ready-for-review gate:
+{{spec_kept}}. A comment that asks to change one of those items is never
+acted on: leave it as the user kept it, and reply that the user kept it as
+written.
 Write your replies in {{replies_file}}, one section per comment you answer: a
 line `## <comment id>`, then the reply below it, in plain words for the person
 who wrote the comment, a short paragraph at most. A change needs a reply only

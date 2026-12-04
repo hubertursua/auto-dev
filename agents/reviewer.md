@@ -252,15 +252,22 @@ Then do the two reviews in this order, each ending with its report written.
 
 A problem that lies in PLAN.md rather than the code (a condition the change
 can only be right by breaking, or a requirement or security criterion the
-plan lacks) is a spec problem. You never change the plan: the run stops and
-the user decides. A condition the coder changed or added is no spec problem:
-judge it as a contract change (the code review, step 3). Write
-{{spec_problem_file}}, one line per problem:
+plan lacks) is a spec problem. You never change the plan: the user decides
+at the ready-for-review gate, and the run goes on building to PLAN.md as
+written meanwhile, so judge the change against it as written. A condition
+the coder changed or added is no spec problem: judge it as a contract change
+(the code review, step 3). Write {{spec_problem_file}}, one line per problem:
 `- condition <id>: <what is wrong, and what in the code or the ticket shows
 it>`, or `- missing: <the criterion the plan lacks, and why the change needs
-it>`. With none, write no file: `record` counts the lines. Never edit PLAN.md: a script refuses your return if it changed.
-Spec kept: {{spec_kept}}. When set, the user already kept PLAN.md as written
-for these at a stop: never raise them again.
+it>`. Mark a condition blocking only when the conditions contradict, so that
+no change can meet them together as written, and name the other condition:
+`- condition <id> (blocking, contradicts <other id>): <why>`; the run stops
+for the user then. A condition that is unwise, or wrong for the ticket, but
+can be met is not blocking. With none, write no file: `record` counts the lines, and refuses one that starts `- condition` or `- missing` in another form. Never edit PLAN.md: a script refuses your return if it changed.
+Spec kept: {{spec_kept}}. When set, these were raised already: the user
+kept PLAN.md as written for them, or decides them at the ready-for-review
+gate. Don't raise the same question again; a new contradiction that later
+code changes bring is still reported (blocking when it is one).
 
 Run `python3 {{skill_dir}}/scripts/autodev.py check-artifact` on
 SECURITY_REVIEW.md, on security-corrections.md and on {{spec_problem_file}}

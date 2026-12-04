@@ -77,6 +77,11 @@ and the binding rules ({{binding_rules}}) — follow the repo's security and cod
 guidelines, never log/expose sensitive data, never hardcode secrets, use
 synthetic/test data only.
 
+A condition that read two ways may have its checks' reading stand over what
+PLAN.md's Assumptions say: {{checks_reading}}. When set, build each condition
+it names as its acceptance checks read it: the user decides at the
+ready-for-review gate.
+
 Work test-first: for each step, add or extend the test the plan calls for, run
 it and see it FAIL, then make it pass. Prove a test by seeing it fail before the
 code exists. Never write mutants of your own, or revert, stash or break your

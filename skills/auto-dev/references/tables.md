@@ -54,15 +54,18 @@ Free (no round), but bounded: the acceptance tester's one more go for gaps
 condition, the coder's corrections for a red quality gate (up to two, the
 second only when the first changed what fails; red after them stops), and
 the planner's decisions on a condition that reads two ways or on a `BLOCKED`
-step (up to three in a row each; after the third, the same question again
-stops, and the user's retry or fix there gives the planner three more). Free: every review pass, every
+step (up to three in a row each; after the third, a `BLOCKED` step again
+stops, and the user's retry or fix there gives the planner three more, while
+a condition that still reads two ways is built as the tester read it and asked
+at the ready-for-review gate). Free: every review pass, every
 coder verification on its own (after another worker or an outside commit
 changed the code, or the risk re-check raised the tier), every
 quality-gate run, a user's "Revise plan" at the post-plan gate (as often as
 they ask), a re-spawn after a worker failed once, the entry-point repair a plan revision calls for, a stop
 and whatever the user's answer to it runs (a fix, a retry, a sign-off), the
-re-check after a sign-off, and a fix the user names at the ready-for-review
-gate with the review pass on it. Open items a re-check finds are a new
+re-check after a sign-off, a question on the contract carried to the
+ready-for-review gate (a reading, a spec problem), and a fix the user names at
+the ready-for-review gate with the review pass on it. Open items a re-check finds are a new
 correction, paid as usual.
 
 A follow-up job sent to the worker that did the job before it (`next`'s
@@ -105,9 +108,9 @@ it (_Overriding a stop_, below).
 | 17 | CI is red at the main gate | `next` |
 | 18 | GitHub refused or only queued the merge | `merge-pr` exit 3 or 4, then `next` |
 | 19 | the user chose Stop at a gate or pause | `gate … stop` |
-| 20 | the reviewer found a PLAN.md condition or criterion wrong or missing: the report names each item from `spec-problems/<worker>-<n>.md`. The user decides, and a sign-off keeps it as written. A check or condition the coder changed or added during the build is no stop: the reviewer judges it and the ready-for-review gate lists it first | `next`, on a result with `spec_problems` |
+| 20 | the reviewer found PLAN.md's conditions contradicting: it marked a condition blocking (`- condition <id> (blocking, contradicts <other id>): <why>`) in `spec-problems/<worker>-<n>.md` because no change can meet the conditions together as written, so the build can't go on around it. The report names each blocking item; the user decides, and a sign-off keeps it as written. A retry or a fix there sets the reviewer's result aside, so its other questions go with it and come back only if the next reviewer finds them again. A line that starts `- condition` or `- missing` in another form is refused by `record`, never dropped. Any other spec problem (a condition wrong for the ticket but buildable, a missing criterion) is no stop: the run goes on building to PLAN.md as written and the ready-for-review gate asks it (_What each gate option does_). Neither is a check or condition the coder changed or added during the build: the reviewer judges it and the ready-for-review gate lists it first | `next`, on a result with a blocking spec problem |
 | 21 | not used since 6.0 (the acceptance tester ruling a questioned check right as written): the coder changes a check the build shows wrong itself, with its reason, and a finding or PR comment that calls a check wrong goes to the coder | — |
-| 22 | a free step came round once too often: the acceptance checks still have gaps after the tester's one more go, a condition still reads two ways after the planner's third decision in a row, or the coder stopped a step again after the planner's third decision in a row in the same change | `next` |
+| 22 | a free step came round once too often: the acceptance checks still have gaps after the tester's one more go, or the coder stopped a step again after the planner's third decision in a row in the same change. (A condition that still reads two ways after the planner's third decision is no stop since 6.0: the checks test the acceptance tester's reading, and the ready-for-review gate asks the user) | `next` |
 | 23 | a CI watch run since the pushed commit was made reported on another commit (`ci-watch` run without `--sha`, so it watched an unpushed tests commit on top) twice: after the first, `next` asks for the watch again on the pushed commit, with no stop; the second means CI never reported on the commit that ships. The report names both commits. Lifted by `auto-dev continue` or _I fixed it myself_: CI is watched on the pushed commit again. No sign-off | `next` |
 | 24 | the PR conflicts with its base and git refused to start the merge of the base `next` makes (a file in the worktree in the way, say): nothing changed or pushed, and _I fixed it myself_ merges again; or the merge whose conflicts the coder's correction was resolving is no longer in progress (no MERGE_HEAD: a reset, a stash or an abort) while the worktree still holds changes: the run never commits the base's changes with one parent, so the user merges the base again (resolving it) or puts the worktree back to the commit before the merge, then _I fixed it myself_ (a merge given up with the worktree back needs no stop: the next conflict merges again). No sign-off. A merge that changes the acceptance checks or the conditions is no stop: a conflict in a check file goes to the coder like any other, and each change shows at the gates as a contract change, its reason "merged from the base (<base> at <sha>)" | `next` |
 
@@ -155,7 +158,7 @@ the next session:
   --checkpoint`) lifts nothing: it ended at a clean point, with no stop to
   lift, so a worker that failed once before it and once after still stops.
 - A stop on a **result** (a red quality gate #9, an impossible spec #8, a
-  mutation that may have left changes #10, a wrong criterion #20, …) comes back in a resumed run,
+  mutation that may have left changes #10, conditions that contradict #20, …) comes back in a resumed run,
   since the result is still there. The user overrides it, in the same session
   or a new one (below). The budget stop (#11) is lifted when the user adds
   rounds (its _Add 1 / 2 / 3 rounds_ answers, or `budget raise` with the
@@ -177,7 +180,7 @@ correction its new result calls for is paid as usual.
 | Approve the fixer's proposal | `override approve` | the fixer runs again, told to do what it proposed; a contract change it makes then shows with the proposal as its reason (at the ready-for-review gate, the user's new Fix these first words are the reason instead) |
 | Add 1 round / Add 2 rounds / Add 3 rounds (the budget stop, #11, only; a typed number up to 10 too) | `budget raise --by <n>` | the rounds are added; `next` takes the step that stopped, spending one of them |
 | I fixed it myself (not at the budget stop: `override retry` is refused there) | `override retry` | the result that stopped is set aside and its step runs again; a worker that failed twice, a refused `pr publish`, red CI or a CI watch on another commit (#6, #7, #12, #15, #17, #23) get what `auto-dev continue` gives them |
-| Sign off and go on | `override signoff --text "<why>"` | the result is accepted as if it had passed: a red gate as green (for the rest of the run, while only the checks signed off fail), a wrong criterion as written (each later worker that judges it is told the user kept it, `spec_kept` in its brief), open findings as known (the ready-for-review gate names them), an `OVERSIZED` task as fitting, evidence from the running application that failed its check again after a retry as absent (the description marks those conditions "Not verified against the running system"). Named in `WORK_LOG.md`, the ready-for-review gate's summary and the PR body. Never offered on red CI, a confirmed security finding, a mutation that may have left changes, a stale report, impossible conditions or commits the pipeline didn't check |
+| Sign off and go on | `override signoff --text "<why>"` | the result is accepted as if it had passed: a red gate as green (for the rest of the run, while only the checks signed off fail), contradicting conditions (#20) as written (each later worker that judges them is told the user kept them, `spec_kept` in its brief), open findings as known (the ready-for-review gate names them), an `OVERSIZED` task as fitting, evidence from the running application that failed its check again after a retry as absent (the description marks those conditions "Not verified against the running system"). Named in `WORK_LOG.md`, the ready-for-review gate's summary and the PR body. Never offered on red CI, a confirmed security finding, a mutation that may have left changes, a stale report, impossible conditions or commits the pipeline didn't check |
 | Let's talk it through | `override talk` (records nothing) | talk it over with the user, sending a `lookup` for any fact about the code; then `next` asks again |
 | Leave it stopped | `override leave` | the stop is reported without the question for the rest of the session; `auto-dev continue` asks again |
 
@@ -232,7 +235,25 @@ now (or "no reason given", or "no reason given for the latest change").
 Going on accepts them; to reverse one, the user answers Fix these first
 naming it, and the fixer puts it back as sealed, which drops it from the list
 (what the fixer changed is noted as the user's, and the reviewer treats the
-coder changing it again as a must-fix). No script refuses a contract change. The main gate asks about a change made since as its first
+coder changing it again as a must-fix). No script refuses a contract change.
+Right after them, before every other decision, it asks each question on the
+contract the run carried here instead of stopping (`scripts/lib/questions.py`;
+none costs a round): the planner's reading of a condition that reads two ways
+(the build follows it; after the planner's three decisions in a row, the
+tester's reading), each with both readings, and each spec problem the
+reviewer raised that doesn't block the build (a condition it finds wrong, which
+the build meets as written, or a criterion missing, which the build goes
+without). Going on (Mark ready for review) keeps each: the planner's reading,
+or PLAN.md as written; later reviewers are told each one raised, so it is not
+raised again, and the coder each one kept. To change one, the user answers
+Fix these first naming its code (use the other reading, or say how to change
+the condition): the fixer changes the condition, its checks and the code as
+they say, then the quality gate, a commit and a review pass run, and the gate
+is asked again without it. A question whose condition changed since it was
+raised drops out the same way (the change shows as a contract change). The PR
+description lists each question with what the user answered, and the main
+gate asks only one raised since (a review pass after PR comments), listing
+the rest as seen. The main gate asks about a change made since as its first
 decision. After the coder's deviations, the gate lists each change a fixer
 made beyond the user's words (the repo's tooling, another module), with its
 reason, each dependency manifest it changed (listed beyond their words or

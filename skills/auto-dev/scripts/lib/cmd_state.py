@@ -44,7 +44,11 @@ grouped rest: --value separate or ignore; it is also noted in WORK_LOG.md).
 cleanup. Choices: proceed, hold, stop, revise (post-plan only), fix (ready:
 the user named what to fix before the PR leaves draft, in --reason, which it
 needs; the fixer does that, then the quality gate, a commit and a review pass
-run, and the gate is asked again; no round is spent), leave (jira
+run, and the gate is asked again; no round is spent; each question on the
+contract its words name by code, lib/questions.py, is recorded with the
+answer (an answer naming the gate's decision on a fix the fixer didn't
+make carries over those that fix named), and is answered once the fixer
+carries the fix out; `proceed` keeps each question the gate showed), leave (jira
 only: start work but leave Jira alone), already (jira only: the ticket is in
 progress already, so start work without moving it now; later milestones move
 it as after proceed), keep (cleanup: keep the worktree). `hold` marks the
@@ -273,6 +277,13 @@ def mark(args):
     return 0
 
 
+def as_list(value):
+    """A saved question entry: a key list (6.0's own was a single key)."""
+    if not value:
+        return []
+    return [value] if isinstance(value, str) else list(value)
+
+
 def gate(args):
     state = load(args)
     choice = args.choice.lower()
@@ -291,6 +302,23 @@ def gate(args):
                                gate_view.gate_names(Path(args.dir), state, args.gate))
     if key:
         entry["key"] = key
+    saved = state.get("gate_codes") or {}
+    if args.gate == "ready" and choice == "fix" and saved.get("gate") == "ready":
+        # The questions on the contract the user's words name (lib/questions.py):
+        # once the fixer carries the fix out, each is answered.
+        # Each code maps to its question's key, and the decision on a fix the
+        # fixer didn't make to the keys that fix named (an answer that names
+        # it, "do what the fixer's report on #D2 proposes", carries them over).
+        named = []
+        for c in key or {}:
+            for k in as_list((saved.get("questions") or {}).get(c)):
+                if k not in named:
+                    named.append(k)
+        if named:
+            entry["questions"] = named
+    if args.gate == "ready" and choice == "proceed" and state.get("questions_seen"):
+        # Marking the PR ready keeps each question the gate showed open.
+        state.setdefault("questions_kept", {}).update(state["questions_seen"])
     if args.report and args.gate != "base":
         raise Fail("--report is for `gate base` only", FAILED, "ERROR")
     if args.gate == "base":

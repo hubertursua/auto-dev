@@ -12,6 +12,7 @@ import subprocess
 import sys
 import unittest
 from datetime import datetime
+from importlib import import_module
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -2905,6 +2906,51 @@ class SpecProblemAndDeviationRecordTest(WorkCase):
                        "- missing: a todo with no date sorts last\n")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.recorded("reviewer", "spec_problems"), "2")
+
+    def test_a_blocking_spec_problem_is_recorded_and_read_as_blocking(self):
+        # `- condition <id> (blocking):` is a spec problem like any other for
+        # `record`; `next` stops only on those (stop 20).
+        text = ("- condition 2 (blocking): it can't sort both ways, as condition 1 asks\n"
+                "- condition 1: the ticket asks for newest first\n")
+        r = self.judge(text)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.recorded("reviewer", "spec_problems"), "2")
+        sys.path.insert(0, str(SCRIPTS))
+        cmd_work = import_module("lib.cmd_work")
+        self.assertEqual(cmd_work.spec_problem_entries(
+            self.dir / "spec-problems" / "reviewer-1.md"),
+            [("P2", "it can't sort both ways, as condition 1 asks", True),
+             ("P1", "the ticket asks for newest first", False)])
+
+    def test_blocking_is_read_wherever_the_head_says_it(self):
+        sys.path.insert(0, str(SCRIPTS))
+        cmd_work = import_module("lib.cmd_work")
+        path = self.dir / "spec-problems" / "reviewer-9.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for line, blocking in (
+                ("- condition 2 (blocking): it can't meet P1 too", True),
+                ("- condition 2 (blocking, contradicts P1): it can't meet P1 too", True),
+                ("- condition 2 **(blocking)**: it can't meet P1 too", True),
+                ("- **condition 2 (blocking)**: it can't meet P1 too", True),
+                ("- condition 2 — blocking: it can't meet P1 too", True),
+                ("- condition 2: (blocking) it can't meet P1 too", True),
+                ("- condition 2 (non-blocking): it can't meet P1 too", False),
+                ("- condition 2: it can't meet P1 too", False)):
+            with self.subTest(line=line):
+                path.write_text(line + "\n")
+                self.assertEqual(cmd_work.spec_problem_entries(path),
+                                 [("P2", "it can't meet P1 too", blocking)])
+
+    def test_a_spec_problem_line_that_can_t_be_read_is_refused_not_dropped(self):
+        for text in ("- condition 2 is wrong: it asks for newest first\n",
+                     "- condition: it asks for newest first\n",
+                     "- condition 2 it asks for newest first\n",
+                     "- missing (blocking): a todo with no date sorts last\n",
+                     "- condition 1: fine\n- condition two (blocking): it can't\n"):
+            with self.subTest(text=text):
+                r = self.judge(text, spec_problems="1")
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("a line that can't be read", r.stdout)
 
     def test_the_spec_problem_count_is_read_from_its_file(self):
         r = self.judge(None, spec_problems="1")  # no file: none

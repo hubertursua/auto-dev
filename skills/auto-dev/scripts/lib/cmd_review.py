@@ -37,7 +37,10 @@ The gate summaries (post-plan, pr, ready, main)
     settled): every report is fresh, one passing lint report per gate command
     (or skipped, for a test check the quality gate left to CI),
     no submodule holds uncommitted edits (`git submodule foreach` lists them);
-    then the draft PR and its CI, the acceptance block (which names each
+    then the draft PR and its CI, first among the decisions each change to the
+    contract and each question on it the run carried here (lib/questions.py:
+    the planner's reading of a condition that reads two ways, a spec problem
+    the reviewer raised that doesn't block the build), the acceptance block (which names each
     Unjustified integrity finding still open, for the user to decide, and
     each condition SPEC_EVAL.md's Level column
     marks not verified against the running system, with its reason, counts
@@ -84,6 +87,7 @@ from pathlib import Path
 
 from . import appeared, contract, gate_view, overrides
 from . import artifacts as art
+from . import questions as cq
 from . import state as st
 from .cmd_ship import check_fresh
 from .output import CANNOT_RUN, FAILED, Fail, emit
@@ -474,7 +478,7 @@ def ready_summary(state, ad, args):
                                "check, a dependency or CI, and proposes it",
                    "cannot": "could not do it as you said it",
                    "failed": "did not finish"}[fix["status"]]
-        view.decide(f"The fix you asked for here (\"{gate_view.short(fix['text'])}\") was "
+        view.decide(f"{UNMADE_FIX} (\"{gate_view.short(fix['text'])}\") was "
                     f"not made: the fixer {outcome}; nothing it changed stays"
                     + (f" (its report: {fix['report']})" if fix.get("report") else "")
                     + ". Answer again: fix it another way, go on without it, or, to "
@@ -500,6 +504,10 @@ def ready_summary(state, ad, args):
     if p6.get("pr_url"):
         view.details.insert(0, f"the PR description, written for people: {p6['pr_url']}")
     return view.lines(), view.questions, view.codes()
+
+
+# How the ready gate's decision on a fix the fixer didn't make starts.
+UNMADE_FIX = "The fix you asked for here"
 
 
 def review_effort_of(state):
@@ -553,9 +561,22 @@ def pr_summary(state, ad, args, reviewed=True):
     view.checks.append("Quality gate: " + ("green — " if green else "")
                        + ", ".join(gate_entries))
     # The contract is the user's: each change made to it since the seal comes
-    # before everything else, for the user to accept or reverse.
+    # before everything else, for the user to accept or reverse; then each
+    # question on it the run carried here instead of stopping (lib/questions.py):
+    # the planner's reading of a condition that reads two ways, the reviewer's
+    # spec problems. The open-the-PR gate, before any review, only names them.
     for item in contract_items(state, ad):
         view.decide(contract.gate_line(item))
+    asked = question_items(state, ad)
+    for q in asked:
+        if q["status"] != "open":
+            view.checks.append("Settled: " + cq.settled_line(q))
+        elif reviewed:
+            view.decide(cq.gate_line(q))
+    waiting = [q for q in asked if q["status"] == "open"]
+    if waiting and not reviewed:
+        view.checks.append(f"Questions on the contract for the ready-for-review gate "
+                           f"({len(waiting)}): " + "; ".join(cq.what(q) for q in waiting))
     for item in deviation_lines(state, ad, items=True):
         view.decide(f"The coder built it differently from the plan you approved: {item}")
     # What a fixer changed that the user's words did not ask for (the repo's
@@ -594,6 +615,16 @@ def contract_items(state, ad):
         return contract.with_reasons(state, ad)
     except contract.ContractError as exc:
         raise Fail(f"cannot compare the contract with the sealed copy: {exc}",
+                   CANNOT_RUN, "ERROR") from None
+
+
+def question_items(state, ad):
+    """The questions on the contract (lib/questions.py); a gate is never
+    asked on a PLAN.md that can't be read (exit 2)."""
+    try:
+        return cq.items(state, ad)
+    except contract.ContractError as exc:
+        raise Fail(f"cannot read the questions on the contract: {exc}",
                    CANNOT_RUN, "ERROR") from None
 
 
@@ -684,6 +715,12 @@ def main_summary(state, ad, args):
     for item in changes:
         if seen.get(item["key"]) != item["digest"]:
             view.decide("Made since the ready-for-review gate: " + contract.gate_line(item))
+    # A question on the contract raised since the ready-for-review gate (a
+    # review pass on a correction for PR comments): the user's to decide here.
+    asked = question_items(state, ad)
+    for q in asked:
+        if q["status"] == "open":
+            view.decide(cq.main_line(q))
     if people:
         view.decide(f"People on the PR: review decision {decision}; {len(people)} human "
                     "review(s)/comment(s) — read them before you merge")
@@ -702,6 +739,9 @@ def main_summary(state, ad, args):
         if seen.get(item["key"]) == item["digest"]:
             view.checks.append("Contract change, seen at the ready-for-review gate: "
                                + contract.describe(item) + contract.because(item))
+    for q in asked:
+        if q["status"] != "open":
+            view.checks.append("Question on the contract: " + cq.settled_line(q))
     for item in deviation_lines(state, ad, items=True):
         view.checks.append(f"Built differently from the plan (you saw it at the "
                            f"ready-for-review gate): {item}")

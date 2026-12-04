@@ -986,7 +986,7 @@ class PlanTest(NextCase):
 
     def ambiguous_three_times(self):
         """The tester finds P2 reading two ways after each of the planner's
-        three decisions: returns the stop `next` prints."""
+        three decisions: returns what the `next` after the third prints."""
         self.planned()
         _, jobs = self.expect("acceptance-tester")
         (self.dir / "acceptance" / "AMBIGUOUS.md").write_text("- 2: a / b\n")
@@ -995,41 +995,91 @@ class PlanTest(NextCase):
             self.expect("planner", "REVISED", **{**PLANNED, "reading": "other"})
             _, jobs = self.expect("acceptance-tester")
             self.answer(*jobs[0], "WRITTEN", checks="1", ambiguous="2")  # still two ways
-        return self.next(4)  # free, but three times in a row: the user decides
+        return self.next()
 
-    def test_a_condition_still_ambiguous_after_three_planner_decisions_stops(self):
+    def test_a_condition_still_ambiguous_after_three_planner_decisions_goes_on(self):
+        # No stop (6.0): the tester's reading stands, the run builds it, and
+        # the ready-for-review gate asks the user which is meant.
         out = self.ambiguous_three_times()
-        self.assertIn("still finds condition(s) #P2 reading two ways after the planner said "
-                      "3 times", " ".join(out["REPORT"]))
-        # The report ends with the key to the codes it uses.
-        self.assertEqual(out["REPORT"][-2:], [
-            "Codes in this report:",
-            "  #P2  The list sorts todos by due date with the earliest first"])
-        self.assert_counted(22, "a condition still reads two ways after the planner's "
-                            "3 decisions", 3)
+        shown = json.dumps(out, indent=2)
+        self.assertEqual(out.get("exit"), 0, shown)
+        self.assertNotIn("REPORT", out, shown)
+        self.assertNotIn("planner", " ".join(out.get("AGENT") or []), shown)
         self.assertEqual(self.state()["budget"]["spends"], [])
+        tester = max(b["n"] for b in self.state()["briefs"]
+                     if b["worker"] == "acceptance-tester")
+        (q,) = self.state()["questions"]
+        self.assertEqual((q["key"], q["tested"], q["other"], q["tester"]),
+                         ("reading:P2", "a", "b", tester))
+        sys.path.insert(0, str(SCRIPTS))
+        questions = import_module("lib.questions")
+        (q,) = questions.items(self.state(), self.dir)
+        self.assertEqual((q["status"], q["chosen"], q["last"]), ("open", None, "b"))
 
-    def fix_not_made_at_the_ambiguity_stop(self, nxt):
-        # A fix that changed nothing gives the planner no new decisions: the
-        # stop is asked again, with what the fixer said.
-        out = self.fixer_ends(self.ambiguous_three_times(), nxt)
-        self.assert_asked_again_with_the_fixer_s_word(out, nxt)
-        self.assertIn("still finds condition(s) #P2", " ".join(out["REPORT"]))
-
-    def test_a_fix_the_fixer_cannot_make_at_the_ambiguity_stop_asks_again(self):
-        self.fix_not_made_at_the_ambiguity_stop("CANNOT_FIX")
-
-    def test_a_fixer_s_proposal_at_the_ambiguity_stop_asks_again_with_approve(self):
-        self.fix_not_made_at_the_ambiguity_stop("NEEDS_CONSENT")
-
-    def test_a_retry_at_the_ambiguity_stop_gives_the_planner_its_decisions_again(self):
-        out = self.ambiguous_three_times()
-        self.after(out, "I fixed it myself")
-        # The tester's last result is set aside: it rewrites the checks again
-        # for the planner's last reading, and a fourth decision is the planner's.
+    def test_the_planner_s_reading_is_recorded_for_the_ready_gate(self):
+        self.planned()
         _, jobs = self.expect("acceptance-tester")
-        self.answer(*jobs[0], "WRITTEN", checks="1", ambiguous="2")
-        self.expect("planner")
+        (self.dir / "acceptance" / "AMBIGUOUS.md").write_text("- 2. a | b\n")
+        self.answer(*jobs[0], "WRITTEN", checks="4", ambiguous="2")
+        self.expect("planner", "REVISED", **{**PLANNED, "reading": "other"})
+        _, jobs = self.expect("acceptance-tester")
+        self.answer(*jobs[0], "WRITTEN", checks="1", ambiguous="none")
+        self.next()
+        sys.path.insert(0, str(SCRIPTS))
+        questions = import_module("lib.questions")
+        (q,) = questions.items(self.state(), self.dir)
+        self.assertEqual((q["status"], q["chosen"]), ("open", "other"))
+        self.assertTrue(questions.gate_line(q).startswith(
+            "Condition P2 reads two ways, and the planner chose \"b\", not \"a\": the "
+            "checks and the build follow it. Keep it"), questions.gate_line(q))
+        # Once the checks are sealed, a change to the condition settles it,
+        # and so does one to an Assumptions line naming it.
+        self.assertIn("P2", self.state()["contract"]["conditions"])
+        plan = self.dir / "PLAN.md"
+        sealed = plan.read_text()
+        plan.write_text(sealed.replace("earliest first", "newest first"))
+        (q,) = questions.items(self.state(), self.dir)
+        self.assertEqual(q["status"], "changed")
+        plan.write_text(sealed.replace("## Assumptions\n- none",
+                                       "## Assumptions\n- P2 is read as newest first"))
+        (q,) = questions.items(self.state(), self.dir)
+        self.assertEqual(q["status"], "changed")
+        plan.write_text(sealed)
+        # Answered at the ready gate: the PR and the briefs give the user's
+        # words, never the planner's reading.
+        state = self.state()
+        state["gates"].append({"gate": "ready", "choice": "fix", "seq": 10 ** 6,
+                               "reason": "use the other reading",
+                               "questions": ["reading:P2"]})
+        state.setdefault("overrides", []).append(
+            {"gate": "ready", "choice": "fix", "status": "fixed", "seq": 10 ** 6,
+             "text": "use the other reading", "stop": {"kind": "ready-gate"}})
+        self.write_state(state)
+        (q,) = questions.items(self.state(), self.dir)
+        self.assertEqual(q["status"], "answered")
+        self.assertEqual(questions.pr_line(q), (
+            'Condition P2 reads two ways ("a" or "b"): built as the user answered — the '
+            'user answered: "use the other reading"'))
+        for worker in ("reviewer", "coder"):
+            text = questions.brief_text(self.state(), self.dir, worker)
+            self.assertIn('condition P2: the user answered "use the other reading"', text)
+            self.assertNotIn('read as "b"', text)
+
+    def test_after_the_planner_s_decisions_run_out_the_build_follows_the_checks(self):
+        out = self.ambiguous_three_times()
+        sys.path.insert(0, str(SCRIPTS))
+        questions = import_module("lib.questions")
+        (q,) = questions.items(self.state(), self.dir)
+        self.assertEqual(questions.gate_line(q).split(". Keep it")[0], (
+            'Condition P2 still reads two ways after the planner\'s decisions: the checks '
+            'test "a" (the other: "b"), while the planner\'s last decision chose "b", which '
+            "PLAN.md's Assumptions may record; the build follows the checks"))
+        self.assertTrue(questions.main_line(q).endswith("Merging keeps the checks' reading"))
+        self.assertIn("read references/build.md", out["ACTION"], json.dumps(out))
+        _, jobs = self.expect("coder")
+        self.assertEqual(self.sets(*jobs[0])["checks_reading"],
+                         'the checks\' reading stands for P2: "a" (the planner\'s decisions '
+                         "ran out; PLAN.md's Assumptions may say the other)")
 
     def test_an_ambiguous_condition_read_the_tester_s_way_goes_on(self):
         self.planned()
@@ -3007,16 +3057,237 @@ class ShipTest(NextCase):
         self.assertFalse((self.dir / "spec-problems").exists()
                          and list((self.dir / "spec-problems").iterdir()))
 
-    def test_a_reviewer_that_finds_a_criterion_missing_stops_after_the_pass(self):
+    @staticmethod
+    def first_decision(summary):
+        """A gate summary's first item under Needs your decision."""
+        return summary[next(i for i, ln in enumerate(summary)
+                            if ln.startswith("Needs your decision (")) + 1]
+
+    def test_a_criterion_found_missing_waits_for_the_ready_gate_which_keeps_it(self):
+        # No stop: the run goes on, and the ready-for-review gate asks it
+        # first; marking the PR ready keeps it, and the main gate lists it as
+        # seen. No round is spent on it.
         self.draft_pr()
-        self.review_pass(problems="- missing: the due date must be the owner's to set\n")
-        out = self.next(4)
-        report = " ".join(out["REPORT"])
-        self.assertIn("in review pass 1", report)
-        self.assertIn("a missing criterion: the due date must be the owner's", report)
-        self.sign_off(out)
+        left = self.state()["budget"]["remaining"]
+        rev = self.review_pass(problems="- missing: the due date must be the owner's to "
+                                        "set\n")
+        self.refresh_body()  # the reviews settled: no stop on the way
+        line = ("The review found a requirement missing from the plan: the due date "
+                "must be the owner's to set; built without it")
+        self.assertIn(f"- {line} — for the user to decide before the PR leaves draft",
+                      (self.dir / "pr-body.md").read_text())
+        out = self.next(5)
+        self.assertIn("ready gate", out["QUESTION"])
+        summary = out["SUMMARY"]
+        self.assertEqual(self.first_decision(summary), (
+            f"  #D1  The review (reviewer #{rev[1]}) finds a criterion missing from the "
+            "plan: the due date must be the owner's to set. The build goes without it. "
+            "Leave it out, or answer Fix these first naming it to add it (the fixer adds "
+            "the condition, its check and the code)"))
+        self.assertEqual(self.state()["budget"]["remaining"], left)
+        self.mark_ready()
+        self.assertEqual(list(self.state()["questions_seen"]),
+                         [f"spec:reviewer-{rev[1]}:missing:"
+                          + self.state()["questions"][0]["key"].rsplit(":", 1)[1]])
+        self.assertIn(f"- {line} — the user kept it", self.published())
+        out = self.next(5)
+        self.assertIn("main gate", out["QUESTION"])
+        summary = "\n".join(out["SUMMARY"])
+        decisions, checks = summary.split("\nChecks:")
+        self.assertNotIn("criterion missing", decisions)
+        self.assertIn("Question on the contract: The review (reviewer "
+                      f"#{rev[1]}) finds a criterion missing from the plan: the due date "
+                      "must be the owner's to set. The build goes without it — kept at the "
+                      "ready-for-review gate", checks)
+
+    def test_a_question_raised_since_the_ready_gate_is_the_main_gate_s_to_decide(self):
+        self.open_pr()
+        state = self.state()
+        state.setdefault("questions", []).append({
+            "key": "spec:reviewer-90:P2", "kind": "spec", "id": "P2",
+            "why": "the ticket asks for the newest first", "job": ["reviewer", 90],
+            "block": None, "seq": 1})
+        self.write_state(state)
+        out = self.next(5)
+        self.assertIn("main gate", out["QUESTION"])
+        summary = out["SUMMARY"]
+        self.assertEqual(self.first_decision(summary), (
+            "  #D1  Raised since the ready-for-review gate: The review (reviewer #90) "
+            "finds condition #P2 wrong as written: the ticket asks for the newest first. "
+            "The build meets it as written. Merging keeps PLAN.md as written"))
+
+    def spec_question_at_the_gate(self, text="- condition 2: the ticket asks for the "
+                                             "newest first\n"):
+        """The draft PR, a review pass raising `text`, and the ready gate
+        asked: returns (the gate's output, lib.questions)."""
+        self.draft_pr()
+        self.review_pass(problems=text)
         self.refresh_body()
-        self.assertIn("ready gate", self.next(5)["QUESTION"])
+        out = self.next(5)
+        self.assertIn("ready gate", out["QUESTION"])
+        sys.path.insert(0, str(SCRIPTS))
+        return out, import_module("lib.questions")
+
+    def test_a_question_kept_at_the_ready_gate_stays_kept_when_the_gate_comes_again(self):
+        # A commit between Mark ready and `gh pr ready` asks the gate again:
+        # it shows only open questions, and the ones kept stay kept.
+        _, questions = self.spec_question_at_the_gate()
+        r = self.autodev("gate", "ready", "proceed", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        state = self.state()
+        state.pop("questions_seen")  # what the gate asked again saves
+        self.write_state(state)
+        (q,) = questions.items(self.state(), self.dir)
+        self.assertEqual(q["status"], "kept")
+
+    def fix_not_made_for_the_question(self):
+        """The user names the question (#D1) in Fix these first, and the fixer
+        asks consent instead (NEEDS_CONSENT): the gate is asked again, with
+        a decision on the fix not made. Returns (its summary, the key)."""
+        _, _ = self.spec_question_at_the_gate()
+        key = self.state()["questions"][0]["key"]
+        r = self.autodev("gate", "ready", "fix", "--reason", "change #D1 to newest first",
+                         "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.state()["gates"][-1]["questions"], [key])
+        _, jobs = self.expect("fixer")
+        n = jobs[0][1]
+        (self.dir / "override" / f"fixer-{n}.md").write_text(
+            "# Fix report\n\n## Instruction\nx\n\n## Changed\nnone\n\n"
+            "## Beyond the instruction\nnone\n\n## Proposal\nAlso rewrite P2's check."
+            "\n\n## Why not\nnone\n")
+        self.answer("fixer", n, "NEEDS_CONSENT", fix_report="x", changed="0")
+        out = self.next(5)
+        self.assertIn("ready gate", out["QUESTION"])
+        return out["SUMMARY"], key
+
+    def test_an_answer_about_something_else_after_a_proposal_leaves_the_question_open(self):
+        _, key = self.fix_not_made_for_the_question()
+        r = self.autodev("gate", "ready", "fix", "--reason",
+                         "never mind that; rename the helper to sortNewest", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("questions", self.state()["gates"][-1])
+        state = self.state()
+        state["overrides"][-1]["status"] = "fixed"  # the rename was made
+        self.write_state(state)
+        sys.path.insert(0, str(SCRIPTS))
+        (q,) = import_module("lib.questions").items(self.state(), self.dir)
+        self.assertEqual((q["key"], q["status"]), (key, "open"))
+
+    def test_an_answer_naming_the_fix_not_made_carries_the_question_it_named(self):
+        summary, key = self.fix_not_made_for_the_question()
+        code = next(ln.split()[0].lstrip("#") for ln in summary
+                    if ln.startswith("  #D") and "The fix you asked for here" in ln)
+        r = self.autodev("gate", "ready", "fix", "--reason",
+                         f"do what the fixer's report on #{code} proposes", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.state()["gates"][-1]["questions"], [key])
+
+    def test_a_later_question_on_a_settled_condition_keeps_the_first_with_its_outcome(self):
+        _, questions = self.spec_question_at_the_gate()
+        r = self.autodev("gate", "ready", "proceed", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        state = self.state()
+        q = dict(state["questions"][0])
+        state["questions"].append({**q, "key": "spec:reviewer-99:P2", "job": ["reviewer", 99],
+                                   "why": "another reason", "seq": 10 ** 6})
+        self.write_state(state)
+        first, later = questions.items(self.state(), self.dir)
+        self.assertEqual((first["status"], later["status"]), ("kept", "open"))
+        self.assertIn("(previously: kept at the ready-for-review gate)",
+                      questions.gate_line(later))
+        self.assertIn("(previously: kept at the ready-for-review gate)",
+                      questions.pr_line(later))
+        # Fail closed: a PLAN.md that can't be read is exit 2 for a brief too.
+        (self.dir / "PLAN.md").write_text("# Plan\n")
+        with self.assertRaises(import_module("lib.output").Fail) as raised:
+            questions.brief_text(self.state(), self.dir, "reviewer")
+        self.assertEqual(raised.exception.code, 2)
+
+    def test_an_open_question_after_mark_ready_but_before_the_pr_is_ready_is_the_gate_s(self):
+        # after_ready follows the `pr-ready` mark, not the gate's last answer.
+        _, questions = self.spec_question_at_the_gate()
+        r = self.autodev("gate", "ready", "proceed", "--dir", self.dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        state = self.state()
+        state["questions"].append({**state["questions"][0], "key": "spec:reviewer-99:P1",
+                                   "id": "P1", "job": ["reviewer", 99], "block": None,
+                                   "seq": 10 ** 6})
+        self.write_state(state)
+        later = questions.items(self.state(), self.dir)[-1]
+        self.assertFalse(later["after_ready"])
+        self.autodev("mark", "pr-ready", "--dir", self.dir)
+        self.assertTrue(questions.items(self.state(), self.dir)[-1]["after_ready"])
+
+    def test_a_question_drops_out_when_its_condition_changes_or_its_result_is_aside(self):
+        _, questions = self.spec_question_at_the_gate()
+        body = (self.dir / "pr-body.md").read_text()
+        self.assertIn("Questions on the requirements, built as stated and left for the "
+                      "user to decide:", body)
+        self.assertIn("No change: the requirements and their tests are as they were", body)
+        (q,) = questions.items(self.state(), self.dir)
+        self.assertEqual(q["status"], "open")
+        # A later one on the same condition replaces it.
+        state = self.state()
+        state["questions"].append({**state["questions"][0], "key": "spec:reviewer-90:P2",
+                                   "job": ["reviewer", 90], "why": "newer words",
+                                   "seq": 10 ** 6})
+        self.write_state(state)
+        (q,) = questions.items(self.state(), self.dir)
+        self.assertEqual(q["why"], "newer words")
+        # Its result set aside (a retry): gone, and the earlier one back.
+        state = self.state()
+        state["questions"].pop()
+        next(e for e in state["log"] if e["worker"] == "reviewer")["aside"] = 1
+        self.write_state(state)
+        self.assertEqual(questions.items(self.state(), self.dir), [])
+        next(e for e in state["log"] if e["worker"] == "reviewer").pop("aside")
+        self.write_state(state)
+        # The condition changed since it was raised: settled by that change.
+        plan = self.dir / "PLAN.md"
+        plan.write_text(plan.read_text().replace("earliest first", "newest first"))
+        (q,) = questions.items(self.state(), self.dir)
+        self.assertEqual(q["status"], "changed")
+        # A PLAN.md that can't be read: the gate exits 2, never shows none.
+        plan.write_text("# Plan\n")
+        cmd_review = import_module("lib.cmd_review")
+        with self.assertRaises(import_module("lib.output").Fail) as raised:
+            cmd_review.question_items(self.state(), self.dir)
+        self.assertEqual(raised.exception.code, 2)
+
+    def test_a_question_named_in_a_fix_at_the_ready_gate_is_answered(self):
+        # The user answers the reviewer's spec problem with Fix these first,
+        # naming its code: once the fixer carried it out, the gate does not
+        # ask it again, and the PR names their words.
+        self.draft_pr()
+        self.review_pass(problems="- condition 2: the ticket asks for the newest first\n")
+        self.refresh_body()
+        out = self.next(5)
+        self.assertIn("finds condition #P2 wrong as written",
+                      self.first_decision(out["SUMMARY"]))
+        line = next(ln.split(" → ", 1)[1] for ln in out["AFTER"]
+                    if ln.startswith('"Fix these first'))
+        r = subprocess.run(line.replace("<what the user wants fixed>",
+                                        "keep #D1 as written but say so in a comment"),
+                           shell=True, capture_output=True, text=True, env=self.env,
+                           cwd=self.tmp, check=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        key = self.state()["questions"][0]["key"]
+        self.assertEqual(self.state()["gates"][-1]["questions"], [key])
+        _, jobs = self.expect("fixer")
+        n = jobs[0][1]
+        (self.worktree / "src" / "sort.ts").write_text("// newest first stays out\n")
+        (self.dir / "override" / f"fixer-{n}.md").write_text(
+            "# Fix report\n\n## Instruction\nx\n\n## Changed\n- `src/sort.ts`\n\n"
+            "## Beyond the instruction\nnone\n\n## Proposal\nnone\n\n## Why not\nnone\n")
+        self.answer("fixer", n, "FIXED", fix_report="x", changed="1")
+        self.expect("coder")  # it verifies the fix, then the gate and a pass
+        sys.path.insert(0, str(SCRIPTS))
+        (q,) = import_module("lib.questions").items(self.state(), self.dir)
+        self.assertEqual((q["status"], q["words"]),
+                         ("answered", "keep #D1 as written but say so in a comment"))
+        self.assertIn('answered at the ready-for-review gate: "keep #D1 as written',
+                      import_module("lib.questions").settled_line(q))
 
     def test_the_pr_gate_lists_the_coder_s_deviations_from_the_plan(self):
         self.plan_session()
@@ -4649,7 +4920,8 @@ class HandCommitTest(NextCase):
 
     def test_a_hand_commit_during_a_reviewer_s_spec_problem_stop_signed_off_is_verified(self):
         earlier = self.correction_made()
-        self.review_pass(problems="- condition 1: the review shows the order is backwards\n")
+        self.review_pass(problems="- condition 1 (blocking): the order is backwards, so it "
+                                  "can't meet condition 2 too\n")
         out = self.next(4)
         self.assertIn("in review pass 2", " ".join(out["REPORT"]))
         head = self.commit_and_push_by_hand("fix: guard sort")  # during the stop
@@ -4677,7 +4949,7 @@ class HandCommitTest(NextCase):
 
     def test_a_hand_commit_while_a_retried_reviewer_is_out_is_re_checked(self):
         earlier = self.correction_made()
-        self.review_pass(problems="- missing: the due date must be the owner's to set\n")
+        self.review_pass(problems="- condition 1 (blocking): it contradicts condition 2\n")
         self.retried_at_the_stamped_stop(earlier, self.next(4))
         _, (again,) = self.expect("reviewer")  # out again
         head = self.commit_and_push_by_hand("fix: guard sort")  # before it reads it
@@ -5317,17 +5589,18 @@ class LeanTest(NextCase):
         path.write_text(text)
         return path
 
-    def test_a_reviewer_that_finds_a_criterion_wrong_stops_before_any_correction(self):
+    def test_conditions_the_reviewer_finds_contradicting_stop_before_any_correction(self):
         self.draft_pr()
-        self.solo(finding=True, problems="- condition 1: the ticket asks for the latest "
-                                         "due date first\n")
+        self.solo(finding=True, problems="- condition 1 (blocking): the ticket asks for the "
+                                         "latest due date first, which condition 2 "
+                                         "can't meet too\n")
         left = self.state()["budget"]["remaining"]
         out = self.next(4)
         report = " ".join(out["REPORT"])
-        self.assertIn("found PLAN.md wrong in review pass 1", report)
+        self.assertIn("found PLAN.md's conditions contradicting in review pass 1", report)
         self.assertIn("condition #P1: the ticket asks for the latest due date first", report)
         self.assertEqual(self.state()["stop"]["kind"], "spec-problem")
-        self.assert_counted(20, "a worker found a criterion wrong", 6)
+        self.assert_counted(20, "the reviewer found the conditions contradicting", 6)
         self.assertEqual(self.state()["budget"]["remaining"], left)  # no round, no coder
         self.sign_off(out, "the spec is right")
         out, jobs = self.expect("coder")  # the review's correction goes ahead
@@ -5340,11 +5613,33 @@ class LeanTest(NextCase):
         self.assertIn("kept PLAN.md as written for: P1 (the user's words: the spec is right)",
                       self.sets(*rev)["spec_kept"])
 
+    def test_a_criterion_the_reviewer_finds_wrong_goes_on_and_is_not_raised_again(self):
+        # Not blocking: no stop, no round; the review's correction goes ahead,
+        # and the next reviewer is told it was raised already.
+        self.draft_pr()
+        self.solo(finding=True, problems="- condition 1: the ticket asks for the latest "
+                                         "due date first\n")
+        left = self.state()["budget"]["remaining"]
+        _, jobs = self.expect("coder")
+        self.assertEqual(self.mode(*jobs[0]), "correction")
+        self.assertEqual(self.state()["budget"]["remaining"], left - 1)  # the finding's
+        self.assertNotIn("stop", self.state())
+        (q,) = self.state()["questions"]
+        self.assertEqual((q["kind"], q["id"]), ("spec", "P1"))
+        (self.worktree / "sort.ts").write_text("export const sort = 1;\n")
+        self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
+        self.quality_gate()
+        rev = self.solo()
+        self.assertIn("raised already, for the user to decide at the ready-for-review gate "
+                      "(or decided there): condition P1: the ticket asks for the latest due "
+                      "date first", self.sets(*rev)["spec_kept"])
+
     def test_a_retry_at_a_spec_problem_runs_the_reviewer_again(self):
         self.draft_pr()
-        rev = self.solo(problems="- missing: a todo with no due date must sort last\n")
+        rev = self.solo(problems="- condition 2 (blocking): a todo with no due date can't "
+                                 "sort both first and last\n")
         out = self.next(4)
-        self.assertIn("a missing criterion: a todo with no due date", " ".join(out["REPORT"]))
+        self.assertIn("condition #P2: a todo with no due date can't", " ".join(out["REPORT"]))
         r = self.autodev("override", "retry", "--text", "I added it to PLAN.md",
                          "--dir", self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -5356,7 +5651,8 @@ class LeanTest(NextCase):
         # is set aside, and the coder verifies against the new conditions
         # before the reviewer looks again (no round).
         self.draft_pr()
-        rev = self.solo(problems="- missing: a todo with no due date must sort last\n")
+        rev = self.solo(problems="- condition 2 (blocking): a todo with no due date can't "
+                                 "sort both first and last\n")
         self.next(4)
         plan = self.dir / "PLAN.md"
         plan.write_text(plan.read_text().replace("earliest first", "earliest first, "
@@ -5383,7 +5679,8 @@ class LeanTest(NextCase):
         (self.worktree / "sort.ts").write_text("export const sort = 1;\n")
         self.answer(*jobs[0], "BUILT", blocked="0", test_changes="none")
         self.quality_gate()
-        self.solo(problems="- missing: a todo with no due date must sort last\n")
+        self.solo(problems="- condition 2 (blocking): a todo with no due date can't sort "
+                           "both first and last\n")
         self.assertEqual(self.state()["phase6"]["passes"][-1]["scope"], "after-commit")
         out = self.next(4)
         self.assertIn("in review pass 2", " ".join(out["REPORT"]))
@@ -9454,7 +9751,8 @@ class HumanAndMainGateTest(NextCase):
         state = self.state()  # the user signed off a spec problem on P2 earlier
         state.setdefault("overrides", []).append({
             "choice": "signoff", "text": "the order stays as written", "seq": 1,
-            "stop": {"kind": "spec-problem", "rule": "a worker found a criterion wrong",
+            "stop": {"kind": "spec-problem",
+                     "rule": "the reviewer found the conditions contradicting",
                      "signoff": {"kept": ["2"]}}})
         self.write_state(state)
         coders = [b["n"] for b in state["briefs"] if b["worker"] == "coder"]
@@ -9464,7 +9762,7 @@ class HumanAndMainGateTest(NextCase):
         sets = self.sets(*jobs[0])
         self.assertIn("the user kept PLAN.md as written for: P2", sets["spec_kept"])
         brief = (self.dir / "briefs" / f"coder-{jobs[0][1]}.md").read_text()
-        self.assertIn("reply that the user signed it off as written", brief)
+        self.assertIn("reply that the user kept it as\n  written", brief)
         for n in coders:  # the build's coder was never told: no comments then
             self.assertNotIn("spec_kept", self.sets("coder", n))
 

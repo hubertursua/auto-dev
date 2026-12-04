@@ -45,7 +45,13 @@ are yours, besides steps 3–9 below:
   removed, missing or added; a MANIFEST.md row changed, added or removed; a
   Not automatable row added or removed; each with the reasons given for it as
   it is now, or "no reason given": the user accepts it by going on, or has it
-  put back with `Fix these first`, naming it. With pre-existing security
+  put back with `Fix these first`, naming it. Then, still before every other
+  decision, each question on the contract the run carried here instead of
+  stopping: the planner's reading of a condition that reads two ways, and
+  each spec problem the reviewer raised that doesn't block the build. Going
+  on keeps each; `Fix these first` naming one has the fixer use the other
+  reading or change the condition as the user says (`references/tables.md`,
+  _What each gate option does_). With pre-existing security
   findings it asks one more question per finding (_What each gate option does_
   in `references/tables.md`): run the `mark triage-<ID>` line for each answer.
   Pre-existing code findings (on code the change didn't touch) are listed in
@@ -329,9 +335,10 @@ Every stop is exit 4 with its reason in `REPORT`
 - **The mutation step of the coder's verification may have left a change in the
   source (#10):** tell the user not to build on the tree until they've checked
   the paths named.
-- **The reviewer found a criterion wrong or missing (#20):** tell the user each item the `REPORT` names, and ask how to go on.
-  A check or condition the coder changed during the build is no stop: the
-  ready-for-review gate lists it first.
+- **The reviewer found the conditions contradicting (#20):** tell the user each item the `REPORT` names, and ask how to go on.
+  Only a spec problem the reviewer marks blocking (no change can meet the
+  conditions together) stops; any other goes to the ready-for-review gate,
+  and so does a check or condition the coder changed during the build.
 - **The budget ran out after the commit (#11):** tell the user each open
   finding or red check the `REPORT` names, then ask its `QUESTION`: add 1, 2
   or 3 rounds (or a number they type, up to 10), tell the fixer what to do

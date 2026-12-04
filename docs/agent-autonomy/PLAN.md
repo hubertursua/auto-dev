@@ -440,6 +440,52 @@ inventory rows it touches, since line numbers move.
    raises, and the planner's chosen reading of an ambiguous condition become
    items the user decides at the gate, listed before everything else. The run
    stops mid-way only for a real contradiction it can't build around.
+   - As built: the coder's contract changes were D items at the top of the
+     ready gate already (item 3); the two new kinds come right after them,
+     from `lib/questions.py`, recorded in state.json's `questions` when
+     `next` reads the result that raises them. A reading: each condition the
+     tester returns as ambiguous, with both readings from AMBIGUOUS.md
+     (`note_readings`); the planner's decision is read from the log (its
+     revision's `reading`). The run builds it, as before; at the third
+     decision in a row the ambiguity clause of stop 22 is gone: the tester's
+     reading stands and the gate asks. A spec problem: each line of the
+     reviewer's file not marked `(blocking)` (`note_spec`, with the
+     condition's PLAN.md block then); the run goes on (the pass's must-fix
+     correction as usual), and later reviewers get it in `spec_kept` as
+     "raised already". Stop 20 narrows to `- condition <id> (blocking):`,
+     which the reviewer writes only when the conditions contradict so no
+     change meets them together (keep/revise/retry answers as before). The
+     gate line says what the build follows and how to change it: going on
+     keeps it (`questions_seen`, {key: digest}, saved each ask, like
+     `contract_seen`/`beyond_seen`; `gate ready proceed` adds it to
+     `questions_kept`, which a later ask never drops); Fix these first naming
+     its D code records the question keys on the gate entry
+     (`gate_codes.questions` maps the codes; accepting the fixer's proposal
+     carries over the keys the proposed fix named), and once the fixer
+     carries the fix out it is `answered`, with the user's words; a
+     question whose condition's block changed since (the sealed copy for a
+     reading, the block when raised for a spec problem) is `changed` and
+     drops out, the change showing as a contract change. A retried result's
+     questions drop; a later one on the same condition replaces an earlier
+     one. Settled ones show under Checks. The main gate decides only one
+     raised since (a pass after PR comments) and lists the rest as seen.
+     The PR description's contract section lists each question with what the
+     user answered (quoted). No round for any of it; the fixer's change at
+     the gate is free as before, its review pass's correction a round as
+     usual. After the review: `record` refuses a `- condition`/`- missing`
+     line it can't read (blocking read from anywhere in the head, or a
+     parenthetical right after the colon; `non-blocking` isn't); a later
+     question on a condition replaces only an open one (a settled one stays,
+     and the new one says "previously …"); an answered reading shows the
+     user's words; a change to an Assumptions line naming the condition
+     counts as changed; after the planner's decisions run out the gate line
+     names both the checks' reading and the planner's last choice, and the
+     coder's brief carries `checks_reading` (OPTIONAL) so the build follows
+     the checks; an answer carries a question over from an unmade fix only
+     when it names that fix's D code. Resume: all of it is in state.json. No new spawn on the happy
+     path (LeanTest 3 and 4 unchanged). Not done: "use the other reading"
+     goes through the fixer, not a planner revision plus a tester rewrite,
+     so the new checks for it are the fixer's, not an independent tester's.
 10. **D12: size, revision and budget.** A borderline task is FITS with a note,
     not OVERSIZED; a second plan revision costs no round; the budget stop offers
     "+1 / +2 / +3 rounds" as answers.
