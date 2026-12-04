@@ -2137,6 +2137,23 @@ class RecordTest(WorkCase):
         self.assertNotIn("tests_commits", self.state())
 
 
+class FixerConsentRulesTest(unittest.TestCase):
+    """The fixer's brief says which changes need the user's consent: no
+    script can tell a runner exclude or a helper a check imports from other
+    tooling, so its instructions name them as acceptance-check changes."""
+
+    def test_a_change_that_silences_a_check_counts_as_a_check_change(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from lib import briefs
+        text = " ".join(briefs.full_text("fixer").split())
+        self.assertIn("A change that stops an acceptance check from running (a runner "
+                      "exclude or ignore entry, a skip) or changes what it asserts (a "
+                      "helper it imports) counts as a change to that acceptance check.",
+                      text)
+        step = text.split("2. Decide whether the instruction covers the whole fix.")[1]
+        self.assertIn("counts as a change to that acceptance check", step.split("3. ")[0])
+
+
 class FixerBeyondRecordTest(WorkCase):
     """The fixer makes a change to the repo's tooling or another module that
     the user's instruction did not name, and lists it under `## Beyond the

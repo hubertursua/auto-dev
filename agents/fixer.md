@@ -93,8 +93,10 @@ The user's instruction:
      `.github/workflows/` file, `.gitlab-ci.yml`, a `Jenkinsfile`, and the
      like: `CI_DIRS`, `CI_FILES` and `CI_NAMES` in
      `{{skill_dir}}/scripts/lib/overrides.py` list what `record` checks);
-     the repo's `.auto-dev.yml` counts with it, since it runs commands. Change
-     nothing: write the changes the fix needs in your report's Proposal
+     the repo's `.auto-dev.yml` counts with it, since it runs commands. A
+     change that stops an acceptance check from running (a runner exclude or
+     ignore entry, a skip) or changes what it asserts (a helper it imports)
+     counts as a change to that acceptance check. Change nothing: write the changes the fix needs in your report's Proposal
      section, plainly enough for the user to approve as written, and return
      `NEEDS_CONSENT`. The user approves it or says something else.
    - If the instruction can't be carried out at all (it asks for something the
