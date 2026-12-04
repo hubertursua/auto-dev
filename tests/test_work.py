@@ -1993,6 +1993,39 @@ class RecordTest(WorkCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("you changed app.ts but returned no repair", r.stdout)
 
+    def test_a_planner_decision_left_out_is_never_read_as_none(self):
+        # An ambiguity the planner settles: its reading decides whether the
+        # tester rewrites the checks, so a left-out `reading` is refused.
+        self.assertTrue((self.dir / "acceptance" / "MANIFEST.md").is_file())
+        n = self.job("planner", "revise", ambiguous="conditions P2; both readings in x")
+        self.returned("planner", n, next="REVISED", entry_points_changed="no")
+        r = self.cmd("record", "planner", str(n))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("reading is None: your brief names an ambiguous condition", r.stdout)
+        self.returned("planner", n, next="REVISED", reading="tester",
+                      entry_points_changed="no")
+        self.assertEqual(self.cmd("record", "planner", str(n)).returncode, 0)
+        # A revision once checks exist: whether it moved an entry point a check
+        # calls decides the tester's repair, so a left-out answer is refused.
+        for mode, nxt, extra in (("revise", "REVISED", {"direction": "store UTC"}),
+                                 ("blocked", "PLAN_REVISED",
+                                  {"blocked": "the steps listed in x"})):
+            with self.subTest(mode=mode):
+                m = self.job("planner", mode, **extra)
+                self.returned("planner", m, next=nxt, reading="none")
+                r = self.cmd("record", "planner", str(m))
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("entry_points_changed is None: acceptance checks exist",
+                              r.stdout)
+                self.returned("planner", m, next=nxt, reading="none",
+                              entry_points_changed="yes")
+                self.assertEqual(self.cmd("record", "planner", str(m)).returncode, 0)
+        # In write mode, before any check, it may be left out.
+        (self.dir / "acceptance" / "MANIFEST.md").unlink()
+        k = self.job("planner", "write")
+        self.returned("planner", k, next="FITS")
+        self.assertEqual(self.cmd("record", "planner", str(k)).returncode, 0)
+
     def test_a_token_from_another_mode_is_refused(self):
         n = self.job("planner", "blocked", blocked="the steps listed in x")
         self.returned("planner", n, next="FITS", risk="high", reading="none",

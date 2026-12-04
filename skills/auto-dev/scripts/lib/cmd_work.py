@@ -63,7 +63,11 @@ record <worker> <n>
     key of the block that is missing reads `none`. Refused as MALFORMED only
     when nothing reads as a result, the status isn't ok, blocked or failed,
     `next` is one the worker may not return (in its mode), or the planner's
-    `reading` or `entry_points_changed` is none of its values. A fixer's
+    `reading` or `entry_points_changed` is none of its values. Those two are
+    decisions and never default: left out, they read `none`, which is refused
+    (MISMATCH) for `reading` when the brief names an ambiguous condition, and
+    for `entry_points_changed` on a revision or a blocked step's decision
+    once acceptance/MANIFEST.md exists. A fixer's
     FIXED with a status other than ok is read as no fix (`next` none).
     For an ok return it reads what the worker's files settle, rather than
     checking numbers the worker returned, and records that, noting a value
@@ -1078,10 +1082,15 @@ def return_problems(worker, data, mode=None):
                                else ""))
     if worker in briefs.RESULTS:
         for key in briefs.result_keys(worker):
+            if key in PLANNER_VALUES:
+                continue  # a decision: left out is not none (decision_issues)
             if data.get(key) is None or str(data.get(key)).strip() == "":
                 data[key] = "none"
     if worker == "planner" and status == "ok":
         for key, values in PLANNER_VALUES.items():
+            if data.get(key) is None or str(data.get(key)).strip() == "":
+                data.pop(key, None)
+                continue
             raw = str(data.get(key)).strip(" `*_").lower()
             value = "none" if raw in NONE_WORDS else word(raw).lower()
             if value not in values:
@@ -1269,14 +1278,15 @@ def artifact_issues(worker, data, ad, state, n):
 def result_issues(worker, data, ad, state, n, notes):
     nxt = data.get("next")
     issues = []
-    if worker == "planner" and nxt in ("FITS", "OVERSIZED", "REVISED", "PLAN_REVISED",
-                                       "UPDATE_OLD_TEST"):
-        problems = check_file(ad / "PLAN.md")
-        issues += [f"PLAN.md: {p}" for p in problems]
-        if not problems:
-            issues += plan_result_issues(data, ad / "PLAN.md", nxt, notes)
-    elif worker == "planner":
-        data.pop("risk", None)  # SPEC_IMPOSSIBLE: no plan to read a tier from
+    if worker == "planner":
+        if nxt in ("FITS", "OVERSIZED", "REVISED", "PLAN_REVISED", "UPDATE_OLD_TEST"):
+            problems = check_file(ad / "PLAN.md")
+            issues += [f"PLAN.md: {p}" for p in problems]
+            if not problems:
+                issues += plan_result_issues(data, ad / "PLAN.md", nxt, notes)
+        else:
+            data.pop("risk", None)  # SPEC_IMPOSSIBLE: no plan to read a tier from
+        issues += decision_issues(data, ad, state, n)
     elif worker == "acceptance-tester" and nxt in ("WRITTEN", "REPAIRED"):
         # Gaps are not a disagreement: `next` re-spawns the tester for them.
         art.manifest(ad / "acceptance" / "MANIFEST.md")
@@ -1336,6 +1346,31 @@ def plan_result_issues(data, plan, nxt, notes):
         tier = "high"  # security criteria make a run high risk, whatever the line says
         notes.append("PLAN.md has Security/Compliance criteria: its tier is high")
     read_as(data, "risk", tier, notes, "PLAN.md's `Risk:` line")
+    return issues
+
+
+def decision_issues(data, ad, state, n):
+    """The planner's decisions `next` acts on, which never default to none:
+    `reading` (tester or other) when its brief carries an ambiguous condition,
+    and `entry_points_changed` (yes or no) on a revision or a blocked step's
+    decision once acceptance checks exist. Left out, it reads `none`."""
+    issued = next((b for b in state.get("briefs") or []
+                   if b["worker"] == "planner" and b["n"] == n), {})
+    sets = issued.get("sets") or {}
+    issues = []
+    ambiguous = str(sets.get("ambiguous") or "none").strip().lower() not in NONE_WORDS
+    if ambiguous and data.get("reading", "none") == "none":
+        issues.append("reading is " + repr(data.get("reading")) + ": your brief names an "
+                      "ambiguous condition, so write `tester` (its checks test the reading "
+                      "PLAN.md now says) or `other`")
+    revising = data.get("next") in ("REVISED", "PLAN_REVISED", "UPDATE_OLD_TEST")
+    if revising and (ad / "acceptance" / "MANIFEST.md").is_file() and \
+            data.get("entry_points_changed", "none") == "none":
+        issues.append("entry_points_changed is " + repr(data.get("entry_points_changed"))
+                      + ": acceptance checks exist, so write `yes` when your revision "
+                      "changes an entry point a check calls, else `no`")
+    for key in PLANNER_VALUES:
+        data.setdefault(key, "none")
     return issues
 
 
