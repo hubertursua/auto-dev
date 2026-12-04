@@ -1828,6 +1828,18 @@ class RecordTest(WorkCase):
         r = self.cmd("record", "coder", "3")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("next: BLOCKED", r.stdout)
+        # Only a `- step <n>:` line is a stopped step: `- none` is none, and
+        # the earlier spawn's list a re-spawn was handed counts for nothing.
+        self.write("blocked/coder-4.md", "- none\n")
+        self.write("blocked/coder-4.earlier.md", "- step 2: the handler can't take it\n")
+        self.returned("coder", 4, next="BUILT")
+        r = self.cmd("record", "coder", "4")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("next: BUILT", r.stdout)
+        self.returned("coder", 4, next="BLOCKED")
+        r = self.cmd("record", "coder", "4")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("coder-4.md lists no `- step <n>:` line", r.stdout)
 
     def test_a_failed_planner_return_changes_nothing(self):
         self.returned("planner", 1, status="failed", next="OVERSIZED")

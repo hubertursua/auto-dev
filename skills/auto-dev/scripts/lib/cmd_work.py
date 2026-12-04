@@ -87,8 +87,10 @@ record <worker> <n>
     write-mode `next` from PLAN.md's size check (FITS or OVERSIZED, or it is
     refused) and its `risk` from the `Risk:` line (high when PLAN.md has
     Security/Compliance criteria); the coder's BLOCKED from
-    blocked/coder-<n>.md (a BUILT whose file lists a step is BLOCKED; a
-    BLOCKED whose file lists none is refused); a lookup's OUT_OF_SCOPE from
+    blocked/coder-<n>.md, whose `- step <n>:` lines alone count (a BUILT
+    whose file lists a step is BLOCKED; a BLOCKED whose file lists none is
+    refused; a re-spawn's copy of an earlier spawn's list,
+    coder-<n>.earlier.md, counts for nothing); a lookup's OUT_OF_SCOPE from
     its answer file's first line (an answer file with nothing in it, an
     OUT_OF_SCOPE whose file doesn't start with the decline, and a decline
     with more than its line and an `ask instead:` line, or citing a
@@ -229,6 +231,8 @@ PLANNER_VALUES = {"reading": {"none", "tester", "other"},
 SPEC_PROBLEM_RE = re.compile(r"^\s*[-*]\s*(?:condition\s+(" + art.CONDITION_ID_PATTERN
                              + r")|missing)\s*:\s*(.*)$", re.IGNORECASE)
 DEVIATION_RE = re.compile(r"^\s*[-*]\s+\S")
+# A blocked step's line: `- step <n>: <why>` (in any case, its words bold or not).
+STEP_LINE_RE = re.compile(r"^\s*[-*]\s+[*_`]*step\s+\d+[*_`]*\s*:", re.IGNORECASE)
 
 
 def add_arguments(parser, name):
@@ -1347,7 +1351,7 @@ def result_issues(worker, data, ad, state, n, notes):
         issues += tester_tree_issues(state, ad, nxt, n)
     elif worker == "coder":
         listed = ad / "blocked" / f"coder-{n}.md"
-        steps = deviation_lines(listed)
+        steps = [ln for ln in deviation_lines(listed) if STEP_LINE_RE.match(ln)]
         if nxt == "BUILT" and steps:
             # A step under BLOCKED is BLOCKED, as the coder's result rule says.
             read_as(data, "next", "BLOCKED", notes, f"{listed.name}, which lists "
@@ -1355,7 +1359,8 @@ def result_issues(worker, data, ad, state, n, notes):
             nxt = "BLOCKED"
         if nxt == "BLOCKED" and not steps:
             issues.append(f"next is BLOCKED but {listed} "
-                          + ("lists no step" if listed.exists() else "does not exist")
+                          + ("lists no `- step <n>:` line" if listed.exists()
+                             else "does not exist")
                           + ": write each step you stopped there, one `- step <n>: …` "
                           "line each")
         if nxt == "BUILT" and (ad / "SPEC_EVAL.md").is_file():

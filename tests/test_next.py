@@ -2067,10 +2067,16 @@ class BuildTest(NextCase):
                          self.dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.spawned(self.next(0)), [("coder", 3)])
-        for sub in ("deviations", "blocked"):
-            self.assertEqual((self.dir / sub / "coder-3.md").read_text(),
-                             (self.dir / sub / "coder-2.md").read_text(), sub)
-        self.assertIn("coder-2.md", self.previous_issues("coder", 3))
+        self.assertEqual((self.dir / "deviations" / "coder-3.md").read_text(),
+                         (self.dir / "deviations" / "coder-2.md").read_text())
+        # The blocked steps go apart: only a step coder #3 writes itself is
+        # still stopped, so a step it finished is never read as BLOCKED.
+        self.assertFalse((self.dir / "blocked" / "coder-3.md").exists())
+        self.assertEqual((self.dir / "blocked" / "coder-3.earlier.md").read_text(),
+                         (self.dir / "blocked" / "coder-2.md").read_text())
+        issues = self.previous_issues("coder", 3)
+        self.assertIn("coder-2.md", issues)
+        self.assertIn("coder-3.earlier.md: write each one still stopped", issues)
 
     def test_a_capped_re_spawn_with_no_lists_to_carry_writes_none(self):
         self.coder_ended_with_no_result_file()
