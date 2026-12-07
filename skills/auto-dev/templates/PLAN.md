@@ -2,7 +2,7 @@
 # Plan — <task>
 
 Risk: <standard | high> — <one line: why>
-Review effort: <high | xhigh> — <one line: why the code reviewers need that depth>
+Review effort: <high | xhigh> — <one line: why the reviewer needs that depth>
 
 ## Context
 <the ask restated, links, and the research findings needed to act on it: where
@@ -30,7 +30,8 @@ PS1. <the specific control, pulled from the sources profile.md names>
 <Omit this section entirely when the task touches no sensitive path.>
 
 ## Size check
-<FITS or OVERSIZED, with one line of why. For OVERSIZED, add a `- Subsystem:` line
+<FITS or OVERSIZED, with one line of why. For a borderline FITS, add a line
+`Borderline: <what makes it borderline>`. For OVERSIZED, add a `- Subsystem:` line
 for each subsystem touched, with a rough file count, and a `- Split:` line for each
 suggested part of the task.>
 

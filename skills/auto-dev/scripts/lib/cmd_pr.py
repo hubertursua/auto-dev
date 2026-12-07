@@ -23,7 +23,18 @@ template's testing heading, the profile's `pr_body.evidence_heading`, or
    (the summary, the Assumptions to check, any section the repo's PR
    template adds and the boxes of its checklist are yours to write), or
    while its lint
-   (cmd_ship.lint_body) finds a problem. The lint also checks the evidence
+   (cmd_ship.lint_body) finds a problem. The lint's wording checks (no
+   `.auto-dev/` path, no path from this machine, nothing that looks like a
+   secret; in the evidence block, no run ID, pipeline term or evidence tier)
+   read only what the orchestrator wrote: the lines of the finished
+   description that are neither pr-body.md's, as generated, nor already on
+   the PR (by_hand, lined up in order with difflib). What the script wrote or
+   quotes (the workers', the reviews' and the user's words, test names,
+   commands and output, condition titles) is never refused; generate holds
+   its own words to the same rules (own_prose_problems: a breach is exit 2).
+   pr-body.md itself is the script's: it must still be the text generated
+   (its digest is in state.json, `phase6.generated`), else nothing is published (EDITED) and
+   `next` generates it again. The lint also checks the evidence
    the description shows from the running application (what `autodev.py app`
    recorded for each condition SPEC_EVAL.md says was exercised there): each
    such condition still has a valid observation on the tree the report
@@ -52,12 +63,17 @@ template's testing heading, the profile's `pr_body.evidence_heading`, or
    enough, whole blocks; their full output goes to that comment, which stays
    within the same limit. Only text written by hand left over the limit is
    refused.
- - Everything it posts ends with the line `<!-- auto-dev -->`, so the triager
-   knows the pipeline wrote it.
+ - Everything it posts ends with the line `<!-- auto-dev -->`, so `next`
+   knows the pipeline wrote it when it reads people's comments.
  - Then it reads the PR back and checks it names the verified commit.
- - A refusal (exit 1) is recorded in state.json as `publish_attempt`, so `next`
-   stops and shows what was wrong instead of asking to publish again (a
-   `resume` lifts that stop). gh failing before GitHub answered (signed out,
+ - A refusal (exit 1) is recorded in state.json as `publish_attempt`. `next`
+   sends a WRITE line left, a section of pr-write.md it can't place or a lint
+   refusal only the wording checks made (`own` in the attempt: all in what the
+   orchestrator wrote) back to the write step once,
+   generates an edited pr-body.md again (once per commit: edited again, it
+   stops), and otherwise stops and shows what
+   was wrong instead of asking to publish again (a `resume` lifts that
+   stop). gh failing before GitHub answered (signed out,
    offline, a 5xx) is exit 2 and is not recorded: run it again once gh works.
 
  - With `pr_review.inline_comments: true` in .auto-dev.yml, the first publish
@@ -74,13 +90,16 @@ Exit codes:
        when output was cut to fit)
     1  refused: a WRITE line is left; pr-write.md lost its mark line, or a
        heading in it is not one it was written with, or leaves a section
-       unwritten; the lint failed (evidence from the running application
-       that is missing, changed or for other code included); the title is
-       still its `<title>` placeholder; or GitHub did not take it
-    2  could not run (no state, no description generated yet, gh missing, signed
-       out or offline, or the PR could not be read back)
+       unwritten; the lint failed (in what the orchestrator wrote, or
+       evidence from the running application that is missing, changed or
+       for other code); pr-body.md is not the text generated (EDITED); the
+       title is still its `<title>` placeholder; or GitHub did not take it
+    2  could not run (no state, no description generated yet or pr-body.md
+       unreadable, gh missing, signed out or offline, or the PR could not be
+       read back)
 """
 
+import difflib
 import hashlib
 import json
 import os
@@ -90,7 +109,8 @@ from collections import Counter
 from pathlib import Path
 
 from . import artifacts as art
-from . import cmd_run, held_back, overrides
+from . import cmd_run, contract, overrides
+from . import questions as cq
 from . import state as st
 from .cmd_ship import (  # shared with the ship steps
     ARTIFACTS,
@@ -142,19 +162,20 @@ H_ACCEPTANCE, H_GATE, H_REVIEW = ("### Acceptance conditions", "### Quality gate
 H_PERSON, H_CHANGES, H_STRENGTH = ("#### Checks for a person", "#### Changes to tests",
                                    "#### Test strength")
 H_OVERRIDES, H_ASSUMPTIONS = "### Overrides by the user", "### Assumptions to check"
+H_CONTRACT = "#### Changes to the contract"
 NOT_REVIEWED = [("Not reviewed yet. This draft opened as soon as the build passed its "
                  "checks, so CI runs"),
-                ("while the verifier and the review run; this section is "
-                 "updated when they finish.")]
+                ("while the review runs; this section is updated when it "
+                 "finishes.")]
 COMMENT_HEAD = "Command output for commit"
-# The last line of every body and comment the pipeline posts: the triager
-# skips a comment that carries it.
+# The last line of every body and comment the pipeline posts: `next` skips a
+# comment that carries it when it reads people's comments (lib/pr_comments.py).
 MARKER = "<!-- auto-dev -->"
 # Around what a description quotes word for word (test names, commands, their
-# output, and what the workers wrote: the verifier's Expected line, plain words
+# output, and what the workers wrote: the coder's Expected line, plain words
 # and reasons, each check for a person, the reviews' reasons and open findings):
-# what the lint skips inside a region generate() wrote is listed at QUOTED_RE
-# in cmd_ship.
+# `pr publish` cuts output only inside a region generate() wrote (QUOTED_RE in
+# cmd_ship). The lint reads none of what generate() wrote (by_hand).
 # The opening marker ends the line before the quote, so it doesn't split the
 # list item's paragraph on GitHub.
 QUOTE_OPEN, QUOTE_CLOSE = "<!-- auto-dev:quoted -->", "  <!-- /auto-dev:quoted -->"
@@ -297,7 +318,7 @@ def generate(state, ad, sha, reviewed=True, ready=True):
     wt = state["worktree"]
     url = repo_url(wt)
     conditions = art.spec_conditions(ad / "PLAN.md")
-    # The draft opens before the verifier runs: its acceptance section says so.
+    # A description with no SPEC_EVAL.md yet: its acceptance section says so.
     ev = art.spec_eval(ad / "SPEC_EVAL.md") if reviewed or \
         (ad / "SPEC_EVAL.md").exists() else None
     verdicts = {r["#"].strip(): r for r in (ev or {}).get("rows", [])}
@@ -333,22 +354,24 @@ def generate(state, ad, sha, reviewed=True, ready=True):
     body.text(MARKER)
     text, comment = fit(body, sha)
     text, comment = clean(text, wt), clean(comment, wt)
+    # The lint no longer reads this text (by_hand), so generate holds its own
+    # words to the rules: a breach is a bug here, never published.
+    wrong = own_prose_problems(text, state, conditions, ad, wt)
+    if wrong:
+        raise Fail("the PR description generate wrote breaks its own wording rules "
+                   "outside what it quotes (a bug in auto-dev; nothing was written): "
+                   + "; ".join(wrong), CANNOT_RUN, "ERROR")
     from .cmd_ship import quoted_digests
+    # The output blocks `pr publish` may cut to fit (cut_output).
     state.setdefault("phase6", {})["quoted"] = sorted(quoted_digests(text))
+    # What this function wrote, word for word: `pr publish` lints only the
+    # lines of the finished description that are not this text (by_hand), and
+    # refuses a pr-body.md that is no longer it (read_generated).
+    state["phase6"]["generated"] = digest(text)
+    state["phase6"].pop("verbatim", None)  # what the lint skipped before 6.0
     # The evidence files the description was generated from: `pr publish`
     # refuses once they are no longer these (evidence_problems).
     state["phase6"]["evidence"] = evidence_stamp(running)
-    # What generate copies word for word outside a region, as it shows it: a
-    # checkbox's title (PLAN.md's own words, kept outside so ticking it leaves
-    # the region whole) and each gate command (a scoped check's as its report
-    # holds it, on the change's test files), as clean() left it in the text.
-    # The lint skips each one.
-    copied = {f"**{t}**" for c in conditions for t in (c["text"], c["edge"]) if t} | \
-        {f"`{cmd_run.with_args(g['command'], ())}`"
-         for g in state["settings"].get("gate", [])} | \
-        {f"`{ran}`" for ran in scoped_commands(ad, state)}
-    state["phase6"]["verbatim"] = sorted(
-        {s for s in (clean(x, wt) for x in copied) if s.strip("*`") and s in text})
     # The headings pr-write.md is written with: splice takes no others.
     state["phase6"]["slots"] = [h or PREAMBLE for h, b in split_sections(text)
                                 if WRITE_RE.search(b)]
@@ -369,16 +392,56 @@ def generate(state, ad, sha, reviewed=True, ready=True):
     return path
 
 
+def own_prose_problems(text, state, conditions, ad, wt):
+    """What the lint's wording checks (cmd_ship.wording_problems) find in the
+    words generate() writes itself: its evidence block without the regions it
+    quotes word for word (the workers', the reviews' and the user's words, test
+    names, commands and output) and without what it copies from elsewhere as
+    it stands (each condition's title and edge, each gate command and the
+    scoped form a lint report holds, the base branch's name). The rest of the
+    description is the repo's template, the WRITE lines and the ticket link."""
+    from .cmd_ship import QUOTED_RE, wording_problems
+    found = EVIDENCE_RE.search(text)
+    if not found:
+        return []
+    prose = QUOTED_RE.sub("", found.group(0))
+    copied = {f"**{t}**" for c in conditions for t in (c["text"], c["edge"]) if t} | \
+        {f"`{cmd_run.with_args(g['command'], ())}`"
+         for g in state["settings"].get("gate", [])} | \
+        {f"`{ran}`" for ran in scoped_commands(ad, state)} | \
+        {f"`{state['repo'].get('base', '')}`"}
+    for part in sorted({clean(x, wt) for x in copied}, key=len, reverse=True):
+        if part.strip("*`"):
+            prose = prose.replace(part, " ")
+    return wording_problems(prose, prose, state)
+
+
+def scoped_commands(ad, state):
+    """The command each gate check run on the change's tests ran, as its lint
+    report holds it (quality_gate shows it in place of the profile's)."""
+    out = []
+    for check in state["settings"].get("gate", []):
+        path = ad / "lint" / check.get("report", "")
+        if not path.is_file():
+            continue
+        found = art.lint_report(path)
+        if found["status"] != "skipped" and found["command"] and \
+                found["scope"].startswith(art.SCOPED_PREFIX):
+            out.append(found["command"])
+    return out
+
+
 def evidence(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows, ev, old,
              cut, running, reviewed, ready):
     """The evidence block: the same in every repo, between EVIDENCE_OPEN and
     EVIDENCE_CLOSE, under whichever heading the description gives it. `pr
-    publish` replaces it whole on a refresh (merge_live); the lint's wording
-    checks read only it (cmd_ship.lint_body)."""
+    publish` replaces it whole on a refresh (merge_live); the lint's ID, term
+    and tier checks read only what the orchestrator wrote in it (cmd_ship.lint_body)."""
     body.text(EVIDENCE_OPEN)
     body.text(H_ACCEPTANCE)
     if ev is None:
-        not_verified(body, conditions, rows, url, sha, wt)
+        not_verified(body, conditions, rows, url, sha, wt, contract_items(state, ad),
+                     question_items(state, ad))
     else:
         verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows, ev,
                  old, cut, running)
@@ -391,6 +454,9 @@ def evidence(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
         body.text(line)
     body.text("")
     overridden = overrides.summary_lines(state)
+    from .cmd_review import change_files
+    beyond = [line for _, line in overrides.beyond_items(
+        state, "the user's", live=set(change_files(state, ad)))]
     if overridden:
         body.text(H_OVERRIDES)
         body.text("The run stopped at these steps, and the user chose how it went on:")
@@ -400,18 +466,27 @@ def evidence(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
             body.text(f"- {line}")
         body.unquote(start)
         body.text("")
+    if beyond:
+        # The fixer's words, quoted the same way: its reasons may name an ID.
+        body.text("The fixer made these changes beyond the user's words, or to CI, a "
+                  "dependency or the run's settings; each is shown to the user at the gates:")
+        start = body.quote()
+        for line in beyond:
+            body.text(f"- {line}")
+        body.unquote(start)
+        body.text("")
     body.text(H_ASSUMPTIONS)
     body.text("<!-- WRITE: the unresolved assumptions from PLAN.md a reviewer should "
-              "sanity-check -->")
+              "sanity-check, and its Size check's Borderline line when it has one -->")
     body.text("")
     body.text(EVIDENCE_CLOSE)
     body.text("")
 
 
 def write_slots(text, ad, task, guidance=()):
-    """pr-write.md: the text the WRITE lines draw on (PLAN.md's Context and
-    Assumptions, the task, and the description's requirements, Quality gate and
-    Review), each line quoted so no heading in it counts, then SLOTS_MARK and
+    """pr-write.md: the text the WRITE lines draw on (PLAN.md's Context,
+    Assumptions and Size check, the task, and the description's requirements,
+    Quality gate and Review), each line quoted so no heading in it counts, then SLOTS_MARK and
     each section of the description that holds a WRITE line, as it stands but
     for the closing attribution: the orchestrator writes them without reading
     the whole description. `guidance`: the written rules for PRs the profile
@@ -431,7 +506,7 @@ def write_slots(text, ad, task, guidance=()):
         spec = art.read(ad / "PLAN.md")
     except art.ArtifactError:
         spec = ""
-    for name in ("Context", "Assumptions"):
+    for name in ("Context", "Assumptions", "Size check"):
         source(f"PLAN.md {name}", art.find_section(spec, name) if spec else None)
     source("the task", task.get("text"))
     ask = (task.get("ask") or "").strip()
@@ -456,8 +531,8 @@ def write_slots(text, ad, task, guidance=()):
 def splice_written(text, ad, slots=None):
     """The description with each section pr-write.md holds below SLOTS_MARK put
     in place of the section of the same heading (in order, when a heading
-    repeats) that still holds a WRITE line; one already written in pr-body.md
-    by hand stands. Refused (UNWRITTEN, so the
+    repeats) that holds a WRITE line (`pr publish` takes pr-body.md only as
+    generate() wrote it: read_generated). Refused (UNWRITTEN, so the
     orchestrator fixes pr-write.md) when the mark line is gone, text sits
     between it and the first heading, a heading there is not one pr-write.md
     was written with (`slots`, saved by generate), or a section still holding
@@ -543,6 +618,7 @@ SUMMARY_WRITE = ("<!-- WRITE: what changed and why, 2–4 sentences, drawn from 
                  "Context -->")
 HEADING_RE = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$")
 BOX_RE = re.compile(r"^\s*[-*] \[[ xX]\]\s+")
+BOX_MARK_RE = re.compile(r"^(\s*[-*] )\[[ xX]\]")
 COMMENT_RE = re.compile(r"<!--(.*?)-->", re.DOTALL)
 FENCE_RE = re.compile(r"^\s{0,3}(```|~~~)")
 HINT_LIMIT = 200
@@ -764,9 +840,9 @@ def cut_output(text, sha, digests):
     is, until it fits; then, if every block is cut and it is still over, the
     longest are replaced whole by the line saying they are in the output
     comment. `moved` is [(label, the block's full runs)] in the order cut, for
-    the comment. `digests` gains each rewritten region's digest, so the lint
-    still skips what it quotes. A text still over the limit comes back as far as
-    it was cut: the lint refuses it."""
+    the comment. `digests` gains each rewritten region's digest, so a later
+    cut may cut it again. A text still over the limit comes back as far as it
+    was cut: the lint refuses it."""
     trusted, moved, trimmed, whole = set(digests), [], 0, 0
     short = sha[:12]
     note = TRIMMED_NOTE.format(tail=TAIL, short=short)
@@ -985,6 +1061,10 @@ def clean(text, worktree):
 # A repaired check's test line, and the sentence under "How this was checked"
 # that goes with it: said only when a test line below says so.
 CORRECTED = "it was wrong and was corrected, so it never ran on the old code"
+# A check the coder added with a condition during the build, and one it
+# changed (lib/contract.py): what its test line says about the old code.
+ADDED_CHECK = "it never ran on the old code"
+CHANGED_CHECK = "changed during the build, see _Changes to tests_"
 CORRECTED_LATER = ("A test later found wrong was corrected by a separate step and is "
                    "marked as corrected below.")
 
@@ -1015,7 +1095,7 @@ def repaired(check):
 
 def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows, ev, old,
              cut, running=None):
-    """The acceptance section once the verifier has run: each condition's
+    """The acceptance section once the coder has verified: each condition's
     verdict, the checks written before the code, what was seen in the running
     application (`running`, from running_evidence), and the tests' changes."""
     checked = [r for r in rows if r["#"].strip() in verdicts]
@@ -1024,8 +1104,19 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
         "Verdict", "").strip().lower() == "manual"]
     person = person_checks(manual, na_rows, ev, conditions)
     unseen = not_running_list(conditions, verdicts, waived)
-    for line in acceptance_summary(state, conditions, verdicts, ev, person, unseen):
+    # The contract's changes, from the diff against the sealed copy
+    # (lib/contract.py), as the gates show them: the check files changed,
+    # removed or added under Changes to tests and beside each check, a
+    # condition added or changed beside it.
+    diff = contract_items(state, ad)
+    changes = [i for i in diff if i["kind"] in contract.FILE_KINDS]
+    excused = [r for r in ev["integrity"] if contract.excuses(r, diff)]
+    for line in acceptance_summary(state, conditions, verdicts, ev, person, unseen,
+                                   changes, excused):
         body.text(line)
+    if diff:
+        body.text(f"- **Changes to the contract:** {plural(len(diff), 'change')} since the "
+                  "tests were written, each listed with its reason in the details")
     body.text("")
     body.text(DETAILS_OUTER.format(what="how each requirement was checked, with the "
                                    "tests and their output"))
@@ -1041,14 +1132,20 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
                   "tests for new behavior")
         body.text("failed. They were committed on their own before the code. The agent "
                   "writing the")
-        body.text("code could not change them and had to make them pass as written.")
+        if any(i["kind"] != contract.FILE_ADDED for i in changes):
+            body.text("code had to make them pass; test files holding them were changed "
+                      "during the build,")
+            body.text("each shown with its reason under _Changes to tests_.")
+        else:
+            body.text("code could not change them and had to make them pass as written.")
+        if any(i["kind"] == contract.FILE_ADDED for i in diff):
+            body.text("A requirement added during the build has a test added with it, which "
+                      "never ran")
+            body.text("on the old code; each is marked so below.")
         shown = {c["id"] for c in conditions if (verdicts.get(c["id"]) or {}).get(
             "Verdict", "").strip().lower() != "manual"}
         if any(repaired(r) for r in rows if r["#"].strip() in shown):
             body.text(CORRECTED_LATER)
-        if any(art.after_build(r) for r in rows if r["#"].strip() in shown):
-            for line in ADDED_LATER:
-                body.text(line)
         if fixed_checks(state):
             body.text(CHANGED_FOR_USER)
         body.text(f"Checked at commit {sha}: every result below was produced on this code.")
@@ -1069,7 +1166,8 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
             continue
         condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha,
                         (running or {}).get(cond["id"]), cond["id"] in waived,
-                        (state.get("settings") or {}).get(APP_OUTPUT) is not False)
+                        (state.get("settings") or {}).get(APP_OUTPUT) is not False,
+                        diff)
     body.text("")
     body.text(H_PERSON)
     if person:
@@ -1085,11 +1183,12 @@ def verified(body, state, ad, wt, url, sha, conditions, verdicts, rows, na_rows,
         for line in unseen:
             body.text(line)
         body.text("")
+    contract_section(body, diff, question_items(state, ad))
     body.text(H_CHANGES)
-    quoted_lines(body, test_changes(ev, url, sha, cut, wt))
+    quoted_lines(body, test_changes(ev, url, sha, cut, wt, changes, excused))
     body.text("")
     body.text(H_STRENGTH)
-    quoted_lines(body, test_strength(ev, state) + held_back.pr_lines(state))
+    quoted_lines(body, test_strength(ev, state))
     body.text("")
     if ev["behavior_changes"]:
         body.text(BEHAVIOR_CHANGES_HEADING)
@@ -1113,9 +1212,12 @@ def plural(n, word):
     return f"{n} {word}" + ("" if n == 1 else "s")
 
 
-def acceptance_summary(state, conditions, verdicts, ev, person, unseen):
+def acceptance_summary(state, conditions, verdicts, ev, person, unseen, changes=(),
+                       excused=()):
     """The lines shown above the folded details: counts only, so nothing a
-    worker wrote is in them."""
+    worker wrote is in them. `changes`: the checks changed or removed during
+    the build, which count among the changes to tests in place of the audit's
+    findings on them (`excused`)."""
     tally = Counter((verdicts.get(c["id"]) or {}).get("Verdict", "unmet").strip().lower()
                     for c in conditions)
     parts = [f"{tally['met']} of {len(conditions)} met"]
@@ -1134,8 +1236,9 @@ def acceptance_summary(state, conditions, verdicts, ev, person, unseen):
     if shown:
         lines.append("- **Not verified against the running system:** "
                      + plural(shown, "requirement") + ", each with the reason in the details")
-    flagged = len(ev["integrity"])
-    unjustified = sum(1 for r in ev["integrity"]
+    integrity = [r for r in ev["integrity"] if r not in excused]
+    flagged = len(integrity) + len(changes)
+    unjustified = sum(1 for r in integrity
                       if r.get("Judgment", "").strip().lower() != "justified")
     lines.append("- **Changes to tests:** " + (
         "none" if not flagged else plural(flagged, "change") + " to look at"
@@ -1152,16 +1255,67 @@ def acceptance_summary(state, conditions, verdicts, ev, person, unseen):
     return lines
 
 
-def not_verified(body, conditions, rows, url, sha, wt):
-    """The draft's acceptance section: the verifier runs on the draft, so each
-    condition is listed unchecked, with the tests committed for it."""
+def contract_items(state, ad):
+    """The contract's changes since the seal, with their reasons
+    (lib/contract.py); a comparison that can't be read is exit 2, never no
+    change."""
+    try:
+        return contract.with_reasons(state, ad)
+    except contract.ContractError as exc:
+        raise Fail(f"cannot compare the contract with the sealed copy: {exc}",
+                   CANNOT_RUN, "ERROR") from None
+
+
+def question_items(state, ad):
+    """The questions on the contract (lib/questions.py); a PLAN.md that can't
+    be read is exit 2, never no question."""
+    try:
+        return cq.items(state, ad)
+    except contract.ContractError as exc:
+        raise Fail(f"cannot read the questions on the contract: {exc}",
+                   CANNOT_RUN, "ERROR") from None
+
+
+def contract_section(body, items, asked=()):
+    """Changes to the contract: every change the gates list, each with its
+    reasons and its changed lines (bounded), in the workers' own words, so
+    inside a quoted region; then each question on it the run left for the
+    user (lib/questions.py), with what they answered."""
+    body.text(H_CONTRACT)
+    if asked:
+        body.text("Questions on the requirements, built as stated and left for the user "
+                  "to decide:")
+        quoted_lines(body, [f"- {cq.pr_line(q)}" for q in asked])
+        body.text("")
+    if not items:
+        body.text("None: the requirements and their tests are as they were before the "
+                  "code was written." if not asked else
+                  "No change: the requirements and their tests are as they were before "
+                  "the code was written.")
+        body.text("")
+        return
+    lines = []
+    for i in items:
+        lines.append(f"- {contract.describe(i)}{contract.because(i)}")
+        shown, hidden = contract.bounded(i)
+        if shown:
+            lines += ["", "  ```diff"] + [f"  {h}" for h in shown] + (
+                [f"  … {hidden} more changed lines"] if hidden else []) + ["  ```", ""]
+    quoted_lines(body, lines)
+    body.text("")
+
+
+def not_verified(body, conditions, rows, url, sha, wt, items=(), asked=()):
+    """The acceptance section with no SPEC_EVAL.md yet: each
+    condition is listed unchecked, with the tests committed for it, and the
+    contract's changes since the seal."""
     body.text(f"- **Requirements:** {plural(len(conditions), 'requirement')}, not verified "
               "yet; the details list the tests written for each")
     body.text("")
     body.text(DETAILS_OUTER.format(what="the tests written for each requirement"))
     body.text("")
     body.text(f"{NOT_VERIFIED_YET} were written and committed before")
-    body.text("the code; the verifier runs them on this draft while CI runs, and this "
+    body.text("the code; the results of running them are not written yet, and this "
               "section is")
     body.text(f"updated with its results. Checked at commit {sha}: the quality gate "
               "below ran on this code.")
@@ -1173,30 +1327,25 @@ def not_verified(body, conditions, rows, url, sha, wt):
             cell = check["Check (path :: test name)"]
             path = art.check_path(cell) or ""
             name = cell.split("::", 1)[-1].strip().strip('"')
-            body.text(f"  {test_lead(check)}: [`{path}` › {name}]"
+            body.text(f"  Test written before the code: [`{path}` › {name}]"
                       f"({link(url, sha, path, test_line(wt, path, name))})")
         body.unquote(start)
     body.text("")
+    contract_section(body, list(items), list(asked))
     for heading in (H_PERSON, H_CHANGES, H_STRENGTH):
         body.text(heading)
-        body.text("Not checked yet: the verifier's results fill this in.")
+        body.text("Not checked yet: the coder's results fill this in.")
         body.text("")
     body.text(DETAILS_OUTER_CLOSE)
     body.text("")
 
 
-def test_lead(check):
-    """How a test line starts: a check written once the running application
-    showed a fault never reads as written before the code."""
-    return AFTER_BUILD_LEAD if art.after_build(check) else "Test written before the code"
-
-
 def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha, running=None,
-                    waived=False, show_output=True):
+                    waived=False, show_output=True, diff=()):
     checks = [r for r in rows if r["#"].strip() == cond["id"]]
     plain = (row or {}).get("In plain words", "").strip() if row else ""
-    # The verifier's own words (`In plain words`) go inside the quoted region:
-    # they may name a condition ID, and the lint would refuse them there.
+    # The coder's own words (`In plain words`) go inside the quoted region,
+    # quoted as it wrote them.
     if verdict == "met":
         body.text(f"- [x] **{cond['text']}**")
         start = body.quote()
@@ -1209,6 +1358,18 @@ def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha, running=No
         body.text(f"  {plain or 'see the output below'}")
     if row:
         body.text(f"  {level_line(cond, row, waived)}")
+    # The workers' own words, inside the quoted region: a condition added or
+    # changed during the build says why, and what it read before.
+    mine = next((i for i in diff if i["kind"] in (contract.CONDITION_ADDED,
+                                                   contract.CONDITION_CHANGED)
+                 and i["id"] == cond["id"]), None)
+    if mine is not None:
+        why = contract.because(mine)[3:]
+        if mine["kind"] == contract.CONDITION_ADDED:
+            body.text(f"  Added during the build: {why}")
+        else:
+            was = mine["old"].splitlines()[0] if mine["old"] else ""
+            body.text(f"  Changed during the build: {why}. It read: {was}")
     base_run = parse_runs(art.condition_path(ad / "acceptance" / "base-run", cond["id"], ".txt"))
     for check in checks:
         cell = check["Check (path :: test name)"]
@@ -1216,16 +1377,20 @@ def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha, running=No
         name = cell.split("::", 1)[-1].strip().strip('"')
         line = test_line(wt, path, name)
         base = check.get("Base run", "").strip()
-        if repaired(check):
+        lead = "Test written before the code"
+        if any(i["kind"] == contract.FILE_ADDED and i["path"] == path for i in diff):
+            lead, old = "Test added during the build", ADDED_CHECK
+        elif repaired(check):
             old = CORRECTED
-        elif art.after_build(check):
-            old = base  # `failed on the built code: <reason>`, as MANIFEST.md has it
         elif check.get("Kind", "").strip() == "pass-to-pass":
             old = "old code: passed: it guards behavior that must not change"
         else:
             old = f"old code: {base}"
+        if any(i["kind"] in (contract.FILE_CHANGED, contract.FILE_MOVED)
+               and path in (i["path"], i.get("to")) for i in diff):
+            old += f"; {CHANGED_CHECK}"
         now = "passes" if verdict == "met" else "see below"
-        body.text(f"  {test_lead(check)}: [`{path}` › {name}]"
+        body.text(f"  {lead}: [`{path}` › {name}]"
                   f"({link(url, sha, path, line)}) — {old} · now: {now}")
     runs = []
     if base_run and base_run[0].get("Command") and not base_run[0]["Command"].startswith(
@@ -1235,11 +1400,6 @@ def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha, running=No
         output = [ln for ln in base_run[0].get("Output", []) if any(n in ln for n in names)]
         runs.append((f"On the old code, ran `{base_run[0]['Command']}`:",
                      output or base_run[0].get("Output", [])[-TAIL:]))
-    for later in base_run[1:]:
-        # A check written after the build: its run on the code as built then.
-        if art.BUILT_FAIL in later.get("Result", "") and later.get("Command"):
-            runs.append((f"On the code as built, ran `{later['Command']}` before the fix:",
-                         later.get("Output", [])[-TAIL:]))
     runs_now = parse_runs(art.condition_path(ad / "evidence", cond["id"], ".txt"))
     for i, evidence in enumerate(runs_now):
         lead = "Now, ran" if i == 0 else "Also ran"
@@ -1257,26 +1417,17 @@ def condition_entry(body, cond, row, verdict, rows, ad, wt, url, sha, running=No
 
 NOT_RUNNING_LEAD = "**Not verified against the running system.**"
 # The list beside the checks for a person: each condition marked so, with the
-# verifier's reason. The condition's own line says the level and points here.
+# coder's reason. The condition's own line says the level and points here.
 NOT_RUNNING_HEADING = "#### Not verified against the running system"
 NOT_RUNNING_INTRO = (
     "Nobody started the built application and used it for these requirements: what is",
     "said about them above rests on tests, or on nothing where it says so. Each says why:")
 NOT_RUNNING_POINTER = "(why is in the list under that heading below)"
-# Shown only when the verifier's probes on the old code found one.
+# Shown only when the coder's probes on the old code found one.
 BEHAVIOR_CHANGES_HEADING = "#### Behavior changes to confirm"
 BEHAVIOR_CHANGES_LEAD = (
     "The same command was run on the old code and on this change, and what it showed",
     "differs in a way no requirement above asks for. Confirm each is intended:")
-# A check the acceptance tester wrote once the running application showed a
-# fault (agents/acceptance-tester.md, fault mode), and the sentences under
-# "How this was checked" that go with it.
-AFTER_BUILD_LEAD = ("Test written after the build, for a fault seen in the running "
-                    "application")
-ADDED_LATER = (
-    "A test marked as written after the build was added when the running application",
-    "showed a fault the earlier tests missed: it was run on the code as built, where it",
-    "failed, and committed on its own before the fix.")
 # What a condition's block shows of its runs against the running application.
 RUNNING_SHOWN = 3     # the latest runs on this code, per condition
 RUNNING_WIDTH = 400   # characters of one output line
@@ -1299,8 +1450,8 @@ WAIVED_WHY = ("the evidence recorded for that run was missing, changed or for ot
 def level_found(cond, row, waived=False):
     """(the line that states the level condition `cond` was checked at, the
     reason it counts as not verified against the running system or None),
-    from the verifier's Level cell. The level is stated for every condition,
-    and nothing is filled in for the verifier: a cell that says the level was
+    from the coder's Level cell. The level is stated for every condition,
+    and nothing is filled in for the coder: a cell that says the level was
     not reached reads as not verified, and so does a cell that names no level.
     A report from before the column existed says the level was not recorded.
     `waived`: the cell says the running app was used, and the user published
@@ -1339,30 +1490,31 @@ def unverified(state, ad):
     """The conditions SPEC_EVAL.md says were exercised in the running app that
     the user chose to publish without that evidence: a sign-off at the
     evidence stop (cmd_next.evidence_stop), for the report on the tree it was
-    given for and the verifier result it was given on. A report written since
-    (another tree, or a later verifier result on the same one) is held to its
+    given for and the coder result it was given on. A report written since
+    (another tree, or a later coder result on the same one) is held to its
     evidence again."""
     tree = report_tree(ad)
-    latest = latest_verifier(state)
+    latest = latest_coder(state)
     waived = set()
     for o in (state or {}).get("overrides") or []:
         signoff = (o.get("stop") or {}).get("signoff") or {}
         if o.get("choice") == "signoff" and o["stop"].get("kind") == "evidence" and tree \
-                and signoff.get("tree") == tree and signoff.get("verifier", latest) == latest:
+                and signoff.get("tree") == tree and signoff.get("coder", latest) == latest:
             waived |= {art.condition_id(str(cid)) for cid in signoff.get("unverified") or []}
     return waived
 
 
-def latest_verifier(state):
-    """The seq of the latest verifier result the run reads (0: none)."""
+def latest_coder(state):
+    """The seq of the latest coder result the run reads (0: none): the coder
+    writes SPEC_EVAL.md."""
     return max([e.get("seq", 0) for e in (state or {}).get("log") or []
-                if e.get("worker") == "verifier" and not e.get("aside")
+                if e.get("worker") == "coder" and not e.get("aside")
                 and e.get("status") == "ok"] + [0])
 
 
 def not_running_list(conditions, verdicts, waived=()):
     """One item per condition a tool checked that the report marks as not
-    verified against the running system: its title, and the verifier's reason
+    verified against the running system: its title, and the coder's reason
     (its own words, so quoted). Each fact is said once: the level under the
     condition, the reason here."""
     lines = []
@@ -1595,7 +1747,7 @@ def parse_runs(path):
 
 
 def person_checks(manual, na_rows, ev, conditions):
-    """The checks a person makes. What the verifier and the acceptance tester
+    """The checks a person makes. What the coder and the acceptance tester
     wrote (the steps, why no check can drive it, the proxy run instead) is
     quoted: it may name a condition ID or a .auto-dev/ path. The checkbox stays
     outside the region, so ticking it on GitHub doesn't unquote the rest."""
@@ -1627,9 +1779,10 @@ def person_checks(manual, na_rows, ev, conditions):
 
 
 def quoted_lines(body, lines):
-    """Lines that carry the verifier's own words (its reasons, which may name a
+    """Lines that carry the coder's own words (its reasons, which may name a
     condition or finding ID), inside a quoted region. The marker gets its own
-    line: on the heading above, it would hide the heading from the lint."""
+    line: on the heading above, it would hide the heading from the lint's
+    strict-heading check."""
     if not lines:
         return
     body.text(QUOTE_OPEN)
@@ -1638,12 +1791,40 @@ def quoted_lines(body, lines):
     body.text(QUOTE_CLOSE)
 
 
-def test_changes(ev, url, sha, cut, wt):
-    if not ev["integrity"]:
+def test_changes(ev, url, sha, cut, wt, changes=(), excused=()):
+    """Changes to tests: each acceptance check file changed, removed or added
+    during the build (`changes`, from the diff against the approved
+    contract), with its reason and its changed lines (bounded), then the
+    audit's findings, less those on such a file (`excused`)."""
+    rows = [r for r in ev["integrity"] if r not in excused]
+    if not rows and not changes:
         return [("No existing test was deleted, skipped or weakened, and every new test "
                 "checks something.")]
     lines = []
-    for row in ev["integrity"]:
+    for change in changes:
+        path = change.get("to") or change["path"]
+        removed = change["kind"] in (contract.FILE_REMOVED, contract.FILE_MISSING)
+        target = link(url, cut if removed else sha, path)
+        # The same reasons, flag and lines the contract section shows.
+        reasons = change.get("reasons") or []
+        why = ("because " + contract.said(reasons) if reasons and not change.get("again")
+               else contract.because(change)[len(" — "):])
+        tests = ("a file of tests" if change.get("check", True)
+                 else "a file written with the tests")
+        what = {contract.FILE_CHANGED: f"{tests} written before the code, changed "
+                                       "during the build",
+                contract.FILE_REMOVED: f"{tests} written before the code, removed "
+                                       "during the build",
+                contract.FILE_MOVED: f"{tests} written before the code, moved here "
+                                     f"from `{change['path']}` during the build",
+                contract.FILE_MISSING: "a file of tests MANIFEST.md names, missing",
+                contract.FILE_ADDED: f"{tests} added during the build"}[change["kind"]]
+        lines.append(f"- [`{path}`]({target}): {what} — {why}")
+        shown, hidden = contract.bounded(change)
+        if shown:
+            lines += ["", "  ```diff"] + [f"  {h}" for h in shown] + (
+                [f"  … {hidden} more changed lines"] if hidden else []) + ["  ```", ""]
+    for row in rows:
         loc = row.get("Location", "").strip("` ")
         path, _, line = loc.partition(":")
         old = line.startswith("-")
@@ -1661,8 +1842,8 @@ def test_strength(ev, state):
     if not st.mutation_cap(state) or "off" in line.split(":")[0]:
         return ["Not run: the check was off."]
     if line.lower().startswith("not run"):
-        # The verifier's own reason (the reviewer still out, a cold run too
-        # slow), unless it names something the description may not.
+        # The coder's own reason (a cold run too slow), unless it names
+        # something the description may not.
         reason = re.split(r"[:—]", line, maxsplit=1)[-1].strip(" .") if \
             re.search(r"[:—]", line) else ""
         if reason and not re.search(r"\.auto-dev/|`|\b[CMS]\d+\b", reason):
@@ -1696,22 +1877,8 @@ def mutation_counts(ev):
     return caught + counts.get("survived", 0), caught
 
 
-def scoped_commands(ad, state):
-    """The command each gate check run on the change's tests ran, as its lint
-    report holds it (quality_gate shows it in place of the profile's)."""
-    out = []
-    for check in state["settings"].get("gate", []):
-        path = ad / "lint" / check.get("report", "")
-        if not path.is_file():
-            continue
-        found = art.lint_report(path)
-        if found["status"] != "skipped" and found["command"] and \
-                found["scope"].startswith(art.SCOPED_PREFIX):
-            out.append(found["command"])
-    return out
-
-
 def quality_gate(body, ad, state):
+    base_signed = overrides.base_same(state)
     for check in state["settings"].get("gate", []):
         path = ad / "lint" / check.get("report", "")
         text = path.read_text(encoding="utf-8") if path.is_file() else ""
@@ -1722,6 +1889,8 @@ def quality_gate(body, ad, state):
             body.text(f"- `{command}`: not run before the push; CI runs it")
             continue
         status = "passed" if found["status"] == "pass" else "failed"
+        if status == "failed" and check.get("report") in base_signed:
+            status = f"failed ({overrides.base_label(state)})"
         ran = command
         if found["scope"].startswith(art.SCOPED_PREFIX) and found["command"]:
             ran = found["command"]  # its scoped form, on the change's tests
@@ -1758,16 +1927,15 @@ def review_lines(ad, state, ready=True):
             out.append(f"- {label}: not run")
             continue
         head = art.header_line(text, "**Overall confidence")
-        if name == "CODE_REVIEW.md":  # one reviewer, or the panel of three
-            solo = re.search(r"reviewers finished:\s*\d+/1\b", head)
-            label += " (one reviewer)" if solo else " (3 independent reviewers)"
+        if name == "CODE_REVIEW.md":
+            label += " (one reviewer)"
         level = re.search(r"Overall confidence:\s*([A-Za-z]+)", head)
         reason = head.split("—", 1)[-1].strip() if "—" in head else ""
         counts = re.search(r"Must-fix:\s*(\d+) open · (\d+) fixed", text)
         opened, fixed = (counts.groups() if counts else ("0", "0"))
         total = int(opened) + int(fixed)
         # The reviewers' words (the confidence reason, each open finding) are
-        # quoted: they may name a finding ID, which the lint refuses elsewhere.
+        # quoted, as they wrote them: they may name a finding ID.
         problems = "problem" if total == 1 else "problems"
         lead = f"{reason}. " if reason else ""
         out += [f"- {label} — confidence {level.group(1) if level else 'unknown'}: "
@@ -1831,8 +1999,8 @@ def open_findings(text, ready=True):
     for _, rows in art.tables(art.find_section(text, "Must-fix") or
                               art.find_section(text, "Findings") or ""):
         for row in rows:
-            if row.get("Status", "").strip().lower().startswith("open") and (
-                    "Verdict" not in row or row["Verdict"].strip().lower() == "must-fix"):
+            if art.is_open(row.get("Status", "")) and (
+                    "Verdict" not in row or art.cell_word(row["Verdict"]) == "must-fix"):
                 fid = row.get("ID", "").strip()
                 where = row.get("Location", "").strip()
                 what = plain_words(text, fid) or row.get("Finding", "").strip()
@@ -1912,15 +2080,18 @@ def publish(args):
         raise
 
 
-def note_attempt(args, state, token, problems):
-    """Record a refused publish, for `next` (it stops on it)."""
+def note_attempt(args, state, token, problems, own=False):
+    """Record a refused publish, for `next`. `own`: every problem is in what
+    the orchestrator wrote (the lint's wording checks), so `next` sends it back
+    to the write step once; any other refusal stops."""
     state.setdefault("phase6", {})["publish_attempt"] = {
-        "result": token.lower(), "problems": problems, "seq": st.seq(state)}
+        "result": token.lower(), "problems": problems, "seq": st.seq(state),
+        **({"own": True} if own else {})}
     st.save(args.dir, state)
 
 
 def publish_body(args, state):
-    from .cmd_ship import lint_body
+    from .cmd_ship import lint_parts
     p6 = state.setdefault("phase6", {})
     wt, ad = state["worktree"], Path(state["artifact_dir"])
     sha, body = p6.get("verified_sha"), p6.get("body") or {}
@@ -1928,7 +2099,8 @@ def publish_body(args, state):
         raise Fail("no description generated for the verified commit: run "
                    "`autodev.py next`", CANNOT_RUN, "ERROR")
     path = Path(body["path"])
-    text = splice_written(path.read_text(encoding="utf-8"), ad, p6.get("slots"))
+    generated = read_generated(state, path)
+    text = splice_written(generated, ad, p6.get("slots"))
     pr = p6.get("pr") or existing_pr(wt, state["branch"])
     live = ""
     if pr:
@@ -1945,14 +2117,18 @@ def publish_body(args, state):
         raise Fail(f"{where} still holds a `<!-- WRITE: ... -->` line: replace each one "
                    "(the summary, the Assumptions to check, a section or checklist the repo's PR "
                    "template adds) first", FAILED, "UNWRITTEN")
+    # Only what the orchestrator wrote is held to the lint's wording checks:
+    # not what generate() wrote, nor what the PR already shows.
+    own = by_hand(text, generated, live)
     # The sections written since generate() fit it can take it over the limit:
     # cut the output it quotes, and trust the regions the cut rewrote.
     text, moved, digests, (trimmed, whole) = cut_output(text, sha, p6.get("quoted", []))
     p6["quoted"] = sorted(digests)
     # Once the PR has a description, its checklist is the live one: edits stand.
-    problems = lint_body(text, state, checklist=not live.strip())
+    form, wording = lint_parts(text, state, checklist=not live.strip(), own=own)
+    problems = form + wording
     if problems:
-        note_attempt(args, state, "PROBLEMS", problems)
+        note_attempt(args, state, "PROBLEMS", problems, own=not form)
         emit(args.json, "PROBLEMS", f"{len(problems)} problem(s); nothing published",
              problem=problems)
         return FAILED
@@ -2013,6 +2189,65 @@ def publish_body(args, state):
     emit(args.json, "PUBLISHED", f"PR #{pr}", url=live.get("url", ""), commit=sha,
          inline_comments=inline, output_cut=cut)
     return 0
+
+
+def read_generated(state, path):
+    """pr-body.md as generate() wrote it. Refused (EDITED, which `next` answers
+    by generating it again) once it is no longer that text, or with no digest
+    of it in state.json (a description generated before 6.0): the orchestrator
+    writes only pr-write.md, and an edit of the script's own text is never
+    published, linted or not. Could not run (exit 2) when it can't be read."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise Fail(f"could not read the generated PR description {path}: {exc}. Run "
+                   "`autodev.py next`, which generates it again", CANNOT_RUN,
+                   "ERROR") from None
+    if digest(text) != (state.get("phase6") or {}).get("generated"):
+        raise Fail(f"{path} is not the description `next` generated (it was edited, or "
+                   "generated by an older version): nothing was published. Run "
+                   f"`autodev.py next`, which generates it again; write only in "
+                   f"{Path(path).parent / WRITE_FILE}", FAILED, "EDITED")
+    return text
+
+
+def body_edited(state, path):
+    """Whether the description generated last is not pr-body.md as it stands
+    (read_generated would refuse it): `next` generates it again."""
+    try:
+        read_generated(state, path)
+    except Fail:
+        return True
+    return False
+
+
+def by_hand(text, generated, live=""):
+    """(everywhere, inside the evidence block): the lines of `text`, the
+    finished description, that are neither generate()'s (`generated`) nor the
+    live description's (`live`, already on the PR), each joined by newlines:
+    what the orchestrator wrote in pr-write.md, which the lint's wording
+    checks read (cmd_ship.lint_body). A line counts as generated or live only
+    where it lines up with that text, in order (difflib), so a generated line
+    the orchestrator edited, or copied into a section of its own, is its own;
+    a box ticked or unticked is no edit (a checklist item keeps its words)."""
+    lines = text.split("\n")
+    mine = [True] * len(lines)
+
+    def boxes_open(part):
+        return [BOX_MARK_RE.sub(r"\1[ ]", ln) for ln in part.split("\n")]
+    shown = boxes_open(text)
+    for other in (generated, live):
+        if not other:
+            continue
+        matcher = difflib.SequenceMatcher(None, boxes_open(other), shown, autojunk=False)
+        for match in matcher.get_matching_blocks():
+            mine[match.b:match.b + match.size] = [False] * match.size
+    found = EVIDENCE_RE.search(text)
+    first = text.count("\n", 0, found.start()) if found else len(lines)
+    last = text.count("\n", 0, found.end()) if found else -1
+    return ("\n".join(ln for ln, m in zip(lines, mine) if m),
+            "\n".join(ln for i, (ln, m) in enumerate(zip(lines, mine))
+                      if m and first <= i <= last))
 
 
 # ---------------------------------------------------------------- inline findings

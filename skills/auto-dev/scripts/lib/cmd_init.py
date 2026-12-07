@@ -24,8 +24,10 @@ verbatim as its task (without it, the planner gets --ask, else --task).
 `--note` records a decision in the new run's WORK_LOG.md (repeatable), as
 `autodev.py note` would. `--profile-origin` names a JSON file saying where the
 profile came from, `{"kind": "saved", "path": <saved file>, "dropped":
-[{"n": <check number>, "command": <command>}], "kept": [same]}` (the checks
-the user left out or kept at the gate-check question), `{"kind": "draft"}` or
+[{"n": <check number>, "command": <command>}], "kept": [same], "lookups":
+[{"result": <the lookup's next>, "seconds": <n>}]}` (the checks the user left
+out or kept at the gate-check question, and setup's lookups, for
+metrics.json), `{"kind": "draft"}` or
 `{"kind": "override"}`; it is kept as `.auto-dev/profile-origin.json`, so a
 failed setup is retried from the same profile (for kind `draft`, `--profile`
 is kept as `.auto-dev/profile.yml`, the file to fix).
@@ -103,7 +105,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import held_back, recipe
+from . import recipe
 from . import state as st
 from .output import CANNOT_RUN, Fail, emit
 from .proc import CommandError, git, run
@@ -246,7 +248,8 @@ def existing_run(worktree, args, adopted=False):
         raise Fail(f"slug {args.slug} is already used by another run ({other}); "
                    "pick another slug")
     if not adopted and worktree.exists():
-        raise Fail(f"{worktree} already exists and holds no 4.x run; pick another "
+        raise Fail(f"{worktree} already exists and holds no run this auto-dev can "
+                   "continue; pick another "
                    "slug, or remove it")
     return None
 
@@ -280,8 +283,8 @@ def adopt(repo, current, config, args, base, prefix):
     end up in the PR unchecked."""
     worktree = Path(repo)
     if (worktree / ".auto-dev").exists():
-        raise Fail(f"{worktree / '.auto-dev'} exists but holds no 4.x run; remove "
-                   "it, then run init again")
+        raise Fail(f"{worktree / '.auto-dev'} exists but holds no run this auto-dev "
+                   "can continue; remove it, then run init again")
     dirty = git(repo, "status", "--porcelain", "--untracked-files=all").strip()
     if dirty:
         raise Fail(f"{worktree} has uncommitted changes; commit or stash them, then "
@@ -425,8 +428,8 @@ def create_run(repo, worktree, branch, config, args, base, prefix, seed_from=Non
         # false: the PR description shows no command line and no output of the
         # running app, only the way, the expectation and the exit code.
         "publish_app_output": config.get("publish_app_output", True) is not False,
-        # An experiment, off unless set to true (lib/held_back.py).
-        held_back.SETTING: config.get(held_back.SETTING) is True,
+        # false: every follow-up job goes to a fresh spawn (6.0; cmd_next FOLLOW_UPS).
+        "continue_workers": config.get("continue_workers", True) is not False,
         # Globs the risk re-check treats as sensitive (5.1); [] when none.
         "sensitive_paths": list(config.get("sensitive_paths") or []),
         # How to run the app (5.2): the recipe, `none` (turned off), or None.
@@ -449,7 +452,6 @@ def create_run(repo, worktree, branch, config, args, base, prefix, seed_from=Non
         repo_info["default_branch"] = args.default_branch
     state = st.new_state(task, repo_info, worktree, branch, settings,
                          config.get("iteration_budget", DEFAULTS["iteration_budget"]))
-    held_back.sweep(state)  # an earlier run in this worktree's place left its own
     st.set_phase(state, 1, "in-progress")
     if missing:
         st.add_note(state, "worktree_files not found in the main checkout: "
@@ -679,7 +681,7 @@ def security_line(docs, missing_docs, config, args):
 def render_profile(state, config, args, seeded, missing, missing_docs=()):
     s, repo = state["settings"], state["repo"]
     standard = min(s["mutation_standard_max"], s["mutation_max"])
-    mutation = (f"{s['mutation_max']} mutants in all, kept across the verifier's passes"
+    mutation = (f"{s['mutation_max']} mutants in all, kept across the coder's verifications"
                 + (f" ({standard} on a standard-risk run)" if standard else
                    " (off on a standard-risk run: `mutation.standard_max: 0`)")
                 if s["mutation_max"] else "off (`mutation.max: 0`)")
@@ -709,9 +711,6 @@ def render_profile(state, config, args, seeded, missing, missing_docs=()):
         "- **App output in the PR:** " + ("shown" if s["publish_app_output"] else
                                               "not shown — `publish_app_output: false`"),
         *pr_lines(s, worktree_of(state)),
-        # Only on a run that holds checks back: every worker reads this file.
-        *([f"- **Held-back checks:** {held_back.profile_line(config)}"]
-          if config.get(held_back.SETTING) is True else []),
         f"- **Sensitive paths:** {sensitive_paths_text(s)}",
         f"- **`.auto-dev.yml`:** {override}",
         f"- **Post-plan gate:** {'on — gates.post_plan' if s['post_plan_gate'] else 'off'}",

@@ -3,14 +3,16 @@
 The acceptance tester writes its checks as ordinary test files and `next`
 commits them as their own commit before the build (`autodev.py
 commit-tests`). A repair, or a fix the user asked for, is committed the same
-way, as a later tests commit. Every line a tests commit added is protected:
+way, as a later tests commit. Every line a tests commit added is guarded:
 for each file, the last tests commit that touched it is its reference, and
-`git blame` at that commit says which of its lines a tests commit wrote. The
-working tree may add lines around them but never change or remove one.
+`git blame` at that commit says which of its lines a tests commit wrote. A
+line the working tree changed or removed there is reported: the seal is
+visible, not locked.
 
-Shared by `check-tests.py --tests-commit` and `autodev.py record` (which
-refuses a coder return that broke one). Language-blind: it reads
-plain line diffs.
+Shared by `check-tests.py --tests-commit` (which reports each one) and
+`autodev.py commit` (which refuses a changed line before the contract is
+sealed; after it, lib/contract.py shows each change instead). Language-blind:
+it reads plain line diffs.
 """
 
 import difflib

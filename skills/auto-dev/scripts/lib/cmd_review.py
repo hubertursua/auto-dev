@@ -1,63 +1,33 @@
-"""autodev.py votes / review-build, and the gate summaries `next` asks with.
+"""autodev.py review-build, and the gate summaries `next` asks with.
 
 Each takes `--dir <artifact-dir>` (default `./.auto-dev`) and `--json`.
 
-votes --plan
-    Reads CODE_REVIEW.md's `Pending re-vote` table and the latest pass's
-    R<k>.md reports, and prints which re-voter to spawn for which findings: one
-    per reviewer slot that wrote a usable report and did not raise the finding.
-    Exit: 0 (`NONE` when there is nothing to re-vote).
-
-votes --apply
-    Reads review/pass-<n>/VOTES-R<k>.md and moves each pending finding in
-    CODE_REVIEW.md: the reviewer who raised it plus every `agree` reaching 2 is
-    must-fix, Medium; fewer is advisory, Low. Then recomputes the header counts
-    and the overall confidence (High: 3/3 reviewers, full coverage, nothing
-    decided 2-1; Low: fewer than 2 reviewers; Medium otherwise), and appends
-    each new must-fix finding to review/pass-<n>/corrections.md, numbered after
-    the entries already there: its `Required change:` line, then the `Where:`
-    (else the row's Location), `Now:` (its `Trigger path:`) and `Test:` lines
-    from its `### <id>` block. A new must-fix finding whose Category is
-    `acceptance-check` is not added there: it is printed on the
-    `acceptance_check:` line, for the acceptance tester's repair mode;
-    `must_fix:` lists the ones added for the coder. Each slot --plan names must
-    have voted, in its VOTES-R<k>.md, on every finding it was given. One vote
-    per slot and finding counts; a vote on a finding the slot was not given
-    (the raiser's own) is ignored.
-    Exit: 0 applied; 1 a planned re-voter's file or vote is missing, a new
-    must-fix finding for the coder has no `Required change:` line, or an empty
-    one (re-spawn the judge), or an
-    artifact is malformed (a vote not agree/disagree, a finding voted both
-    ways, an `**Overall confidence` line without `reviewers finished: <n>/3`
-    and `coverage:`); nothing is written.
-
-review-build [--solo]
-    The review judge runs it once it has written review/pass-<n>/JUDGMENT.md
-    (templates/JUDGMENT.md) for the panel's pass <n>, from the merged
-    findings `next` wrote to review/pass-<n>/findings.md (lib/judgment.py).
-    It applies the rubric's fixed table: a judged finding that holds in a
-    must-fix category is must-fix (High with 3 votes, Medium with 2) or, with
-    one vote, pending a re-vote by the other reviewers who finished; one in an
-    advisory category is advisory; one that doesn't hold is noise; a
-    pre-existing one is counted only. It carries the earlier passes' rows,
-    detail blocks, security leads and Passes rows forward (from the report
-    as it stood before this pass, kept in review/pass-<n>/CODE_REVIEW.before.md,
-    which `next` takes when it briefs the judge),
-    marks each earlier must-fix finding fixed or open as JUDGMENT.md says,
-    writes the Tree line (the panel's tree when the code is unchanged, else
-    `changed during the run`), the counts and the overall confidence, then
-    CODE_REVIEW.md and review/pass-<n>/corrections.md (an entry per open
-    must-fix finding that is not acceptance-check).
-    Prints `BUILT` with `next:` (REVOTE, MUST_FIX or CLEAN), `must_fix_open:`
-    and `revote:`, the values for the judge's result.
+review-build [--pass <n>]
+    The reviewer runs it once it has written review/pass-<n>/JUDGMENT.md
+    (templates/JUDGMENT.md), its calls on its own findings (lib/judgment.py).
+    It applies the rubric's fixed table: a finding that holds in a must-fix
+    category is must-fix; one in an advisory category is advisory; one that
+    doesn't hold is noise; a pre-existing one (on code the change didn't
+    touch) is listed under `## Pre-existing`, for the ready-for-review gate,
+    and never must-fix. It carries the earlier passes' rows, detail blocks,
+    pre-existing findings and Passes rows forward (from the report as it
+    stood before this pass, kept in review/pass-<n>/CODE_REVIEW.before.md,
+    which `next` takes when it starts the pass), marks each earlier must-fix
+    finding fixed or open as JUDGMENT.md says, writes the Tree line (the
+    reviewer's tree when the code is unchanged, else `changed during the
+    run`), the scope from the reviewer's brief, the counts and the overall
+    confidence (Medium; Low when JUDGMENT.md's `Coverage:` line, or an
+    earlier pass's, says the review was partial: a gap one pass could not
+    cover stays, since a later pass reviews only its own scope), then
+    CODE_REVIEW.md and
+    review/pass-<n>/corrections.md (an entry per open must-fix finding: every
+    one goes to the coder, a `contract` finding on a check or a condition
+    too).
+    Prints `BUILT` with `next:` (MUST_FIX or CLEAN) and `must_fix_open:`,
+    the values for the reviewer's result.
     Exit: 0 built; 1 JUDGMENT.md can't be used (`MALFORMED`, a `problem:`
-    line each; nothing is written); 2 no findings.md, judgment or judge brief,
-    or CODE_REVIEW.md already holds this pass with no snapshot from before it.
-    --solo: a standard-risk pass's one reviewer runs it on the JUDGMENT.md it
-    wrote for its own findings (no findings.md, no `From:` lines, no security
-    leads): each that holds in a must-fix category is must-fix (Medium, 1/1)
-    and the overall confidence is Medium at best; the scope and tree come from
-    the reviewer's brief, and nothing is ever pending a re-vote.
+    line each; nothing is written); 2 no judgment or reviewer brief, or
+    CODE_REVIEW.md already holds this pass with no snapshot from before it.
 
 The gate summaries (post-plan, pr, ready, main)
     `next` builds one when it asks a gate: it checks the gate's
@@ -66,29 +36,43 @@ The gate summaries (post-plan, pr, ready, main)
     ready (the ready-for-review gate, on the draft PR once its reviews have
     settled): every report is fresh, one passing lint report per gate command
     (or skipped, for a test check the quality gate left to CI),
-    no submodule holds uncommitted edits (`git submodule foreach` lists them),
-    no Unjustified integrity finding is open; then the draft PR and its CI, the
-    acceptance block (which names each condition SPEC_EVAL.md's Level column
+    no submodule holds uncommitted edits (`git submodule foreach` lists them);
+    then the draft PR and its CI, first among the decisions each change to the
+    contract and each question on it the run carried here (lib/questions.py:
+    the planner's reading of a condition that reads two ways, a spec problem
+    the reviewer raised that doesn't block the build), the acceptance block (which names each
+    Unjustified integrity finding still open, for the user to decide, and
+    each condition SPEC_EVAL.md's Level column
     marks not verified against the running system, with its reason, counts
     those checked against it, says so when the app the run recipe started
     could not be stopped, and names each behavior change no condition asked
-    for that the verifier's probes on the old code showed, for the user to
+    for that the coder's probes on the old code showed, for the user to
     confirm) and the
-    two reviews, and one triage question per
+    two reviews (each pre-existing code finding listed: it never blocks),
+    and one triage question per
     pre-existing security finding whose Verdict is `for the user`, most severe
     first (with more than three, the two most severe and one question for the
     rest, headed `Others`). Each answer is recorded with `mark triage-<ID or
     Others> --value separate|ignore`; a finding sent to a separate PR is listed
     in the PR body as a follow-up. When a review pass left findings open for
     want of a round (phase6.exhausted) and the PR is not marked ready, the
-    gate offers a fourth answer, ADD_ROUND ("Add a round and fix it",
-    gate_options), whose AFTER line is `budget raise --by 1`.
+    summary says so, and `next` adds how the user gets rounds to fix it
+    (`budget raise`, which clears that, so the next `next` starts the
+    correction).
     pr (the open-the-PR gate, before the first push, only with `gates.open_pr`
     on): the same checks and summary, without the reviews, which have not run.
     main: the PR is open and not a draft, and every result was checked on its
     head commit.
     Each but post-plan also lists each deviation from the plan the coder
-    recorded (deviations/coder-<n>.md), and each sign-off and fix made at a stop.
+    recorded (deviations/coder-<n>.md), and each sign-off and fix made at a
+    stop. The pr and ready gates list first, before any other decision, each
+    change to the contract the diff against the sealed copy shows
+    (lib/contract.py), with every reason given for it, for the user to
+    accept, or have put back by answering Fix these first naming it (a
+    comparison that can't be read is exit 2). The
+    main gate lists one the ready-for-review gate showed under its checks, as
+    seen there (state.json's contract_seen, saved when that gate is asked),
+    and one made since as a decision, first.
     A precondition that fails is a stop (`STALE` when a result no longer
     matches the code, which `next` re-checks, `PRECONDITION` otherwise);
     check-fresh.py, `git submodule foreach` or gh that could not run is exit 2.
@@ -101,17 +85,15 @@ import re
 import sys
 from pathlib import Path
 
-from . import appeared, gate_view, held_back, overrides
+from . import appeared, contract, gate_view, overrides
 from . import artifacts as art
+from . import questions as cq
 from . import state as st
 from .cmd_ship import check_fresh
 from .output import CANNOT_RUN, FAILED, Fail, emit
 from .proc import git, run
 
 SCRIPTS = Path(__file__).resolve().parent.parent
-PASS_RE = re.compile(r"Latest pass:\s*(\d+)")
-REVIEWERS_RE = re.compile(r"reviewers finished:\s*([0-3])/3")
-COVERAGE_RE = re.compile(r"coverage:\s*(full|partial)")
 GATE_OPTIONS = {
     "post-plan": ["Approve & build", "Revise plan (tell me what to change)", "Stop"],
     "pr": ["Open PR", "Hold (don't push yet)", "Stop"],
@@ -119,21 +101,13 @@ GATE_OPTIONS = {
               "Hold (keep it a draft)", "Stop"],
     "main": ["Merge PR into <base>", "Hold", "Stop"],
 }
-# The ready gate's fourth answer, offered only when a review pass left findings
-# open for want of a round (gate_options).
-ADD_ROUND = "Add a round and fix it"
-
-
 def gate_options(state, gate):
-    """The answers `gate` offers in `state`: GATE_OPTIONS[gate], plus ADD_ROUND
-    at the ready gate when no round was left to correct what is open and the PR
-    is not marked ready yet."""
-    options = [merge_label(state) if o == GATE_OPTIONS["main"][0] else o
-               for o in GATE_OPTIONS[gate]]
-    if gate == "ready" and (state.get("phase6") or {}).get("exhausted") and \
-            not (state.get("marks") or {}).get("pr-ready"):
-        options.append(ADD_ROUND)
-    return options
+    """The answers `gate` offers in `state`: GATE_OPTIONS[gate], at most four
+    (AskUserQuestion's limit). Rounds to fix what a pass left open at the
+    ready gate are asked for in the user's own words (`budget raise`), not as
+    an answer of their own."""
+    return [merge_label(state) if o == GATE_OPTIONS["main"][0] else o
+            for o in GATE_OPTIONS[gate]]
 
 def merge_label(state):
     """The main gate's merge answer, naming the branch the PR merges into."""
@@ -149,14 +123,8 @@ TRIAGE = list(TRIAGE_VALUES)
 def add_arguments(parser, name):
     parser.add_argument("--dir", default=".auto-dev", help="the run's .auto-dev/")
     if name == "review-build":
-        parser.add_argument("--solo", action="store_true",
-                            help="the one reviewer's own judgment (a standard-risk pass)")
         parser.add_argument("--pass", dest="pass_n", type=int,
                             help="the pass (default: the run's current pass)")
-    if name == "votes":
-        mode = parser.add_mutually_exclusive_group(required=True)
-        mode.add_argument("--plan", action="store_true")
-        mode.add_argument("--apply", action="store_true")
 
 
 def wrap(fn):
@@ -172,164 +140,7 @@ def wrap(fn):
     return run_it
 
 
-# ---------------------------------------------------------------- votes
-
-def latest_pass(text):
-    match = PASS_RE.search(text)
-    if not match:
-        raise art.ArtifactError("CODE_REVIEW.md: no `Latest pass: <n>` line")
-    return int(match.group(1))
-
-
-def pending_rows(text):
-    body = art.find_section(text, "Pending re-vote")
-    if body is None:
-        raise art.ArtifactError("CODE_REVIEW.md: no `## Pending re-vote` section")
-    for header, rows in art.tables(body):
-        if "ID" in header:
-            return [r for r in rows if r.get("ID", "").strip()]
-    return []
-
-
-def raisers(cell):
-    return set(re.findall(r"R\d", cell))
-
-
-@wrap
-def votes(args):
-    ad = Path(args.dir)
-    path = ad / "CODE_REVIEW.md"
-    text = art.read(path)
-    n = latest_pass(text)
-    pass_dir = ad / "review" / f"pass-{n}"
-    pending = pending_rows(text)
-    if args.plan:
-        return plan_votes(args, pass_dir, pending)
-    return apply_votes(args, path, text, pass_dir, pending)
-
-
-def usable(path):
-    try:
-        return "## Findings" in path.read_text(encoding="utf-8")
-    except OSError:
-        return False
-
-
-def vote_plan(pass_dir, pending):
-    """{reviewer slot: [finding ids]}: who re-votes on what."""
-    slots = [f"R{k}" for k in (1, 2, 3) if usable(pass_dir / f"R{k}.md")]
-    plan = {}
-    if len(slots) >= 2:
-        for row in pending:
-            for slot in slots:
-                if slot not in raisers(row.get("Raised by", "")):
-                    plan.setdefault(slot, []).append(row["ID"].strip())
-    return plan
-
-
-def plan_votes(args, pass_dir, pending):
-    plan = vote_plan(pass_dir, pending)
-    if not plan:
-        emit(args.json, "NONE", "no re-votes: nothing pending, or fewer than two "
-             "usable reports (every lone finding stays advisory)")
-        return 0
-    emit(args.json, "REVOTE", f"spawn {len(plan)} auto-dev:code-reviewer(s) in "
-         f"re-vote mode, in parallel, writing {pass_dir}/VOTES-R<k>.md",
-         spawn=[f"{slot}: {', '.join(ids)}" for slot, ids in sorted(plan.items())])
-    return 0
-
-
-def read_votes(pass_dir, plan):
-    """{finding id: {slot: agree?}}: each planned slot's one vote per finding.
-
-    A vote on a finding not planned for that slot (the raiser's own, or one it
-    was not asked about) is ignored."""
-    found, missing = {}, []
-    for slot, ids in sorted(plan.items()):
-        path = pass_dir / f"VOTES-{slot}.md"
-        if not path.exists():
-            missing += [f"{fid} ({slot}: no {path.name})" for fid in ids]
-            continue
-        _, rows = art.first_table(art.read(path), ("Finding", "Vote"), str(path))
-        mine = {}
-        for row in rows:
-            fid, vote = row["Finding"].strip(), row["Vote"].strip().lower()
-            if vote not in ("agree", "disagree"):
-                raise art.ArtifactError(f"{path}: vote `{row['Vote']}` is not "
-                                        "agree/disagree")
-            if fid not in ids:
-                continue
-            if mine.get(fid, vote == "agree") != (vote == "agree"):
-                raise art.ArtifactError(f"{path}: {fid} is voted both agree and disagree")
-            mine[fid] = vote == "agree"
-        missing += [f"{fid} ({slot})" for fid in ids if fid not in mine]
-        for fid, agree in mine.items():
-            found.setdefault(fid, {})[slot] = agree
-    return found, missing
-
-
-def apply_votes(args, path, text, pass_dir, pending):
-    if not pending:
-        emit(args.json, "NONE", "no pending re-votes")
-        return 0
-    must, advisory, tester = apply_vote_files(path, text, pass_dir, pending)
-    of_them = f" ({len(tester)} acceptance-check)" if tester else ""
-    emit(args.json, "APPLIED", f"{len(must) + len(tester)} must-fix{of_them}, "
-         f"{advisory} advisory",
-         must_fix=", ".join(must) or "none", acceptance_check=", ".join(tester))
-    return 0
-
-
-def apply_vote_files(path, text, pass_dir, pending, votes_expected=True):
-    """Move each pending finding by its votes.
-
-    Returns (new must-fix ids for the coder, advisory count, new must-fix ids
-    whose Category is acceptance-check, for the acceptance tester). Every slot
-    vote_plan names must have voted on each finding it was given.
-
-    With votes_expected False (fewer than two usable reports, so nobody re-voted)
-    every pending finding counts its raiser alone and stays advisory."""
-    if not votes_expected:
-        cast, missing = {}, []
-    else:
-        plan = vote_plan(pass_dir, pending)
-        cast, missing = read_votes(pass_dir, plan)
-        if not plan:
-            missing = [r["ID"].strip() for r in pending]
-    if missing:
-        raise art.ArtifactError(f"no re-vote recorded for {', '.join(missing)} in "
-                                f"{pass_dir}: re-spawn those re-voters")
-    must, advisory, decided_2_1 = [], [], []
-    coder, tester, where = [], [], {}
-    for row in pending:
-        fid = row["ID"].strip()
-        count = 1 + sum(1 for agree in cast.get(fid, {}).values() if agree)
-        cells = (fid, row.get("Finding", ""), row.get("Location", ""),
-                 row.get("Category", ""))
-        if count >= 2:
-            must.append(f"| {' | '.join(cells)} | {count}/3 (re-vote) | Medium | open |")
-            if row.get("Category", "").strip().strip("`").lower() == "acceptance-check":
-                tester.append(fid)
-            else:
-                coder.append(fid)
-                where[fid] = row.get("Location", "").strip()
-            if count == 2:
-                decided_2_1.append(fid)
-        else:
-            advisory.append(f"| {' | '.join(cells)} | {count}/3 (re-vote) | Low | "
-                            f"lone finding; re-vote {count}/3 |")
-    text = add_rows(text, "Must-fix", must)
-    text = add_rows(text, "Advisory", advisory)
-    text = clear_pending(text)
-    text = recount(text, decided_2_1)
-    # Corrections first: it raises before writing if a Required change is missing,
-    # so a failure leaves both files as they were.
-    add_corrections(text, pass_dir / "corrections.md", coder, where)
-    tmp = path.with_name(".CODE_REVIEW.md.votes")
-    tmp.write_text(text, encoding="utf-8")
-    tmp.replace(path)
-    return coder, len(advisory), tester
-
+# ---------------------------------------------------------------- corrections
 
 def detail_line(block, key):
     """The non-empty value of a `<key>: <value>` line in a finding's block, or None."""
@@ -337,11 +148,11 @@ def detail_line(block, key):
     return match.group(1).strip() if match else None
 
 
-def add_corrections(text, path, ids, where=None):
+def add_corrections(text, path, ids):
     """Append each new must-fix finding's Required change to corrections.md.
 
-    Each entry also carries the finding's Where (else `where[id]`, the row's
-    Location), Now (its Trigger path) and Test lines, when it has them."""
+    Each entry also carries the finding's Where, Now (its Trigger path) and
+    Test lines, when it has them."""
     if not ids:
         return
     entries = []
@@ -352,10 +163,9 @@ def add_corrections(text, path, ids, where=None):
         change = detail_line(block, "Required change")
         if not change:
             raise art.ArtifactError(f"CODE_REVIEW.md: {fid} has no `Required change:` "
-                                    "line under its heading; re-spawn the judge")
+                                    "line under its heading")
         lines = [f"{fid}: {change}"]
-        for label, value in (("Where", detail_line(block, "Where")
-                              or (where or {}).get(fid)),
+        for label, value in (("Where", detail_line(block, "Where")),
                              ("Now", detail_line(block, "Trigger path")),
                              ("Test", detail_line(block, "Test"))):
             if value:
@@ -369,84 +179,6 @@ def add_corrections(text, path, ids, where=None):
         existing += f"{i}. {entry}\n"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(existing, encoding="utf-8")
-
-
-def section_span(lines, name):
-    start = next((i for i, ln in enumerate(lines) if ln.startswith(f"## {name}")), None)
-    if start is None:
-        raise art.ArtifactError(f"CODE_REVIEW.md: no `## {name}` section")
-    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")),
-               len(lines))
-    return start, end
-
-
-def add_rows(text, name, rows):
-    if not rows:
-        return text
-    lines = text.split("\n")
-    start, end = section_span(lines, name)
-    # Drop a lone `none` line the judge wrote for an empty section.
-    lines = [ln for i, ln in enumerate(lines)
-             if not (start < i < end and ln.strip().lower() == "none")]
-    start, end = section_span(lines, name)
-    table = [i for i in range(start, end) if lines[i].lstrip().startswith("|")]
-    if not table:
-        raise art.ArtifactError(f"CODE_REVIEW.md: `## {name}` has no table")
-    lines[table[-1] + 1:table[-1] + 1] = rows
-    return "\n".join(lines)
-
-
-def clear_pending(text):
-    lines = text.split("\n")
-    start, end = section_span(lines, "Pending re-vote")
-    table = [i for i in range(start, end) if lines[i].lstrip().startswith("|")]
-    keep = set(table[:2])  # the header and separator
-    lines = [ln for i, ln in enumerate(lines) if not (i in table and i not in keep)]
-    return "\n".join(lines)
-
-
-def count_rows(text, name, status=None):
-    body = art.find_section(text, name) or ""
-    for header, rows in art.tables(body):
-        if "ID" in header:
-            rows = [r for r in rows if r.get("ID", "").strip()]
-            if status:
-                rows = [r for r in rows if r.get("Status", "").startswith(status)]
-            return len(rows)
-    return 0
-
-
-def recount(text, decided_2_1):
-    open_, fixed = count_rows(text, "Must-fix", "open"), count_rows(text, "Must-fix", "fixed")
-    advisory, noise = count_rows(text, "Advisory"), count_rows(text, "Noise")
-    head = art.header_line(text, "**Overall confidence")
-    reviewers = REVIEWERS_RE.search(head)
-    coverage = COVERAGE_RE.search(head)
-    if not reviewers or not coverage:
-        raise art.ArtifactError("CODE_REVIEW.md: the `**Overall confidence` line does "
-                                "not say `reviewers finished: <n>/3` and `coverage: "
-                                "full|partial`; re-spawn the judge")
-    finished = int(reviewers.group(1))
-    full = coverage.group(1) == "full"
-    prior = re.search(r"must-fix decided 2[–-]1:\s*([^>*\n]*)", head)
-    earlier = [x.strip() for x in (prior.group(1) if prior else "").split(",")
-               if x.strip() and x.strip() != "none"]
-    two_one = earlier + [x for x in decided_2_1 if x not in earlier]
-    if finished < 2:
-        level = "Low"
-    elif finished == 3 and full and not two_one:
-        level = "High"
-    else:
-        level = "Medium"
-    new_head = (f"**Overall confidence: {level}** — reviewers finished: {finished}/3; "
-                f"coverage: {'full' if full else 'partial'}; must-fix decided 2–1: "
-                f"{', '.join(two_one) or 'none'}")
-    text = text.replace(head, new_head, 1)
-    dropped = re.search(r"Dropped \(pre-existing\):\s*(\d+)", text)
-    counts = (f"Must-fix: {open_} open · {fixed} fixed   ·   Advisory: {advisory}   ·   "
-              f"Noise: {noise}   ·   Dropped (pre-existing): "
-              f"{dropped.group(1) if dropped else 0}")
-    return re.sub(r"^Must-fix: \d+ open.*$", counts, text, count=1, flags=re.MULTILINE)
 
 
 def print_tree(wt):
@@ -480,19 +212,6 @@ def post_plan_summary(state, ad, args):
     view.header += [f"  {c['id']}  {c['text']}" + ("  [security]" if art.is_security(c["id"])
                                                    else "")
                     for c in conditions]
-    blockers = state.get("plan_blockers")
-    if blockers is not None:
-        review = ad / "plan-review" / f"{blockers}.md"
-        try:
-            for b in art.plan_review(review)["blockers"]:
-                view.decide(f"Open blocker {b['id']} from the plan critic, left after the "
-                            f"planner's one revision: {b['text']} (evidence: "
-                            f"{b['evidence']}; suggested change: {b['change']}) — build "
-                            "anyway, or revise?")
-        except art.ArtifactError as exc:
-            view.decide(f"The plan critic left blockers open ({review}), but the review "
-                        f"can't be read: {exc}")
-        view.details.append(f"the plan critic's review: {review}")
     for assumption in facts["assumptions"]:
         view.decide(f"Assumption the plan made for you: {assumption}")
     risk = "high" if state.get("high_risk") else "standard"
@@ -517,7 +236,7 @@ def acceptance_block(ad, state=None, view=None, names=None):
     """SPEC_EVAL.md's verdicts for a gate: a summary line and each condition not
     met in full under Checks, each condition not checked against the running
     system as an N item, and what the user must confirm (a behavior change no
-    condition asked for, an app left running, what the verifier left
+    condition asked for, an app left running, what the coder left
     unresolved) as a D item. The view's key names each condition. Returns
     the view's lines when no view is given."""
     from .cmd_pr import unverified
@@ -555,12 +274,13 @@ def acceptance_block(ad, state=None, view=None, names=None):
                 named.append(f"{who} Adequate: {row.get('Evidence', '')}")
         else:
             named.append(f"{who} {verdict}: {row.get('Evidence', '')}")
-    unjustified = [f for f in ev["integrity"]
-                   if f.get("Judgment", "").strip().lower() == "unjustified"]
-    if unjustified:
-        raise Fail("SPEC_EVAL.md has an Unjustified integrity finding still open: the "
-                   "review pass did not settle; do not ask the gate", FAILED,
-                   "PRECONDITION")
+    # An Unjustified test change still open (the review's finding for it left
+    # for want of a round, or signed off): the user decides, never a dead end.
+    for f in ev["integrity"]:
+        if f.get("Judgment", "").strip().lower() == "unjustified":
+            view.decide(f"Test change not justified, still open: {f.get('Location', '')} "
+                        f"{f.get('Finding', '')} ({gate_view.short(f.get('Reason', ''), 200)})"
+                        " — ship it anyway?")
     justified = [f"{f.get('Location', '')} {f.get('Finding', '')} ({f.get('Reason', '')})"
                  for f in ev["integrity"]
                  if f.get("Judgment", "").strip().lower() == "justified"]
@@ -581,15 +301,11 @@ def acceptance_block(ad, state=None, view=None, names=None):
         view.checks.append(f"  Test changes: {len(justified)} justified — "
                            + "; ".join(justified))
     if ev["unresolved"] and not ev["unresolved"].lower().startswith("none"):
-        view.decide("What the verifier left unresolved: "
+        view.decide("What the coder's evidence left unresolved: "
                     + gate_view.short(ev["unresolved"], 600))
     for change in ev["behavior_changes"]:
         view.decide("Behavior change no condition asked for (the old code behaved "
                     f"otherwise): {gate_view.short(change, 300)} — is it intended?")
-    try:  # an experiment (lib/held_back.py): nothing on a run that holds none back
-        view.checks += held_back.gate_lines(st.load(ad))
-    except st.StateError:
-        pass
     return view.lines() if own else None
 
 
@@ -628,6 +344,11 @@ def review_block(ad, view=None, names=None, triage=True, state=None):
             else:
                 view.decide(f"{item}: it ships listed in the PR description unless it "
                             "is fixed")
+    for row in pre_existing_code(art.read(ad / "CODE_REVIEW.md")):
+        view.checks.append(f"  Pre-existing code finding at "
+                           f"{row.get('Location', '').strip('`')}: {row.get('Finding', '')}"
+                           " (on code this change didn't touch: it never blocks; fix it in "
+                           "a separate PR if you want it fixed)")
     pre = for_the_user(art.read(ad / "SECURITY_REVIEW.md"))
     if not triage:
         marks = (state or {}).get("marks") or {}
@@ -674,11 +395,21 @@ def open_must_fix(text):
         if not {"ID", "Finding", "Status"} <= set(header):
             continue
         for row in table:
-            status = row.get("Status", "").strip().lower()
-            verdict = row.get("Verdict", "must-fix").strip().lower()
-            if status.startswith("open") and verdict == "must-fix":
+            verdict = art.cell_word(row.get("Verdict", "must-fix"))
+            if art.is_open(row.get("Status", "")) and verdict == "must-fix":
                 rows.append(row)
     return rows
+
+
+def pre_existing_code(text):
+    """CODE_REVIEW.md's `## Pre-existing` rows: findings on code the change
+    didn't touch, listed for the user and never must-fix ([] in a report
+    written before 6.0, which had no such section)."""
+    body = art.find_section(text, "Pre-existing") or ""
+    for header, rows in art.tables(body):
+        if "Finding" in header:
+            return [r for r in rows if r.get("Finding", "").strip()]
+    return []
 
 
 SEVERITY = {"high": 0, "medium": 1, "low": 2}
@@ -727,7 +458,7 @@ def submodule_edits(wt):
 def open_pr_summary(state, ad, args):
     """The opt-in gate before the first push: the checked build, no review yet."""
     view = pr_summary(state, ad, args, reviewed=False)
-    view.notes.append("Not verified or reviewed yet: the verifier and the review run on "
+    view.notes.append("Not reviewed yet: the review runs on "
                       "the draft PR, alongside CI, once it is open")
     return view.lines(after_build=False), [], view.codes()
 
@@ -743,11 +474,11 @@ def ready_summary(state, ad, args):
     last = next((g for g in reversed(asked) if g.get("gate") == "ready"), None)
     fix = overrides.gate_fix_result(state) if last and last["choice"] == "fix" else None
     if fix is not None:
-        outcome = {"proposed": "needs more than your words allow, and proposes what it "
-                               "would do",
+        outcome = {"proposed": "needs your consent for a change to PLAN.md, an acceptance "
+                               "check, a dependency or CI, and proposes it",
                    "cannot": "could not do it as you said it",
                    "failed": "did not finish"}[fix["status"]]
-        view.decide(f"The fix you asked for here (\"{gate_view.short(fix['text'])}\") was "
+        view.decide(f"{UNMADE_FIX} (\"{gate_view.short(fix['text'])}\") was "
                     f"not made: the fixer {outcome}; nothing it changed stays"
                     + (f" (its report: {fix['report']})" if fix.get("report") else "")
                     + ". Answer again: fix it another way, go on without it, or, to "
@@ -761,7 +492,9 @@ def ready_summary(state, ad, args):
     recheck = state.get("risk_recheck") or {}
     if recheck.get("high"):
         view.decide("Risk: high after the build (" + "; ".join(recheck.get("why") or [])
-                    + "): the panel and the security reviewer checked it")
+                    + "): the reviewer checked it at effort "
+                    + str(review_effort_of(state)) + ", sensitive paths weighted hardest"
+                    + " when the change touches them")
     left = appeared.current(ad, state["worktree"], write=False)
     if left:
         view.decide(f"Left in the worktree by the running app ({len(left)}, not part of "
@@ -773,18 +506,31 @@ def ready_summary(state, ad, args):
     return view.lines(), view.questions, view.codes()
 
 
+# How the ready gate's decision on a fix the fixer didn't make starts.
+UNMADE_FIX = "The fix you asked for here"
+
+
+def review_effort_of(state):
+    """The effort the latest review pass ran its reviewer at."""
+    passes = (state.get("phase6") or {}).get("passes") or []
+    return (passes[-1].get("effort") if passes else None) or "not recorded"
+
+
 def pr_summary(state, ad, args, reviewed=True):
     """The view the open-the-PR and ready-for-review gates share."""
     wt = state["worktree"]
     fresh_or_fail(wt, ad, "results are stale; re-run them first, never ask this gate "
                   "on them:", *(() if reviewed else ("--phase", "5")))
     missing, gate_entries, green = [], [], True
+    base_signed = overrides.base_same(state)
     for check in state["settings"].get("gate", []):
         name = check.get("report", "")
         found = art.lint_report(ad / "lint" / name)
         if found["status"] not in ("pass", "skipped"):
             missing.append(name)
-            gate_entries.append(f"{name} failing, signed off by the user")
+            gate_entries.append(f"{name} failing, {overrides.base_label(state)} by the user"
+                                if name in base_signed else
+                                f"{name} failing, signed off by the user")
             green = False
         elif found["status"] == "skipped":
             gate_entries.append(f"{name} skipped (CI runs it)")
@@ -792,7 +538,7 @@ def pr_summary(state, ad, args, reviewed=True):
             gate_entries.append(f"{name} pass (the change's tests; CI runs the whole check)")
         else:
             gate_entries.append(f"{name} pass")
-    if missing and not set(missing) <= overrides.signed_reports(state):
+    if missing and not set(missing) <= overrides.signed_reports(state) | base_signed:
         raise Fail(f"quality gate not green ({', '.join(missing)} missing or failing): "
                    "that is Phase 5's stop-and-report, not this gate", FAILED,
                    "PRECONDITION")
@@ -803,15 +549,7 @@ def pr_summary(state, ad, args, reviewed=True):
                    "a submodule. If all are generated output this run made, delete them "
                    "and run the gate summary again:\n" + "\n".join(subs), FAILED,
                    "PRECONDITION")
-    # The branch's whole change: the tests commits, any build commit, and the
-    # working tree on top (untracked files too).
-    from .cmd_work import cut_commit
-    cut = cut_commit(wt, state["repo"]["base"])
-    names = git(wt, "diff", "--name-only", "--no-renames", cut).splitlines()
-    names += git(wt, "ls-files", "--others", "--exclude-standard").splitlines()
-    left = set(appeared.current(ad, wt, write=False))  # not part of the change
-    files = sorted({f for f in names if f and not f.startswith(".auto-dev/")
-                    and f not in left})
+    files = change_files(state, ad)
     view = gate_view.View()
     known = view.known = gate_view.names(ad, state)
     view.hint = gate_view.first_gate(state)
@@ -822,8 +560,30 @@ def pr_summary(state, ad, args, reviewed=True):
         f" ({', '.join(files[:8])}{', …' if len(files) > 8 else ''})" if files else ""))
     view.checks.append("Quality gate: " + ("green — " if green else "")
                        + ", ".join(gate_entries))
+    # The contract is the user's: each change made to it since the seal comes
+    # before everything else, for the user to accept or reverse; then each
+    # question on it the run carried here instead of stopping (lib/questions.py):
+    # the planner's reading of a condition that reads two ways, the reviewer's
+    # spec problems. The open-the-PR gate, before any review, only names them.
+    for item in contract_items(state, ad):
+        view.decide(contract.gate_line(item))
+    asked = question_items(state, ad)
+    for q in asked:
+        if q["status"] != "open":
+            view.checks.append("Settled: " + cq.settled_line(q))
+        elif reviewed:
+            view.decide(cq.gate_line(q))
+    waiting = [q for q in asked if q["status"] == "open"]
+    if waiting and not reviewed:
+        view.checks.append(f"Questions on the contract for the ready-for-review gate "
+                           f"({len(waiting)}): " + "; ".join(cq.what(q) for q in waiting))
     for item in deviation_lines(state, ad, items=True):
         view.decide(f"The coder built it differently from the plan you approved: {item}")
+    # What a fixer changed that the user's words did not ask for (the repo's
+    # tooling, another module), and CI or a dependency it changed at their
+    # words: theirs to accept or have put back. One put back since is gone.
+    for _, line in overrides.beyond_items(state, live=set(files)):
+        view.decide(line)
     if reviewed:
         acceptance_block(ad, state, view, known)
         _, view.questions = review_block(ad, view, known, state=state)
@@ -832,6 +592,40 @@ def pr_summary(state, ad, args, reviewed=True):
                           "finding ships listed in the PR body")
     view.checks += overrides.summary_lines(state)
     return view
+
+
+def change_files(state, ad):
+    """The branch's whole change: the tests commits, any build commit, and the
+    working tree on top (untracked files too), less the run's own files and
+    what the running app left."""
+    wt = state["worktree"]
+    from .cmd_work import cut_commit
+    cut = cut_commit(wt, state["repo"]["base"])
+    names = git(wt, "diff", "--name-only", "--no-renames", cut).splitlines()
+    names += git(wt, "ls-files", "--others", "--exclude-standard").splitlines()
+    left = set(appeared.current(ad, wt, write=False))  # not part of the change
+    return sorted({f for f in names if f and not f.startswith(".auto-dev/")
+                   and f not in left})
+
+
+def contract_items(state, ad):
+    """The contract's changes with their reasons (lib/contract.py); a gate is
+    never asked on a comparison that can't be read (exit 2)."""
+    try:
+        return contract.with_reasons(state, ad)
+    except contract.ContractError as exc:
+        raise Fail(f"cannot compare the contract with the sealed copy: {exc}",
+                   CANNOT_RUN, "ERROR") from None
+
+
+def question_items(state, ad):
+    """The questions on the contract (lib/questions.py); a gate is never
+    asked on a PLAN.md that can't be read (exit 2)."""
+    try:
+        return cq.items(state, ad)
+    except contract.ContractError as exc:
+        raise Fail(f"cannot read the questions on the contract: {exc}",
+                   CANNOT_RUN, "ERROR") from None
 
 
 def deviation_lines(state, ad, items=False):
@@ -844,7 +638,7 @@ def deviation_lines(state, ad, items=False):
             continue
         path = Path(ad) / "deviations" / f"coder-{e['n']}.md"
         found = [ln.strip() for ln in _text(path).splitlines()
-                 if re.match(r"\s*[-*]\s+\S", ln)]
+                 if re.match(r"\s*[-*]\s+\S", ln) and not contract.is_line(ln)]
         if found:
             out.append(f"Coder #{e['n']} deviated from the plan ({path}):")
             out += [f"  {item}" for item in found]
@@ -878,7 +672,10 @@ def ci_text(state):
     if ci == "conflict":
         base = (state.get("repo") or {}).get("base") or "branch"
         return (f"not run — the PR conflicts with its base {base}, so GitHub ran no "
-                "pull_request checks; bring the base in — never assume green")
+                "pull_request checks, and the run could not merge the base in itself "
+                "(uncommitted changes in the worktree: commit or remove them and say "
+                "`auto-dev continue`, which merges it; or the branch holds the base "
+                "already: check the PR on GitHub) — never assume green")
     return ci
 
 
@@ -911,12 +708,26 @@ def main_summary(state, ad, args):
     decision = info.get("reviewDecision") or "none"
     view.hint = gate_view.first_gate(state)
     view.header.append(f"PR {info.get('url', '#' + pr)}, CI: {ci_text(state)}")
+    # A contract change the ready-for-review gate never showed (made since,
+    # say from a PR comment) is the user's to decide here, first.
+    seen = state.get("contract_seen") or {}
+    changes = contract_items(state, ad)
+    for item in changes:
+        if seen.get(item["key"]) != item["digest"]:
+            view.decide("Made since the ready-for-review gate: " + contract.gate_line(item))
+    # A question on the contract raised since the ready-for-review gate (a
+    # review pass on a correction for PR comments): the user's to decide here.
+    asked = question_items(state, ad)
+    for q in asked:
+        if q["status"] == "open":
+            view.decide(cq.main_line(q))
     if people:
         view.decide(f"People on the PR: review decision {decision}; {len(people)} human "
                     "review(s)/comment(s) — read them before you merge")
     elif decision not in ("none", "APPROVED"):
         view.decide(f"GitHub's review decision is {decision}, and nobody has reviewed or "
                     "commented yet: the merge may be refused until someone does")
+    comment_lines(state, view)
     review_block(ad, view, known, triage=False, state=state)
     view.checks.append(f"Review decision: {decision}; {len(people)} human "
                        "review(s)/comment(s)")
@@ -924,24 +735,72 @@ def main_summary(state, ad, args):
                        f"{info.get('mergeStateStatus')}")
     view.checks.append(f"Head {head}: every result was checked on it; the merge is "
                        "locked to it")
+    for item in changes:
+        if seen.get(item["key"]) == item["digest"]:
+            view.checks.append("Contract change, seen at the ready-for-review gate: "
+                               + contract.describe(item) + contract.because(item))
+    for q in asked:
+        if q["status"] != "open":
+            view.checks.append("Question on the contract: " + cq.settled_line(q))
     for item in deviation_lines(state, ad, items=True):
         view.checks.append(f"Built differently from the plan (you saw it at the "
                            f"ready-for-review gate): {item}")
+    shown = {tuple(key) for key in state.get("beyond_seen") or []}
+    for key, line in overrides.beyond_items(state, live=set(change_files(state, ad))):
+        if tuple(key) in shown:
+            view.checks.append(f"{line} (you saw it at the ready-for-review gate)")
+        else:
+            view.decide(f"Made since the ready-for-review gate: {line}")
     view.checks += overrides.summary_lines(state)
     view.details.append(f"the PR description: {info.get('url', '#' + pr)}")
     return view.lines(after_build=False), [], view.codes()
 
 
+def comment_lines(state, view):
+    """The main gate's lines on people's comments (cmd_next.comments_step):
+    those the run did not act on, as the latest read found them, and replies
+    of the coder's that could not be posted."""
+    rounds = (state.get("phase6") or {}).get("comments") or []
+    if not rounds:
+        return
+    last = rounds[-1]
+    others = last.get("others") or []
+    if others:
+        authors = sorted({o.get("author") or "unknown" for o in others})
+        view.decide(f"{len(others)} comment(s) on the PR the run did not act on: only "
+                    "comments from people with write access to the repository go to "
+                    f"the coder (from: {', '.join(authors)}). Read them on the PR "
+                    f"({last.get('others_file')})")
+    unposted = [f"{cid} ({why})" for r in rounds
+                for cid, why in (r.get("replies") or {}).items()
+                if str(why).startswith("not posted")]
+    if unposted:
+        view.decide(f"{len(unposted)} of the coder's replies to comments could not be "
+                    "posted on the PR: " + "; ".join(unposted[:5])
+                    + ("; …" if len(unposted) > 5 else "")
+                    + ". Its replies files are under comments/")
+    approvals = sorted({a.get("author") or "unknown" for r in rounds
+                        for a in r.get("approvals") or []})
+    if approvals:
+        view.checks.append(f"Approved on the PR by: {', '.join(approvals)} (an approval's "
+                           "words go to no one)")
+    acted = sum(len(r.get("actionable") or []) for r in rounds)
+    posted = sum(1 for r in rounds for why in (r.get("replies") or {}).values()
+                 if why == "posted")
+    view.checks.append(f"PR comments: {acted} from people with write access acted on by "
+                       f"the coder, {posted} reply(ies) posted")
+
+
 # ---------------------------------------------------------------- review-build
 
-# A solo reviewer's scope, as CODE_REVIEW.md says it (the judge's brief holds
-# the same text, which `next` writes for a panel's pass).
-SOLO_SCOPES = {
+# The reviewer's scope, as CODE_REVIEW.md says it, from its brief's scope name.
+SCOPES = {
     "first": "the whole change, as committed on the branch: {files}",
     "after-commit": "the uncommitted correction (the working tree against HEAD)",
     "outside": ("the commits pushed to the PR branch outside the pipeline "
                 "(`git diff {since}`): {files}"),
 }
+
 
 @wrap
 def review_build(args):
@@ -950,16 +809,11 @@ def review_build(args):
     state = st.load(ad)
     n = args.pass_n or (state.get("phase6") or {}).get("review_pass") or 1
     folder = ad / "review" / f"pass-{n}"
-    solo = bool(getattr(args, "solo", False))
     brief = next((b for b in reversed(state.get("briefs") or [])
-                  if (b.get("worker") == "reviewer" if solo else
-                      b.get("worker") == "review-judge" and b.get("mode") == "consolidate")),
-                 None)
+                  if b.get("worker") == "reviewer"), None)
     if brief is None:
-        raise Fail("no reviewer brief in state.json" if solo else
-                   "no review-judge consolidate brief in state.json", CANNOT_RUN, "ERROR")
+        raise Fail("no reviewer brief in state.json", CANNOT_RUN, "ERROR")
     sets = brief.get("sets") or {}
-    findings = "" if solo else art.read(folder / "findings.md")
     judgment_md = art.read(folder / "JUDGMENT.md")
     report = ad / "CODE_REVIEW.md"
     earlier = judgment.snapshot_before(ad, n)
@@ -968,24 +822,21 @@ def review_build(args):
                    f"before pass {n} was taken ({folder / 'CODE_REVIEW.before.md'}), so "
                    "the earlier passes' rows can't be carried: tell the user",
                    CANNOT_RUN, "ERROR")
-    panel_tree = str(sets.get("tree") or "").strip()
-    tree = panel_tree if panel_tree and print_tree(state["worktree"]) == panel_tree \
+    reviewed = str(sets.get("tree") or "").strip()
+    tree = reviewed if reviewed and print_tree(state["worktree"]) == reviewed \
         else "changed during the run"
     scope = sets.get("scope") or ""
-    if solo:  # the reviewer's brief holds the scope's name: the report says what it is
-        scope = SOLO_SCOPES.get(scope, scope).format(
-            files=sets.get("files") or "none", since=sets.get("since") or "HEAD")
+    scope = SCOPES.get(scope, scope).format(files=sets.get("files") or "none",
+                                            since=sets.get("since") or "HEAD")
     try:
         text, result = judgment.build(
             branch=state.get("branch", ""), pass_n=n, scope=scope,
-            tree=tree, findings_md=findings, judgment_md=judgment_md,
-            earlier_md=earlier, solo=solo)
+            tree=tree, judgment_md=judgment_md, earlier_md=earlier)
     except judgment.JudgmentError as exc:
         emit(args.json, "MALFORMED", f"{folder / 'JUDGMENT.md'} can't be used; fix it and "
              "run review-build again", problem=str(exc).splitlines())
         return FAILED
-    coder = [i for i in result["open_ids"]
-             if result["categories"].get(i, "").strip("`").lower() != "acceptance-check"]
+    coder = list(result["open_ids"])
     corrections = folder / "corrections.md"
     staged = folder / ".corrections.md.build"  # both written whole, or neither
     tmp = report.with_name(".CODE_REVIEW.md.build")
@@ -1000,5 +851,5 @@ def review_build(args):
         staged.unlink(missing_ok=True)
         tmp.unlink(missing_ok=True)
     emit(args.json, "BUILT", f"{report} and {corrections}", next=result["next"],
-         must_fix_open=result["must_fix_open"], revote=result["revote"])
+         must_fix_open=result["must_fix_open"])
     return 0

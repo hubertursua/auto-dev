@@ -36,11 +36,14 @@ the files on disk, untracked ones included).
 `SKILL.md` and `README.md` against `agents/*.md`, paths the docs name that don't
 exist, an `evals/files/` fixture `evals.json` names that doesn't exist, a script
 the README doesn't mention, a script that isn't executable, a `SKILL.md`
-description over Claude Code's 1024-character limit, an agent file that tells a
+description over Claude Code's 1024-character limit, an agent file or an
+instructions part that tells a
 worker to run `cd … && git`, a `$(…)` substitution or a shell variable, or
-asks for a prose summary nothing reads, a
+asks for a prose summary nothing reads, a part file `PARTS` doesn't name (or
+one it names that doesn't exist, or a slot in it `brief` doesn't fill), a
 path from one person's machine (`/Users/<name>`, a folder of your own under
-`~`), and `plugin.json` / `marketplace.json` disagreeing. When you add a sync rule below
+`~`), a script `hooks/hooks.json` runs that is missing or doesn't always exit
+0, and `plugin.json` / `marketplace.json` disagreeing. When you add a sync rule below
 that a script can check, add it there.
 
 ## Changing a helper script
@@ -49,9 +52,11 @@ that a script can check, add it there.
   `autodev.py init`, which reads YAML, may use PyYAML). Users run these with
   whatever `python3` they have.
 - **Shared code goes in `scripts/lib/`**, imported by `autodev.py` (and by
-  `check-tests.py`, which shares `lib/protected.py` and `lib/testfiles.py`, and
+  `check-tests.py`, which shares `lib/protected.py` and `lib/testfiles.py`,
   `validate-config.py`, which checks a form's placeholder with
-  `lib/cmd_run.py`'s `quoted_placeholder`, the rule `run` applies). Modules
+  `lib/cmd_run.py`'s `quoted_placeholder`, the rule `run` applies,
+  `check-fresh.py`, which shares `lib/appeared.py`, and `spawn-tokens.py`,
+  which shares `lib/metrics.py` and `lib/state.py`). Modules
   there aren't run directly, so they need no shebang, no executable bit and no
   README mention. A new subcommand's docstring is its `--help`, as for a script.
 - **Keep the CLI contract.** Each script's docstring is its `--help` and lists
@@ -69,6 +74,7 @@ that a script can check, add it there.
   `tests/test_check_identity.py` (`tools/check-identity.py`),
   `tests/test_check_pr.py` (`tools/check-pr.py`),
   `tests/test_run_tests.py` (`tools/run-tests.py`),
+  `tests/test_compare_metrics.py` (`tools/compare-metrics.py`),
   `tests/test_eval_run.py` (`tools/eval-run.py`) or
   `tests/test_eval_fixtures.py` (the eval fixtures;
   regenerate them with `AUTODEV_WRITE_FIXTURES=1 python3 -m unittest
@@ -87,12 +93,26 @@ that a script can check, add it there.
 
 - `SKILL.md` is the spine the orchestrator always holds; keep detail in
   `references/` and point to it. A worker's instructions are its agent file
-  (`agents/<name>.md`), never a reference file: the orchestrator doesn't read
-  them, `autodev.py brief` only fills their `{{slots}}`. The one exception is
-  an experiment that is off by default (held-back checks): a worker's
-  instructions for it are in `skills/auto-dev/templates/held-back/` and reach
-  it through a slot that reads `none` on every other run, so no brief
-  mentions an experiment that is off. Artifact templates and
+  (`agents/<name>.md`) and the parts its brief carries, never a reference
+  file: the orchestrator doesn't read them, and `autodev.py brief` puts them
+  in place. The agent file holds what every spawn of the worker needs (its
+  limits, how it is briefed, the result block). Instructions for one mode, or
+  for a step a run's settings turn off, may live in
+  `skills/auto-dev/templates/instructions/<worker>/<part>.md`: a line of the
+  agent file that holds only the part's slot (`{{part_<name>}}`) marks where
+  it goes, `PARTS` in `skills/auto-dev/scripts/lib/instructions.py` says when
+  it applies, and the brief carries the part in full when the spawn needs it
+  and `none` when it doesn't. The script decides, never the worker. Move a
+  rule into a part word for word, and leave no copy behind; the
+  `InstructionsOnDemandTest` in `tests/test_work.py` puts each spawn's
+  instructions together and compares them, word for word, with the whole
+  instructions in `tests/fixtures/agents-whole/` (every part in its place).
+  A deliberate change to a rule edits that fixture the same way, in the same
+  PR. An experiment that is off by
+  default works the same way: a worker's instructions for it live in a
+  template folder of the experiment's own and reach it through a slot that
+  reads `none` on every other run, so no brief mentions an experiment that is
+  off. Artifact templates and
   the rubric live once, in `skills/auto-dev/templates/`. Say each rule in one place and link to it,
   rather than repeating it (a repeated rule drifts).
 - After editing a rule, grep for other places that state it
@@ -108,6 +128,23 @@ that a script can check, add it there.
   scope (plus `workflow` to push a CI change). The fixture's CI must run on PRs
   to any branch and on pushes to `eval/**`. Never create or delete a repo per
   eval: deleting one needs a token that can delete any repo the user can reach.
+- **The measured set** shows whether a change makes a run cheaper or faster
+  without making it worse: evals 5 (small, standard risk), 2 (standard risk;
+  may take a correction), 1 (high risk) and 60 (eval 1's task again, set to
+  cross a checkpoint), so the set holds two runs
+  of the same high-risk task. Give eval 60 the checkpoint at setup: `python3
+  tools/eval-run.py setup … --eval 60 --yml <file>`, where the file holds
+  `checkpoint_events: 25`, and continue each checkpoint in a fresh session. No
+  fresh-run eval forces a correction, so read `rounds.spent` in each run's
+  `metrics.json` and compare like with like. Run the set twice before the
+  change and twice after, save each run's `metrics.json` copy outside the repo,
+  and compare them with `python3 tools/compare-metrics.py <before.json>
+  <after.json>` (spawns, seconds and tokens per worker), alongside which
+  expectations passed. Keep a change as the default only when no expectation
+  that passed in both runs before it fails in either run after it, and total
+  tokens or total wall time went down. A change that would fold a worker away
+  is decided by the numbers `skills/auto-dev/scripts/lib/metrics.py`'s
+  docstring names, and is kept only if the measured set holds.
 
 ## Keep auto-dev language-agnostic
 
@@ -160,10 +197,10 @@ against this list and edit each README section it touches:
 | If the PR changes…                                         | Update in README.md |
 | ---------------------------------------------------------- | ------------------- |
 | a phase, its order, or which worker runs it                | *Agent hierarchy* diagram, *What it does* table |
-| how the build is verified (spec format, acceptance checks, verifier, audit, mutation) | *How the build is verified* |
+| how the build is verified (spec format, acceptance checks, the coder's evidence, audit, mutation) | *How the build is verified* |
 | the size check or the number of worker roles               | *Size check* |
 | stages, the checkpoint or the context budget              | *One session, with checkpoints* |
-| the code review panel, security review or rubric           | *Review on the draft PR* |
+| the reviewer, its effort, security review or rubric        | *Review on the draft PR* |
 | a gate, a conditional pause, Jira, CI, or the merge method | *Human gates & integrations* |
 | profile research, saved profiles, permissions guidance, or a `.auto-dev.yml` key | *Stack profiles* |
 | a script in `skills/auto-dev/scripts/`, or a new tool or dependency | *Dependencies* |
@@ -197,31 +234,35 @@ wrong about something? If yes, fix the README.
   description.
 - **Evals.** When behavior changes, update the expectations in
   `skills/auto-dev/evals/evals.json` that describe it. A `state.json` fixture in
-  `evals/files/` sits beside the `WORK_LOG.md` generated from it.
-  `tests/test_eval_fixtures.py` checks that each pair agrees, replays the Plan stage to
+  `evals/files/` sits beside the `WORK_LOG.md` generated from it (an
+  `old-version*` fixture is the older release's, kept as it wrote it).
+  `tests/test_eval_fixtures.py` checks that each current pair agrees, replays the Plan stage to
   check that the resume-build fixtures (with its `HANDOFF.md`) are what the Plan stage
   writes now, and runs `resume` on the resume-build and old-version fixtures (and `next`
-  on resume-build). When the state or the handoff changes, regenerate the resume-build
+  on resume-build). A release that raises `SCHEMA` adds an `old-version-<x>x`
+  fixture from the last release's resume-build state. When the state or the handoff changes, regenerate the resume-build
   fixtures with `AUTODEV_WRITE_FIXTURES=1 python3 -m unittest
   tests.test_eval_fixtures`, never by hand.
-- **Briefs and results.** Each `{{slot}}` in an agent file is listed as AUTO,
-  CALLER or OPTIONAL in `skills/auto-dev/scripts/lib/briefs.py`, and each agent
+- **Briefs and results.** Each `{{slot}}` in an agent file or an instructions
+  part is listed as AUTO, CALLER or OPTIONAL in
+  `skills/auto-dev/scripts/lib/briefs.py` (a part's own slot, in `PARTS` in
+  `lib/instructions.py`), and each agent
   file's `auto-dev-result` block lists exactly the `next` tokens `RESULTS` gives
   it there; `MODE_RESULTS` narrows them per mode, as the agent file's prose
   says. `tools/check-repo.py` checks the slots and `RESULTS`, and that every
   template a script parses or an agent names exists.
-- **Panel lenses.** `agents/code-reviewer.md` gives each panel slot in
-  `skills/auto-dev/scripts/lib/cmd_next.py` `SLOTS` one lens of its own;
-  `tools/check-repo.py` checks it.
-- **The spawn budget.** A default-lane happy path (standard risk, the critic
-  approves, every worker ok the first time) takes at most 5 worker spawns to
-  the first push and 7 to ready-for-review; today 4 and 6: the planner, the
-  plan critic, the acceptance tester and the coder, then the verifier and the
-  reviewer. One plan revision adds the revision and the critic's re-check (6
-  and 8). `LeanTest` in `tests/test_next.py` walks both paths and pins the
-  counts. A PR that adds a spawn to that path raises the
-  numbers in the test on purpose, says so in its Summary, and updates the
-  README's *Size check*; never add a step to the happy path without it.
+- **The spawn budget.** A default-lane happy path (standard risk, every
+  worker ok the first time) takes at most 5 worker spawns to the first push
+  and 7 to ready-for-review; today 3 and 4: the planner (which reviews its own
+  draft in the same job), the acceptance tester and the coder (which verifies
+  its own work in the same job), then the reviewer. A plan revision the user
+  asks for at the post-plan gate adds the revision (4 and 5). `LeanTest` in
+  `tests/test_next.py` walks both paths and pins the counts. A high-risk
+  happy path takes the same spawns (one reviewer, at a deeper effort), and
+  `ShipTest` pins it too. A PR that adds a
+  spawn to that path raises the numbers in the test on purpose, says so in its
+  Summary, and updates the README's *Size check*; never add a step to the
+  happy path without it.
 
 ## Branches, commits and PRs
 

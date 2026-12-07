@@ -1,20 +1,15 @@
-"""The review judge's bookkeeping, as code: the panel's findings merged into
-one list for the judge (`findings.md`), and CODE_REVIEW.md built from the
-judge's calls (`JUDGMENT.md`).
+"""The review's bookkeeping, as code: CODE_REVIEW.md built from the
+reviewer's calls on its own findings (`JUDGMENT.md`).
 
-`next` writes review/pass-<n>/findings.md from the reviewers' R<k>.md reports
-when it briefs the judge. The judge decides what only it can (which findings
-are one, whether each trigger path holds, its category, the detail lines a
-must-fix finding needs, the earlier must-fix findings' status, each security
-lead's disposition) and writes review/pass-<n>/JUDGMENT.md. `autodev.py
-review-build` then applies the rubric's fixed table and writes CODE_REVIEW.md
-(templates/CODE_REVIEW.md, the shape every reader of it already parses) and
+The reviewer runs /code-review, which finds, verifies and ranks with its own
+agents, keeps only the findings that verification kept, and judges each one
+itself: which findings are one, whether each trigger path holds, its
+category, whether it is on code this change didn't touch (pre-existing), the
+detail lines a must-fix finding needs and the earlier must-fix findings'
+status, and whether it covered its whole scope. It writes
+review/pass-<n>/JUDGMENT.md, and `autodev.py review-build` applies the
+rubric's fixed table and writes CODE_REVIEW.md (templates/CODE_REVIEW.md) and
 the pass's corrections.md.
-
-On a standard-risk run one reviewer reviews and judges its own findings: it
-writes JUDGMENT.md with no findings.md and no `From:` lines, and
-`review-build --solo` builds the report with every finding as its one vote of
-one (`build(solo=True)`).
 """
 
 import re
@@ -22,165 +17,23 @@ from pathlib import Path
 
 from . import artifacts as art
 
-MUST_FIX_CATEGORIES = ("correctness", "tests", "acceptance-check")
+MUST_FIX_CATEGORIES = ("correctness", "tests", "evidence", "contract")
 ADVISORY_CATEGORIES = ("scope", "performance", "design", "conventions", "style")
 CATEGORIES = MUST_FIX_CATEGORIES + ADVISORY_CATEGORIES
 DETAIL_KEYS = ("Trigger path", "Judge", "Where", "Test", "Required change",
                "In plain words")
-PANEL = 3
-SOLO = "reviewer"  # the one reviewer of a standard-risk pass, as its rows name it
-LEVEL, COUNTS = "\0level\0", "\0counts\0"  # filled in once the rows are known
-
-FINDING_RE = re.compile(r"^\s*(\d+)\.\s+\*\*(.+?)\*\*\s+[—–-]+\s+`([^`]+)`\s+[—–-]+\s+"
-                        r"`?([A-Za-z-]+)`?\s*$")
-SUB_RE = re.compile(r"^\s+(Trigger path|Why it is wrong|Checked):\s*(.*)$")
-NONE_RE = re.compile(r"none\b", re.IGNORECASE)
-LOOKS_LIKE_FINDING = re.compile(r"^\s*(\d+\.|[-*])\s")
-DISPOSED = re.compile(r"→\s*(passed to the security review|covered by S\d+)\.?\s*$")
-NEAR = 5  # lines apart at which two findings in one file are flagged as maybe one
+LEVEL = "Medium"  # one reviewer: never High
+LOW = "Low"  # the reviewer could not cover its whole scope
+COVERAGE_RE = re.compile(r"^Coverage:[ \t]*(.*)$", re.MULTILINE)
+PARTIAL_RE = re.compile(r"coverage:\s*partial\s*[—-]*\s*(.*)$")
 
 
 class JudgmentError(Exception):
-    """JUDGMENT.md (or a report) can't be used; the message lists why."""
+    """JUDGMENT.md can't be used; the message lists why."""
 
-
-# ---------------------------------------------------------------- reports
 
 def section(text, name):
     return art.find_section(text, name)
-
-
-def lead_items(text):
-    """The `- ` items of a Security leads section, each with its continuation
-    lines, so a lead is carried word for word."""
-    items = []
-    for line in (text or "").splitlines():
-        if line.lstrip().startswith("- "):
-            items.append(line.strip())
-        elif line.strip() and items:
-            items[-1] += "\n  " + line.strip()
-    return [i for i in items if not NONE_RE.match(i[2:].strip())]
-
-
-def parse_report(text):
-    """A reviewer's R<k>.md: {coverage, findings, leads, spec, pre_existing,
-    problems}. `problems` lists what doesn't follow templates/R.md."""
-    problems = []
-    head = text.split("\n## ", 1)[0]
-    coverage = re.search(r"Coverage:\s*(full|partial[^\n]*)", head)
-    body = section(text, "Findings")
-    findings = []
-    if body is None:
-        problems.append("no `## Findings` section")
-        body = ""
-    current, last, unparsed, none_said = None, None, [], False
-    for line in body.splitlines():
-        if not line.strip():
-            continue
-        match = FINDING_RE.match(line)
-        if match:
-            category = match.group(4).lower()
-            if category not in CATEGORIES:
-                problems.append(f"finding {match.group(1)}: category `{category}` is not one "
-                                f"of {', '.join(CATEGORIES)}")
-            current = {"title": match.group(2).strip(), "location": match.group(3).strip(),
-                       "category": category, "Trigger path": "", "Why it is wrong": "",
-                       "Checked": ""}
-            findings.append(current)
-            last = "Trigger path"
-            continue
-        sub = SUB_RE.match(line)
-        if sub and current is not None:
-            last = sub.group(1)
-            current[last] = sub.group(2).strip()
-            continue
-        if current is not None and line.startswith("   "):
-            current[last] = (current[last] + " " + line.strip()).strip()
-            continue
-        if not findings and not LOOKS_LIKE_FINDING.match(line) and (
-                none_said or NONE_RE.match(line.strip())):
-            none_said = True  # `none — <what you tried>`, wrapped or not
-            continue
-        current = None
-        unparsed.append(line.strip())
-        problems.append(f"a line under Findings is not a finding in the template's shape "
-                        f"(`<n>. **<title>** — `path:line` — <category>`): {line.strip()[:80]}")
-    for f in findings:
-        if not f["Trigger path"]:
-            problems.append(f"finding `{f['title']}` has no `Trigger path:` line")
-    leads = lead_items(section(text, "Security leads"))
-    spec = (section(text, "Spec problems") or "").strip()
-    pre = re.search(r"(\d+)", section(text, "Pre-existing") or "")
-    return {"coverage": coverage.group(1).strip() if coverage else "full",
-            "findings": findings, "unparsed": unparsed, "leads": leads,
-            "spec": "" if spec.lower().startswith("none") else spec,
-            "pre_existing": int(pre.group(1)) if pre else 0, "problems": problems}
-
-
-def line_of(location):
-    match = re.search(r":(\d+)", location)
-    return int(match.group(1)) if match else None
-
-
-def file_of(location):
-    return location.split(":", 1)[0].strip()
-
-
-def findings_text(pass_n, reports, earlier_open=()):
-    """review/pass-<n>/findings.md from {reviewer: parsed report}. A line a
-    report's Findings holds that isn't in the template's shape becomes a
-    finding of its own, never dropped. `earlier_open` lists the earlier
-    passes' open must-fix rows, [(id, title, location)]."""
-    items = []
-    for reviewer in sorted(reports):
-        for f in reports[reviewer]["findings"]:
-            items.append({**f, "raised_by": reviewer})
-        for line in reports[reviewer].get("unparsed", []):
-            items.append({"title": line, "location": "unknown", "category": "unknown",
-                          "Trigger path": "none given",
-                          "Why it is wrong": f"this line of {reviewer}.md is not in the "
-                          f"template's shape: read {reviewer}.md for it",
-                          "Checked": "", "raised_by": reviewer})
-    for i, item in enumerate(items, 1):
-        item["id"] = f"F{i}"
-    finished = len(reports)
-    partial = [r for r, rep in sorted(reports.items()) if rep["coverage"] != "full"]
-    coverage = "full" if not partial else "partial: " + "; ".join(
-        f"{r} {reports[r]['coverage']}" for r in partial)
-    out = [f"# Findings to judge — pass {pass_n}", "",
-           (f"Reviewers finished: {', '.join(sorted(reports)) or 'none'} ({finished}/{PANEL})"
-           f" · coverage: {coverage}"),
-           (f"Pre-existing (dropped, counted only): "
-           f"{max((r['pre_existing'] for r in reports.values()), default=0)}"), ""]
-    for item in items:
-        near = [o["id"] for o in items if o is not item
-                and file_of(o["location"]) == file_of(item["location"])
-                and line_of(o["location"]) is not None and line_of(item["location"]) is not None
-                and abs(line_of(o["location"]) - line_of(item["location"])) <= NEAR]
-        out += [f"## {item['id']} — {item['title']}",
-                f"- Raised by: {item['raised_by']}",
-                f"- Location: `{item['location']}`",
-                f"- Category: {item['category']}",
-                f"- Trigger path: {item['Trigger path'] or 'none given'}",
-                f"- Why it is wrong: {item['Why it is wrong'] or 'none given'}"]
-        if item.get("Checked"):
-            out.append(f"- Checked: {item['Checked']}")
-        if near:
-            out.append(f"- Near: {', '.join(near)} (the same file, within {NEAR} lines: "
-                       "maybe the same finding)")
-        out.append("")
-    if not items:
-        out += ["No findings: write no `## J<k>` block.", ""]
-    out += ["## Earlier must-fix"]
-    out += [f"- {cid} — {title} ({loc})" for cid, title, loc in earlier_open] or ["none"]
-    out += ["", "## Security leads"]
-    leads = [f"{lead} (raised by {r})" for r, rep in sorted(reports.items())
-             for lead in rep["leads"]]
-    out += leads or ["none"]
-    out += ["", "## Spec problems"]
-    specs = [f"- {r}: {rep['spec']}" for r, rep in sorted(reports.items()) if rep["spec"]]
-    out += specs or ["none"]
-    return "\n".join(out) + "\n"
 
 
 def snapshot_before(ad, pass_n):
@@ -201,57 +54,31 @@ def snapshot_before(ad, pass_n):
     return text
 
 
-def write_findings(ad, pass_n, reviewers):
-    """Write review/pass-<n>/findings.md from the named reviewers' reports, and
-    snapshot the report as it stands before the pass."""
-    folder = Path(ad) / "review" / f"pass-{pass_n}"
-    reports = {}
-    for r in reviewers:
-        try:
-            reports[r] = parse_report(art.read(folder / f"{r}.md"))
-        except art.ArtifactError:
-            continue
-    earlier = earlier_report(snapshot_before(ad, pass_n) or "")
-    open_rows = [(r["ID"].strip(), r.get("Finding", "").strip(), r.get("Location", "").strip())
-                 for r in (earlier or {}).get("must_fix", [])
-                 if r.get("Status", "").strip().startswith("open")]
-    path = folder / "findings.md"
-    path.write_text(findings_text(pass_n, reports, open_rows), encoding="utf-8")
-    return path
-
-
-def parse_findings(text):
-    """findings.md: ({id: {title, location, category, raised_by}}, finished,
-    coverage, pre_existing, [lead lines])."""
-    found = {}
-    for block in re.split(r"^## ", text, flags=re.MULTILINE)[1:]:
-        head, _, body = block.partition("\n")
-        match = re.match(r"(F\d+) — (.*)", head)
-        if not match:
-            continue
-        fields = dict(re.findall(r"^- ([A-Za-z ]+):\s*(.*)$", body, re.MULTILINE))
-        found[match.group(1)] = {"title": match.group(2).strip(),
-                                 "location": fields.get("Location", "").strip("`"),
-                                 "category": fields.get("Category", ""),
-                                 "raised_by": fields.get("Raised by", "").strip()}
-    head = re.search(r"Reviewers finished: (.*) \((\d)/\d\) · coverage: (.*)", text)
-    names = [n.strip() for n in head.group(1).split(",")] if head else []
-    pre = re.search(r"Pre-existing \(dropped, counted only\): (\d+)", text)
-    return (found, [n for n in names if re.fullmatch(r"R\d", n)],
-            head.group(3).strip() if head else "full",
-            int(pre.group(1)) if pre else 0, lead_items(section(text, "Security leads")))
-
-
 # ---------------------------------------------------------------- the judgment
 
-def parse_judgment(text, findings, earlier_open, finding_leads=(), solo=False):
-    """JUDGMENT.md: ([judged finding], {earlier id: fixed|open}, [lead lines]),
-    or JudgmentError listing every problem. `solo`: the one reviewer's own
-    judgment, with no findings.md (no `From:` lines) and no security leads
-    (it reviewed security itself)."""
-    problems, judged, seen = [], [], {}
+def parse_coverage(text, problems):
+    """JUDGMENT.md's `Coverage:` line, above its first `##`: None for `full`,
+    else the reason after `partial —`."""
+    found = COVERAGE_RE.search(text.split("\n## ", 1)[0])
+    value = found.group(1).strip() if found else ""
+    kind = value.split(" ", 1)[0].rstrip(":—-").lower()
+    if kind == "full":
+        return None
+    why = re.sub(r"^\S+\s*[—-]*\s*", "", value).strip()
+    if kind != "partial" or len(why.split()) < 2:
+        problems.append("the `Coverage:` line is `full`, or `partial — <why>` (what you "
+                        f"could not cover, or the skill that did not finish), not `{value[:40]}`")
+        return None
+    return why
+
+
+def parse_judgment(text, earlier_open):
+    """JUDGMENT.md: ([judged finding], {earlier id: fixed|open}, the reason its
+    coverage was partial or None), or JudgmentError listing every problem."""
+    problems, judged = [], []
+    partial = parse_coverage(text, problems)
     blocks = re.split(r"^## ", text, flags=re.MULTILINE)[1:]
-    earlier, leads = {}, None
+    earlier = {}
     for block in blocks:
         head, _, body = block.partition("\n")
         head = head.strip()
@@ -260,9 +87,6 @@ def parse_judgment(text, findings, earlier_open, finding_leads=(), solo=False):
                 if status not in ("fixed", "open"):
                     problems.append(f"Earlier must-fix: {fid} is `{status}`, not fixed or open")
                 earlier[fid] = status
-            continue
-        if head == "Security leads":
-            leads = lead_items(body)
             continue
         if not re.fullmatch(r"J\d+", head):
             problems.append(f"`## {head}`: a judged finding's heading is `## J<k>`")
@@ -275,19 +99,6 @@ def parse_judgment(text, findings, earlier_open, finding_leads=(), solo=False):
             elif line.strip() and fields:
                 problems.append(f"{head}: keep each line on one line (`{line.strip()[:60]}`)")
         item = {"label": head, **fields}
-        sources = [s.strip() for s in fields.get("From", "").split(",") if s.strip()]
-        if solo:
-            sources = []
-        elif not sources:
-            problems.append(f"{head}: no `From:` line naming the F findings it judges")
-        for s in sources:
-            if s not in findings:
-                problems.append(f"{head}: From names `{s}`, which findings.md does not have")
-            elif s in seen:
-                problems.append(f"{s} is judged twice ({seen[s]} and {head})")
-            else:
-                seen[s] = head
-        item["sources"] = sources
         category = fields.get("Category", "")
         if category not in CATEGORIES:
             problems.append(f"{head}: Category `{category}` is not one of "
@@ -309,9 +120,6 @@ def parse_judgment(text, findings, earlier_open, finding_leads=(), solo=False):
                 if not fields.get(key):
                     problems.append(f"{head}: a must-fix candidate needs `{key}:`")
         judged.append(item)
-    for fid in findings:
-        if fid not in seen:
-            problems.append(f"{fid} is judged nowhere: name it in one `From:` line")
     for fid in earlier_open:
         if fid not in earlier:
             problems.append(f"Earlier must-fix: say whether {fid} is fixed or open")
@@ -319,23 +127,9 @@ def parse_judgment(text, findings, earlier_open, finding_leads=(), solo=False):
         if fid not in earlier_open:
             problems.append(f"Earlier must-fix: {fid} is not an open must-fix finding of an "
                             "earlier pass")
-    if leads is None and solo:
-        leads = []
-    if leads is None:
-        problems.append("no `## Security leads` section (write `none` under it when there "
-                        "are none)")
-        leads = []
-    for lead in finding_leads:
-        if not any(ln.startswith(lead) for ln in leads):
-            problems.append(f"Security leads: `{lead.split(chr(10))[0][:60]}` (from findings.md) "
-                            "is not copied word for word with where it goes")
-    for ln in leads:
-        if not DISPOSED.search(ln):
-            problems.append(f"Security leads: `{ln[:60]}` needs `→ passed to the security "
-                            "review` or `→ covered by S<n>`")
     if problems:
         raise JudgmentError("\n".join(problems))
-    return judged, earlier, leads
+    return judged, earlier, partial
 
 
 # ---------------------------------------------------------------- the earlier report
@@ -349,8 +143,7 @@ def table_rows(text, name, key="ID"):
 
 
 def detail_blocks(text):
-    """{id: the `### <id> — …` block, verbatim}, wherever it sits: a re-voted
-    finding's block stays under `## Pending re-vote` after `votes --apply`."""
+    """{id: the `### <id> — …` block, verbatim}."""
     return {m.group(1): m.group(0).rstrip()
             for m in re.finditer(r"^### (C\d+)\b.*?(?=^### |^## |\Z)", text,
                                  re.MULTILINE | re.DOTALL)}
@@ -360,19 +153,20 @@ def earlier_report(text):
     """What a later pass carries forward from the previous CODE_REVIEW.md."""
     if not text:
         return None
-    head = art.header_line(text, "**Overall confidence") or ""
-    decided = re.search(r"must-fix decided 2[–-]1:\s*([^>*\n]*)", head)
-    dropped = re.search(r"Dropped \(pre-existing\):\s*(\d+)", text)
-    leads = lead_items(section(text, "Security leads"))
+    partial = PARTIAL_RE.search(art.header_line(text, "**Overall confidence") or "")
     return {"must_fix": table_rows(text, "Must-fix")[1],
             "must_fix_blocks": detail_blocks(text),
             "advisory": table_rows(text, "Advisory")[1],
             "noise": table_rows(text, "Noise")[1],
+            "pre_existing": table_rows(text, "Pre-existing", key="Finding")[1],
             "passes": table_rows(text, "Passes", key="Pass")[1],
-            "leads": leads,
-            "decided": [x.strip() for x in (decided.group(1) if decided else "").split(",")
-                        if x.strip() and x.strip() != "none"],
-            "dropped": int(dropped.group(1)) if dropped else 0}
+            "partial": partial.group(1).strip() if partial else None}
+
+
+def finding_key(title, location):
+    """A pre-existing finding as rows identify it: its title and its file."""
+    return (" ".join(title.split()).lower(),
+            location.strip().strip("`").split(":", 1)[0].strip())
 
 
 def ids_in(earlier):
@@ -388,62 +182,55 @@ def row(*cells):
     return "| " + " | ".join(str(c).replace("|", "\\|") for c in cells) + " |"
 
 
-def raisers(item, findings):
-    return sorted({findings[s]["raised_by"] for s in item["sources"]})
-
-
-def build(*, branch, pass_n, scope, tree, findings_md, judgment_md, earlier_md,
-          solo=False):
-    """(CODE_REVIEW.md text, {next, must_fix_open, revote, new_must_fix: [ids],
-    open_ids: [ids]}), or JudgmentError. `solo`: one reviewer judged its own
-    findings (no findings.md): each that holds in a must-fix category is
-    must-fix on its one vote of one."""
-    if solo:
-        findings, names, coverage, pre, finding_leads = {}, [SOLO], "full", 0, ()
-    else:
-        findings, names, coverage, pre, finding_leads = parse_findings(findings_md)
-    finished, panel = len(names), (1 if solo else PANEL)
+def build(*, branch, pass_n, scope, tree, judgment_md, earlier_md):
+    """(CODE_REVIEW.md text, {next, must_fix_open, open_ids: [ids],
+    categories, judged: [{id, outcome}]}), or JudgmentError. A judged
+    finding's outcome is must_fix, advisory, noise or pre-existing (no id):
+    each that holds in a must-fix category is must-fix; one on code the change
+    didn't touch is listed under `## Pre-existing` and never must-fix."""
     earlier = earlier_report(earlier_md)
     earlier_open = [r["ID"].strip() for r in (earlier or {}).get("must_fix", [])
                     if r.get("Status", "").strip().startswith("open")]
-    judged, statuses, new_leads = parse_judgment(judgment_md, findings, earlier_open,
-                                                 finding_leads, solo=solo)
+    judged, statuses, partial = parse_judgment(judgment_md, earlier_open)
     used = [int(m.group(1)) for m in (re.match(r"C(\d+)", i) for i in ids_in(earlier)) if m]
     next_id = max(used, default=0) + 1
-    must, pending, advisory, noise, dropped = [], [], [], [], 0
-    decided = list((earlier or {}).get("decided", []))
+    must, advisory, noise, pre = [], [], [], []
+    # A finding on code the change didn't touch is listed once: a later pass
+    # (an outside one runs /code-review again) may find it again.
+    seen = {finding_key(r.get("Finding", ""), r.get("Location", ""))
+            for r in (earlier or {}).get("pre_existing", [])}
     for item in judged:
-        votes = [SOLO] if solo else raisers(item, findings)
         if item["holds"] == "pre-existing":
-            dropped += 1
+            item["outcome"] = "pre-existing"
+            key = finding_key(item["Finding"], item["Location"])
+            if key not in seen:
+                seen.add(key)
+                pre.append(item)
             continue
         item["id"] = f"C{next_id}"
         next_id += 1
-        item["raisers"] = votes
         category = item["Category"]
         if item["holds"] == "no":
             noise.append(item)
+            item["outcome"] = "noise"
         elif category in ADVISORY_CATEGORIES:
             advisory.append(item)
-        elif solo or len(votes) >= 2:
-            must.append(item)
-            if len(votes) == 2 and finished == PANEL:  # the third reviewer didn't raise it
-                decided.append(item["id"])
-        elif finished >= 2:
-            item["revoters"] = [n for n in names if n not in votes]
-            pending.append(item)
+            item["outcome"] = "advisory"
         else:
-            advisory.append(item)  # no one left to re-vote: one vote of three
-    lines = [f"# Code review — {branch}", ""]
-    level = "provisional (re-votes pending)" if pending else LEVEL
-    full = "full" if coverage == "full" else "partial"
-    lines += [(f"**Overall confidence: {level}** — reviewers finished: {finished}/{panel}; "
-              f"coverage: {full}; must-fix decided 2–1: {', '.join(decided) or 'none'}"),
-              f"Latest pass: {pass_n} — scope: {scope}",
-              f"Tree: {tree}",
-              COUNTS, "", "## Must-fix",
-              "| ID | Finding | Location | Category | Votes | Confidence | Status |",
-              "|----|---------|----------|----------|-------|------------|--------|"]
+            must.append(item)
+            item["outcome"] = "must_fix"
+    # A gap a pass could not cover stays: a later pass reviews only its own scope.
+    gaps = [g for g in ((earlier or {}).get("partial"),
+                        f"{partial} (pass {pass_n})" if partial else None) if g]
+    coverage = ("partial — " + "; ".join(gaps)) if gaps else "full"
+    head = (f"**Overall confidence: {LOW if gaps else LEVEL}** — reviewers finished: 1/1; "
+            f"coverage: {coverage}")
+    lines = [f"# Code review — {branch}", "", head,
+             f"Latest pass: {pass_n} — scope: {scope}",
+             f"Tree: {tree}",
+             "\0counts\0", "", "## Must-fix",
+             "| ID | Finding | Location | Category | Confidence | Status |",
+             "|----|---------|----------|----------|------------|--------|"]
     blocks = []
     for r in (earlier or {}).get("must_fix", []):
         rid = r["ID"].strip()
@@ -451,62 +238,49 @@ def build(*, branch, pass_n, scope, tree, findings_md, judgment_md, earlier_md,
         if status.startswith("open") and statuses.get(rid) == "fixed":
             status = f"fixed (pass {pass_n})"
         lines.append(row(rid, r.get("Finding", ""), r.get("Location", ""),
-                         r.get("Category", ""), r.get("Votes", ""), r.get("Confidence", ""),
-                         status))
+                         r.get("Category", ""), r.get("Confidence", ""), status))
         if rid in earlier["must_fix_blocks"]:
             blocks.append(earlier["must_fix_blocks"][rid])
     for item in must:
-        n = len(item["raisers"])
         lines.append(row(item["id"], item["Finding"], fmt_loc(item["Location"]),
-                         item["Category"], f"{n}/{panel}", "High" if n >= 3 else "Medium",
-                         "open"))
+                         item["Category"], LEVEL, "open"))
         blocks.append(detail(item))
     lines.append("")
     for block in blocks:
         lines += [block, ""]
-    lines += ["## Pending re-vote",
-              "| ID | Finding | Location | Category | Raised by | Re-voters | Votes |",
-              "|----|---------|----------|----------|-----------|-----------|-------|"]
-    for item in pending:
-        lines.append(row(item["id"], item["Finding"], fmt_loc(item["Location"]),
-                         item["Category"], ", ".join(item["raisers"]),
-                         ", ".join(item["revoters"]), ""))
-    lines.append("")
-    for item in pending:
-        lines += [detail(item), ""]
     lines += ["## Advisory",
-              "| ID | Finding | Location | Category | Votes | Confidence | Why advisory |",
-              "|----|---------|----------|----------|-------|------------|--------------|"]
+              "| ID | Finding | Location | Category | Confidence | Why advisory |",
+              "|----|---------|----------|----------|------------|--------------|"]
     for r in (earlier or {}).get("advisory", []):
         lines.append(row(r["ID"].strip(), r.get("Finding", ""), r.get("Location", ""),
-                         r.get("Category", ""), r.get("Votes", ""), r.get("Confidence", ""),
+                         r.get("Category", ""), r.get("Confidence", ""),
                          r.get("Why advisory", "")))
     for item in advisory:
-        why = (f"{item['Category']} is an advisory category"
-               if item["Category"] in ADVISORY_CATEGORIES
-               else "one vote of three, and no reviewer left to re-vote")
         lines.append(row(item["id"], item["Finding"], fmt_loc(item["Location"]),
-                         item["Category"], f"{len(item['raisers'])}/{panel}", "Low", why))
-    lines += ["", "## Noise", "| ID | Finding | Raised by | Why dismissed |",
-              "|----|---------|-----------|---------------|"]
+                         item["Category"], "Low",
+                         f"{item['Category']} is an advisory category"))
+    lines += ["", "## Noise", "| ID | Finding | Why dismissed |",
+              "|----|---------|---------------|"]
     for r in (earlier or {}).get("noise", []):
-        lines.append(row(r["ID"].strip(), r.get("Finding", ""), r.get("Raised by", ""),
-                         r.get("Why dismissed", "")))
+        lines.append(row(r["ID"].strip(), r.get("Finding", ""), r.get("Why dismissed", "")))
     for item in noise:
-        lines.append(row(item["id"], item["Finding"], ", ".join(item["raisers"]),
+        lines.append(row(item["id"], item["Finding"], item["why"]))
+    lines += ["", "## Pre-existing", "| Finding | Location | Category | Why pre-existing |",
+              "|---------|----------|----------|------------------|"]
+    for r in (earlier or {}).get("pre_existing", []):
+        lines.append(row(r.get("Finding", ""), r.get("Location", ""), r.get("Category", ""),
+                         r.get("Why pre-existing", "")))
+    for item in pre:
+        lines.append(row(item["Finding"], fmt_loc(item["Location"]), item["Category"],
                          item["why"]))
-    lines += ["", "## Security leads"]
-    leads = (earlier or {}).get("leads", []) + new_leads
-    lines += leads or ["none"]
     lines += ["", "## Passes",
-              "| Pass | Scope | Reviewers finished | Must-fix found | Re-votes |",
-              "|------|-------|--------------------|----------------|----------|"]
+              "| Pass | Scope | Must-fix found | Pre-existing found |",
+              "|------|-------|----------------|--------------------|"]
     for r in (earlier or {}).get("passes", []):
         if r.get("Pass", "").strip() != str(pass_n):
             lines.append(row(r.get("Pass", ""), r.get("Scope", ""),
-                             r.get("Reviewers finished", ""), r.get("Must-fix found", ""),
-                             r.get("Re-votes", "")))
-    lines.append(row(pass_n, scope, f"{finished}/{panel}", len(must), len(pending)))
+                             r.get("Must-fix found", ""), r.get("Pre-existing found", "")))
+    lines.append(row(pass_n, scope, len(must), len(pre)))
     text = "\n".join(lines) + "\n"
     open_ids = [r["ID"].strip() for r in (earlier or {}).get("must_fix", [])
                 if r.get("Status", "").strip().startswith("open")
@@ -516,23 +290,13 @@ def build(*, branch, pass_n, scope, tree, findings_md, judgment_md, earlier_md,
                 or statuses.get(r["ID"].strip()) == "fixed")
     advisory_n = len((earlier or {}).get("advisory", [])) + len(advisory)
     noise_n = len((earlier or {}).get("noise", [])) + len(noise)
-    counts = (f"{len(open_ids)} open · {fixed} fixed   ·   Advisory: {advisory_n}   ·   "
-              f"Noise: {noise_n}   ·   Dropped (pre-existing): "
-              f"{max((earlier or {}).get('dropped', 0), pre + dropped)}")
-    text = text.replace(COUNTS, f"Must-fix: {counts}", 1)
-    if not pending:
-        if solo:
-            lvl = "Medium"  # one reviewer: never High
-        elif finished < 2:
-            lvl = "Low"
-        elif finished == PANEL and full == "full" and not decided:
-            lvl = "High"
-        else:
-            lvl = "Medium"
-        text = text.replace(LEVEL, lvl, 1)
-    nxt = "REVOTE" if pending else "MUST_FIX" if open_ids else "CLEAN"
-    return text, {"next": nxt, "must_fix_open": len(open_ids), "revote": len(pending),
-                  "open_ids": open_ids,
+    pre_n = len((earlier or {}).get("pre_existing", [])) + len(pre)
+    counts = (f"Must-fix: {len(open_ids)} open · {fixed} fixed   ·   Advisory: {advisory_n}"
+              f"   ·   Noise: {noise_n}   ·   Pre-existing: {pre_n}")
+    text = text.replace("\0counts\0", counts, 1)
+    return text, {"next": "MUST_FIX" if open_ids else "CLEAN",
+                  "must_fix_open": len(open_ids), "open_ids": open_ids,
+                  "judged": [{"id": i.get("id"), "outcome": i["outcome"]} for i in judged],
                   "categories": {**{r["ID"].strip(): r.get("Category", "").strip()
                                     for r in (earlier or {}).get("must_fix", [])},
                                  **{i["id"]: i["Category"] for i in must}}}

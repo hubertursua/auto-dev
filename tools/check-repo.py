@@ -19,18 +19,21 @@ Checks:
   exists; every worker in briefs.RESULTS has an agent file and vice versa;
 - no agent file tells a worker to run `cd … && git`, a `$(…)`
   substitution or a shell variable, which a headless permission check refuses,
-  or (outside profiler, lookup and triager, whose reply is read) to end with a
+  or (outside profiler and lookup, whose reply is read) to end with a
   prose summary (`Return: …`, `Say what you changed`), which nothing reads: a
   worker's reply is its result block;
-- no agent file mentions the held-back checks experiment (it is off by
-  default, and its instructions reach a worker only through a brief slot that
-  reads `none` otherwise), agents/coder.md and agents/fixer.md never use the
-  tester's and verifier's `{{run_notes}}` slot, and every worker that has such
-  a slot has its instructions in templates/held-back/;
-- agents/code-reviewer.md gives each panel slot in scripts/lib/cmd_next.py
-  SLOTS one lens of its own (a `- **R<k> — <lens>.**` line), and no lens to a
-  slot the panel lacks;
+- every part file under templates/instructions/<worker>/ (the parts of a
+  worker's instructions only some spawns need, which its brief carries) has an
+  entry in scripts/lib/instructions.py PARTS and every entry has its file; a
+  part's {{slots}} are slots `brief` fills for that worker; its slot stands
+  exactly once, on a line of its own, in the agent file or another part (never
+  its own), to mark where it goes;
+  and the agent files' rules above (no refused command form, no summary, no
+  missing template) apply to it;
 - every template a script parses exists in templates/;
+- every file a command in hooks/hooks.json names under ${CLAUDE_PLUGIN_ROOT}
+  exists, and each hook it runs exits 0 whatever happens (it says so in its
+  docstring: a SubagentStop hook's exit 2 would keep a worker from stopping);
 - every evals/files/ path a string in evals/evals.json names exists (the
   setup and expectations as well as each eval's `files`);
 - SKILL.md's description fits Claude Code's 1024-character limit;
@@ -169,21 +172,28 @@ REFUSED_FORMS = [(re.compile(r"\$\((?!…\))"), "a `$(…)` substitution"),
 
 # The orchestrator reads a worker's result block and files, never a summary
 # above it; writing one costs the worker time and the orchestrator context.
-REPLY_READ = {"profiler.md", "lookup.md", "triager.md"}  # their reply is the answer
+REPLY_READ = {"profiler.md", "lookup.md"}  # their reply is the answer
 SUMMARY_ASK = re.compile(r"\bReturn(?::\s| a (?:structured )?summary| the findings)"
                          r"|\b(?:Say|Report) what (?:you )?changed")
 
 
+def command_problems(name, text, reply_read=False):
+    """Fail each line of a worker's instructions (`name`, as reported) that
+    gives a form a permission check refuses or asks for a summary."""
+    for n, line in enumerate(text.splitlines(), 1):
+        for pattern, what in REFUSED_FORMS:
+            if pattern.search(line):
+                fail(f"{name}:{n}: gives {what}; write the command plainly "
+                     "(`git -C <path>`, a literal value from the brief)")
+        if not reply_read and SUMMARY_ASK.search(line):
+            fail(f"{name}:{n}: asks for a prose summary nothing reads; put it in "
+                 "an artifact or the result block, or say what goes above the block")
+
+
 def check_agent_commands(agents_dir=ROOT / "agents"):
     for path in sorted(agents_dir.glob("*.md")):
-        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            for pattern, what in REFUSED_FORMS:
-                if pattern.search(line):
-                    fail(f"{path.name}:{n}: gives {what}; write the command plainly "
-                         "(`git -C <path>`, a literal value from the brief)")
-            if path.name not in REPLY_READ and SUMMARY_ASK.search(line):
-                fail(f"{path.name}:{n}: asks for a prose summary nothing reads; put it in "
-                     "an artifact or the result block, or say what goes above the block")
+        command_problems(path.name, path.read_text(encoding="utf-8"),
+                         path.name in REPLY_READ)
 
 
 PATH_REF = re.compile(r"(?:skills/auto-dev/)?((?:references|scripts|templates)/[\w.-]+\.(?:md|py))")
@@ -202,8 +212,8 @@ def check_paths():
 
 
 # Templates a script reads by name (scripts/lib/artifacts.py and cmd_*.py).
-PARSED_TEMPLATES = ("PLAN.md", "PLAN_REVIEW.md", "MANIFEST.md", "SPEC_EVAL.md",
-                    "R.md", "VOTES.md", "CODE_REVIEW.md", "SECURITY_REVIEW.md", "lint.md",
+PARSED_TEMPLATES = ("PLAN.md", "MANIFEST.md", "SPEC_EVAL.md",
+                    "CODE_REVIEW.md", "JUDGMENT.md", "SECURITY_REVIEW.md", "lint.md",
                     "corrections.md", "pr-body.md", "rubric.md")
 TEMPLATE_REF = re.compile(r"templates/([\w.-]+\.md)")
 NEXT_LINE = re.compile(r"^next: (.+)$", re.MULTILINE)
@@ -247,81 +257,75 @@ def check_briefs(agents_dir=ROOT / "agents"):
 
 
 
-# The held-back checks experiment (scripts/lib/held_back.py): which slot may
-# carry its instructions to which worker, and the words no agent file uses.
-HELD_BACK_SLOTS = {"run_notes": ("acceptance-tester", "verifier"),
-                   "extra_rules": ("coder", "fixer", "reviewer")}
-HELD_BACK_WORDS = re.compile(r"held[- _]back|hold\w*\s+(?:some\s+)?checks?\s+back",
-                             re.IGNORECASE)
-HELD_BACK_NOTES = {"acceptance-tester": "tester", "verifier": "verifier",
-                   "coder": "coder", "fixer": "coder", "reviewer": "reviewer"}
+# The parts of a worker's instructions that only some spawns need
+# (scripts/lib/instructions.py): templates/instructions/<worker>/<part>.md.
+PARTS_DIR = SKILL_DIR / "templates" / "instructions"
 
 
-def check_held_back(agents_dir=ROOT / "agents", notes_dir=None):
-    notes_dir = notes_dir or SKILL_DIR / "templates" / "held-back"
-    briefs = load_briefs()
-    for path in sorted(Path(agents_dir).glob("*.md")):
-        text, worker = path.read_text(encoding="utf-8"), path.stem
-        rel = f"agents/{path.name}"
-        if HELD_BACK_WORDS.search(text):
-            fail(f"{rel}: mentions held-back checks: with the experiment off no "
-                 "worker hears of it; put the instructions in "
-                 "templates/held-back/ and reach them through a slot")
-        used = set(briefs.SLOT_RE.findall(text))
-        for slot, workers in HELD_BACK_SLOTS.items():
-            if slot in used and worker not in workers:
-                fail(f"{rel}: uses {{{{{slot}}}}}, which carries the held-back checks' "
-                     f"instructions for {' and '.join(workers)} only")
-        if used & set(HELD_BACK_SLOTS):
-            note = Path(notes_dir) / f"{HELD_BACK_NOTES.get(worker, worker)}.md"
-            if not note.is_file():
-                fail(f"{rel}: has a slot for the held-back checks' instructions, but "
-                     f"templates/held-back/{note.name} does not exist")
-
-
-# A panel reviewer's lens in agents/code-reviewer.md: `- **R1 — <lens>.** …`.
-LENS_LINE = re.compile(r"^[ \t]*- \*\*(R\d+) — (.+?)\.?\*\*", re.MULTILINE)
-
-
-def panel_lenses(text):
-    """The (slot, lens) pairs an agent file's lens lines give, in file order."""
-    return [(slot, lens.strip()) for slot, lens in LENS_LINE.findall(text)]
-
-
-def load_panel_slots():
+def load_instructions():
     sys.path.insert(0, str(SKILL_DIR / "scripts"))
-    from lib import cmd_next  # the scripts dir is only on sys.path from here
-    return cmd_next.SLOTS
+    from lib import instructions  # the scripts dir is only on sys.path from here
+    return instructions
 
 
-def check_panel_lenses(agents_dir=ROOT / "agents", slots=None):
-    rel = "agents/code-reviewer.md"
-    slots = tuple(load_panel_slots() if slots is None else slots)
-    try:
-        text = (Path(agents_dir) / "code-reviewer.md").read_text(encoding="utf-8")
-    except OSError as exc:
-        fail(f"{rel}: unreadable, so the panel's lenses can't be checked: {exc}")
-        return
-    lenses = {}
-    for slot, lens in panel_lenses(text):
-        lenses.setdefault(slot, []).append(lens)
-    for slot in slots:
-        given = lenses.get(slot, [])
-        if not given:
-            fail(f"{rel}: panel slot {slot} has no lens (a `- **{slot} — <lens>.**` line)")
-        elif len(given) > 1:
-            fail(f"{rel}: panel slot {slot} has {len(given)} lenses: {'; '.join(given)}")
-    for slot in sorted(set(lenses) - set(slots)):
-        fail(f"{rel}: gives a lens to {slot}, which is not a panel slot "
-             f"(scripts/lib/cmd_next.py SLOTS: {', '.join(slots)})")
-    owners = {}
-    for slot in slots:
-        for lens in lenses.get(slot, []):
-            owners.setdefault(lens.lower(), []).append(slot)
-    for lens, shared in sorted(owners.items()):
-        if len(set(shared)) > 1:
-            fail(f"{rel}: panel slots {', '.join(sorted(set(shared)))} share the lens "
-                 f"{lens!r}; give each its own")
+def check_parts(parts_dir=PARTS_DIR, agents_dir=ROOT / "agents", table=None):
+    """Every part file is in instructions.PARTS and every part it names exists;
+    a part's slots are slots `brief` knows for its worker; its slot stands
+    exactly once, on a line of its own, in the worker's agent file or another
+    of its parts (never its own), to mark where it goes; and the rules for agent
+    files apply to it."""
+    briefs, instructions = load_briefs(), load_instructions()
+    table = instructions.PARTS if table is None else table
+    parts_dir, agents_dir = Path(parts_dir), Path(agents_dir)
+    named = {(p.worker, p.name) for p in table}
+    for path in sorted(parts_dir.glob("*/*.md")):
+        if (path.parent.name, path.stem) not in named:
+            fail(f"templates/instructions/{path.parent.name}/{path.name}: no entry in "
+                 "scripts/lib/instructions.py PARTS, so no brief carries it")
+    texts = {}
+    for part in table:
+        rel = f"templates/instructions/{part.worker}/{part.name}.md"
+        path = parts_dir / part.worker / f"{part.name}.md"
+        if not path.is_file():
+            fail(f"scripts/lib/instructions.py: PARTS names {rel}, which does not exist")
+            continue
+        raw = path.read_text(encoding="utf-8")
+        if not raw.startswith("<!--") or "-->" not in raw.split("\n", 1)[0]:
+            fail(f"{rel}: its first line is not a comment saying what it is "
+                 "(`brief` carries everything below it)")
+        texts[part] = raw.split("-->", 1)[-1]
+    for part, text in texts.items():
+        rel = f"templates/instructions/{part.worker}/{part.name}.md"
+        for slot in sorted(set(briefs.SLOT_RE.findall(text))):
+            if briefs.kind(part.worker, slot) is None:
+                fail(f"{rel}: slot {{{{{slot}}}}} is not one `brief` fills for "
+                     f"{part.worker} (AUTO, CALLER or OPTIONAL in scripts/lib/briefs.py, "
+                     "or a part's slot in scripts/lib/instructions.py)")
+        command_problems(rel, text, f"{part.worker}.md" in REPLY_READ)
+        for name in sorted(set(TEMPLATE_REF.findall(text))):
+            if not (SKILL_DIR / "templates" / name).exists():
+                fail(f"{rel}: names templates/{name}, which does not exist")
+    for worker, slot in sorted({(p.worker, p.slot) for p in texts}):
+        # Where the part goes: one line holding only its slot, in the agent
+        # file or in another of the worker's parts, and no other mention.
+        agent = agents_dir / f"{worker}.md"
+        homes = [agent.read_text(encoding="utf-8")] if agent.is_file() else []
+        homes += [t for p, t in texts.items() if p.worker == worker and p.slot != slot]
+        uses = sum(home.count(f"{{{{{slot}}}}}") for home in homes)
+        lines = sum(instructions.LINE_RE.findall(home).count(slot) for home in homes)
+        own = sum(t.count(f"{{{{{slot}}}}}") for p, t in texts.items()
+                  if p.worker == worker and p.slot == slot)
+        names = ", ".join(sorted(f"{p.name}.md" for p in texts
+                                 if p.worker == worker and p.slot == slot))
+        if uses != 1 or lines != 1:
+            fail(f"templates/instructions/{worker}/ ({names}): {{{{{slot}}}}} must "
+                 f"stand exactly once in agents/{worker}.md and its other parts, on a "
+                 f"line of its own, to mark where it goes; it stands {uses} time(s), "
+                 f"{lines} on a line of its own")
+        if own:
+            fail(f"templates/instructions/{worker}/ ({names}): names its own slot "
+                 f"{{{{{slot}}}}}, so `brief` would place it inside itself")
+
 
 # A row of references/tables.md's _Codes_ table: `| P1 | <what> | <where> |`.
 CODE_ROW = re.compile(r"^\|\s*([A-Z]+)1\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*$",
@@ -363,6 +367,33 @@ def check_codes(tables=SKILL_DIR / "references" / "tables.md", codes=None):
 # character, so a sentence's closing period isn't part of it. A path with a
 # placeholder or glob (`<slug>`, `*`) is checked only up to that character.
 EVAL_PATH = re.compile(r"(?<![\w./-])(?:skills/auto-dev/)?(evals/files/[\w./-]*[\w-])")
+
+
+# The exit-codes line of a hook's docstring: `0  always`.
+ALWAYS_0 = re.compile(r"^\s*0\s+always\b", re.MULTILINE)
+HOOK_PATH = re.compile(r"\$\{CLAUDE_PLUGIN_ROOT\}/([\w./-]+)")
+
+
+def check_hooks(path=ROOT / "hooks" / "hooks.json"):
+    """Each script hooks/hooks.json runs exists and says it always exits 0."""
+    if not path.is_file():
+        return
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        return  # check_json says so
+    commands = [h.get("command", "") for groups in (data.get("hooks") or {}).values()
+                for group in groups for h in group.get("hooks") or []]
+    if not commands:
+        fail(f"{path.relative_to(path.parent.parent)}: runs no command")
+    for command in commands:
+        for rel in HOOK_PATH.findall(command):
+            script = path.parent.parent / rel
+            if not script.is_file():
+                fail(f"hooks/hooks.json: runs {rel}, which does not exist")
+            elif not ALWAYS_0.search(script.read_text(encoding="utf-8")):
+                fail(f"{rel}: a hook's exit codes must be `0  always`: a failing "
+                     "hook must never keep a worker from stopping")
 
 
 def strings(value):
@@ -491,10 +522,10 @@ def main():
     check_agent_commands()
     check_paths()
     check_briefs()
-    check_held_back()
-    check_panel_lenses()
+    check_parts()
     check_codes()
     check_eval_paths()
+    check_hooks()
     check_skill_description()
     check_runbook_setup()
     check_personal_paths()

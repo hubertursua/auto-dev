@@ -13,7 +13,7 @@ Usage:
 --profile checks a saved profile (the file scripts/profile-path.py names)
 instead: only the profile keys are allowed (stack, setup, gate, test_notes,
 worktree_files, symbol_lookup, property_testing, run_recipe,
-old_code_runs, publish_app_output, held_back_checks, sensitive_paths, ci,
+old_code_runs, publish_app_output, sensitive_paths, ci,
 commit_format, pr_title_format, pr_body, pr_guidance), and
 `setup` and `gate` are required. A missing or empty saved profile is invalid
 (exit 1), not a pass.
@@ -87,11 +87,9 @@ TOP_LEVEL = {
     "property_testing": (str, "the property-based testing library the repo depends on"),
     "run_recipe": (dict, ("how to start, use and stop the repo's app (a profile key; "
                           ".auto-dev.yml may only set it to `none`)")),
-    "old_code_runs": (bool, "whether the verifier may run a probe on the old code"),
+    "old_code_runs": (bool, "whether the coder may run a probe on the old code"),
     "publish_app_output": (bool, ("whether the PR description shows the running app's "
                                   "command lines and output")),
-    "held_back_checks": (bool, ("an experiment, off by default: one extra check per "
-                                "condition that the coder is not shown")),
     "worktree_files": (list, "gitignored files to seed each worktree with"),
     "commit_format": (str, "how the repo writes a commit subject, with an example"),
     "pr_title_format": (str, "how the repo writes a PR title, with an example"),
@@ -103,6 +101,9 @@ TOP_LEVEL = {
     "ci_timeout_minutes": (int, "bound on CI watching"),
     "iteration_budget": (int, "revise rounds per task"),
     "checkpoint_events": (int, "events one session writes before `next` checkpoints it"),
+    "continue_workers": (bool, ("whether a follow-up job, or an ask for a missing "
+                                "result or another way past a block, goes to the "
+                                "worker that did the job before it (on by default)")),
     "security_docs": (list, "paths to the security directives"),
     "pr_review": (dict, "inline_comments"),
     "gates": (dict, "post_plan, open_pr"),
@@ -113,7 +114,7 @@ TOP_LEVEL = {
 # checks itself. Repo policy (branches, budget, gates, Jira) stays in .auto-dev.yml.
 PROFILE_KEYS = ("stack", "setup", "gate", "test_notes", "worktree_files",
                 "symbol_lookup", "property_testing", "run_recipe", "old_code_runs",
-                "publish_app_output", "held_back_checks", "sensitive_paths", "ci",
+                "publish_app_output", "sensitive_paths", "ci",
                 "commit_format", "pr_title_format", "pr_body", "pr_guidance")
 PROFILE_REQUIRED = ("setup", "gate")
 assert set(PROFILE_KEYS) <= set(TOP_LEVEL), "PROFILE_KEYS must be TOP_LEVEL keys"
@@ -133,7 +134,9 @@ ARGS_PLACEHOLDER = "<args>"  # where `autodev.py run` puts the words after `--`
 PR_BODY = {"template": str, "evidence_heading": str, "sections": list}
 # Keys a release took out again: a file that still holds one is not refused
 # (a saved profile stays usable), only told the key does nothing.
-NO_LONGER_USED = {"pr_title_check": "auto-dev runs no PR title check; delete the key"}
+NO_LONGER_USED = {"pr_title_check": "auto-dev runs no PR title check; delete the key",
+                  "held_back_checks": ("the held-back checks experiment was removed in "
+                                       "6.0; delete the key")}
 # Read into one line of an ACTION or profile.md.
 ONE_LINE = ("commit_format", "pr_title_format")
 

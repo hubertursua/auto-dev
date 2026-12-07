@@ -35,7 +35,7 @@ With --ref, the hash is `<rev>^{tree}` instead: the code a commit carries
 --phase picks which reports must match:
     5   lint/*.md (the quality gate's reports, which Phase 5 writes)
     6   those plus SPEC_EVAL.md, CODE_REVIEW.md and SECURITY_REVIEW.md (the
-        default: the verifier and the review run on the draft PR, in Phase 6)
+        default: the review runs on the draft PR, in Phase 6)
 A report that is missing, or has no `Tree:` line holding a hash, counts as
 stale: nothing says which code it checked.
 
