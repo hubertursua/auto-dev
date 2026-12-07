@@ -8,10 +8,16 @@ can resume on the new one. Newest first. The current version is in
 
 6.0 measures what each worker spawn costs and stops paying for what a worker
 repeats: one reviewer at every risk level instead of a high-risk panel, the
-coder verifies its own work instead of a separate verifier, a worker's brief
-carries only the instructions its mode needs, and a worker's follow-up job can
-go back to that same worker. A happy path takes 3 spawns to the first push
-and 4 to ready-for-review, and a high-risk run now takes the same spawns as a
+planner reviews its own plan instead of a plan critic, the coder verifies its
+own work instead of a separate verifier and reads red CI and PR comments
+instead of a triager, a worker's brief carries only the instructions its mode
+needs, and a worker's follow-up job can go back to that same worker. It also
+gives the workers room to act where 5.3 stopped the run: the coder fixes a
+gate failure it can, changes the contract the build shows wrong (shown and
+judged), the scripts merge the base and re-watch CI, `record` checks substance
+rather than form, and questions about the contract wait for the
+ready-for-review gate. A happy path takes 3 spawns to the first push and 4 to
+ready-for-review, and a high-risk run now takes the same spawns as a
 standard-risk one. A saved profile or `.auto-dev.yml` that validated on 5.3
 still does (one that sets `held_back_checks` gets a warning: the key is no
 longer used).
@@ -22,6 +28,18 @@ longer used).
   <tree>`) and start again. A 5.x run that already ended or stopped is
   `FINISHED`, as a 4.x one is: to override its stop, finish it on 5.3, and if
   you chose to remove its worktree and it is still there, remove it yourself.
+- **The planner reviews its own plan; the plan critic is gone.** In its
+  write job, once PLAN.md is written, the planner reads
+  `templates/plan-self-review.md` and fixes its own draft (the ask, whole and
+  no more; conditions a test can decide; grounded in the code; covered both
+  ways; risk raised, never lowered; size and order). It writes no review file,
+  and it gains the `Edit` tool to fix PLAN.md in place (still the only file it
+  may change). The agent type `auto-dev:plan-critic`, `templates/PLAN_REVIEW.md`,
+  the `plan-review/` folder and the critic's plan-revision round are gone; the
+  Plan stage spends no round. The post-plan gate still runs on a high-risk
+  plan or when `gates.post_plan` asks for it, and a tier the self-review
+  raises to high turns it on. If you linked the agents by hand (*Install
+  without the plugin* in `README.md`), remove the stale `plan-critic.md` link.
 - **One reviewer at every risk level.** The agent types `code-reviewer`,
   `review-judge`, `security-reviewer` and `security-reviewer-sensitive` are
   gone, with the panel's re-votes and `autodev.py votes` and `autodev.py
@@ -71,6 +89,16 @@ longer used).
   Stop #6 comes at the third `blocked`, and its report says three times; a
   lookup still stops at its second. With `continue_workers: false` both keep
   the old behavior.
+- **The coder fixes the gate failures it can.** A red quality gate gets up
+  to two coder corrections before the run stops (#9), both at no round; the
+  second runs only when the first changed what fails (the same failing checks
+  with the same output tail, numbers left out; `gate_runs[].outputs` records
+  that digest per check). A red whole-gate run after CI turns out unwatchable
+  goes to the coder the same way instead of stopping at once. When a check
+  fails only on the run's own `.auto-dev/` files (a tool that walks the tree
+  and doesn't read `.gitignore`), the coder adds `.auto-dev/` to that tool's
+  ignore file and records it as a deviation; list `.auto-dev/` there yourself
+  to skip that. It still never changes a gate command.
 - **The coder verifies its own work; the verifier is gone.** Before it returns
   a build or a correction, the coder does what the verifier did: `autodev.py
   verify prep`, every acceptance check, its own probes, the mutation check
@@ -399,7 +427,9 @@ longer used).
   `tools/compare-metrics.py` sets two or more runs' files side by side.
 - **The plugin ships a hook.** `hooks/hooks.json` runs
   `skills/auto-dev/scripts/spawn-tokens.py` when an `auto-dev:` worker stops
-  (`SubagentStop`). It sums the tokens in that worker's transcript and appends
+  (`SubagentStop`). It sums the tokens in that worker's transcript and in those of the agents
+  it spawned (a skill's own subagents, such as `/code-review`'s, also kept
+  apart under `nested`), and appends
   one line of counts (no prompt text, path or code) to
   `<branch>.tokens.jsonl` beside the run's `metrics.json` copy
   (`~/.config/auto-dev/metrics/<repo>/`, or `$AUTO_DEV_METRICS_DIR`, or
