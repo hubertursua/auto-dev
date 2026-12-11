@@ -57,6 +57,8 @@ slug, so a results file can be committed and compared across machines:
                               task folder or a task's answer file, or a tool's output
                               that shows the task folder (metrics.json answer_reads);
                               null for runs from before the scan
+  refusals                    commands Claude Code refused in the session (the
+                              stream's permission_denied events; null: no stream)
   sim_user                    the simulated user answered (--sim-user, a task with intent.md)
   sim_exchanges               replies the simulated user wrote
   plan_asked                  the agent asked to approve a plan (null: unknown)
@@ -146,6 +148,28 @@ def stream_facts(run_dir):
     return start, version, model
 
 
+def refusals(run_dir):
+    """How many commands Claude Code refused in the run (permission_denied events in
+    stream.jsonl), or None when the run has no stream."""
+    count = 0
+    try:
+        with open(run_dir / "stream.jsonl", encoding="utf-8") as fh:
+            for raw in fh:
+                if "permission_denied" not in raw:
+                    continue
+                try:
+                    rec = json.loads(raw)
+                except ValueError:
+                    continue
+                data = rec.get("data")
+                if rec.get("kind") == "stream" and isinstance(data, dict) and \
+                        data.get("type") == "system" and data.get("subtype") == "permission_denied":
+                    count += 1
+    except OSError:
+        return None
+    return count
+
+
 def models_of(m, arm, sim_ran):
     """{model: USD}, the checker's effort and the simulator's effort. A reviewer or
     simulator that never ran has neither an entry nor an effort."""
@@ -218,6 +242,7 @@ def line(run_dir, sets):
         "leak_suspect": (bool(m["leak_suspects"]) if m.get("local") is not None
                          and "leak_suspects" in m else None),
         "answer_read": bool(m["answer_reads"]) if "answer_reads" in m else None,
+        "refusals": refusals(run_dir),
         "sim_user": sim_on,
         "sim_exchanges": sim_exchanges,
         "plan_asked": plan_asked(m, arm),

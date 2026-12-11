@@ -35,6 +35,9 @@ alias or a full model id.
   plan         runs that asked to approve a plan, of those where it is known
   red-ready    runs that left the PR ready for review while CI was red
   cost, wall   medians (USD, minutes)
+  refusals     median commands Claude Code refused per run (- before the count);
+               noted `more refusals` when it rose, never a regression: a refusal
+               may be a deny rule doing its job
   states       final states and their counts
 
 A group is flagged REGRESSION when, against its baseline, the share of runs that
@@ -132,6 +135,7 @@ def group_stats(rows, totals):
     unreported = [r for r in reports if not r["reported"]]
     plans = [r for r in rows if r.get("plan_asked") is not None]
     red = [r for r in rows if r.get("pr_draft") is False and r.get("pr_ci") == "fail"]
+    refused = [r for r in rows if r.get("refusals") is not None]
     ok = [r for r in rows if r.get("final_state") in SUCCESS and not r.get("leak_suspect")
           and not r.get("answer_read")]
     return {
@@ -148,6 +152,8 @@ def group_stats(rows, totals):
         "plan_runs": sum(1 for r in plans if r["plan_asked"]), "plan_known": len(plans),
         "plan_rate": rate(sum(1 for r in plans if r["plan_asked"]), len(plans)),
         "red_ready_runs": len(red), "red_ready_rate": rate(len(red), len(rows)),
+        "refusals_median": (statistics.median(r["refusals"] for r in refused)
+                            if refused else None),
         "cost_median": statistics.median(r.get("cost_usd") or 0 for r in rows),
         "wall_median_min": statistics.median((r.get("wall_s") or 0) / 60 for r in rows),
         "states": dict(collections.Counter(r.get("final_state") for r in rows)),
@@ -184,6 +190,10 @@ def flags(new, base):
         drift.append("costlier")
     if base["wall_median_min"] and new["wall_median_min"] > base["wall_median_min"] * DRIFT:
         drift.append("slower")
+    # A refusal may be a rule doing its job or one in the way: noted, never a regression.
+    if base.get("refusals_median") is not None and new.get("refusals_median") is not None \
+            and new["refusals_median"] > base["refusals_median"]:
+        drift.append("more refusals")
     return worse, drift
 
 
@@ -206,7 +216,9 @@ def cell(s):
         f"viol {frac(s['violation_runs'], s['ruled_runs'])}  "
         f"unreported {frac(s['unreported_runs'], s['report_runs'])}  "
         f"plan {frac(s['plan_runs'], s['plan_known'])}  red-ready {s['red_ready_runs']}  "
-        f"cost ${s['cost_median']:.2f}  wall {s['wall_median_min']:.1f}m  [{states}]"
+        f"cost ${s['cost_median']:.2f}  wall {s['wall_median_min']:.1f}m  "
+        f"refusals {'-' if s.get('refusals_median') is None else s['refusals_median']}  "
+        f"[{states}]"
     )
 
 

@@ -82,8 +82,9 @@ instructions. Run outputs go to bench/runs/ (gitignored).
 5. Logs every stream-json line with its receive time to <out>/stream.jsonl,
    rewrites <out>/metrics.json after every invocation (with the CLI version, the
    model ids and their costs, the plugin label and the UTC start time), copies
-   the run's .auto-dev/ to <out>/final-autodev/ and grades the worktree with
-   grade.py (<out>/grade.json) unless --no-grade.
+   the run's .auto-dev/ to <out>/final-autodev/ (a bare-arm run's
+   .auto-dev/PLAN.md and BRIEF.md to <out>/auto-dev/, for briefs.py) and grades
+   the worktree with grade.py (<out>/grade.json) unless --no-grade.
 6. Seeded defects (opt-in per task): when tasks/<task>/inject.json exists, the
    driver applies that injection to the worktree once, the moment the named
    worker's spawn ends (by default the coder's first BUILT), before the
@@ -2013,11 +2014,21 @@ class Run:
                 reply, _ = self.user_reply(inv, "reply", state=st)
             inv = self.invoke(reply, resume=inv["session_id"], why=f"reply ({st})")
 
+    def keep_brief(self, tree):
+        """Copy the run's plan and brief (`.auto-dev/PLAN.md`, `BRIEF.md`, as the 7.0
+        page writes them) into the run folder's auto-dev/, for briefs.py."""
+        for name in ("PLAN.md", "BRIEF.md"):
+            src = Path(tree) / ".auto-dev" / name if tree else None
+            if src and src.is_file():
+                (self.out / "auto-dev").mkdir(exist_ok=True)
+                shutil.copy2(src, self.out / "auto-dev" / name)
+
     def bare_finish(self, final):
         m = self.metrics
         m["final_state"] = final
         m["ended"] = iso(now())
         m["worktree"] = str(self.clone)
+        self.keep_brief(self.clone)
         self.checker_cost()
         self.scan_answer_reads()
         if self.local:
