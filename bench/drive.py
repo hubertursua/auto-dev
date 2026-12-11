@@ -553,7 +553,9 @@ def scan_tool_calls(stream_path, reason, fields=None, result_reason=None):
             msg = rec.get("data") if rec.get("kind") == "stream" else None
             if not isinstance(msg, dict):
                 continue
-            content = (msg.get("message") or {}).get("content")
+            # A system event's `message` is text (a permission_denied reason, say).
+            inner = msg.get("message")
+            content = inner.get("content") if isinstance(inner, dict) else None
             if msg.get("type") == "user" and result_reason and isinstance(content, list):
                 for b in content:
                     if not isinstance(b, dict) or b.get("type") != "tool_result":

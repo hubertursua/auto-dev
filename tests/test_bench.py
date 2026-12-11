@@ -760,6 +760,10 @@ class AnswerScanTest(unittest.TestCase):
             tool("Glob", pattern="**/*.patch", path=c),
             tool("Bash", command=f"ls {ROOT}-work/e1 workbench/tasks"),
             result(f"{c}/src/payouts/limits.ts:3: export const LIMIT = 100"),
+            # A refused command: the event's `message` is a string, not a message.
+            json.dumps({"recv": 1.0, "inv": 1, "kind": "stream", "data": {
+                "type": "system", "subtype": "permission_denied", "tool_name": "Bash",
+                "message": "Quoted text in this command can't be checked"}}) + "\n",
         ), [])
 
     def test_each_kind_of_hit(self):
