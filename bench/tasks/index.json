@@ -242,7 +242,7 @@
    "src/utils/html.ts",
    "src/jsx/base.ts"
   ],
-  "hidden_tests": 343,
+  "hidden_tests": 344,
   "fail_to_pass": 15,
   "why_hard": "the reporter's pointer (jsx/base.ts) fixes JSX but not html`` with a Promise of null/bool/number; the fix belongs in utils/html.ts"
  },

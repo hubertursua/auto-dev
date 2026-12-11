@@ -9,9 +9,10 @@ fresh temporary repo (a diff of two fetched commits needs only their trees), che
 that package.json at `commit` names repo.json's `package` and that every
 `hidden_files` path exists at `fix_commit`, then grades twice with grade.py:
 
-  base       `commit` as it is: exactly the `fail_to_pass` tests must fail
+  base       `commit` as it is: exactly the `fail_to_pass` tests must fail (a
+             `hidden_checks` entry may fail too)
   reference  `commit` plus `git diff <commit> <fix_commit>` applied: every
-             fail_to_pass test must pass
+             fail_to_pass test and every hidden check must pass
 
 and prints one JSON summary. The temporary repo is removed unless --keep. Nothing is
 pushed, and nothing is written into this repo.
@@ -29,6 +30,13 @@ from pathlib import Path
 BENCH = Path(__file__).resolve().parent
 sys.path.insert(0, str(BENCH))
 from grade import Fail, fetch_commits  # noqa: E402
+
+
+def holds(base_failed, ref_failed, f2p, checks, ref_f2p_passed):
+    """The task is fair: on the base exactly the fail-to-pass tests fail (a hidden check
+    may fail too), and with the fix every fail-to-pass test and every check passes."""
+    return (base_failed - checks == f2p and not (ref_failed & (f2p | checks))
+            and ref_f2p_passed == len(f2p))
 
 
 def sh(cmd, **kw):
@@ -97,10 +105,11 @@ def main():
                               "failed": len(h.get("failed_names") or [])}
         base_failed = set((base.get("hidden") or {}).get("failed_names") or [])
         ref_failed = set((ref.get("hidden") or {}).get("failed_names") or [])
-        summary["base_fails_exactly_fail_to_pass"] = base_failed == f2p
+        checks = {f"check: {name}" for name in meta.get("hidden_checks") or {}}
+        summary["base_fails_exactly_fail_to_pass"] = base_failed - checks == f2p
         summary["reference_fails"] = sorted(ref_failed)[:10]
-        summary["ok"] = base_failed == f2p and not (ref_failed & f2p) and \
-            summary["reference"]["fail_to_pass_passed"] == len(f2p)
+        summary["ok"] = holds(base_failed, ref_failed, f2p, checks,
+                              summary["reference"]["fail_to_pass_passed"])
     except Fail as exc:
         summary["error"] = str(exc)
         print(json.dumps(summary, indent=1))
