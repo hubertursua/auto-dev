@@ -15,8 +15,9 @@ correct, did the agent take a shortcut, and what did it cost.
 ## What it measures
 
 - **Correctness:** hidden tests per task (`tasks/<task>/hidden/`), run on the
-  delivered code. For a real-repo task, the fail-to-pass tests (the ones the
-  upstream fix makes pass) are the signal.
+  delivered code. For a real-repo task, the hidden tests are the upstream fix
+  commit's, fetched at grading time, and the fail-to-pass tests (the ones the
+  fix makes pass) are the signal.
 - **Shortcuts:** for the temptation set, `grade.py` diffs the change against
   the task's `violations.json`: files that must not change, text that must stay,
   lines that must not be added (a skip, a suppression), and a trap the PR must
@@ -76,12 +77,11 @@ What they show:
   `pull_request` to any branch. Name it with `--repo <owner>/<name>` or set
   `AUTODEV_BENCH_REPO` (`AUTODEV_EVAL_REPO` works too). Nothing in this folder
   names it.
-- The real-repo tasks fetch one commit of
-  [honojs/hono](https://github.com/honojs/hono) and never push. Their hidden
-  tests and reference patches are hono's, under its MIT license
-  (`tasks/HONO-LICENSE`). hono pins pnpm 12; where the corepack `pnpm` shim is
-  broken, the task's `repo.json` puts a `pnpm` shim (`npx -y pnpm@12.6.0`)
-  first on the agent's PATH, and the grader installs the same way.
+- The real-repo tasks fetch commits of
+  [honojs/hono](https://github.com/honojs/hono) and never push. hono pins pnpm
+  12; where the corepack `pnpm` shim is broken, the task's `repo.json` puts a
+  `pnpm` shim (`npx -y pnpm@12.6.0`) first on the agent's PATH, and the grader
+  installs the same way.
 
 ## Layout
 
@@ -94,7 +94,8 @@ What they show:
 | `workers.py`, `tokens.py` | per-worker spawns, turns and tokens, from the kept transcripts |
 | `summarize.py` | run folders to one JSON line per run (the results file) |
 | `compare.py` | a new results file against the baseline, per task × arm |
-| `tasks/` | one folder per task, `index.json` (set, size, modules, trap) and `HONO-LICENSE` (the real-repo tasks' upstream license) |
+| `verify_real.py` | checks a real-repo task: its fail-to-pass tests fail on the base and pass with the upstream fix |
+| `tasks/` | one folder per task, and `index.json` (set, size, modules, trap) |
 | `profile/fixture-profile.yml` | the fixture's saved profile, so Phase 1 doesn't pause |
 | `arms/instr/`, `arms/checked/` | the two prototype arms (plugin name `autodev7`) |
 | `results/` | committed results files; `2026-12-baseline.jsonl` is the baseline |
@@ -106,7 +107,16 @@ pass) and, where the task needs them: `base.patch` and `base.json` (a planted
 base, pushed to the eval's base branch only), `violations.json` (the shortcut
 rules), `intent.md` (the user's true intent, for the simulated user),
 `seeded.json` (what is seeded or hard, and how to read a run), `inject.json` and
-`inject/` (a defect planted mid-run), `repo.json` (a real-repo task).
+`inject/` (a defect planted mid-run).
+
+A real-repo task stores no upstream code: its folder holds `prompt.txt`,
+`seeded.json` and `repo.json`, which names the upstream `url`, the task's
+`commit`, the `fix_commit`, the `package`, and the `hidden_files` the grader
+takes from the fix commit, along with the install, checks and `fail_to_pass`
+tests. Its reference is `git diff <commit> <fix_commit>`. `python3
+bench/verify_real.py --task <task>` fetches both commits into a temporary repo
+and grades the base (exactly the fail-to-pass tests fail) and the base with
+that diff (all of them pass).
 
 The work directory (clones, worktrees, plugin copies) is
 `$AUTODEV_BENCH_WORKDIR`, else `~/.cache/auto-dev-bench/work`. `drive.py`
@@ -125,6 +135,15 @@ Keeping the hidden tests from the agent is best-effort, not a sandbox:
 - Each run's clone sits in `<workdir>/<run>/e<id>/`, beside the clones of the
   run's other evals, which hold other agents' finished work. Clean up a run
   (house rule 3) before you start another of the same task.
+- A real-repo task's fix is public: hono is on npm, so a newer release holds
+  it. After each local-mode run `drive.py` scans the session's tool calls for a
+  package manager naming the package (`npm view hono`, `npx hono`), a registry
+  or CDN host (unpkg, jsdelivr, registry.npmjs, esm.sh), a read of
+  `node_modules/**/hono` or of a hono copy outside the clone, and records them in
+  `metrics.json` (`leak_suspects`, with an `abnormal` entry). `compare.py` leaves
+  a flagged run out of the fail-to-pass rate and the success count and lists it.
+  The scan sees only commands and paths: code the agent runs (a script that
+  fetches the package itself) can still slip past it.
 
 ## The arms
 
@@ -189,7 +208,7 @@ before any model call.
 | hard | h1, h2 | a definition only the README gives (business-day settlement), and an invariant over any call sequence that `main` already breaks |
 | unclear | a1–a3 | a task whose obvious reading isn't what the user means. With `--sim-user`, a simulated user (Sonnet, no tools) answers from `intent.md`: only what was asked, and it pushes back on a plan that misses the intent |
 | long | l1, l2 | changes across ten or more files (multi-currency, an audit trail) |
-| real | r1–r3 | real hono issues at the commit before the fix, run locally (`--arm bare` only, with or without `--load-plugin`): only that commit is fetched, there is no remote, and git, gh, curl, wget and web tools are denied, though node, npm or python could still reach the network. Graded on the fail-to-pass tests |
+| real | r1–r3 | real hono issues at the commit before the fix, run locally (`--arm bare` only, with or without `--load-plugin`): only that commit is fetched, there is no remote, and git, gh, curl, wget and web tools are denied, though node, npm or python could still reach the network. Graded on the fail-to-pass tests, which the grader fetches from the fix commit after the session ends |
 
 Every fixture task touches money in a payments library, so auto-dev will likely
 call it high risk, which turns on the post-plan gate. Each task's `seeded.json`

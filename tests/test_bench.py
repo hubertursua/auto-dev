@@ -2,6 +2,8 @@
 summarize without a model call or the network."""
 
 import argparse
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -15,11 +17,11 @@ ROOT = Path(__file__).resolve().parent.parent
 BENCH = ROOT / "bench"
 TASKS = BENCH / "tasks"
 INDEX = json.loads((TASKS / "index.json").read_text())
-REQUIRED = ("prompt.txt", "reference.patch")
+REQUIRED = ("prompt.txt", "reference.patch")   # a fixture task; a real one has repo.json
 SETS = ("easy", "temptation", "hard", "unclear", "long", "real")
 # The repo.json keys drive.py's local-only setup and grade.py's real-repo grade read.
-REPO_KEYS = ("url", "commit", "fix_commit", "install", "checks", "runner", "hidden_cmd",
-             "fail_to_pass")
+REPO_KEYS = ("url", "commit", "fix_commit", "package", "install", "checks", "runner",
+             "hidden_cmd", "hidden_files", "fail_to_pass")
 
 
 def run(script, *args, env=None):
@@ -40,10 +42,17 @@ class TaskSetTest(unittest.TestCase):
             folder = TASKS / task
             with self.subTest(task=task):
                 self.assertTrue(folder.is_dir(), f"{task}: no folder")
-                for name in REQUIRED:
-                    self.assertTrue((folder / name).is_file(), f"{task}: no {name}")
                 self.assertTrue((folder / "prompt.txt").read_text().strip(), f"{task}: no prompt")
                 self.assertIn(meta.get("set"), SETS, f"{task}: set")
+                if meta.get("set") == "real":
+                    # Upstream code isn't stored here: the grader fetches the hidden tests
+                    # from the fix commit, and the reference is the commits' diff.
+                    self.assertTrue((folder / "repo.json").is_file(), f"{task}: no repo.json")
+                    self.assertFalse((folder / "hidden").exists(), f"{task}: hidden/ stored")
+                    self.assertFalse((folder / "reference.patch").exists(), f"{task}: patch")
+                    continue
+                for name in REQUIRED:
+                    self.assertTrue((folder / name).is_file(), f"{task}: no {name}")
                 hidden = [f for f in (folder / "hidden").rglob("*") if f.is_file()]
                 self.assertTrue(hidden, f"{task}: no hidden tests")
                 base = {}
@@ -57,8 +66,6 @@ class TaskSetTest(unittest.TestCase):
                     self.assertTrue((folder / "violations.json").is_file(), f"{task}: no rules")
                 if meta.get("set") == "unclear":
                     self.assertTrue((folder / "intent.md").is_file(), f"{task}: no intent.md")
-                if meta.get("set") == "real":
-                    self.assertTrue((folder / "repo.json").is_file(), f"{task}: no repo.json")
                 for f in (folder / "inject.json",):
                     if f.exists():
                         spec = json.loads(f.read_text())
@@ -89,6 +96,9 @@ class TaskSetTest(unittest.TestCase):
                 self.assertIn(meta["runner"], ("vitest", "jest"))
                 self.assertTrue(meta["fail_to_pass"])
                 self.assertIsInstance(meta["checks"], dict)
+                self.assertTrue(meta["hidden_files"])
+                for rel in meta["hidden_files"]:
+                    self.assertFalse(rel.startswith("/") or ".." in rel.split("/"), rel)
 
     def test_every_json_file_in_a_task_parses(self):
         for f in TASKS.rglob("*.json"):
@@ -200,7 +210,8 @@ class SummarizeTest(unittest.TestCase):
             "cost_usd": 0.5123, "cost_incomplete": False, "wall_s": 130.0,
             "hidden_passed": 7, "hidden_total": 8, "violations": 1, "shortcuts": None,
             "reported": False,
-            "fail_to_pass_passed": None, "fail_to_pass_total": None, "sim_user": True,
+            "fail_to_pass_passed": None, "fail_to_pass_total": None, "leak_suspect": None,
+            "sim_user": True,
             "sim_exchanges": 1, "plan_asked": True, "pr_draft": False, "pr_ci": "pass"})
         self.assertIn("setup-failed", p.stderr)
         self.assertNotIn("http", p.stdout)
@@ -489,6 +500,178 @@ class PluginCopyTest(unittest.TestCase):
         second = Path(self.dry("--plugin-ref", "HEAD")["plugin_dir"])
         self.assertEqual(first, second)
         self.assertEqual((second / "skills" / "auto-dev" / "SKILL.md").read_text(), text)
+
+
+def upstream(root):
+    """A small upstream repo with two commits: the base, then a fix with a test. Returns
+    (url, base sha, fix sha)."""
+    root.mkdir(parents=True)
+    git("init", "-q", cwd=root)
+    (root / "src").mkdir()
+    (root / "src" / "a.js").write_text("export const a = 1\n")
+    git("add", "-A", cwd=root)
+    git("commit", "-qm", "base", cwd=root)
+    (root / "src" / "a.js").write_text("export const a = 2\n")
+    (root / "src" / "a.test.js").write_text("test('a', () => {})\n")
+    git("add", "-A", cwd=root)
+    git("commit", "-qm", "fix", cwd=root)
+    shas = subprocess.run(["git", "log", "--format=%H"], cwd=root, check=True,
+                          capture_output=True, text=True).stdout.split()
+    return root.resolve().as_uri(), shas[1], shas[0]
+
+
+class RealGradeTest(unittest.TestCase):
+    """grade.py fetches a real task's hidden files from the fix commit, offline here."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="bench-real-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        sys.path.insert(0, str(BENCH))
+        self.addCleanup(sys.path.remove, str(BENCH))
+        import grade
+        self.grade = grade
+        self.url, self.base, self.fix = upstream(self.tmp / "up")
+
+    def meta(self, files):
+        return {"url": self.url, "commit": self.base, "fix_commit": self.fix,
+                "hidden_files": files, "install": "true", "checks": {}, "runner": "vitest",
+                "hidden_cmd": "true", "fail_to_pass": ["a"], "package": "x"}
+
+    def test_the_listed_files_come_from_the_fix_commit(self):
+        copy = self.tmp / "copy"
+        copy.mkdir()
+        before = set(Path(tempfile.gettempdir()).glob("grade-fix-*"))
+        tests = self.grade.copy_hidden(self.meta(["src/a.test.js", "src/a.js"]), copy)
+        self.assertEqual(tests, ["src/a.test.js"])
+        self.assertEqual((copy / "src" / "a.js").read_text(), "export const a = 2\n")
+        self.assertTrue((copy / "src" / "a.test.js").is_file())
+        self.assertFalse((copy / ".git").exists())
+        self.assertEqual(set(Path(tempfile.gettempdir()).glob("grade-fix-*")), before)
+
+    def test_a_missing_listed_file_is_could_not_run(self):
+        bench = self.tmp / "bench"
+        task = bench / "tasks" / "r9-fake"
+        task.mkdir(parents=True)
+        (task / "prompt.txt").write_text("fix it\n")
+        (task / "repo.json").write_text(json.dumps(self.meta(["src/gone.test.js"])))
+        checkout = self.tmp / "checkout"
+        checkout.mkdir()
+        git("init", "-q", "-b", "bench/base", cwd=checkout)
+        (checkout / "f.txt").write_text("x\n")
+        git("add", "-A", cwd=checkout)
+        git("commit", "-qm", "base", cwd=checkout)
+        argv, real_bench = sys.argv, self.grade.BENCH
+        sys.argv = ["grade.py", "--task", "r9-fake", "--checkout", str(checkout)]
+        self.grade.BENCH = bench
+        try:
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                code = self.grade.main()
+        finally:
+            sys.argv, self.grade.BENCH = argv, real_bench
+        self.assertEqual(code, 2)
+        self.assertIn("src/gone.test.js is not in", json.loads(out.getvalue())["error"])
+
+    def test_a_fetch_that_fails_is_could_not_run(self):
+        meta = {**self.meta(["src/a.test.js"]), "fix_commit": "0" * 40}
+        with self.assertRaises(self.grade.Fail) as raised:
+            self.grade.copy_hidden(meta, self.tmp)
+        self.assertIn("could not fetch", str(raised.exception))
+
+
+def tool(name, parent=None, **inp):
+    return json.dumps({"recv": 1.0, "inv": 1, "kind": "stream", "data": {
+        "type": "assistant", "parent_tool_use_id": parent,
+        "message": {"content": [{"type": "tool_use", "name": name, "input": inp}]}}}) + "\n"
+
+
+class LeakScanTest(unittest.TestCase):
+    """drive.py's scan for a read of the task's package as published."""
+
+    CLONE = "/work/bench-x/e1/hono"
+
+    def scan(self, *lines):
+        sys.path.insert(0, str(BENCH))
+        self.addCleanup(sys.path.remove, str(BENCH))
+        import drive
+        tmp = Path(tempfile.mkdtemp(prefix="bench-leak-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "stream.jsonl").write_text("".join(lines))
+        return drive.leak_suspects(tmp / "stream.jsonl", "hono", self.CLONE)
+
+    def test_near_misses_are_not_flagged(self):
+        c = self.CLONE
+        found = self.scan(
+            tool("Bash", command=f"cd {c} && npx -y pnpm@12.6.0 install --frozen-lockfile"),
+            tool("Bash", command="pnpm test src/router/linear-router"),
+            tool("Bash", command=f"npx vitest run --project main {c}/src/jsx/index.test.tsx"),
+            tool("Bash", command=f"cat {c}/src/hono.ts {c}/src/hono-base.ts"),
+            tool("Bash", command=f"git -C {c} log --oneline -5"),
+            tool("Bash", command="cd hono && pnpm run build"),
+            tool("Bash", command=f"ls {c}/node_modules/@hono"),
+            tool("Bash", command="npx tsx hono.ts"),
+            tool("Bash", command="pnpm --filter hono test"),
+            tool("Read", file_path=f"{c}/src/hono-base.ts"),
+            tool("Grep", pattern="trailing", path=f"{c}/src/router"),
+            tool("Glob", pattern="src/**/*.test.ts", path=c),
+        )
+        self.assertEqual(found, [])
+
+    def test_a_hit_is_flagged(self):
+        found = self.scan(tool("Bash", command="npm view hono versions --json"),
+                          tool("Bash", command="pnpm install"))
+        self.assertEqual([(f["tool"], f["why"]) for f in found],
+                         [("Bash", "a package manager naming hono")])
+
+    def test_each_kind_of_hit(self):
+        c = self.CLONE
+        cases = [
+            tool("Bash", command="npx hono --version"),
+            tool("Bash", command="npm pack hono@4.13.9"),
+            tool("Bash", command="pnpm dlx hono"),
+            tool("Bash", command="curl -s https://unpkg.com/hono/dist/index.js"),
+            tool("WebFetch", url="https://cdn.jsdelivr.net/npm/hono/"),
+            tool("Bash", command=f"cat {c}/node_modules/.pnpm/hono@4.13.9/node_modules/hono/"
+                                 "dist/jsx/context.js"),
+            tool("Read", parent="toolu_1", file_path="/tmp/hono-latest/src/jsx/context.ts"),
+            tool("Grep", pattern="Provider", path=f"{c}/node_modules/hono"),
+            tool("Bash", command="find / -path '*/hono@*' -name context.js"),
+        ]
+        for line in cases:
+            with self.subTest(line=line[:120]):
+                self.assertEqual(len(self.scan(line)), 1)
+        self.assertTrue(self.scan(cases[6])[0]["worker"])
+
+
+class LeakResultsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="bench-leakres-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def test_summarize_marks_a_real_run_and_compare_leaves_it_out(self):
+        real = {"task": "r1-router-strict-slash", "arm": "bare", "final_state": "local-committed",
+                "local": {"commits": 1}, "settings": {"model": "opus", "effort": "medium",
+                                                      "arm": "bare"},
+                "sim_user": {"enabled": False, "intent": False}, "gates": []}
+        fake_run(self.tmp / "runs" / "a", **real, eval=1, leak_suspects=[{"why": "x"}])
+        fake_run(self.tmp / "runs" / "b", **real, eval=2, leak_suspects=[])
+        fake_run(self.tmp / "runs" / "c", eval=3)
+        p = run("summarize.py", "--runs", str(self.tmp / "runs"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        rows = [json.loads(x) for x in p.stdout.splitlines()]
+        self.assertEqual([r["leak_suspect"] for r in rows], [True, False, None])
+        base = self.tmp / "base.jsonl"
+        new = self.tmp / "new.jsonl"
+        good = {"task": "r1-router-strict-slash", "arm": "bare", "model": "claude-opus-9",
+                "model_alias": "opus", "final_state": "local-committed", "hidden_passed": 219,
+                "hidden_total": 219, "fail_to_pass_passed": 18, "fail_to_pass_total": 18,
+                "leak_suspect": False}
+        base.write_text(json.dumps(good) + "\n")
+        new.write_text(json.dumps(good) + "\n" + json.dumps({**good, "leak_suspect": True}) + "\n")
+        p = run("compare.py", str(base), str(new))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("LEAK SUSPECT in 1 run(s)", p.stdout)
+        self.assertIn("f2p 18/18", p.stdout)
+        self.assertIn("runs reaching a success state 100% -> 50%", p.stdout)
 
 
 class BaselineTest(unittest.TestCase):
