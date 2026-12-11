@@ -650,8 +650,23 @@ class LeakScanTest(unittest.TestCase):
             tool("Bash", command="npx vitest run --project hono src/jsx/index.test.tsx"),
             tool("Grep", pattern="trailing", path=f"{c}/src/router"),
             tool("Glob", pattern="src/**/*.test.ts", path=c),
+            # Scratch space the session made itself: a repro folder and a build log.
+            tool("Bash", command=f"cd {c}; mkdir -p /tmp/hono-repro && cat > "
+                                 "/tmp/hono-repro/repro.test.tsx <<'EOF'\nx\nEOF"),
+            tool("Bash", command="npx vitest run /tmp/hono-repro/repro.test.tsx"),
+            tool("Bash", command=f"cd {c}; pnpm run build > /tmp/hono-build.log 2>&1"),
+            tool("Bash", command="tail -20 /tmp/hono-build.log"),
+            tool("Write", file_path="/tmp/hono-notes/plan.md", content="x"),
+            tool("Read", file_path="/tmp/hono-notes/plan.md"),
         )
         self.assertEqual(found, [])
+
+    def test_a_copy_is_flagged_even_after_other_scratch_paths(self):
+        found = self.scan(
+            tool("Bash", command="mkdir -p /tmp/hono-repro"),
+            tool("Bash", command="cat /tmp/hono-latest/src/jsx/context.ts"),
+        )
+        self.assertEqual([f["why"] for f in found], ["a copy of hono outside the clone"])
 
     def test_a_hit_is_flagged(self):
         found = self.scan(tool("Bash", command="npm view hono versions --json"),
