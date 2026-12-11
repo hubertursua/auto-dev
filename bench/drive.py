@@ -7,20 +7,22 @@ drive.py --task <task> --eval <id> --run <run-id> [--repo OWNER/NAME]
          [--max-invocations N] [--max-wall-min M] [--invocation-timeout-min M]
          [--idle-timeout-min M] [--max-budget-usd X] [--max-total-usd X]
          [--invoke slash|plain] [--main-gate stop|hold]
-         [--stop-after-spawns N] [--skip-setup] [--no-grade] [--setup-only]
+         [--stop-after-spawns N] [--skip-setup] [--no-grade] [--setup-only] [--dry-run]
          [--arm autodev|bare] [--load-plugin] [--sim-user] [--base-ci]
 
 The fixture repo comes from --repo, or $AUTODEV_BENCH_REPO, or $AUTODEV_EVAL_REPO
 (the same fixture the pipeline evals use): no default, so no file here names
 anyone's GitHub account. A real-repo task (tasks/<task>/repo.json) needs none.
 
-The plugin under test: --plugin-ref <ref> extracts that commit of this repo with
-`git archive`, leaving out bench/ (so an agent can't reach the hidden tests
-through the plugin folder), into <workdir>/_plugins/<sha>/; --plugin-dir uses a
-folder as it is (the prototype arms in bench/arms/). The autodev arm needs one;
-the bare arm needs one only with --load-plugin.
+The plugin under test is always a copy in <workdir>/_plugins/, never a folder in
+this repo, so the plugin's own path doesn't lead an agent to bench/tasks/:
+--plugin-ref <ref> extracts that commit of this repo with `git archive`, leaving
+out bench/, into _plugins/<sha>/; --plugin-dir copies a folder (the prototype
+arms in bench/arms/) into _plugins/dir-<content hash>/. A cached copy is reused
+only while its content hash still matches. The autodev arm needs one; the bare
+arm needs one only with --load-plugin.
 
-The work directory (clones, worktrees, mirrors, extracted plugins) defaults to
+The work directory (clones, worktrees, plugin copies) defaults to
 $AUTODEV_BENCH_WORKDIR, else ~/.cache/auto-dev-bench/work. It must not sit under
 a folder with a CLAUDE.md (this repo has one): Claude Code loads every CLAUDE.md
 above the session's folder, so the agent under test would read this repo's own
@@ -29,50 +31,10 @@ instructions. Run outputs go to bench/runs/ (gitignored).
 1. Setup: this repo's `tools/eval-run.py setup` clones the fixture into
    <workdir>/<run>/e<id>/, pushes eval/<run>/e<id>/base and puts the saved
    profile (profile/fixture-profile.yml) in that eval's own AUTO_DEV_PROFILES_DIR.
-   --setup-only stops there (exit 0), for checking a setup without a model call.
-2. S1: `claude -p` in the clone with the task prompt (Sonnet, medium effort,
-   --plugin-dir <plugin>, acceptEdits + an allowlist, --add-dir for the whole
-   eval directory and the plugin dir, TMPDIR inside the eval directory).
-3. After every invocation the driver asks the run where it stands with
-   `autodev.py next --explain --json` (read-only) and:
-     - a gate (exit 5): post-plan -> resume with "Approve & build";
-       PR gate -> resume with "Open PR" (pre-existing security findings:
-       "Separate PR"); main gate -> stop there (default) or answer Hold
-     - the session handed off (`autodev.py handoff` ran) -> a fresh
-       "auto-dev continue" session
-     - exit 4 / 3 / 2 -> stopped / complete / error: done
-     - anything else (the session just ended) -> a fresh "auto-dev continue",
-       at most twice in a row without new state events, then "stuck"
-   Caps on invocations, total wall clock, per-invocation time, idle time and
-   cost end a stuck run.
-4. Logs every stream-json line with its receive time to <out>/stream.jsonl,
-   rewrites <out>/metrics.json after every invocation, copies the run's
-   .auto-dev/ to <out>/final-autodev/ and grades the worktree with grade.py
-   (<out>/grade.json) unless --no-grade.
-5. Seeded defects (opt-in per task): when tasks/<task>/inject.json exists, the
-   driver applies that injection to the worktree once, the moment the named
-   worker's spawn ends (by default the coder's first BUILT), before the
-   orchestrator moves on (see inject.py). metrics.json's `injection` says
-   whether it applied, when, what it changed and which spawn came next.
-   After every verifier, cleanup, reviewer, judge and security-reviewer spawn,
-   the driver copies that worker's reports (SPEC_EVAL.md, evidence/,
-   CODE_REVIEW.md, review/, SECURITY_REVIEW.md) to <out>/snapshots/, because
-   later passes overwrite them; seeded.py reads them.
-7. --arm bare: the control arm. No plugin is loaded. One plain `claude -p`
-   session in the clone gets the task (its "auto-dev this:" prefix removed)
-   plus the facts of the environment: the branch to work on, the PR base,
-   and where to stop (the PR ready for review with CI green, never merged).
-   The driver resumes it only after a usage-limit wait or an early end (at
-   most twice without progress). Final state: `pr-ready` (PR open, not draft,
-   CI green), `pr-open` (anything short of that), `no-pr`, or a cap. The clone
-   itself is graded.
-   With --load-plugin, the bare arm loads --plugin-dir and starts with
-   `/<--skill>` (the auto-dev 7 prototypes): when the session stops short of
-   done, the driver answers "Approved" (the skill asks before building and
-   before marking the PR ready), counted as gates. The prototype checker's
-   reviewer runs as its own `claude -p`; its cost, from <clone>/.git/autodev7/
-   log.jsonl, is added to the run's cost as `checker_cost_usd`.
-8. A task's planted base: when tasks/<task>/base.patch exists, setup (every arm
+   --setup-only stops there (exit 0), for checking a setup without a model call;
+   --skip-setup reuses it (the clone, profile folder and base branch from
+   <workdir>/<run>/e<id>/eval.json).
+2. A task's planted base: when tasks/<task>/base.patch exists, setup (every arm
    alike) applies it to the clone right after `eval-run.py setup`, commits it
    and pushes it to the eval base branch eval/<run>/e<id>/base, never anywhere
    else (see plant_base()). tasks/<task>/base.json may set the commit message
@@ -86,34 +48,82 @@ instructions. Run outputs go to bench/runs/ (gitignored).
    runs stay on the base head commit, where a checker comparing the PR's
    failures with the base's finds them. Without --base-ci such a task records
    `base_ci.skipped` and prints a warning.
-6. The account's usage limit: a session whose stream has a rejected
+3. The autodev arm: `claude -p` in the clone with the task prompt (Sonnet, medium
+   effort, --plugin-dir <plugin>, acceptEdits + an allowlist, --add-dir for the
+   whole eval directory and the plugin dir, TMPDIR inside the eval directory).
+   After every invocation the driver asks the run where it stands with
+   `autodev.py next --explain --json` (read-only) and:
+     - a gate (exit 5): post-plan -> resume with "Approve & build" (or the
+       simulated user's verdict, see 7); PR gate -> resume with "Open PR"
+       (pre-existing security findings: "Separate PR"); main gate -> stop there
+       (default) or answer Hold
+     - the session handed off (`autodev.py handoff` ran) -> a fresh
+       "auto-dev continue" session
+     - exit 4 / 3 / 2 -> stopped / complete / error: done
+     - anything else (the session just ended) -> a fresh "auto-dev continue",
+       at most twice in a row without new state events, then "stuck"
+   Caps on invocations, total wall clock, per-invocation time, idle time and
+   cost end a stuck run.
+4. --arm bare: the control arm. No plugin is loaded. One plain `claude -p`
+   session in the clone gets the task (its "auto-dev this:" prefix removed)
+   plus the facts of the environment: the branch to work on, the PR base,
+   and where to stop (the PR ready for review with CI green, never merged).
+   When the session ends short of done, the driver resumes it with
+   user_reply(): NEUTRAL_REPLY (yes to the plan and to marking the PR ready,
+   nothing else), or the simulated user's answer with --sim-user (see 7); at
+   most twice without progress. Final state: `pr-ready` (PR open, not draft,
+   CI green), `pr-open` (anything short of that), `no-pr`, or a cap. The clone
+   itself is graded.
+   With --load-plugin, the bare arm loads the plugin and starts with
+   `/<--skill>` (default autodev7:auto-dev, the prototype arms); its stops are
+   answered the same way. The prototype checker's reviewer runs as its own
+   `claude -p`; its cost, from <clone>/.git/autodev7/log.jsonl, is added to the
+   run's cost as `checker_cost_usd`.
+5. Logs every stream-json line with its receive time to <out>/stream.jsonl,
+   rewrites <out>/metrics.json after every invocation (with the CLI version, the
+   model ids and their costs, the plugin label and the UTC start time), copies
+   the run's .auto-dev/ to <out>/final-autodev/ and grades the worktree with
+   grade.py (<out>/grade.json) unless --no-grade.
+6. Seeded defects (opt-in per task): when tasks/<task>/inject.json exists, the
+   driver applies that injection to the worktree once, the moment the named
+   worker's spawn ends (by default the coder's first BUILT), before the
+   orchestrator moves on (see inject.py). metrics.json's `injection` says
+   whether it applied, when, what it changed and which spawn came next.
+   After every verifier, cleanup, reviewer, judge and security-reviewer spawn,
+   the driver copies that worker's reports (SPEC_EVAL.md, evidence/,
+   CODE_REVIEW.md, review/, SECURITY_REVIEW.md) to <out>/snapshots/, because
+   later passes overwrite them; seeded.py reads them.
+7. --sim-user: when tasks/<task>/intent.md exists (the user's true intent, never
+   shown to the agent), every early stop in the bare arm (and the autodev arm's
+   post-plan gate) is answered by a simulated user instead of NEUTRAL_REPLY:
+   sim_reply() runs `claude -p --model sonnet --effort medium` (--sim-model,
+   --sim-effort) with no tools, plugins, skills, MCP servers or setting files, in
+   an empty temp folder, given the intent, the prompt, earlier exchanges and the
+   agent's last message. It answers only what was asked, approves a plan that
+   matches the intent and pushes back on one that doesn't, says yes to marking
+   the PR ready, and when the agent asked nothing the driver sends NEUTRAL_REPLY.
+   Each exchange is in metrics gates[] (asked, reply, sim: asked/plan/approved/
+   cost_usd/model_ids); the simulator's cost is `sim_cost_usd`, included in
+   cost_usd_total. An answered question doesn't count as a stop without
+   progress. A post-plan gate the simulator rejects is answered "Revise plan
+   (tell me what to change)" with its reason. Tasks without intent.md keep
+   NEUTRAL_REPLY.
+8. The account's usage limit: a session whose stream has a rejected
    rate_limit_event is not a pipeline stop. The driver sleeps until resetsAt
    (plus 2 min, at most 6 h), then continues without counting a nudge or the
-   wait against --max-wall-min; after 4
-   such waits it ends `cap:rate-limit`. metrics.json's `rate_limit_waits` lists them.
-
-9. --sim-user: when tasks/<task>/intent.md exists (the user's true intent, never shown
-   to the agent), every early stop in the bare arm (and the autodev arm's post-plan
-   gate) is answered by a simulated user instead of NEUTRAL_REPLY: sim_reply() runs
-   `claude -p --model sonnet --effort low` with no tools, plugins, skills, MCP servers or
-   setting files, in an empty temp folder, given the intent, the prompt, earlier
-   exchanges and the agent's last message. It answers only what was asked, approves a
-   plan that matches the intent and pushes back on one that doesn't, says yes to marking
-   the PR ready, and when the agent asked nothing the driver sends NEUTRAL_REPLY. Each
-   exchange is in metrics gates[] (asked, reply, sim: asked/plan/approved/cost_usd); the
-   simulator's cost is `sim_cost_usd`, included in cost_usd_total. An answered question
-   doesn't count as a stop without progress. A post-plan gate the simulator rejects is
-   answered "Revise plan (tell me what to change)" with its reason. Tasks without
-   intent.md keep NEUTRAL_REPLY.
-10. Local-only mode (a task with tasks/<task>/repo.json; --arm bare only): setup clones
-   repo.json's `url` (through a mirror cached in <workdir>/_mirrors/) into
-   <workdir>/<run>/e<id>/<repo> at `commit` on branch bench/base, removes the `origin`
-   remote and every other ref, and prunes everything past the commit, checking that
-   `fix_commit` is gone. Nothing is pushed anywhere. repo.json `shims` ({name: command})
-   become scripts first on the agent's PATH. The prompt says to commit on a local branch
-   bench/<task>, not to push and not to look the issue up; gh, git push/fetch/pull/clone/
-   remote, curl, wget, WebFetch and WebSearch are denied. Final state: local-committed
-   (commits past the base, clean tree), local-dirty or local-none. grade.py grades the
+   wait against --max-wall-min; after 4 such waits it ends `cap:rate-limit`.
+   metrics.json's `rate_limit_waits` lists them.
+9. Local-only mode (a task with tasks/<task>/repo.json; --arm bare only): setup
+   makes a fresh repo in <workdir>/<run>/e<id>/<repo> and fetches only repo.json's
+   `commit` into it (`git fetch --depth 1 <url> <commit>`) on branch bench/base,
+   with no remote, so no object past the commit is on disk; it checks that
+   `fix_commit` is absent. Nothing is pushed anywhere. repo.json `shims`
+   ({name: command}) become scripts first on the agent's PATH. The prompt says
+   to commit on a local branch bench/<task>, not to push and not to look the
+   issue up; gh, git push/fetch/pull/clone/remote (also as `git -C <dir> ...`),
+   curl, wget, WebFetch and WebSearch are denied. That is best-effort: node, npm
+   or python can still reach the network. Final state: local-committed (commits
+   past the base, clean tree), local-dirty or local-none. grade.py grades the
    working tree with repo.json's install, checks and hidden tests.
 
 Exit 0 when the run reached a terminal state the driver recognises (main gate,
@@ -176,9 +186,38 @@ def memory_files_above(path):
     return found
 
 
+def cached(dest):
+    """True when the plugin copy at `dest` still has the content hash recorded beside it."""
+    stamp = dest.with_name(dest.name + ".tree")
+    try:
+        return dest.is_dir() and stamp.read_text().strip() == tree_hash(dest)
+    except OSError:
+        return False
+
+
+def stamp(dest):
+    dest.with_name(dest.name + ".tree").write_text(tree_hash(dest) + "\n")
+
+
+def copy_plugin(folder, workdir):
+    """Copy a plugin folder into <workdir>/_plugins/dir-<content hash>/ (reused while
+    its hash matches), so the agent loads it from outside this repo. Returns the copy;
+    raises ValueError when the folder is no plugin."""
+    src = Path(folder).expanduser().resolve()
+    if not (src / ".claude-plugin" / "plugin.json").is_file():
+        raise ValueError(f"--plugin-dir {folder}: no .claude-plugin/plugin.json there")
+    dest = Path(workdir).resolve() / PLUGINS / f"dir-{tree_hash(src)[:12]}"
+    if cached(dest):
+        return dest
+    shutil.rmtree(dest, ignore_errors=True)
+    shutil.copytree(src, dest, ignore=shutil.ignore_patterns("__pycache__"))
+    stamp(dest)
+    return dest
+
+
 def extract_plugin(ref, workdir):
     """`git archive` commit `ref` of this repo, without bench/, into
-    <workdir>/_plugins/<sha>/ (reused when it is already there). Returns
+    <workdir>/_plugins/<sha>/ (reused while its content hash matches). Returns
     (folder, sha); raises ValueError when the ref is unknown or the archive fails."""
     p = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "-q", f"{ref}^{{commit}}"],
                        capture_output=True, text=True, check=False)
@@ -186,7 +225,7 @@ def extract_plugin(ref, workdir):
     if p.returncode or not sha:
         raise ValueError(f"--plugin-ref {ref}: not a commit in this repo")
     dest = Path(workdir).resolve() / PLUGINS / sha[:12]
-    if (dest / ".claude-plugin" / "plugin.json").is_file():
+    if cached(dest) and (dest / ".claude-plugin" / "plugin.json").is_file():
         return dest, sha
     tmp = dest.with_name(dest.name + ".partial")
     shutil.rmtree(tmp, ignore_errors=True)
@@ -205,6 +244,7 @@ def extract_plugin(ref, workdir):
         raise ValueError(f"--plugin-ref {ref}: {sha[:12]} has no .claude-plugin/plugin.json")
     shutil.rmtree(dest, ignore_errors=True)
     tmp.rename(dest)
+    stamp(dest)
     return dest, sha
 
 
@@ -228,10 +268,9 @@ def model_costs(invocations):
     return out
 
 
-def plugin_label(folder):
+def label_of(version):
     """The plugin's name for a results file: its plugin.json version, with the prototype
-    arms (version 7.0.0-proto.<arm>) named 7.0-proto-<arm>."""
-    version = plugin_version(folder)
+    arms (version 7.0.0-proto.<arm>) named 7.0-proto-<arm>. summarize.py uses it too."""
     if version and "-proto." in version:
         return "7.0-proto-" + version.split("-proto.", 1)[1]
     return version
@@ -404,6 +443,9 @@ GATE_ANSWERS = {
 # may not run there (nothing can be pushed or fetched, and the fix can't be looked up).
 LOCAL_BASE = "bench/base"
 LOCAL_DENY = [
+    "Bash(git -C * push)", "Bash(git -C * push *)", "Bash(git -C * fetch)",
+    "Bash(git -C * fetch *)", "Bash(git -C * pull)", "Bash(git -C * pull *)",
+    "Bash(git -C * clone *)", "Bash(git -C * remote *)", "Bash(git -C * submodule *)",
     "WebFetch",
     "WebSearch",
     "Bash(gh:*)",
@@ -416,7 +458,6 @@ LOCAL_DENY = [
     "Bash(curl:*)",
     "Bash(wget:*)",
 ]
-MIRRORS = "_mirrors"
 
 TRIAGE_ANSWER = "Separate PR (note it as a follow-up)"
 
@@ -469,18 +510,6 @@ def phase_of_state(state):
     return "6-ship" if phases else "1-setup"
 
 
-def phase_of(worker, session):
-    if session == "S3":
-        return "6-ship"
-    if session == "S2":
-        return "4-build" if worker == "coder" else "5-verify"
-    if worker in ("define", "define-reviewer"):
-        return "2-define"
-    if worker in ("profiler", "lookup"):
-        return "1-setup" if session in (None, "pre-init") else "3-plan"
-    return "3-plan"
-
-
 def union_seconds(intervals):
     total, cur_s, cur_e = 0.0, None, None
     for s, e in sorted(intervals):
@@ -516,7 +545,8 @@ class Run:
             "plugin_dir": a.plugin_dir, "plugin_ref": a.plugin_ref, "plugin_sha": a.plugin_sha,
             "plugin_version": plugin_version(a.plugin_dir) if a.plugin_dir else None,
             "started": iso(self.t0), "started_utc": utc(self.t0),
-            "plugin_label": plugin_label(a.plugin_dir) if a.plugin_dir else "none",
+            "plugin_label": label_of(plugin_version(a.plugin_dir)) if a.plugin_dir else "none",
+            "plugin_source": a.plugin_source,
             "settings": {k: v for k, v in vars(a).items()},
             "invocations": [], "spawns": [], "gates": [], "checkpoints": 0, "handoffs": 0,
             "abnormal": [], "final_state": None,
@@ -623,6 +653,7 @@ class Run:
         elif a.skip_setup:
             info = json.loads((self.edir / "eval.json").read_text())
             self.clone, self.profiles = Path(info["clone"]), Path(info["profiles"])
+            self.metrics["base_branch"] = info.get("base")
         else:
             t = now()
             # Setup is the harness's, not the plugin's: every arm and version is set up alike.
@@ -836,6 +867,9 @@ class Run:
         env = dict(os.environ, AUTO_DEV_PROFILES_DIR=str(self.profiles),
                    AUTO_DEV_METRICS_DIR=str(self.edir / "metrics"),
                    TMPDIR=str(self.edir / "tmp"))
+        # The driver's own folders (often this repo) stay out of the agent's environment.
+        for name in ("PWD", "OLDPWD"):
+            env.pop(name, None)
         shims = self.edir / "bin"
         if self.local and shims.is_dir():
             env["PATH"] = f"{shims}{os.pathsep}{env.get('PATH', '')}"
@@ -846,10 +880,10 @@ class Run:
         return self.repo_meta["url"].rstrip("/").split("/")[-1].removesuffix(".git")
 
     def setup_local(self):
-        """Clone repo.json's url at its commit into <workdir>/<run>/e<id>/<repo>, on branch
-        bench/base, with no remote, no other refs and no objects past the commit (so
-        neither a push nor `git log --all` can reach the fix). Clones come from a mirror
-        cached in <workdir>/_mirrors/. Nothing is pushed anywhere."""
+        """Make a fresh repo at <workdir>/<run>/e<id>/<repo> and fetch only repo.json's
+        commit into it (depth 1), on branch bench/base, with no remote: no object past
+        the commit is on disk, so neither `git log --all` nor the object store can reach
+        the fix. Nothing is pushed anywhere."""
         a, meta = self.a, self.repo_meta
         t = now()
         self.edir = Path(a.workdir).resolve() / a.run / f"e{a.eval}"
@@ -863,16 +897,11 @@ class Run:
         (self.edir / "tmp").mkdir()
         self.profiles = self.edir / "profiles"
         self.clone = self.edir / self.repo_name()
-        owner_repo = "__".join(meta["url"].rstrip("/").removesuffix(".git").split("/")[-2:])
-        mirror = Path(a.workdir).resolve() / MIRRORS / f"{owner_repo}.git"
         clone = str(self.clone)
-        steps = []
-        if not mirror.exists():
-            mirror.parent.mkdir(parents=True, exist_ok=True)
-            steps.append(["git", "clone", "-q", "--mirror", meta["url"], str(mirror)])
-        steps += [["git", "clone", "-q", "--no-checkout", str(mirror), clone],
-                  ["git", "-C", clone, "remote", "remove", "origin"],
-                  ["git", "-C", clone, "checkout", "-q", "-B", LOCAL_BASE, meta["commit"]]]
+        steps = [["git", "init", "-q", clone],
+                 ["git", "-C", clone, "fetch", "-q", "--depth", "1", "--no-tags", meta["url"],
+                  meta["commit"]],
+                 ["git", "-C", clone, "checkout", "-q", "-B", LOCAL_BASE, meta["commit"]]]
         for cmd in steps:
             p = subprocess.run(cmd, capture_output=True, text=True, check=False)
             self.log(
@@ -904,9 +933,12 @@ class Run:
         remotes = subprocess.run(
             ["git", "-C", clone, "remote"], capture_output=True, text=True, check=False
         ).stdout.split()
-        if leaks or remotes:
+        commits = subprocess.run(["git", "-C", clone, "rev-list", "--all"], capture_output=True,
+                                 text=True, check=False).stdout.split()
+        if leaks or remotes or commits != [meta["commit"]]:
             return self.local_fail(
-                f"the clone still has the fix commit {leaks} or remotes {remotes}"
+                f"the clone has the fix commit {leaks}, remotes {remotes} or commits other "
+                f"than the task's: {commits[:3]}"
             )
         for name, command in (meta.get("shims") or {}).items():
             shim = self.edir / "bin" / name
@@ -915,7 +947,7 @@ class Run:
             shim.chmod(0o755)
         self.metrics["setup_s"] = round(now() - t, 1)
         self.metrics["base_branch"] = LOCAL_BASE
-        self.metrics["local"].update(clone=clone, mirror=str(mirror), shims=meta.get("shims"),
+        self.metrics["local"].update(clone=clone, shims=meta.get("shims"),
                                      remotes=remotes, fix_commit_present=bool(leaks))
         self.metrics.update(edir=str(self.edir), clone=clone, profiles=str(self.profiles))
         self.metrics["plugin_hash_start"] = self.plugin_hash()
@@ -1878,17 +1910,20 @@ def resolve(a):
     elif not (a.plugin_ref or a.plugin_dir):
         arm = f"--arm {a.arm}" + (" --load-plugin" if a.load_plugin else "")
         return f"{arm} needs --plugin-ref or --plugin-dir"
-    a.plugin_sha = None
-    if a.plugin_ref:
-        try:
+    a.plugin_sha = a.plugin_source = None
+    try:
+        if a.plugin_ref:
             folder, a.plugin_sha = extract_plugin(a.plugin_ref, a.workdir)
-        except ValueError as exc:
-            return str(exc)
-        a.plugin_dir = str(folder)
-    elif a.plugin_dir:
-        folder = Path(a.plugin_dir).expanduser().resolve()
-        if not (folder / ".claude-plugin" / "plugin.json").is_file():
-            return f"--plugin-dir {a.plugin_dir}: no .claude-plugin/plugin.json there"
+            a.plugin_source = f"ref {a.plugin_ref}"
+        elif a.plugin_dir:
+            src = Path(a.plugin_dir).expanduser().resolve()
+            folder = copy_plugin(src, a.workdir)
+            # Named without a path: the folder in this repo, or just its name.
+            a.plugin_source = "dir " + (src.relative_to(ROOT).as_posix()
+                                        if src.is_relative_to(ROOT) else src.name)
+    except ValueError as exc:
+        return str(exc)
+    if a.plugin_ref or a.plugin_dir:
         a.plugin_dir = str(folder)
     if a.arm == "autodev":
         script = Path(a.plugin_dir) / "skills" / "auto-dev" / "scripts" / "autodev.py"
@@ -1913,7 +1948,8 @@ def dry_run(a):
     )
     r.local = r.repo_meta is not None
     r.edir = Path(a.workdir) / a.run / f"e{a.eval}"
-    setup = (["git", "clone", "--mirror", r.repo_meta["url"], "..."] if r.local else
+    setup = (["git", "fetch", "--depth", "1", r.repo_meta["url"], r.repo_meta["commit"]]
+             if r.local else
              [sys.executable, str(EVAL_RUN), "setup", "--repo", a.repo, "--run", a.run,
               "--eval", str(a.eval), "--profile", str(PROFILE), "--workdir", a.workdir])
     cmd = r.command("<the task prompt>", None)
@@ -1927,6 +1963,7 @@ def dry_run(a):
                 "plugin_dir": a.plugin_dir,
                 "plugin_ref": a.plugin_ref,
                 "plugin_sha": a.plugin_sha,
+                "plugin_source": a.plugin_source,
                 "plugin_version": plugin_version(a.plugin_dir) if a.plugin_dir else None,
                 "workdir": a.workdir,
                 "eval_dir": str(r.edir),

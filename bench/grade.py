@@ -581,6 +581,7 @@ def main():
     finally:
         if a.keep:
             verdict["copy"] = str(copy)
+            print(f"grade.py: kept the grading copy at {copy}", file=sys.stderr)
         else:
             shutil.rmtree(tmp, ignore_errors=True)
     text = json.dumps(verdict, indent=1)
