@@ -346,6 +346,10 @@ def final_diff(base_dir, final_dir, work):
         if child.name != ".git":
             shutil.rmtree(child) if child.is_dir() else child.unlink()
     _copy_tree(final_dir, repo)
+    # Hash every final file. copy2 keeps each file's mtime, so a changed file the same
+    # size as the base's (on a reused inode, with a coarse clock) would otherwise match
+    # the index's stat cache and be taken as unchanged.
+    (repo / ".git" / "index").unlink()
     run(git + ["add", "-A", "-f"])
     code, out = run(git + ["diff", "--cached", "--no-renames", "--name-status", "HEAD"])
     if code:
