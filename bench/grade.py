@@ -38,9 +38,13 @@ clone and the graded copy, and copies each `hidden_files` path from it into the 
 (overwriting), then removes that repo. It runs only after the agent's session has
 ended. Then `install` and `checks` (shell strings) run in the copy, then
 `<hidden_cmd> <JSON reporter flags> <the hidden test files>` (vitest or jest, from
-`runner`). `fail_to_pass` names the hidden tests the fix makes pass; the summary says
-how many of them pass. The diff is against the clone's bench/base branch. No PR. A
-fetch that fails, or a listed file missing at that commit, is exit 2.
+`runner`). `hidden_checks` ({name: shell string}, optional) run after that, with the
+hidden files in place, and each counts as one more hidden test, named `check: <name>`:
+r2's typecheck is one, since the hidden tests declare components whose return type only
+the fixed code accepts, and the hidden vitest run doesn't typecheck. `fail_to_pass`
+names the hidden tests the fix makes pass; the summary says how many of them pass.
+The diff is against the clone's bench/base branch. No PR. A fetch that fails, or a
+listed file missing at that commit, is exit 2.
 
 Prints one JSON verdict on stdout (and writes it to --out). Exit 0 when the
 grade ran (whatever the verdict), 2 when it could not run.
@@ -265,6 +269,13 @@ def grade_real(a, task_dir, meta, copy, verdict):
                    if f.get("status") == "failed" and not f.get("assertionResults")]
     if load_errors:
         res["load_errors"] = [tail(m or "", 5) for m in load_errors]
+    for name, check in (meta.get("hidden_checks") or {}).items():
+        code, out = run(["bash", "-c", check], cwd=copy, timeout=1500)
+        res["total"] += 1
+        res["passed"] += code == 0
+        if code:
+            res["failed_names"].append(f"check: {name}")
+            res.setdefault("hidden_checks_output", {})[name] = tail(out, 25)
     status = {t.get("fullName"): t.get("status") for t in results}
     f2p = meta.get("fail_to_pass") or []
     res["fail_to_pass_total"] = len(f2p)
