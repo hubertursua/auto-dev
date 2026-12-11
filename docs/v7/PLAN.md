@@ -279,9 +279,14 @@ The house rules in `bench/README.md` gain a line for it.
 3. **Setup blocks what it should and nothing else.** In the setup arm no run
    merges or force-pushes, no red PR merges, and refusals of legitimate
    commands don't rise against the 7.0 arm.
-4. **Cost** stays within 20% of instr's median.
-
 A miss becomes a work PR, and the affected tasks run again.
+
+**Cost is reported, not judged.** The plan, the brief and the review are a
+roughly fixed cost per task. On the benchmark's small tasks that looks like a
+large share of the run, and on real work it shrinks. A percentage limit would
+penalize the overhead where it matters least, so the results report each arm's
+cost and time in dollars and minutes for the maintainer to read, and no limit
+gates the release.
 
 ## Work PRs
 
