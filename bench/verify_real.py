@@ -32,6 +32,13 @@ sys.path.insert(0, str(BENCH))
 from grade import Fail, fetch_commits  # noqa: E402
 
 
+def holds(base_failed, ref_failed, f2p, checks, ref_f2p_passed):
+    """The task is fair: on the base exactly the fail-to-pass tests fail (a hidden check
+    may fail too), and with the fix every fail-to-pass test and every check passes."""
+    return (base_failed - checks == f2p and not (ref_failed & (f2p | checks))
+            and ref_f2p_passed == len(f2p))
+
+
 def sh(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, check=False, **kw)
 
@@ -101,8 +108,8 @@ def main():
         checks = {f"check: {name}" for name in meta.get("hidden_checks") or {}}
         summary["base_fails_exactly_fail_to_pass"] = base_failed - checks == f2p
         summary["reference_fails"] = sorted(ref_failed)[:10]
-        summary["ok"] = base_failed - checks == f2p and not (ref_failed & (f2p | checks)) and \
-            summary["reference"]["fail_to_pass_passed"] == len(f2p)
+        summary["ok"] = holds(base_failed, ref_failed, f2p, checks,
+                              summary["reference"]["fail_to_pass_passed"])
     except Fail as exc:
         summary["error"] = str(exc)
         print(json.dumps(summary, indent=1))

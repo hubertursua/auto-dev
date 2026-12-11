@@ -115,11 +115,12 @@ A real-repo task stores no upstream code: its folder holds `prompt.txt`,
 takes from the fix commit, along with the install, checks and `fail_to_pass`
 tests. Optional `hidden_checks` are commands run with the hidden files in place,
 each scored as one more hidden test (r2 typechecks them, since its hidden tests
-need a return type the fix widens). Optional `shims` are commands put first on
-the agent's PATH, and allowed to run (r1–r3 shim `pnpm`). Its reference is `git diff <commit> <fix_commit>`. `python3
+need a return type the fix widens; any type error fails it). Optional `shims`
+are commands put first on the agent's PATH, and allowed to run (r1–r3 shim
+`pnpm`). Its reference is `git diff <commit> <fix_commit>`. `python3
 bench/verify_real.py --task <task>` fetches both commits into a temporary repo
-and grades the base (exactly the fail-to-pass tests fail) and the base with
-that diff (all of them pass).
+and grades the base (exactly the fail-to-pass tests fail, and any hidden check
+may) and the base with that diff (all of them pass).
 
 The work directory (clones, worktrees, plugin copies) is
 `$AUTODEV_BENCH_WORKDIR`, else `~/.cache/auto-dev-bench/work`. `drive.py`
@@ -135,11 +136,14 @@ Keeping the hidden tests from the agent is best-effort, not a sandbox:
 - Nothing denies reading `bench/tasks/`: with an absolute `Read()` deny rule,
   Claude Code refuses ordinary commands such as `cd <clone>; ls src/…`, since it
   can't resolve the relative path. Instead, after every run `drive.py` scans the
-  session's tool calls for that folder's path, `bench/tasks`, or a task's answer
-  file (`reference.patch`, `intent.md`, `violations.json`), and records them in
-  `metrics.json` (`answer_reads`, with an `abnormal` entry). `compare.py` scores
-  a flagged run 0 and lists it. The scan sees only commands and paths, not what
-  a script the agent runs opens.
+  session's tool calls (reads and writes) for this repo's path, `bench/tasks` or
+  a task's answer file (`reference.patch`, `intent.md`, `violations.json`), and
+  the tools' output for the task folder's path (a search rooted above it), and
+  records them in `metrics.json` (`answer_reads`, with an `abnormal` entry).
+  `compare.py` scores a flagged run 0 and lists it. It is detection after the
+  fact, and it misses a read that names none of these: a script that opens the
+  files, a search from `~` that prints only file contents (`grep -h`), or
+  relative paths after a `cd` to a folder named some other way.
 - Each run's clone sits in `<workdir>/<run>/e<id>/`, beside the clones of the
   run's other evals, which hold other agents' finished work. Clean up a run
   (house rule 3) before you start another of the same task.

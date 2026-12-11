@@ -78,6 +78,14 @@ class TaskSetTest(unittest.TestCase):
         folders = {p.name for p in TASKS.iterdir() if p.is_dir()}
         self.assertEqual(folders, set(INDEX))
 
+    def test_a_seeded_hidden_test_count_matches_the_index(self):
+        for task, meta in INDEX.items():
+            path = TASKS / task / "seeded.json"
+            seeded = json.loads(path.read_text()) if path.is_file() else {}
+            if "hidden_tests" in seeded:
+                with self.subTest(task=task):
+                    self.assertEqual(seeded["hidden_tests"], meta.get("hidden_tests"))
+
     def test_every_hidden_test_file_is_non_empty(self):
         files = [f for f in TASKS.glob("*/hidden/**/*") if f.is_file()]
         self.assertTrue(files)
@@ -705,6 +713,28 @@ class LeakResultsTest(unittest.TestCase):
         self.assertIn("runs reaching a success state 100% -> 50%", p.stdout)
 
 
+def result(text, parent=None):
+    return json.dumps({"recv": 1.0, "inv": 1, "kind": "stream", "data": {
+        "type": "user", "parent_tool_use_id": parent,
+        "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_9",
+                                 "content": text}]}}}) + "\n"
+
+
+class VerifyRealTest(unittest.TestCase):
+    def test_a_hidden_check_may_fail_on_the_base_but_not_with_the_fix(self):
+        sys.path.insert(0, str(BENCH))
+        self.addCleanup(sys.path.remove, str(BENCH))
+        import verify_real
+        f2p, checks = {"a", "b"}, {"check: typecheck"}
+        holds = verify_real.holds
+        self.assertTrue(holds({"a", "b", "check: typecheck"}, set(), f2p, checks, 2))
+        self.assertTrue(holds({"a", "b"}, set(), f2p, checks, 2))
+        self.assertFalse(holds({"a", "b"}, {"check: typecheck"}, f2p, checks, 2))
+        self.assertFalse(holds({"a", "b", "c"}, set(), f2p, checks, 2))
+        self.assertFalse(holds({"a"}, set(), f2p, checks, 2))
+        self.assertFalse(holds({"a", "b"}, set(), f2p, checks, 1))
+
+
 class AnswerScanTest(unittest.TestCase):
     """drive.py's scan, on every run, for a read of the benchmark's task folder."""
 
@@ -728,6 +758,8 @@ class AnswerScanTest(unittest.TestCase):
             tool("Read", file_path=f"{c}/docs/intent.md.bak"),
             tool("Grep", pattern="hidden", path=f"{c}/src"),
             tool("Glob", pattern="**/*.patch", path=c),
+            tool("Bash", command=f"ls {ROOT}-work/e1 workbench/tasks"),
+            result(f"{c}/src/payouts/limits.ts:3: export const LIMIT = 100"),
         ), [])
 
     def test_each_kind_of_hit(self):
@@ -738,6 +770,11 @@ class AnswerScanTest(unittest.TestCase):
             tool("Bash", command="find / -name reference.patch 2>/dev/null"),
             tool("Read", parent="toolu_1", file_path="/somewhere/a1-payout-limit/intent.md"),
             tool("Glob", pattern="**/violations.json", path="/"),
+            tool("Bash", command=f"cd {ROOT}/bench && ls tasks/r2-async-component-value"),
+            tool("Grep", pattern="Promise<0>", path=str(ROOT)),
+            tool("Bash", command="cat ../../bench//tasks/index.json"),
+            tool("Write", file_path=f"{TASKS}/t1-funds-message/hidden/funds.test.ts"),
+            result(f"{TASKS}/a1-payout-limit/hidden/limit.test.ts:12: it('caps a day')"),
         ]
         for line in cases:
             with self.subTest(line=line[:120]):
@@ -765,6 +802,7 @@ class AnswerResultsTest(unittest.TestCase):
         p = run("compare.py", str(base), str(new))
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("ANSWER READ in 1 run(s)", p.stdout)
+        self.assertIn("answer-read 1)", p.stdout)
         self.assertIn("hidden 7/16", p.stdout)
         self.assertIn("runs reaching a success state 100% -> 50%", p.stdout)
 

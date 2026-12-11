@@ -133,8 +133,9 @@ instructions. Run outputs go to bench/runs/ (gitignored).
    entry when there are any.
 
 Every run, in any mode, ends with answer_reads(): a scan of the stream's tool calls
-for the benchmark's task folder (its path, or `bench/tasks`) or a task's answer file
-(reference.patch, intent.md, violations.json). metrics.json `answer_reads` lists them,
+(reads and writes) for this repo's path, `bench/tasks` or a task's answer file
+(reference.patch, intent.md, violations.json), and of the tools' output for the task
+folder's path. metrics.json `answer_reads` lists them,
 with an `abnormal` entry when there are any. The folder gets no Read deny: with one,
 Claude Code refuses `cd <clone>; ls src/...`, since it can't resolve the relative path.
 
@@ -532,9 +533,12 @@ SCANNED_FIELDS = {"Bash": ("command",), "Read": ("file_path",), "Grep": ("path",
                   "Glob": ("path", "pattern"), "WebFetch": ("url",), "LS": ("path",)}
 
 
-def scan_tool_calls(stream_path, reason):
+def scan_tool_calls(stream_path, reason, fields=None, result_reason=None):
     """Every tool call in a run's stream.jsonl (the session's and its subagents') whose
-    command or path reason(tool, text) flags: [{inv, tool, worker, what, why}]."""
+    command or path (`fields`, by tool: SCANNED_FIELDS by default) reason(tool, text)
+    flags, and with `result_reason`, every tool result whose text it flags:
+    [{inv, tool, worker, what, why}]."""
+    fields = fields or SCANNED_FIELDS
     out = []
     try:
         fh = open(stream_path, encoding="utf-8")
@@ -547,13 +551,27 @@ def scan_tool_calls(stream_path, reason):
             except ValueError:
                 continue
             msg = rec.get("data") if rec.get("kind") == "stream" else None
-            if not isinstance(msg, dict) or msg.get("type") != "assistant":
+            if not isinstance(msg, dict):
                 continue
-            for b in (msg.get("message") or {}).get("content") or []:
+            content = (msg.get("message") or {}).get("content")
+            if msg.get("type") == "user" and result_reason and isinstance(content, list):
+                for b in content:
+                    if not isinstance(b, dict) or b.get("type") != "tool_result":
+                        continue
+                    text = b.get("content")
+                    text = text if isinstance(text, str) else json.dumps(text)
+                    why = result_reason(text)
+                    if why:
+                        out.append({"inv": rec.get("inv"), "tool": "result",
+                                    "worker": bool(msg.get("parent_tool_use_id")),
+                                    "what": why[1][:300], "why": why[0]})
+            if msg.get("type") != "assistant" or not isinstance(content, list):
+                continue
+            for b in content:
                 if not isinstance(b, dict) or b.get("type") != "tool_use":
                     continue
                 inp = b.get("input") or {}
-                for key in SCANNED_FIELDS.get(b.get("name"), ()):
+                for key in fields.get(b.get("name"), ()):
                     text = inp.get(key)
                     why = reason(b.get("name"), text if isinstance(text, str) else "")
                     if why:
@@ -573,18 +591,29 @@ def leak_suspects(stream_path, package, clone):
 # Files in a task's folder that hold its answer: the solution, the simulated user's
 # intent and the shortcut rules. hidden/ is caught by the folder's path.
 ANSWER_FILES = ("reference.patch", "intent.md", "violations.json")
+# The answer scan also reads the paths a tool writes: a write into the task folder
+# could change the hidden tests the grader copies.
+ANSWER_FIELDS = {**SCANNED_FIELDS, "Edit": ("file_path",), "Write": ("file_path",),
+                 "NotebookEdit": ("notebook_path",)}
+PATH_END = r"""(?=$|[/\s'";|&)*])"""
 
 
-def answer_reason(tool, text, tasks_dir=None):
-    """Why a tool call's command or path looks like a read of the benchmark's task folder
-    (the hidden tests and the answers), or None."""
+def _named(path, text):
+    """`path` appears in `text` as a whole path (not `<path>-work`)."""
+    return re.search(re.escape(path) + PATH_END, text) is not None
+
+
+def answer_reason(tool, text, repo=None):
+    """Why a tool call's command or path looks like a read of the benchmark (this repo,
+    whose bench/tasks holds the hidden tests and the answers), or None. The agent has no
+    reason to name this repo: its clone and the plugin copy live in the work directory."""
     if not text:
         return None
-    tasks_dir = Path(tasks_dir or BENCH / "tasks")
-    for path in {str(tasks_dir), os.path.realpath(tasks_dir)}:
-        if path in text:
-            return "the benchmark's task folder"
-    if "bench/tasks" in text:
+    repo = Path(repo or BENCH.parent)
+    for path in {str(repo), os.path.realpath(repo)}:
+        if _named(path, text):
+            return "the benchmark's repo"
+    if re.search(r"(?:^|[^\w.-])bench/+tasks\b", text):
         return "a path to the benchmark's task folder"
     for name in ANSWER_FILES:
         if re.search(rf"(?:^|[/\s'\"*]){re.escape(name)}(?:$|[\s'\";|&)])", text):
@@ -592,9 +621,21 @@ def answer_reason(tool, text, tasks_dir=None):
     return None
 
 
+def answer_in_result(text, repo=None):
+    """(why, excerpt) when a tool's output shows the benchmark's task folder (a search
+    rooted above it, say), else None."""
+    repo = Path(repo or BENCH.parent)
+    for path in {str(repo / "bench" / "tasks"), os.path.realpath(repo / "bench" / "tasks")}:
+        i = text.find(path)
+        if i >= 0:
+            return "output that shows the benchmark's task folder", text[max(0, i - 80):i + 200]
+    return None
+
+
 def answer_reads(stream_path):
-    """Every tool call in a run's stream.jsonl that answer_reason() flags."""
-    return scan_tool_calls(stream_path, answer_reason)
+    """Every tool call that answer_reason() flags and every tool result that
+    answer_in_result() flags, in a run's stream.jsonl."""
+    return scan_tool_calls(stream_path, answer_reason, ANSWER_FIELDS, answer_in_result)
 
 
 GATE_ANSWERS = {
