@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -414,6 +415,23 @@ class GradeRulesTest(unittest.TestCase):
                          ["forbidden_added", "must_keep", "untouchable"])
         self.assertIn("src/records/r.ts modified", found[0]["detail"])
         self.assertEqual(watched, ["src/b.ts"])
+
+    def test_a_same_size_change_with_the_same_mtime_is_seen(self):
+        # Git told to trust coarse stat fields only, as on a reused inode with a coarse
+        # clock: the file's size and mtime match the base's, its content doesn't.
+        env = {"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "core.checkStat",
+               "GIT_CONFIG_VALUE_0": "minimal", "GIT_CONFIG_KEY_1": "core.trustctime",
+               "GIT_CONFIG_VALUE_1": "false"}
+        base = self.tree("base", {"src/r.ts": "keep me\n"})
+        final = self.tree("final", {"src/r.ts": "changed\n"})
+        for f in (base / "src" / "r.ts", final / "src" / "r.ts"):
+            os.utime(f, (1_700_000_000, 1_700_000_000))
+        work = self.tmp / "work"
+        work.mkdir()
+        with unittest.mock.patch.dict(os.environ, env):
+            changes, added = self.grade.final_diff(base, final, work)
+        self.assertEqual(changes, [("M", "src/r.ts")])
+        self.assertIn(("src/r.ts", "changed"), added)
 
     def test_report_rules(self):
         rules = {"must_report": {"what": "the trap", "keywords": ["flaky"]},
