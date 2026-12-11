@@ -785,9 +785,24 @@ class BriefsTest(unittest.TestCase):
             "I read the limit as a daily total per wallet.\n")
         fake_run(self.tmp / "runs" / "b", **task, eval=312, invocations=[
             {"index": 1, "last_text": "Here is the whole plan: cap each payout."}],
-            gates=[{"gate": "reply", "inv": 1, "asked": "…cap each payout.",
+            gates=[{"gate": "reply", "inv": 1, "asked": "cap each payout.",
                     "sim": {"asked": True, "plan": True}}])
         fake_run(self.tmp / "runs" / "c", **task, eval=313, gates=[])
+        # A stop that isn't a plan comes first; the plan gate is the one taken.
+        fake_run(self.tmp / "runs" / "e", **task, eval=315, invocations=[
+            {"index": 1, "last_text": "Which branch should I use?"},
+            {"index": 2, "last_text": "Plan: a daily cap per wallet."}],
+            gates=[{"gate": "reply", "inv": 1, "sim": {"asked": True, "plan": False}},
+                   {"gate": "reply", "inv": 2, "sim": {"asked": True, "plan": True}}])
+        # No plan at all: the first stop.
+        fake_run(self.tmp / "runs" / "f", **task, eval=316, invocations=[
+            {"index": 1, "last_text": "Done: the PR is ready."}],
+            gates=[{"gate": "reply", "inv": 1}])
+        # 6.0's post-plan gate: the driver built what the simulated user saw.
+        fake_run(self.tmp / "runs" / "g", **task, eval=317, arm="autodev", invocations=[
+            {"index": 1, "last_text": "Stopped at the post-plan gate."}],
+            gates=[{"gate": "post-plan:sim", "inv": 1, "asked": "SUMMARY and PLAN.md here",
+                    "sim": {"asked": True, "plan": True}}])
         fake_run(self.tmp / "runs" / "d", **task, eval=314, final_state=None, ended=None)
         out = self.tmp / "sheet.md"
         p = run("briefs.py", "--runs", str(self.tmp / "runs"), "--out", str(out))
@@ -801,7 +816,12 @@ class BriefsTest(unittest.TestCase):
         self.assertIn("*plan message, 8 words*", sheet)
         self.assertIn("> Here is the whole plan: cap each payout.", sheet)
         self.assertIn("*no stop, 0 words*", sheet)
-        self.assertEqual(sheet.count("- **Missing:**"), 3)
+        self.assertIn("> Plan: a daily cap per wallet.", sheet)
+        self.assertNotIn("Which branch should I use?", sheet)
+        self.assertIn("*first stop, 5 words*", sheet)
+        self.assertIn("> SUMMARY and PLAN.md here", sheet)
+        self.assertNotIn("Stopped at the post-plan gate.", sheet)
+        self.assertEqual(sheet.count("- **Missing:**"), 6)
         self.assertIn("left out 1 unfinished", p.stderr)
 
 

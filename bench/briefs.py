@@ -8,14 +8,18 @@ judgment, so this script scores nothing. For each finished run it takes, in orde
 
   1. auto-dev/BRIEF.md in the run folder (drive.py copies `.auto-dev/BRIEF.md` there
      when the run ends, as the 7.0 page writes it);
-  2. otherwise the message the agent stopped with when the simulated user saw a plan
-     (metrics.json gates[] with sim.plan, the full text from the invocation it ended);
+  2. otherwise the text the simulated user saw at its first plan (metrics.json
+     gates[] with sim.plan): the message the agent stopped with (the invocation's
+     last_text, its last 12,000 characters, fuller than the gate's 4,000), or, where
+     the driver built that text itself (6.0's post-plan gate: its summary, PLAN.md
+     and the question), the gate's `asked`;
   3. otherwise the agent's first stop, or "(no stop)".
 
 The sheet groups runs by task: the task's prompt (bench/tasks/<task>/prompt.txt), then
 each run's brief with its word count and blanks to fill in: could you approve or reject
-the plan from this alone, what was missing, what was too much. It names no path: the
-prompt comes from the task folder, not from the run, whose prompt names the clone.
+the plan from this alone, what was missing, what was too much. It adds no path of its
+own (the prompt comes from the task folder, not from the run, whose prompt names the
+clone), but it quotes the brief as written, which may name one.
 
 Run folders are read as summarize.py reads them: the RUN_DIRs given, or every folder
 under --runs (default bench/runs/) whose metrics.json names one of the --run ids. A run
@@ -46,7 +50,9 @@ def brief_of(run_dir, m):
             continue
         inv = next((i for i in m.get("invocations") or []
                     if i.get("index") == gate.get("inv")), {})
-        text = inv.get("last_text") or gate.get("asked") or ""
+        asked, last = gate.get("asked") or "", inv.get("last_text") or ""
+        # `asked` is the tail of last_text unless the driver built it (6.0's post-plan).
+        text = last if last and last.endswith(asked) else asked or last
         if text.strip():
             return text.strip(), where
     return "", "no stop"
