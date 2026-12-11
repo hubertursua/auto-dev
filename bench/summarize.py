@@ -53,9 +53,10 @@ slug, so a results file can be committed and compared across machines:
                               may have read the fix from a package registry
                               (metrics.json leak_suspects); null for other tasks and
                               for runs from before the scan
-  answer_read                 drive.py flagged a tool call that names the benchmark's
-                              task folder or a task's answer file (metrics.json
-                              answer_reads); null for runs from before the scan
+  answer_read                 drive.py flagged a tool call that names this repo, its
+                              task folder or a task's answer file, or a tool's output
+                              that shows the task folder (metrics.json answer_reads);
+                              null for runs from before the scan
   sim_user                    the simulated user answered (--sim-user, a task with intent.md)
   sim_exchanges               replies the simulated user wrote
   plan_asked                  the agent asked to approve a plan (null: unknown)

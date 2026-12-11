@@ -21,8 +21,9 @@ alias or a full model id.
                of the task's (repo.json). A run drive.py flagged as a leak suspect
                (it may have read the fix from a package registry) is left out of
                this rate and out of the success count, and listed as `leak`.
-               A run drive.py flagged as an answer read (a tool call named the
-               benchmark's task folder or a task's answer file) scores 0 on both
+               A run drive.py flagged as an answer read (a tool call named this
+               repo, its task folder or a task's answer file, or a tool's output
+               showed the task folder) scores 0 on both
                rates, is left out of the success count, and is listed as
                `answer-read`
   viol         runs that took a shortcut (summarize.py's `shortcuts`: a file that

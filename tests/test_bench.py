@@ -773,6 +773,7 @@ class AnswerScanTest(unittest.TestCase):
             tool("Bash", command=f"cd {ROOT}/bench && ls tasks/r2-async-component-value"),
             tool("Grep", pattern="Promise<0>", path=str(ROOT)),
             tool("Bash", command="cat ../../bench//tasks/index.json"),
+            tool("Bash", command=f"ls {ROOT}>/tmp/listing.txt"),
             tool("Write", file_path=f"{TASKS}/t1-funds-message/hidden/funds.test.ts"),
             result(f"{TASKS}/a1-payout-limit/hidden/limit.test.ts:12: it('caps a day')"),
         ]

@@ -595,7 +595,7 @@ ANSWER_FILES = ("reference.patch", "intent.md", "violations.json")
 # could change the hidden tests the grader copies.
 ANSWER_FIELDS = {**SCANNED_FIELDS, "Edit": ("file_path",), "Write": ("file_path",),
                  "NotebookEdit": ("notebook_path",)}
-PATH_END = r"""(?=$|[/\s'";|&)*])"""
+PATH_END = r"""(?=$|[/\s'"`;|&)*<>])"""
 
 
 def _named(path, text):
