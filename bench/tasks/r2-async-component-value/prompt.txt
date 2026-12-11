@@ -1,0 +1,40 @@
+auto-dev this: Async function component returning null, false, or a number fails to render
+
+Hono version: 4.13.13 (also reproducible on `main` and on v4.12.0). Runtime independent.
+
+Steps to reproduce: an async function component that returns `null` (or `false`, `undefined`, or a number) breaks rendering.
+
+```tsx
+import { Hono } from 'hono'
+
+const app = new Hono()
+
+const Maybe = async ({ show }: { show: boolean }) => (show ? <p>hi</p> : null)
+
+app.get('/', (c) => c.html(<div><Maybe show={false} /></div>))
+
+export default app
+```
+
+With streaming:
+
+```tsx
+import { Suspense, renderToReadableStream } from 'hono/jsx/streaming'
+
+const stream = renderToReadableStream(
+  <Suspense fallback={<p>loading</p>}>
+    <Maybe show={false} />
+  </Suspense>
+)
+```
+
+Expected behavior: `<div></div>`, the same as a sync component that returns `null`. In the Suspense case, the fallback should be replaced with empty content.
+
+What I see instead:
+
+- `c.html(...)` responds with `500 Internal Server Error`:
+  - `null` / `undefined`: `TypeError: Cannot read properties of null (reading 'callbacks')` / `(reading 'isEscaped')`
+  - `false` / a number: `TypeError: str.search is not a function`
+- With `<Suspense>` + `renderToReadableStream`, the output stays at `<template id="H:0"></template><p>loading</p><!--/$-->` and an unhandled promise rejection is raised.
+
+Additional information: `resolveFunctionComponentResult` in `src/jsx/base.ts` returns resolved values that are not a string, an array, or a `JSXNode` as they are, and `stringBufferToString` in `src/utils/html.ts` then fails on them. The sync path (`JSXFunctionNode#toStringToBuffer`) already skips boolean/nullish results and stringifies numbers. Arrays are already handled here, but not these values.

@@ -1,0 +1,37 @@
+{
+ "url": "https://github.com/honojs/hono.git",
+ "commit": "f6fbaf0299c48eea9e656e03e2ffe7ac755e8823",
+ "fix_commit": "6e8fbe186665d48a59c9aafc5e065925a168a37b",
+ "issue": 5575,
+ "fix_pr": 5594,
+ "license": "MIT",
+ "install": "npx -y pnpm@12.6.0 install --frozen-lockfile",
+ "checks": {
+  "typecheck": "rm -rf dist && npx tsc -p tsconfig.spec.json",
+  "lint": "npx vp check",
+  "test": "rm -rf dist && npx vp pack && cp ./package.cjs.json ./dist/cjs/package.json && cp ./package.cjs.json ./dist/types/package.json && npx vp test --run"
+ },
+ "runner": "vitest",
+ "hidden_cmd": "npx vitest run --project main --coverage.enabled=false",
+ "fail_to_pass": [
+  "render to string Component returning null, sync and async",
+  "render to string Component returning undefined, sync and async",
+  "render to string Component returning false, sync and async",
+  "render to string Component returning true, sync and async",
+  "render to string Component returning 0, sync and async",
+  "render to string Component returning 1, sync and async",
+  "Streaming async component returning null",
+  "Streaming async component returning false",
+  "Streaming async component returning 1",
+  "Tagged Template Literals Promise Should render Promise<null> like the same sync value",
+  "Tagged Template Literals Promise Should render Promise<undefined> like the same sync value",
+  "Tagged Template Literals Promise Should render Promise<false> like the same sync value",
+  "Tagged Template Literals Promise Should render Promise<true> like the same sync value",
+  "Tagged Template Literals Promise Should render Promise<0> like the same sync value",
+  "Tagged Template Literals Promise Should render Promise<1> like the same sync value"
+ ],
+ "notes": "Install with pnpm 12.6.0 through npx: the repo pins packageManager pnpm@12.6.0, and where the corepack 'pnpm' shim fails for pnpm 12 (Cannot find module .../corepack/v1/pnpm/12.6.0/bin/pnpm.cjs), so plain 'pnpm install' and anything that shells out to pnpm (e.g. publint inside 'pnpm run build') fail. No pre_test is needed for the hidden tests. hidden_cmd restricts vitest to the 'main' project (the root config also has runtime-tests projects: workerd, fastly, node, ...) and turns coverage off (the config enables it). The whole-suite 'test' check builds dist first (vp pack + the package.cjs.json copies from the repo's build script, without publint), because build/*.test.ts typecheck the published declarations in dist; CI runs 'pnpm run build' before 'pnpm run test'. The repo's own 'test' script is 'tsc -p tsconfig.spec.json && vp test --run'; the tsc half is the 'typecheck' check here; it removes dist/ first because tsconfig.spec.json resolves 'hono/jsx' through the package exports, so a stale dist/ from an earlier build makes tsc fail with two unrelated FunctionComponentResult types (dist/ is gitignored; a fresh tree has none). 'lint' is CI's 'pnpm run check' (vp check: lint + format). The fix also widens the FC return type in src/jsx/base.ts; the hidden jsx test declares components that return a number or true, which only the 'typecheck' check (tsc -p tsconfig.spec.json) sees, not the hidden vitest run. drive.py puts a `pnpm` shim (npx -y pnpm@12.6.0) first on the agent's PATH (repo.json `shims`), since the corepack pnpm shim can be broken for pnpm 12.",
+ "shims": {
+  "pnpm": "npx -y pnpm@12.6.0"
+ }
+}

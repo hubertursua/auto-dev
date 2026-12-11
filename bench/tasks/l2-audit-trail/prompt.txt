@@ -1,0 +1,14 @@
+auto-dev this: add an audit trail of money movements and status changes.
+
+1. A new module `src/audit/log.ts` with `createAuditLog()`, which returns an `AuditLog`. Its `events(subject?)` returns every event recorded so far, oldest first, or only the events about one subject; each call returns a new array. An `AuditEvent` is `{ sequence, type, subject, at, amount? }`: `sequence` counts from 1 in the order events are recorded, `subject` is the wallet id, ledger account, payout id or record id the event is about, `at` is the time from the clock of the store that recorded it, and `amount` is set on the events listed with an amount below.
+2. The stores record events when they're given an `audit` option: `createWalletStore({ audit, clock })` (it takes no options today), `createLedger({ audit, clock })`, `createRecordStore({ audit, ... })` and `createPayoutService({ ..., audit })`. Without the option nothing changes.
+3. The events:
+   - wallets: `wallet.opened`; `wallet.deposited` and `wallet.withdrawn`, with the amount;
+   - ledger: `ledger.credited` or `ledger.debited` for each entry, subject the entry's account, with the amount;
+   - records: `record.created`, subject the record's id, with its amount;
+   - payouts: `payout.requested`, then one event for each status change, named after the new status (`payout.approved`, `payout.processing`, `payout.paid`, `payout.failed`, `payout.cancelled`), except that a retry (failed back to pending) is `payout.retried`. Every payout event carries the payout's amount, and its `at` is the payout's `updatedAt`.
+4. Only changes that happened are recorded: a call that fails records nothing, and the sequence has no gaps. `createRecords` records one `record.created` per record, in input order, and only when the whole batch is created.
+5. When the payout service and the stores it uses share one log, it shows the changes in the order they happen: requesting a payout records `wallet.withdrawn` then `payout.requested`; cancelling records `wallet.deposited` then `payout.cancelled`; paying records `ledger.debited` then `payout.paid`.
+6. Export the new module's function and types from `src/index.ts` and describe the audit trail in the README.
+
+Take it all the way to a PR.

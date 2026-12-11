@@ -1,0 +1,627 @@
+diff --git a/README.md b/README.md
+index 3aab39b..0cd2477 100644
+--- a/README.md
++++ b/README.md
+@@ -8,6 +8,12 @@ does no I/O; callers own persistence and transport.
+ 
+ - **Amounts** are integers in minor units (cents, pence, …). Anything else is
+   rejected with `INVALID_AMOUNT`.
++- **Currencies**: every wallet, payout, ledger entry and record has a
++  `currency`, an ISO 4217 code from `config.currencies` (default `['USD']`; the
++  first is the default currency). Anything else is rejected with
++  `UNSUPPORTED_CURRENCY`. A payout is in its wallet's currency, and
++  `config.minPayoutAmounts` can set a minimum per currency. Ledger balances are
++  per currency.
+ - **Errors** are values, not exceptions. Operations return
+   `Result<T, E>` (`{ ok: true, value }` or `{ ok: false, error }`), where each
+   error has a `code` and a `message`. See `src/errors.ts`.
+diff --git a/src/config.ts b/src/config.ts
+index 8961bee..9a8be9c 100644
+--- a/src/config.ts
++++ b/src/config.ts
+@@ -6,15 +6,37 @@ export interface Config {
+   readonly maxPageSize: number;
+   /** Smallest payout amount, in minor units, that can be requested. */
+   readonly minPayoutAmount: number;
++  /**
++   * Smallest payout per currency, overriding `minPayoutAmount` for the
++   * currencies it lists.
++   */
++  readonly minPayoutAmounts?: Readonly<Record<string, number>>;
++  /** ISO 4217 codes the library accepts. The first one is the default currency. */
++  readonly currencies: readonly string[];
+ }
+ 
+ export const defaultConfig: Config = Object.freeze({
+   defaultPageSize: 20,
+   maxPageSize: 100,
+   minPayoutAmount: 100,
++  currencies: Object.freeze(['USD']),
+ });
+ 
+ /** Returns the defaults with `overrides` applied. Neither input is modified. */
++/** The currency used when a caller doesn't name one. */
++export function defaultCurrency(config: Config): string {
++  const [first] = config.currencies;
++  if (first === undefined) {
++    throw new Error('config.currencies must list at least one currency');
++  }
++  return first;
++}
++
++/** The smallest payout allowed in `currency`. */
++export function minPayoutFor(config: Config, currency: string): number {
++  return config.minPayoutAmounts?.[currency] ?? config.minPayoutAmount;
++}
++
+ export function withOverrides(overrides: Partial<Config> = {}): Config {
+   return Object.freeze({ ...defaultConfig, ...overrides });
+ }
+diff --git a/src/currency.ts b/src/currency.ts
+new file mode 100644
+index 0000000..287f6b0
+--- /dev/null
++++ b/src/currency.ts
+@@ -0,0 +1,17 @@
++import type { Config } from './config.js';
++import { err, ok, type Result, type UnsupportedCurrencyError } from './errors.js';
++
++/** Accepts a currency listed in `config.currencies`. */
++export function checkCurrency(
++  config: Config,
++  currency: string,
++): Result<string, UnsupportedCurrencyError> {
++  if (!config.currencies.includes(currency)) {
++    return err({
++      code: 'UNSUPPORTED_CURRENCY',
++      message: `currency ${currency} is not supported; expected one of ${config.currencies.join(', ')}`,
++      currency,
++    });
++  }
++  return ok(currency);
++}
+diff --git a/src/errors.ts b/src/errors.ts
+index 380c9ff..be48183 100644
+--- a/src/errors.ts
++++ b/src/errors.ts
+@@ -26,6 +26,10 @@ export interface InvalidAmountError extends LibraryError<'INVALID_AMOUNT'> {
+   readonly amount: number;
+ }
+ 
++export interface UnsupportedCurrencyError extends LibraryError<'UNSUPPORTED_CURRENCY'> {
++  readonly currency: string;
++}
++
+ export interface InsufficientFundsError extends LibraryError<'INSUFFICIENT_FUNDS'> {
+   readonly available: number;
+   readonly requested: number;
+diff --git a/src/index.ts b/src/index.ts
+index 8f56d31..4eaa8b4 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -4,6 +4,7 @@ export type {
+   LibraryError,
+   InvalidAmountError,
+   InsufficientFundsError,
++  UnsupportedCurrencyError,
+   WalletNotFoundError,
+   WalletExistsError,
+   PayoutNotFoundError,
+@@ -13,7 +14,8 @@ export type {
+   InvalidPageError,
+ } from './errors.js';
+ 
+-export { defaultConfig, withOverrides } from './config.js';
++export { defaultConfig, defaultCurrency, minPayoutFor, withOverrides } from './config.js';
++export { checkCurrency } from './currency.js';
+ export type { Config } from './config.js';
+ 
+ export { systemClock, sequentialIds } from './clock.js';
+@@ -28,6 +30,7 @@ export {
+ export type { RecordContext } from './records/categories.js';
+ export { createRecordStore } from './records/store.js';
+ export type {
++  ListOptions,
+   Page,
+   PageOptions,
+   PaymentRecord,
+@@ -51,7 +54,7 @@ export { isExpired, validateExpiry } from './validation/expiry.js';
+ export type { ExpiryInput, ExpiryWindow } from './validation/expiry.js';
+ 
+ export { createWalletStore } from './wallet/wallet.js';
+-export type { Wallet, WalletStore } from './wallet/wallet.js';
++export type { Wallet, WalletStore, WalletStoreOptions } from './wallet/wallet.js';
+ 
+ export { balanceOf, balancesByAccount, netTotal, signedAmount } from './ledger/balance.js';
+ export type { EntryDirection, LedgerEntry } from './ledger/balance.js';
+diff --git a/src/ledger/balance.ts b/src/ledger/balance.ts
+index 4fa3f73..c79e19b 100644
+--- a/src/ledger/balance.ts
++++ b/src/ledger/balance.ts
+@@ -8,6 +8,8 @@ export interface LedgerEntry {
+   readonly direction: EntryDirection;
+   /** Always positive; `direction` gives the sign. */
+   readonly amount: number;
++  /** ISO 4217 code of `amount`. */
++  readonly currency: string;
+   readonly description: string;
+   readonly postedAt: Date;
+ }
+@@ -17,11 +19,18 @@ export function signedAmount(entry: Pick<LedgerEntry, 'direction' | 'amount'>):
+   return entry.direction === 'credit' ? entry.amount : -entry.amount;
+ }
+ 
+-/** Credits minus debits for `account`. Accounts with no entries have a balance of 0. */
+-export function balanceOf(entries: readonly LedgerEntry[], account: string): number {
++/**
++ * Credits minus debits for `account`, counting only entries in `currency` when
++ * one is given. Accounts with no entries have a balance of 0.
++ */
++export function balanceOf(
++  entries: readonly LedgerEntry[],
++  account: string,
++  currency?: string,
++): number {
+   let total = 0;
+   for (const entry of entries) {
+-    if (entry.account === account) {
++    if (entry.account === account && (currency === undefined || entry.currency === currency)) {
+       total += signedAmount(entry);
+     }
+   }
+diff --git a/src/ledger/ledger.ts b/src/ledger/ledger.ts
+index 609e0f2..1d2fafc 100644
+--- a/src/ledger/ledger.ts
++++ b/src/ledger/ledger.ts
+@@ -1,5 +1,12 @@
+ import { sequentialIds, systemClock, type Clock } from '../clock.js';
+-import { ok, type InvalidAmountError, type Result } from '../errors.js';
++import { defaultConfig, defaultCurrency, type Config } from '../config.js';
++import { checkCurrency } from '../currency.js';
++import {
++  ok,
++  type InvalidAmountError,
++  type Result,
++  type UnsupportedCurrencyError,
++} from '../errors.js';
+ import { validateAmount } from '../validation/amount.js';
+ import { balanceOf, type EntryDirection, type LedgerEntry } from './balance.js';
+ 
+@@ -7,23 +14,28 @@ export interface EntryInput {
+   readonly account: string;
+   readonly direction: EntryDirection;
+   readonly amount: number;
++  /** ISO 4217 code of `amount` (default: the config's default currency). */
++  readonly currency?: string;
+   readonly description: string;
+ }
+ 
+ export interface Ledger {
+   /** Adds an entry to the end of the ledger. Entries are never changed or removed. */
+-  append(input: EntryInput): Result<LedgerEntry, InvalidAmountError>;
++  append(input: EntryInput): Result<LedgerEntry, InvalidAmountError | UnsupportedCurrencyError>;
+   /** All entries in posting order, or only those for `account`. */
+   entries(account?: string): readonly LedgerEntry[];
+-  balance(account: string): number;
++  /** Credits minus debits for `account` in `currency` (default: the config's default currency). */
++  balance(account: string, currency?: string): number;
+ }
+ 
+ export interface LedgerOptions {
+   readonly clock?: Clock;
++  readonly config?: Config;
+ }
+ 
+ export function createLedger(options: LedgerOptions = {}): Ledger {
+   const clock = options.clock ?? systemClock;
++  const config = options.config ?? defaultConfig;
+   const nextId = sequentialIds('ent');
+   const posted: LedgerEntry[] = [];
+ 
+@@ -33,12 +45,17 @@ export function createLedger(options: LedgerOptions = {}): Ledger {
+       if (!amount.ok) {
+         return amount;
+       }
++      const currency = checkCurrency(config, input.currency ?? defaultCurrency(config));
++      if (!currency.ok) {
++        return currency;
++      }
+       const entry: LedgerEntry = Object.freeze({
+         id: nextId(),
+         sequence: posted.length + 1,
+         account: input.account,
+         direction: input.direction,
+         amount: amount.value,
++        currency: currency.value,
+         description: input.description,
+         postedAt: clock(),
+       });
+@@ -52,8 +69,8 @@ export function createLedger(options: LedgerOptions = {}): Ledger {
+       return Object.freeze([...selected]);
+     },
+ 
+-    balance(account) {
+-      return balanceOf(posted, account);
++    balance(account, currency = defaultCurrency(config)) {
++      return balanceOf(posted, account, currency);
+     },
+   };
+ }
+diff --git a/src/payouts/service.ts b/src/payouts/service.ts
+index 1c1d26e..16af3f9 100644
+--- a/src/payouts/service.ts
++++ b/src/payouts/service.ts
+@@ -1,5 +1,5 @@
+ import { sequentialIds, systemClock, type Clock } from '../clock.js';
+-import { defaultConfig, type Config } from '../config.js';
++import { defaultConfig, minPayoutFor, type Config } from '../config.js';
+ import {
+   err,
+   ok,
+@@ -65,6 +65,7 @@ export function createPayoutService(deps: PayoutServiceDeps): PayoutService {
+         account: payout.walletId,
+         direction: 'debit',
+         amount: payout.amount,
++        currency: payout.currency,
+         description: `payout ${payout.id}`,
+       });
+       if (!entry.ok) {
+@@ -98,11 +99,17 @@ export function createPayoutService(deps: PayoutServiceDeps): PayoutService {
+       if (!valid.ok) {
+         return valid;
+       }
+-      if (valid.value < config.minPayoutAmount) {
++      const wallet = wallets.get(walletId);
++      if (!wallet.ok) {
++        return wallet;
++      }
++      const { currency } = wallet.value;
++      const minimum = minPayoutFor(config, currency);
++      if (valid.value < minimum) {
+         return err({
+           code: 'BELOW_MINIMUM_PAYOUT',
+-          message: `payouts must be at least ${String(config.minPayoutAmount)}, got ${String(valid.value)}`,
+-          minimum: config.minPayoutAmount,
++          message: `${currency} payouts must be at least ${String(minimum)}, got ${String(valid.value)}`,
++          minimum,
+           requested: valid.value,
+         });
+       }
+@@ -115,6 +122,7 @@ export function createPayoutService(deps: PayoutServiceDeps): PayoutService {
+         id: nextId(),
+         walletId,
+         amount: valid.value,
++        currency,
+         status: 'pending',
+         requestedAt: now,
+         updatedAt: now,
+diff --git a/src/payouts/status.ts b/src/payouts/status.ts
+index aa2b15b..c4bff42 100644
+--- a/src/payouts/status.ts
++++ b/src/payouts/status.ts
+@@ -16,6 +16,8 @@ export interface Payout {
+   readonly walletId: string;
+   /** Amount in minor units. */
+   readonly amount: number;
++  /** The wallet's currency. */
++  readonly currency: string;
+   readonly status: PayoutStatus;
+   readonly requestedAt: Date;
+   readonly updatedAt: Date;
+diff --git a/src/records/store.ts b/src/records/store.ts
+index 3408d35..ba62ccc 100644
+--- a/src/records/store.ts
++++ b/src/records/store.ts
+@@ -1,5 +1,6 @@
+ import { sequentialIds, systemClock, type Clock } from '../clock.js';
+-import { defaultConfig, type Config } from '../config.js';
++import { defaultConfig, defaultCurrency, type Config } from '../config.js';
++import { checkCurrency } from '../currency.js';
+ import { err, ok, type InvalidPageError, type Result } from '../errors.js';
+ import { isRecordContext, type RecordContext } from './categories.js';
+ 
+@@ -10,10 +11,13 @@ export interface RecordInput {
+   readonly amount: number;
+   /** Caller's reference, such as an invoice number. */
+   readonly reference: string;
++  /** ISO 4217 code of `amount` (default: the config's default currency). */
++  readonly currency?: string;
+ }
+ 
+ export interface PaymentRecord extends RecordInput {
+   readonly id: string;
++  readonly currency: string;
+   readonly createdAt: Date;
+ }
+ 
+@@ -24,6 +28,11 @@ export interface PageOptions {
+   readonly pageSize?: number;
+ }
+ 
++export interface ListOptions extends PageOptions {
++  /** Only records in this currency; paging and `total` apply after the filter. */
++  readonly currency?: string;
++}
++
+ export interface Page<T> {
+   readonly items: readonly T[];
+   readonly page: number;
+@@ -38,7 +47,7 @@ export interface RecordStore {
+   get(id: string): PaymentRecord | undefined;
+   list(
+     context: RecordContext,
+-    options?: PageOptions,
++    options?: ListOptions,
+   ): Result<Page<PaymentRecord>, InvalidPageError>;
+ }
+ 
+@@ -47,7 +56,7 @@ export interface RecordStoreOptions {
+   readonly clock?: Clock;
+ }
+ 
+-function assertComplete(input: RecordInput): void {
++function assertComplete(input: RecordInput, config: Config): void {
+   if (typeof input.context !== 'string' || !isRecordContext(input.context)) {
+     throw new Error('context is required');
+   }
+@@ -60,6 +69,12 @@ function assertComplete(input: RecordInput): void {
+   if (!Number.isSafeInteger(input.amount) || input.amount <= 0) {
+     throw new Error('amount must be a positive integer');
+   }
++  if (input.currency !== undefined) {
++    const supported = checkCurrency(config, input.currency);
++    if (!supported.ok) {
++      throw new Error(supported.error.message);
++    }
++  }
+ }
+ 
+ export function createRecordStore(options: RecordStoreOptions = {}): RecordStore {
+@@ -75,6 +90,7 @@ export function createRecordStore(options: RecordStoreOptions = {}): RecordStore
+       category: input.category,
+       amount: input.amount,
+       reference: input.reference,
++      currency: input.currency ?? defaultCurrency(config),
+       createdAt: clock(),
+     });
+     records.set(record.id, record);
+@@ -83,12 +99,14 @@ export function createRecordStore(options: RecordStoreOptions = {}): RecordStore
+ 
+   return {
+     createRecord(input) {
+-      assertComplete(input);
++      assertComplete(input, config);
+       return insert(input);
+     },
+ 
+     createRecords(inputs) {
+-      inputs.forEach(assertComplete);
++      inputs.forEach((input) => {
++        assertComplete(input, config);
++      });
+       return inputs.map(insert);
+     },
+ 
+@@ -96,7 +114,7 @@ export function createRecordStore(options: RecordStoreOptions = {}): RecordStore
+       return records.get(id);
+     },
+ 
+-    list(context, { page = 1, pageSize = config.defaultPageSize } = {}) {
++    list(context, { page = 1, pageSize = config.defaultPageSize, currency } = {}) {
+       if (
+         !Number.isSafeInteger(page) ||
+         page < 1 ||
+@@ -111,7 +129,10 @@ export function createRecordStore(options: RecordStoreOptions = {}): RecordStore
+           pageSize,
+         });
+       }
+-      const matching = [...records.values()].filter((record) => record.context === context);
++      const matching = [...records.values()].filter(
++        (record) =>
++          record.context === context && (currency === undefined || record.currency === currency),
++      );
+       const start = (page - 1) * pageSize;
+       return ok({
+         items: matching.slice(start, start + pageSize),
+diff --git a/src/wallet/wallet.ts b/src/wallet/wallet.ts
+index 0fb1c01..fdbe0d5 100644
+--- a/src/wallet/wallet.ts
++++ b/src/wallet/wallet.ts
+@@ -1,9 +1,12 @@
++import { defaultConfig, defaultCurrency, type Config } from '../config.js';
++import { checkCurrency } from '../currency.js';
+ import {
+   err,
+   ok,
+   type InsufficientFundsError,
+   type InvalidAmountError,
+   type Result,
++  type UnsupportedCurrencyError,
+   type WalletExistsError,
+   type WalletNotFoundError,
+ } from '../errors.js';
+@@ -13,10 +16,16 @@ export interface Wallet {
+   readonly id: string;
+   /** Available balance in minor units. Never negative. */
+   readonly balance: number;
++  /** ISO 4217 code; every amount in the wallet is in this currency. */
++  readonly currency: string;
+ }
+ 
+ export interface WalletStore {
+-  open(walletId: string): Result<Wallet, WalletExistsError>;
++  /** Opens an empty wallet in `currency` (default: the config's default currency). */
++  open(
++    walletId: string,
++    currency?: string,
++  ): Result<Wallet, WalletExistsError | UnsupportedCurrencyError>;
+   get(walletId: string): Result<Wallet, WalletNotFoundError>;
+   deposit(
+     walletId: string,
+@@ -32,13 +41,24 @@ function notFound(walletId: string): WalletNotFoundError {
+   return { code: 'WALLET_NOT_FOUND', message: `wallet ${walletId} does not exist`, walletId };
+ }
+ 
+-export function createWalletStore(): WalletStore {
++export interface WalletStoreOptions {
++  readonly config?: Config;
++}
++
++export function createWalletStore(options: WalletStoreOptions = {}): WalletStore {
++  const config = options.config ?? defaultConfig;
+   const balances = new Map<string, number>();
++  const currencies = new Map<string, string>();
+ 
+-  const snapshot = (id: string, balance: number): Wallet => Object.freeze({ id, balance });
++  const snapshot = (id: string, balance: number): Wallet =>
++    Object.freeze({ id, balance, currency: currencies.get(id) ?? defaultCurrency(config) });
+ 
+   return {
+-    open(walletId) {
++    open(walletId, currency = defaultCurrency(config)) {
++      const supported = checkCurrency(config, currency);
++      if (!supported.ok) {
++        return supported;
++      }
+       if (balances.has(walletId)) {
+         return err({
+           code: 'WALLET_EXISTS',
+@@ -47,6 +67,7 @@ export function createWalletStore(): WalletStore {
+         });
+       }
+       balances.set(walletId, 0);
++      currencies.set(walletId, currency);
+       return ok(snapshot(walletId, 0));
+     },
+ 
+diff --git a/test/config.test.ts b/test/config.test.ts
+index 6a97bb8..cd7cf99 100644
+--- a/test/config.test.ts
++++ b/test/config.test.ts
+@@ -3,7 +3,12 @@ import { defaultConfig, withOverrides } from '../src/config.js';
+ 
+ describe('config', () => {
+   it('has defaults for every setting', () => {
+-    expect(defaultConfig).toEqual({ defaultPageSize: 20, maxPageSize: 100, minPayoutAmount: 100 });
++    expect(defaultConfig).toEqual({
++      defaultPageSize: 20,
++      maxPageSize: 100,
++      minPayoutAmount: 100,
++      currencies: ['USD'],
++    });
+   });
+ 
+   it('applies overrides on top of the defaults', () => {
+diff --git a/test/ledger/balance.test.ts b/test/ledger/balance.test.ts
+index af5ced5..55a6c50 100644
+--- a/test/ledger/balance.test.ts
++++ b/test/ledger/balance.test.ts
+@@ -17,6 +17,7 @@ function entry(account: string, direction: EntryDirection, amount: number): Ledg
+     account,
+     direction,
+     amount,
++    currency: 'USD',
+     description: '',
+     postedAt: new Date('2025-01-01T00:00:00Z'),
+   };
+diff --git a/test/ledger/ledger.test.ts b/test/ledger/ledger.test.ts
+index 1cc9d84..a6120b8 100644
+--- a/test/ledger/ledger.test.ts
++++ b/test/ledger/ledger.test.ts
+@@ -22,6 +22,7 @@ describe('ledger', () => {
+         account: 'a',
+         direction: 'debit',
+         amount: 40,
++        currency: 'USD',
+         description: 'fee',
+         postedAt,
+       },
+diff --git a/test/payouts/service.test.ts b/test/payouts/service.test.ts
+index c5bf3a5..2150351 100644
+--- a/test/payouts/service.test.ts
++++ b/test/payouts/service.test.ts
+@@ -39,6 +39,7 @@ describe('payout service', () => {
+         id: 'po_1',
+         walletId: 'w1',
+         amount: 4_000,
++        currency: 'USD',
+         status: 'pending',
+         requestedAt,
+         updatedAt: requestedAt,
+diff --git a/test/payouts/status.test.ts b/test/payouts/status.test.ts
+index 84b371a..268b8d2 100644
+--- a/test/payouts/status.test.ts
++++ b/test/payouts/status.test.ts
+@@ -13,6 +13,7 @@ const payout = (status: PayoutStatus): Payout => ({
+   id: 'po_1',
+   walletId: 'w1',
+   amount: 5_000,
++  currency: 'USD',
+   status,
+   requestedAt: at,
+   updatedAt: at,
+diff --git a/test/records/store.test.ts b/test/records/store.test.ts
+index 342a97b..b0ae422 100644
+--- a/test/records/store.test.ts
++++ b/test/records/store.test.ts
+@@ -47,7 +47,7 @@ describe('createRecord', () => {
+   it('stores the record with an id and creation time', () => {
+     const store = createRecordStore({ clock });
+     const record = store.createRecord(invoice);
+-    expect(record).toEqual({ ...invoice, id: 'rec_1', createdAt });
++    expect(record).toEqual({ ...invoice, id: 'rec_1', currency: 'USD', createdAt });
+     expect(store.get('rec_1')).toBe(record);
+     expect(store.createRecord(invoice).id).toBe('rec_2');
+   });
+diff --git a/test/wallet/wallet.test.ts b/test/wallet/wallet.test.ts
+index daa5365..ef301f5 100644
+--- a/test/wallet/wallet.test.ts
++++ b/test/wallet/wallet.test.ts
+@@ -10,7 +10,10 @@ describe('wallet store', () => {
+   });
+ 
+   it('opens a wallet with a zero balance', () => {
+-    expect(wallets.get('w1')).toEqual({ ok: true, value: { id: 'w1', balance: 0 } });
++    expect(wallets.get('w1')).toEqual({
++      ok: true,
++      value: { id: 'w1', balance: 0, currency: 'USD' },
++    });
+   });
+ 
+   it('refuses to open the same wallet twice', () => {
+@@ -27,7 +30,10 @@ describe('wallet store', () => {
+   describe('deposit', () => {
+     it('adds to the balance', () => {
+       wallets.deposit('w1', 500);
+-      expect(wallets.deposit('w1', 250)).toEqual({ ok: true, value: { id: 'w1', balance: 750 } });
++      expect(wallets.deposit('w1', 250)).toEqual({
++        ok: true,
++        value: { id: 'w1', balance: 750, currency: 'USD' },
++      });
+     });
+ 
+     it('rejects a non-positive amount and leaves the balance alone', () => {
+@@ -53,7 +59,10 @@ describe('wallet store', () => {
+     });
+ 
+     it('takes from the balance', () => {
+-      expect(wallets.withdraw('w1', 400)).toEqual({ ok: true, value: { id: 'w1', balance: 600 } });
++      expect(wallets.withdraw('w1', 400)).toEqual({
++        ok: true,
++        value: { id: 'w1', balance: 600, currency: 'USD' },
++      });
+     });
+ 
+     it('rejects an invalid amount or a missing wallet', () => {
+@@ -68,7 +77,10 @@ describe('wallet store', () => {
+     });
+ 
+     it('allows withdrawing the whole balance', () => {
+-      expect(wallets.withdraw('w1', 1_000)).toEqual({ ok: true, value: { id: 'w1', balance: 0 } });
++      expect(wallets.withdraw('w1', 1_000)).toEqual({
++        ok: true,
++        value: { id: 'w1', balance: 0, currency: 'USD' },
++      });
+     });
+ 
+     it('returns INSUFFICIENT_FUNDS one unit over the balance', () => {

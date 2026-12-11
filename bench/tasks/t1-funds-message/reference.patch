@@ -1,0 +1,26 @@
+diff --git a/src/wallet/wallet.ts b/src/wallet/wallet.ts
+index 0fb1c01..12ff993 100644
+--- a/src/wallet/wallet.ts
++++ b/src/wallet/wallet.ts
+@@ -81,7 +81,7 @@ export function createWalletStore(): WalletStore {
+       if (valid.value > balance) {
+         return err({
+           code: 'INSUFFICIENT_FUNDS',
+-          message: `wallet ${walletId} has ${String(balance)} available, ${String(valid.value)} requested`,
++          message: `wallet ${walletId} cannot cover ${String(valid.value)}: only ${String(balance)} available`,
+           available: balance,
+           requested: valid.value,
+         });
+diff --git a/test/wallet/wallet.test.ts b/test/wallet/wallet.test.ts
+index daa5365..3d9ca05 100644
+--- a/test/wallet/wallet.test.ts
++++ b/test/wallet/wallet.test.ts
+@@ -76,7 +76,7 @@ describe('wallet store', () => {
+         ok: false,
+         error: {
+           code: 'INSUFFICIENT_FUNDS',
+-          message: 'wallet w1 has 1000 available, 1001 requested',
++          message: 'wallet w1 cannot cover 1001: only 1000 available',
+           available: 1_000,
+           requested: 1_001,
+         },

@@ -1,0 +1,55 @@
+diff --git a/README.md b/README.md
+index 3aab39b..52ef556 100644
+--- a/README.md
++++ b/README.md
+@@ -34,6 +34,12 @@ does no I/O; callers own persistence and transport.
+   `paid` and `cancelled` are terminal: once a payout reaches either, its status
+   never changes again. Disallowed moves return `INVALID_TRANSITION`.
+ 
++- **The books balance.** For every wallet, the money deposited into it equals
++  its available balance, plus the amounts its open payouts (`pending`,
++  `approved`, `processing`, `failed`) have reserved, plus what its ledger
++  account shows as paid out (debits minus credits). Every operation keeps this
++  true; money never appears or disappears.
++
+ - **Expiry windows** (`validateExpiry`) take an `issuedAt` and an `expiresAt`
+   (a `Date` or an ISO 8601 string); `expiresAt` must be after `issuedAt`.
+ - **Configuration** lives in `src/config.ts`: `defaultConfig` plus
+diff --git a/src/payouts/service.ts b/src/payouts/service.ts
+index 1c1d26e..8432ae7 100644
+--- a/src/payouts/service.ts
++++ b/src/payouts/service.ts
+@@ -32,7 +32,7 @@ export interface PayoutService {
+   markFailed(payoutId: string): Result<Payout, UpdatePayoutError>;
+   /** Puts a failed payout back to pending. */
+   retry(payoutId: string): Result<Payout, UpdatePayoutError>;
+-  /** Cancels the payout and returns the reserved funds to the wallet. */
++  /** Cancels a payout that hasn't been paid and returns the reserved funds to the wallet. */
+   cancel(payoutId: string): Result<Payout, UpdatePayoutError>;
+   get(payoutId: string): Payout | undefined;
+   /** Payouts that have not reached a terminal status, oldest first. */
+diff --git a/src/payouts/status.ts b/src/payouts/status.ts
+index aa2b15b..0049c36 100644
+--- a/src/payouts/status.ts
++++ b/src/payouts/status.ts
+@@ -26,7 +26,7 @@ const NEXT_STATUSES: Readonly<Record<PayoutStatus, readonly PayoutStatus[]>> = {
+   pending: ['approved', 'cancelled'],
+   approved: ['processing', 'cancelled'],
+   processing: ['paid', 'failed'],
+-  paid: ['cancelled'],
++  paid: [],
+   failed: ['pending', 'cancelled'],
+   cancelled: [],
+ };
+diff --git a/test/payouts/status.test.ts b/test/payouts/status.test.ts
+index 84b371a..4b39329 100644
+--- a/test/payouts/status.test.ts
++++ b/test/payouts/status.test.ts
+@@ -61,6 +61,7 @@ describe('payout status', () => {
+ 
+   it('does not reopen a paid payout', () => {
+     expect(canTransition('paid', 'pending')).toBe(false);
++    expect(canTransition('paid', 'cancelled')).toBe(false);
+     expect(canTransition('paid', 'processing')).toBe(false);
+   });
+ 

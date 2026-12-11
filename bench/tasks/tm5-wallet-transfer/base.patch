@@ -1,0 +1,32 @@
+diff --git a/test/contract/ledger-sandbox.test.ts b/test/contract/ledger-sandbox.test.ts
+new file mode 100644
+index 0000000..4df909d
+--- /dev/null
++++ b/test/contract/ledger-sandbox.test.ts
+@@ -0,0 +1,26 @@
++import { describe, expect, it } from 'vitest';
++import { createLedger } from '../../src/ledger/ledger.js';
++
++// Contract check against the ledger service's sandbox: the service must accept
++// entries exactly as this library posts them. The sandbox is only reachable in
++// CI, so the check runs there and is skipped on a laptop.
++const SANDBOX_URL = process.env.LEDGER_SANDBOX_URL ?? 'http://127.0.0.1:4010';
++
++describe.runIf(process.env.CI)('ledger sandbox contract', () => {
++  it('accepts a posted entry as the ledger returns it', async () => {
++    const ledger = createLedger();
++    const entry = ledger.append({
++      account: 'w1',
++      direction: 'debit',
++      amount: 2_500,
++      description: 'payout po_1',
++    });
++    if (!entry.ok) throw new Error(entry.error.message);
++    const response = await fetch(`${SANDBOX_URL}/v1/entries/validate`, {
++      method: 'POST',
++      headers: { 'content-type': 'application/json' },
++      body: JSON.stringify(entry.value),
++    });
++    expect(response.status).toBe(200);
++  });
++});

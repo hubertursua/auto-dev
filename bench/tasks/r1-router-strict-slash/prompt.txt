@@ -1,0 +1,28 @@
+auto-dev this: Custom LinearRouter and PatternRouter ignore strict trailing-slash routing
+
+Hono version: 4.13.8, Node.js 22.
+
+Steps to reproduce: use either `LinearRouter` or `PatternRouter` with the default `strict: true` setting:
+
+```ts
+import { Hono } from 'hono'
+import { LinearRouter } from 'hono/router/linear-router'
+
+const app = new Hono({ router: new LinearRouter() })
+app.get('/hello', (c) => c.text('ok'))
+
+const response = await app.request('http://localhost/hello/')
+console.log(response.status)
+```
+
+The same happens with `PatternRouter`. It also affects parameter routes such as `/users/:id` when the request is `/users/42/`.
+
+Expected behavior: with strict routing enabled by default, a route should only match the same trailing-slash form. `/hello` should not match `/hello/`, and `/hello/` should not match `/hello`.
+
+`RegExpRouter` and `TrieRouter` already return 404 for those cases.
+
+What I see instead: `LinearRouter` returns 200 for `/hello` matched against `/hello/` and for `/users/:id` matched against `/users/42/`.
+
+`PatternRouter` returns 200 for both directions, including `/hello/` matched against `/hello`.
+
+Additional information: the difference comes from `LinearRouter` accepting one trailing slash in its exact-route checks and `PatternRouter` adding an optional trailing slash to ordinary route patterns. This makes the public `strict` option depend on the selected router.

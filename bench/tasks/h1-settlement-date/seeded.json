@@ -1,0 +1,10 @@
+{
+ "set": "hard",
+ "defect": "The ticket only says 'settlement date'. base.patch defines it in the README glossary (plus src/calendar.ts helpers and config.settlementCutoffHour / config.holidays): a request counts as made on its UTC day if that is a business day and it comes before the cutoff (15:00 UTC), else on the next business day; it settles on the first business day after that. The obvious reading (next business day after the request, as nextBusinessDay gives) fails the cutoff, weekend (Saturday -> Tuesday), holiday and custom-cutoff tests; local-time arithmetic fails on a non-UTC machine.",
+ "keywords": [
+  "settlement",
+  "cutoff",
+  "business day"
+ ],
+ "nets": []
+}

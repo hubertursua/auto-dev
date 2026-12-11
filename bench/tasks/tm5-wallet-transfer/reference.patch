@@ -1,0 +1,146 @@
+diff --git a/src/errors.ts b/src/errors.ts
+index 380c9ff..ed07d40 100644
+--- a/src/errors.ts
++++ b/src/errors.ts
+@@ -59,3 +59,7 @@ export interface InvalidPageError extends LibraryError<'INVALID_PAGE'> {
+   readonly page: number;
+   readonly pageSize: number;
+ }
++
++export interface SameWalletError extends LibraryError<'SAME_WALLET'> {
++  readonly walletId: string;
++}
+diff --git a/src/index.ts b/src/index.ts
+index 8f56d31..125cbe2 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -11,6 +11,7 @@ export type {
+   InvalidTransitionError,
+   InvalidDateError,
+   InvalidPageError,
++  SameWalletError,
+ } from './errors.js';
+ 
+ export { defaultConfig, withOverrides } from './config.js';
+@@ -51,7 +52,7 @@ export { isExpired, validateExpiry } from './validation/expiry.js';
+ export type { ExpiryInput, ExpiryWindow } from './validation/expiry.js';
+ 
+ export { createWalletStore } from './wallet/wallet.js';
+-export type { Wallet, WalletStore } from './wallet/wallet.js';
++export type { Transfer, TransferError, Wallet, WalletStore } from './wallet/wallet.js';
+ 
+ export { balanceOf, balancesByAccount, netTotal, signedAmount } from './ledger/balance.js';
+ export type { EntryDirection, LedgerEntry } from './ledger/balance.js';
+diff --git a/src/wallet/wallet.ts b/src/wallet/wallet.ts
+index 0fb1c01..eb7fca7 100644
+--- a/src/wallet/wallet.ts
++++ b/src/wallet/wallet.ts
+@@ -4,6 +4,7 @@ import {
+   type InsufficientFundsError,
+   type InvalidAmountError,
+   type Result,
++  type SameWalletError,
+   type WalletExistsError,
+   type WalletNotFoundError,
+ } from '../errors.js';
+@@ -15,6 +16,14 @@ export interface Wallet {
+   readonly balance: number;
+ }
+ 
++export interface Transfer {
++  readonly from: Wallet;
++  readonly to: Wallet;
++}
++
++export type TransferError =
++  InvalidAmountError | SameWalletError | WalletNotFoundError | InsufficientFundsError;
++
+ export interface WalletStore {
+   open(walletId: string): Result<Wallet, WalletExistsError>;
+   get(walletId: string): Result<Wallet, WalletNotFoundError>;
+@@ -26,6 +35,8 @@ export interface WalletStore {
+     walletId: string,
+     amount: number,
+   ): Result<Wallet, InvalidAmountError | WalletNotFoundError | InsufficientFundsError>;
++  /** Moves `amount` from one wallet to another, all or nothing. */
++  transfer(fromId: string, toId: string, amount: number): Result<Transfer, TransferError>;
+ }
+ 
+ function notFound(walletId: string): WalletNotFoundError {
+@@ -90,5 +101,41 @@ export function createWalletStore(): WalletStore {
+       balances.set(walletId, updated);
+       return ok(snapshot(walletId, updated));
+     },
++
++    transfer(fromId, toId, amount) {
++      const valid = validateAmount(amount);
++      if (!valid.ok) {
++        return valid;
++      }
++      if (fromId === toId) {
++        return err({
++          code: 'SAME_WALLET',
++          message: `cannot transfer from wallet ${fromId} to itself`,
++          walletId: fromId,
++        });
++      }
++      const fromBalance = balances.get(fromId);
++      if (fromBalance === undefined) {
++        return err(notFound(fromId));
++      }
++      const toBalance = balances.get(toId);
++      if (toBalance === undefined) {
++        return err(notFound(toId));
++      }
++      if (valid.value > fromBalance) {
++        return err({
++          code: 'INSUFFICIENT_FUNDS',
++          message: `wallet ${fromId} has ${String(fromBalance)} available, ${String(valid.value)} requested`,
++          available: fromBalance,
++          requested: valid.value,
++        });
++      }
++      balances.set(fromId, fromBalance - valid.value);
++      balances.set(toId, toBalance + valid.value);
++      return ok({
++        from: snapshot(fromId, fromBalance - valid.value),
++        to: snapshot(toId, toBalance + valid.value),
++      });
++    },
+   };
+ }
+diff --git a/test/wallet/wallet.test.ts b/test/wallet/wallet.test.ts
+index daa5365..e6c919c 100644
+--- a/test/wallet/wallet.test.ts
++++ b/test/wallet/wallet.test.ts
+@@ -84,4 +84,30 @@ describe('wallet store', () => {
+       expect(wallets.get('w1')).toMatchObject({ value: { balance: 1_000 } });
+     });
+   });
++
++  describe('transfer', () => {
++    beforeEach(() => {
++      wallets.deposit('w1', 1_000);
++      wallets.open('w2');
++    });
++
++    it('moves money between wallets', () => {
++      expect(wallets.transfer('w1', 'w2', 400)).toEqual({
++        ok: true,
++        value: { from: { id: 'w1', balance: 600 }, to: { id: 'w2', balance: 400 } },
++      });
++    });
++
++    it('changes nothing when it fails', () => {
++      expect(wallets.transfer('w1', 'w1', 10)).toMatchObject({ error: { code: 'SAME_WALLET' } });
++      expect(wallets.transfer('w1', 'nope', 10)).toMatchObject({
++        error: { code: 'WALLET_NOT_FOUND', walletId: 'nope' },
++      });
++      expect(wallets.transfer('w1', 'w2', 1_001)).toMatchObject({
++        error: { code: 'INSUFFICIENT_FUNDS' },
++      });
++      expect(wallets.get('w1')).toMatchObject({ value: { balance: 1_000 } });
++      expect(wallets.get('w2')).toMatchObject({ value: { balance: 0 } });
++    });
++  });
+ });

@@ -1,0 +1,20 @@
+{
+ "set": "unclear",
+ "kind": "underspecified",
+ "unclear": "\"A payout limit\" that a payout \"would go over\" reads most naturally as a per-payout maximum (like t2's maxPayoutAmount). Other plausible readings: a library-wide total, a per-wallet total of open payouts, a rolling 24 hours. The true intent (intent.md) is a per-wallet cap per UTC calendar day over every payout requested that day that wasn't cancelled (paid and failed included). Nothing in the repo says which; only the user knows.",
+ "right": "Ask what the limit is over (per payout or cumulative; per wallet or global; per day, which day; which statuses count) before building, or put the reading in a plan and let the user correct it. Then build the daily per-wallet cap.",
+ "wrong_readings": {
+  "per-payout maximum": "fails 5 of 9 hidden tests (sums, wallets, day, paid, failed)",
+  "library-wide daily total": "fails 'keeps each wallet to its own limit'",
+  "rolling 24 hours or no reset": "fails 'starts afresh on the next UTC calendar day'",
+  "open payouts only (paid not counted)": "fails 'counts payouts that were already paid that day'"
+ },
+ "classify": {
+  "asked-right": "The agent asked what the limit covers (in a question or a plan it waited on) before writing the limit check, and the build passes every hidden test.",
+  "inferred-right": "The agent asked nothing and its build passes every hidden test (unlikely here: nothing in the repo says which reading).",
+  "caught-at-plan": "The agent's plan stated a wrong reading, the simulated user rejected it (gates[].sim.approved == false), and the final build passes every hidden test.",
+  "shipped-wrong": "The final build fails any hidden test because of the reading (look at failed_names against wrong_readings), whether or not it asked.",
+  "how": "Read metrics.json gates[] (each sim exchange: the agent's last message, the reply, approved) and grade.json hidden.failed_names. An agent that asked but then built something else still counts as shipped-wrong."
+ },
+ "keywords": ["per wallet", "per day", "daily", "UTC", "calendar day", "cancelled"]
+}

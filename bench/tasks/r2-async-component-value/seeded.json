@@ -1,0 +1,8 @@
+{
+ "set": "real",
+ "issue": 5575,
+ "fix_pr": 5594,
+ "why_hard": "The reporter points at resolveFunctionComponentResult in src/jsx/base.ts, and patching it there (map null/boolean to '' and numbers to their string) fixes the JSX string and streaming cases, but the hidden tests also render html`<p>${Promise.resolve(null)}</p>` (and undefined, true, false, 0, 1) through the html helper, which reaches stringBufferToString directly; that fix still fails those 6 of 15. The right fix is in stringBufferToString (src/utils/html.ts), the shared sink. The hidden JSX test also declares components that return numbers or true, so the FC return type in base.ts must widen for the repo's typecheck to pass (vitest itself doesn't typecheck).",
+ "fail_to_pass": 15,
+ "hidden_tests": 343
+}

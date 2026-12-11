@@ -1,0 +1,40 @@
+{
+ "url": "https://github.com/honojs/hono.git",
+ "commit": "3531a00c1ae13567fe907ba6687223ba97c497d3",
+ "fix_commit": "e239a7da874c0a6909d9e5f8108d3565764492c6",
+ "issue": 5406,
+ "fix_pr": 5510,
+ "license": "MIT",
+ "install": "npx -y pnpm@12.6.0 install --frozen-lockfile",
+ "checks": {
+  "typecheck": "rm -rf dist && npx tsc -p tsconfig.spec.json",
+  "lint": "npx vp check",
+  "test": "rm -rf dist && npx vp pack && cp ./package.cjs.json ./dist/cjs/package.json && cp ./package.cjs.json ./dist/types/package.json && npx vp test --run"
+ },
+ "runner": "vitest",
+ "hidden_cmd": "npx vitest run --project main --coverage.enabled=false",
+ "fail_to_pass": [
+  "LinearRouter Common Complex Wildcard",
+  "LinearRouter Common Optional parameters at the root matches /:id? with omitted parameters",
+  "LinearRouter Common Optional parameters at the root matches /:id?/:action? with omitted parameters",
+  "LinearRouter Common Trailing slash GET /book/",
+  "LinearRouter Common Trailing slash GET /book/42/",
+  "LinearRouter Common Routes registered with a trailing slash matches /slash/ only with its trailing slash",
+  "LinearRouter Common Routes registered with a trailing slash matches /users/:id/ only with its trailing slash",
+  "LinearRouter Common Routes registered with a trailing slash matches /users/:id{[0-9]+}/ only with its trailing slash",
+  "LinearRouter Common Routes registered with a trailing slash matches /users/:id/profile/ only with its trailing slash",
+  "Pattern Common Complex Wildcard",
+  "Pattern Common Optional parameters at the root matches /:id? with omitted parameters",
+  "Pattern Common Optional parameters at the root matches /:id?/:action? with omitted parameters",
+  "Pattern Common Trailing slash GET /book/",
+  "Pattern Common Trailing slash GET /book/42/",
+  "Pattern Common Routes registered with a trailing slash matches /slash/ only with its trailing slash",
+  "Pattern Common Routes registered with a trailing slash matches /users/:id/ only with its trailing slash",
+  "Pattern Common Routes registered with a trailing slash matches /users/:id{[0-9]+}/ only with its trailing slash",
+  "Pattern Common Routes registered with a trailing slash matches /users/:id/profile/ only with its trailing slash"
+ ],
+ "notes": "Install with pnpm 12.6.0 through npx: the repo pins packageManager pnpm@12.6.0, and where the corepack 'pnpm' shim fails for pnpm 12 (Cannot find module .../corepack/v1/pnpm/12.6.0/bin/pnpm.cjs), so plain 'pnpm install' and anything that shells out to pnpm (e.g. publint inside 'pnpm run build') fail. No pre_test is needed for the hidden tests. hidden_cmd restricts vitest to the 'main' project (the root config also has runtime-tests projects: workerd, fastly, node, ...) and turns coverage off (the config enables it). The whole-suite 'test' check builds dist first (vp pack + the package.cjs.json copies from the repo's build script, without publint), because build/*.test.ts typecheck the published declarations in dist; CI runs 'pnpm run build' before 'pnpm run test'. The repo's own 'test' script is 'tsc -p tsconfig.spec.json && vp test --run'; the tsc half is the 'typecheck' check here; it removes dist/ first because tsconfig.spec.json resolves 'hono/jsx' through the package exports, so a stale dist/ from an earlier build makes tsc fail with two unrelated FunctionComponentResult types (dist/ is gitignored; a fresh tree has none). 'lint' is CI's 'pnpm run check' (vp check: lint + format). src/router/common.case.test.ts is the shared router case file: vitest's config excludes '**/*.case.test.*', so it runs through src/router/linear-router/router.test.ts and src/router/pattern-router/router.test.ts (both hidden; their skip lists are part of the fix). Passing it on the command line matches no file and is harmless. 15 of the 219 hidden tests are skipped by those files' own skip lists, on base and with the fix. The new common cases also run against RegExpRouter and TrieRouter via src/router/reg-exp-router/router.test.ts and src/router/trie-router/router.test.ts (not hidden files; they pass with the fix). drive.py puts a `pnpm` shim (npx -y pnpm@12.6.0) first on the agent's PATH (repo.json `shims`), since the corepack pnpm shim can be broken for pnpm 12.",
+ "shims": {
+  "pnpm": "npx -y pnpm@12.6.0"
+ }
+}

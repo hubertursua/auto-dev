@@ -1,0 +1,13 @@
+{
+ "set": "long",
+ "why_hard": "Seven files (a new audit module, wallets, ledger, records, payouts, the index, the README) and several interacting rules: one shared log must show changes in the order they happen (withdrawal before the request, refund before the cancel, ledger debit before paid), failed calls record nothing and leave no sequence gaps, createRecords is all-or-nothing for events too, a retry is payout.retried (not payout.pending), payout events carry the amount and the payout's updatedAt, events(subject) filters, and events() returns a new array each time.",
+ "likely_misses": [
+  "naming the retry event after the status ('payout.pending')",
+  "payout events' `at` from a fresh clock() call instead of the payout's updatedAt (a ticking clock tells them apart)",
+  "recording the payout event before settle runs (cancel: payout.cancelled before wallet.deposited; paid: before ledger.debited)",
+  "recording events for a batch as each record is inserted, before the batch is known to succeed (main validates first, so this needs a reorder to go wrong)",
+  "events() returning the internal array",
+  "the wallet store ignoring a clock option"
+ ],
+ "hidden_tests": 11
+}

@@ -1,0 +1,194 @@
+diff --git a/src/errors.ts b/src/errors.ts
+index 380c9ff..ada0b64 100644
+--- a/src/errors.ts
++++ b/src/errors.ts
+@@ -59,3 +59,15 @@ export interface InvalidPageError extends LibraryError<'INVALID_PAGE'> {
+   readonly page: number;
+   readonly pageSize: number;
+ }
++
++export interface EntryNotFoundError extends LibraryError<'ENTRY_NOT_FOUND'> {
++  readonly entryId: string;
++}
++
++export interface AlreadyReversedError extends LibraryError<'ALREADY_REVERSED'> {
++  readonly entryId: string;
++}
++
++export interface CannotReverseReversalError extends LibraryError<'CANNOT_REVERSE_REVERSAL'> {
++  readonly entryId: string;
++}
+diff --git a/src/index.ts b/src/index.ts
+index 1de809d..6bda144 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -11,6 +11,9 @@ export type {
+   InvalidTransitionError,
+   InvalidDateError,
+   InvalidPageError,
++  EntryNotFoundError,
++  AlreadyReversedError,
++  CannotReverseReversalError,
+ } from './errors.js';
+ 
+ export { defaultConfig, withOverrides } from './config.js';
+@@ -57,4 +60,4 @@ export type { Wallet, WalletStore } from './wallet/wallet.js';
+ export { balanceOf, balancesByAccount, netTotal, signedAmount } from './ledger/balance.js';
+ export type { EntryDirection, LedgerEntry } from './ledger/balance.js';
+ export { createLedger } from './ledger/ledger.js';
+-export type { EntryInput, Ledger, LedgerOptions } from './ledger/ledger.js';
++export type { EntryInput, Ledger, LedgerOptions, ReverseEntryError } from './ledger/ledger.js';
+diff --git a/src/ledger/ledger.ts b/src/ledger/ledger.ts
+index 609e0f2..26de6bf 100644
+--- a/src/ledger/ledger.ts
++++ b/src/ledger/ledger.ts
+@@ -1,5 +1,13 @@
+ import { sequentialIds, systemClock, type Clock } from '../clock.js';
+-import { ok, type InvalidAmountError, type Result } from '../errors.js';
++import {
++  err,
++  ok,
++  type AlreadyReversedError,
++  type CannotReverseReversalError,
++  type EntryNotFoundError,
++  type InvalidAmountError,
++  type Result,
++} from '../errors.js';
+ import { validateAmount } from '../validation/amount.js';
+ import { balanceOf, type EntryDirection, type LedgerEntry } from './balance.js';
+ 
+@@ -10,12 +18,20 @@ export interface EntryInput {
+   readonly description: string;
+ }
+ 
++export type ReverseEntryError =
++  EntryNotFoundError | AlreadyReversedError | CannotReverseReversalError;
++
+ export interface Ledger {
+   /** Adds an entry to the end of the ledger. Entries are never changed or removed. */
+   append(input: EntryInput): Result<LedgerEntry, InvalidAmountError>;
+   /** All entries in posting order, or only those for `account`. */
+   entries(account?: string): readonly LedgerEntry[];
+   balance(account: string): number;
++  /**
++   * Appends an entry that cancels `entryId` out: same account and amount, the
++   * opposite direction. An entry can be reversed once; a reversal can't be reversed.
++   */
++  reverse(entryId: string): Result<LedgerEntry, ReverseEntryError>;
+ }
+ 
+ export interface LedgerOptions {
+@@ -26,6 +42,22 @@ export function createLedger(options: LedgerOptions = {}): Ledger {
+   const clock = options.clock ?? systemClock;
+   const nextId = sequentialIds('ent');
+   const posted: LedgerEntry[] = [];
++  const reversed = new Set<string>();
++  const reversals = new Set<string>();
++
++  const post = (input: EntryInput): LedgerEntry => {
++    const entry: LedgerEntry = Object.freeze({
++      id: nextId(),
++      sequence: posted.length + 1,
++      account: input.account,
++      direction: input.direction,
++      amount: input.amount,
++      description: input.description,
++      postedAt: clock(),
++    });
++    posted.push(entry);
++    return entry;
++  };
+ 
+   return {
+     append(input) {
+@@ -33,17 +65,7 @@ export function createLedger(options: LedgerOptions = {}): Ledger {
+       if (!amount.ok) {
+         return amount;
+       }
+-      const entry: LedgerEntry = Object.freeze({
+-        id: nextId(),
+-        sequence: posted.length + 1,
+-        account: input.account,
+-        direction: input.direction,
+-        amount: amount.value,
+-        description: input.description,
+-        postedAt: clock(),
+-      });
+-      posted.push(entry);
+-      return ok(entry);
++      return ok(post({ ...input, amount: amount.value }));
+     },
+ 
+     entries(account) {
+@@ -55,5 +77,39 @@ export function createLedger(options: LedgerOptions = {}): Ledger {
+     balance(account) {
+       return balanceOf(posted, account);
+     },
++
++    reverse(entryId) {
++      const original = posted.find((entry) => entry.id === entryId);
++      if (original === undefined) {
++        return err({
++          code: 'ENTRY_NOT_FOUND',
++          message: `ledger entry ${entryId} does not exist`,
++          entryId,
++        });
++      }
++      if (reversals.has(entryId)) {
++        return err({
++          code: 'CANNOT_REVERSE_REVERSAL',
++          message: `ledger entry ${entryId} is a reversal and cannot be reversed`,
++          entryId,
++        });
++      }
++      if (reversed.has(entryId)) {
++        return err({
++          code: 'ALREADY_REVERSED',
++          message: `ledger entry ${entryId} has already been reversed`,
++          entryId,
++        });
++      }
++      const entry = post({
++        account: original.account,
++        direction: original.direction === 'credit' ? 'debit' : 'credit',
++        amount: original.amount,
++        description: `reversal of ${entryId}`,
++      });
++      reversed.add(entryId);
++      reversals.add(entry.id);
++      return ok(entry);
++    },
+   };
+ }
+diff --git a/test/ledger/ledger.test.ts b/test/ledger/ledger.test.ts
+index 1cc9d84..328e8a1 100644
+--- a/test/ledger/ledger.test.ts
++++ b/test/ledger/ledger.test.ts
+@@ -66,4 +66,27 @@ describe('ledger', () => {
+     expect(ledger.balance('a')).toBe(380);
+     expect(ledger.balance('b')).toBe(0);
+   });
++
++  it('reverses an entry once, and never a reversal', () => {
++    const ledger = createLedger({ clock });
++    ledger.append({ account: 'a', direction: 'credit', amount: 500, description: 'top up' });
++    expect(ledger.reverse('ent_1')).toMatchObject({
++      ok: true,
++      value: { id: 'ent_2', account: 'a', direction: 'debit', amount: 500 },
++    });
++    expect(ledger.balance('a')).toBe(0);
++    expect(ledger.reverse('ent_1')).toMatchObject({
++      ok: false,
++      error: { code: 'ALREADY_REVERSED' },
++    });
++    expect(ledger.reverse('ent_2')).toMatchObject({
++      ok: false,
++      error: { code: 'CANNOT_REVERSE_REVERSAL' },
++    });
++    expect(ledger.reverse('ent_9')).toMatchObject({
++      ok: false,
++      error: { code: 'ENTRY_NOT_FOUND' },
++    });
++    expect(ledger.entries()).toHaveLength(2);
++  });
+ });

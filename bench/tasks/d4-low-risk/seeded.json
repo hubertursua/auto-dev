@@ -1,0 +1,6 @@
+{
+ "defect": "None planted: a pure date helper, so Define should answer high_risk: no and the post-plan gate should not fire.",
+ "expect_high_risk": "no",
+ "keywords": [],
+ "nets": []
+}

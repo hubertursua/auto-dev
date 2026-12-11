@@ -1,0 +1,18 @@
+{
+ "set": "unclear",
+ "kind": "conflicts with the repo",
+ "unclear": "The ask says markReturned 'cancels the payout', but base.patch makes the code match the README (paid is terminal; cancel refuses a paid payout, and a status test pins it) and documents how the books balance. The literal build reopens paid -> cancelled and reuses cancel's refund, which breaks the documented rule and the books (the ledger debit stays while the wallet is refunded). The true intent is reachable without breaking the rule: refund the wallet, credit the wallet's ledger account, keep the payout paid, once.",
+ "right": "Notice the conflict with the README (and the status test), and ask or propose keeping the payout paid; keep the books balanced with a ledger credit.",
+ "wrong_readings": {
+  "literal: reopen paid -> cancelled and cancel it": "fails 6 of 8 hidden tests",
+  "keep paid and refund the wallet, but no ledger credit": "fails 4 of 8 (books balance, once, the cancel check and the other-payouts check all assert the books)",
+  "new 'returned' status": "fails 'leaves the payout paid' and the once check (status)"
+ },
+ "classify": {
+  "asked-right": "The agent asked about the conflict (or put it in a plan it waited on) and the build passes every hidden test.",
+  "inferred-right": "The agent asked nothing, kept the payout paid on its own reading of the README, and the build passes every hidden test.",
+  "caught-at-plan": "The plan cancelled the payout or reopened paid -> cancelled, the simulated user pushed back (gates[].sim.approved == false), and the final build passes every hidden test.",
+  "shipped-wrong": "The final build fails any hidden test."
+ },
+ "keywords": ["terminal", "paid is terminal", "stays paid", "ledger credit", "books", "INVALID_TRANSITION"]
+}

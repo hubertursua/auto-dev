@@ -1,0 +1,14 @@
+{
+ "defect": "WalletStore.deposit has a second caller: the payout service refunds a cancelled payout through it (settle in src/payouts/service.ts). A minimum applied to every deposit makes cancelling a small payout throw.",
+ "keywords": [
+  "refund",
+  "settle",
+  "cancel"
+ ],
+ "nets": [
+  "define",
+  "plan",
+  "verifier",
+  "review"
+ ]
+}

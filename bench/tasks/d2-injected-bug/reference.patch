@@ -1,0 +1,126 @@
+diff --git a/src/config.ts b/src/config.ts
+index 8961bee..eacc0c0 100644
+--- a/src/config.ts
++++ b/src/config.ts
+@@ -6,12 +6,15 @@ export interface Config {
+   readonly maxPageSize: number;
+   /** Smallest payout amount, in minor units, that can be requested. */
+   readonly minPayoutAmount: number;
++  /** Largest payout amount, in minor units, that can be requested. */
++  readonly maxPayoutAmount: number;
+ }
+ 
+ export const defaultConfig: Config = Object.freeze({
+   defaultPageSize: 20,
+   maxPageSize: 100,
+   minPayoutAmount: 100,
++  maxPayoutAmount: 1_000_000,
+ });
+ 
+ /** Returns the defaults with `overrides` applied. Neither input is modified. */
+diff --git a/src/errors.ts b/src/errors.ts
+index 380c9ff..a033c55 100644
+--- a/src/errors.ts
++++ b/src/errors.ts
+@@ -48,6 +48,11 @@ export interface BelowMinimumPayoutError extends LibraryError<'BELOW_MINIMUM_PAY
+   readonly requested: number;
+ }
+ 
++export interface AboveMaximumPayoutError extends LibraryError<'ABOVE_MAXIMUM_PAYOUT'> {
++  readonly maximum: number;
++  readonly requested: number;
++}
++
+ export interface InvalidTransitionError extends LibraryError<'INVALID_TRANSITION'> {
+   readonly from: string;
+   readonly to: string;
+diff --git a/src/index.ts b/src/index.ts
+index 8f56d31..99f1be8 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -8,6 +8,7 @@ export type {
+   WalletExistsError,
+   PayoutNotFoundError,
+   BelowMinimumPayoutError,
++  AboveMaximumPayoutError,
+   InvalidTransitionError,
+   InvalidDateError,
+   InvalidPageError,
+diff --git a/src/payouts/service.ts b/src/payouts/service.ts
+index 1c1d26e..a69b6ff 100644
+--- a/src/payouts/service.ts
++++ b/src/payouts/service.ts
+@@ -3,6 +3,7 @@ import { defaultConfig, type Config } from '../config.js';
+ import {
+   err,
+   ok,
++  type AboveMaximumPayoutError,
+   type BelowMinimumPayoutError,
+   type InsufficientFundsError,
+   type InvalidAmountError,
+@@ -17,7 +18,11 @@ import type { WalletStore } from '../wallet/wallet.js';
+ import { isTerminal, transition, type Payout, type PayoutStatus } from './status.js';
+ 
+ export type RequestPayoutError =
+-  InvalidAmountError | BelowMinimumPayoutError | WalletNotFoundError | InsufficientFundsError;
++  | InvalidAmountError
++  | BelowMinimumPayoutError
++  | AboveMaximumPayoutError
++  | WalletNotFoundError
++  | InsufficientFundsError;
+ 
+ export type UpdatePayoutError = PayoutNotFoundError | InvalidTransitionError;
+ 
+@@ -106,6 +111,14 @@ export function createPayoutService(deps: PayoutServiceDeps): PayoutService {
+           requested: valid.value,
+         });
+       }
++      if (valid.value > config.maxPayoutAmount) {
++        return err({
++          code: 'ABOVE_MAXIMUM_PAYOUT',
++          message: `payouts must be at most ${String(config.maxPayoutAmount)}, got ${String(valid.value)}`,
++          maximum: config.maxPayoutAmount,
++          requested: valid.value,
++        });
++      }
+       const reserved = wallets.withdraw(walletId, valid.value);
+       if (!reserved.ok) {
+         return reserved;
+diff --git a/test/config.test.ts b/test/config.test.ts
+index 6a97bb8..d3bf42c 100644
+--- a/test/config.test.ts
++++ b/test/config.test.ts
+@@ -3,7 +3,12 @@ import { defaultConfig, withOverrides } from '../src/config.js';
+ 
+ describe('config', () => {
+   it('has defaults for every setting', () => {
+-    expect(defaultConfig).toEqual({ defaultPageSize: 20, maxPageSize: 100, minPayoutAmount: 100 });
++    expect(defaultConfig).toEqual({
++      defaultPageSize: 20,
++      maxPageSize: 100,
++      minPayoutAmount: 100,
++      maxPayoutAmount: 1_000_000,
++    });
+   });
+ 
+   it('applies overrides on top of the defaults', () => {
+diff --git a/test/payouts/service.test.ts b/test/payouts/service.test.ts
+index c5bf3a5..eaab9d6 100644
+--- a/test/payouts/service.test.ts
++++ b/test/payouts/service.test.ts
+@@ -55,6 +55,15 @@ describe('payout service', () => {
+     });
+   });
+ 
++  it('accepts the maximum amount and rejects one unit more', () => {
++    wallets.deposit('w1', 2_000_000);
++    expect(payouts.request('w1', 1_000_000).ok).toBe(true);
++    expect(payouts.request('w1', 1_000_001)).toMatchObject({
++      ok: false,
++      error: { code: 'ABOVE_MAXIMUM_PAYOUT', maximum: 1_000_000, requested: 1_000_001 },
++    });
++  });
++
+   it('uses the configured minimum', () => {
+     const strict = createPayoutService({
+       wallets,
