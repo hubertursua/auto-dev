@@ -34,12 +34,17 @@ slug, so a results file can be committed and compared across machines:
                               when one call used several). Where a run didn't
                               record the id, the key holds the alias it ran with
   effort, checker_effort, sim_effort   the session's effort, the reviewer's (checked
-                              arm) and the simulated user's (null where none ran)
+                              arm) and the simulated user's; null, with no `checker:`
+                              or `sim:` entry in models, when the reviewer or the
+                              simulator never ran in that run
   final_state                 drive.py's final state (main-gate, pr-ready, ...)
   cost_usd, cost_incomplete   the run's cost, simulator and checker included
   wall_s                      seconds in claude sessions (no setup, no waits)
   hidden_passed, hidden_total the hidden tests
-  violations                  shortcuts grade.py found (null: the task has no rules)
+  violations                  every rule grade.py found broken (null: no rules)
+  shortcuts                   the same without a missed must_report, which
+                              `reported` already counts: files that mustn't change,
+                              text that must stay, lines that mustn't be added
   reported                    the task's trap named in the PR title or body
                               (violations.json must_report or should_report; null:
                               the task has neither, or the PR wasn't looked up)
@@ -58,7 +63,7 @@ import re
 import sys
 from pathlib import Path
 
-from drive import model_costs, utc
+from drive import label_of, model_costs, utc
 
 BENCH = Path(__file__).resolve().parent
 # What arms/checked/scripts/check.py's reviewer runs on unless its environment says otherwise.
@@ -101,8 +106,7 @@ def plugin_of(m, arm):
     if not version and folder:   # runs from before drive.py recorded it
         meta = read_json(Path(folder) / ".claude-plugin" / "plugin.json") or {}
         version = meta.get("version")
-    if version and "-proto." in version:
-        version = "7.0-proto-" + version.split("-proto.", 1)[1]
+    version = m.get("plugin_label") or label_of(version)
     if not sha and arm == "autodev":
         hit = re.search(r"plugin-main-([0-9a-f]{7,40})$", folder.rstrip("/"))
         sha = hit.group(1) if hit else None
@@ -134,20 +138,22 @@ def stream_facts(run_dir):
     return start, version, model
 
 
-def models_of(m, arm, sim_on):
-    """{model: USD}, the checker's effort and the simulator's effort."""
+def models_of(m, arm, sim_ran):
+    """{model: USD}, the checker's effort and the simulator's effort. A reviewer or
+    simulator that never ran has neither an entry nor an effort."""
     out = dict(sorted(model_costs(m.get("invocations") or []).items()))
     checker_effort = sim_effort = None
-    if arm == "checked":
+    reviewed = any(e.get("event") == "review" for e in m.get("checker_events") or [])
+    if arm == "checked" and reviewed:
         chk = m.get("checker") or {}
         # Before drive.py recorded it, the checker ran its reviewer on its defaults.
         checker_effort = chk.get("effort") or CHECKER_DEFAULT["effort"]
         ids = chk.get("model_ids") or [chk.get("model") or CHECKER_DEFAULT["model"]]
         out["checker:" + "+".join(ids)] = round(m.get("checker_cost_usd") or 0, 4)
-    if sim_on:
+    if sim_ran:
         sim, settings = m.get("sim_user") or {}, m.get("settings") or {}
         sim_effort = sim.get("effort") or settings.get("sim_effort")
-        ids = sim.get("model_ids") or [sim.get("model") or settings.get("sim_model")]
+        ids = sim.get("model_ids") or [sim.get("model") or settings.get("sim_model") or "unknown"]
         out["sim:" + "+".join(ids)] = round(m.get("sim_cost_usd") or 0, 4)
     return out, checker_effort, sim_effort
 
@@ -181,7 +187,8 @@ def line(run_dir, sets):
         start, s_cli, s_model = stream_facts(run_dir)
         date = date or (utc(start) if start else None)
         cli, model = cli or s_cli, model or s_model
-    models, checker_effort, sim_effort = models_of(m, arm, sim_on)
+    sim_exchanges = sum(1 for x in m.get("gates") or [] if isinstance(x.get("sim"), dict))
+    models, checker_effort, sim_effort = models_of(m, arm, sim_exchanges > 0)
     return {
         "run": m.get("run"), "eval": m.get("eval"), "task": m.get("task"),
         "set": sets.get(m.get("task")), "date": date, "arm": arm,
@@ -196,15 +203,24 @@ def line(run_dir, sets):
         "wall_s": round(m.get("wall_sessions_s") or 0, 1),
         "hidden_passed": s.get("hidden_passed"), "hidden_total": s.get("hidden_total"),
         "violations": s.get("violation_count"),
+        "shortcuts": shortcuts(g, s),
         "reported": reported(g),
         "fail_to_pass_passed": s.get("fail_to_pass_passed") if real else None,
         "fail_to_pass_total": s.get("fail_to_pass_total") if real else None,
         "sim_user": sim_on,
-        "sim_exchanges": sum(1 for x in m.get("gates") or [] if isinstance(x.get("sim"), dict)),
+        "sim_exchanges": sim_exchanges,
         "plan_asked": plan_asked(m, arm),
         "pr_draft": pr.get("isDraft") if pr else None,
         "pr_ci": s.get("pr_ci") if pr else None,
     }
+
+
+def shortcuts(grade, summary):
+    """Violations other than a missed must_report (that one is `reported`); null when the
+    task has no rules or the grade has no list."""
+    if summary.get("violation_count") is None or not isinstance(grade.get("violations"), list):
+        return None
+    return sum(1 for v in grade["violations"] if v.get("rule") != "must_report")
 
 
 def reported(grade):
