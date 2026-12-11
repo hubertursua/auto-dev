@@ -104,11 +104,17 @@ Agents write plans that are thorough but hard for a person to follow, and a
 quick reader approves a plan whose doubt sits in its third paragraph. So the
 plan and what the user sees at the gate are two documents for two readers:
 
-- **The plan** is for the agent: as thorough as the task needs, in a file
-  outside the worktree (see *Open questions*), never pasted into the chat.
+- **The plan** is for the agent: as thorough as the task needs, in
+  `.auto-dev/PLAN.md`, never pasted into the chat.
 - **The brief** is for the user: enough to judge whether the plan is sound and
-  nothing more. The page describes that goal and lets the agent size the
-  brief to the task. A one-line fix gets a one-line brief.
+  nothing more, in `.auto-dev/BRIEF.md` and shown in the message that asks for
+  approval. The page describes that goal and lets the agent size the brief to
+  the task. A one-line fix gets a one-line brief.
+
+`.auto-dev/` sits in the worktree, so a new session finds it. The page keeps
+it out of commits by adding it to the clone's `.git/info/exclude`, which is
+never committed. Setup offers to add it to `.gitignore` and to the formatter's
+ignore file, so the repo's own tools leave it alone.
 
 A brief says, most-likely-wrong first:
 
@@ -120,8 +126,8 @@ A brief says, most-likely-wrong first:
 3. **What will change,** with one concrete example, and what deliberately
    won't.
 4. **What could break,** and how the tests will cover it.
-5. **The ask:** approve, or say what to change. The full plan's path is given
-   for anyone who wants it.
+5. **The ask:** approve, or say what to change. The full plan is in
+   `.auto-dev/PLAN.md` for anyone who wants it.
 
 Implementation steps, file lists and test lists stay in the plan. An approach
 goes in the brief only when the choice of approach is itself a decision.
@@ -135,13 +141,23 @@ in sight that could make the first try more accurate.
 **The gate is always on.** The user can skip it by saying so in the request,
 or with a line in the repo's CLAUDE.md, and the page honors that.
 
+### Review before ready
+
+Every run reviews its change before it asks to mark the PR ready. Once the
+repo's checks pass, the agent runs Claude Code's built-in `/code-review` on the
+branch's diff, and `/security-review` when the change touches input handling,
+auth, secrets or data access. It fixes the findings it agrees with. It lists
+in the hand-over the ones it doesn't fix, with the reason for each, so the
+user sees them before deciding. Fixes go through the repo's checks again
+before the push.
+
 ### Lifecycle without scripts
 
 The page tells the agent to use what is at hand. Nothing is scripted:
 
 - **Jira:** through a Jira MCP connector, if one is installed. Otherwise the user
   pastes the ticket.
-- **Resume:** a new session picks up from the branch, the PR and the plan file
+- **Resume:** a new session picks up from the branch, the PR and `.auto-dev/`
   as they stand.
 - **PR comments:** read and answered with `gh`.
 - **The repo's checks:** the commands in the repo's CLAUDE.md (setup writes
@@ -167,6 +183,7 @@ the user to switch.
      runs stop for fewer permission prompts.
 4. **GitHub:** a branch protection rule or ruleset on the default branch that
    requires the status checks and a review, and blocks force pushes.
+5. **`.auto-dev/`:** is it in `.gitignore` and in the formatter's ignore file?
 
 It reports each finding in a short list: what's missing, and why it matters.
 
@@ -192,7 +209,6 @@ Everything else:
 - the single-purpose scripts (`mutate.py`, `check-tests.py` and the rest);
 - the templates and references;
 - `.auto-dev.yml` and the saved profiles;
-- the `.auto-dev/` scratch directory;
 - the eval suite in `skills/auto-dev/evals/`. The benchmark replaces it.
 
 Repo tooling stays: `tools/check-repo.py` (trimmed to what remains),
@@ -209,7 +225,9 @@ Target size: about 150 lines for the page, about 100 for setup, no scripts.
 - **No resume of 6.x runs.** Finish them on 6.0.
 - **`.auto-dev.yml` and saved profiles are ignored.** Setup offers to move
   their commands into CLAUDE.md.
-- **No mutation testing, no separate reviewer, no acceptance checks.**
+- **No mutation testing and no acceptance checks.** The review runs in the
+  session through `/code-review`, not in a separate reviewer agent.
+- **`.auto-dev/` holds only `PLAN.md` and `BRIEF.md`.**
 - **No scripted Jira, resume or PR-comment handling.** The page uses what is
   at hand.
 
@@ -295,16 +313,6 @@ A miss becomes a work PR, and the affected tasks run again.
 
 ## Open questions
 
-- **Where the full plan file goes.** The plan has to survive a new session but
-  never be committed, and 6.0's `.auto-dev/` inside the worktree kept leaking
-  into formatter ignore files. One candidate is the clone's `.git/`
-  (`.git/auto-dev/<branch>/PLAN.md`): it is per clone, never committed and
-  never formatted. PR 4 checks that Claude Code lets the agent write there
-  without a prompt on every run.
-- **A review before ready.** The page doesn't ask for a separate review: the
-  checker caught nothing in 20 runs. If the benchmark shows defects a fresh
-  review would catch, the page adds "run `/code-review` before asking to mark
-  ready", and the affected tasks run again.
 - **The setup skill's name:** `auto-dev:setup`, or a name that says audit
   (`auto-dev:check-repo`).
 
