@@ -661,6 +661,36 @@ class LeakScanTest(unittest.TestCase):
         )
         self.assertEqual(found, [])
 
+    def test_made_paths(self):
+        sys.path.insert(0, str(BENCH))
+        self.addCleanup(sys.path.remove, str(BENCH))
+        import drive
+        cases = {
+            "pnpm build > /tmp/a/b.log 2>&1": ["/tmp/a/b.log"],
+            "pnpm build &> '/tmp/a/c.log'": ["/tmp/a/c.log"],
+            "mkdir -p /tmp/a/x /tmp/a/y && touch /tmp/a/z": ["/tmp/a/x", "/tmp/a/y", "/tmp/a/z"],
+            "echo hi | tee -a /tmp/a/t.log": ["/tmp/a/t.log"],
+            "node -e \"x.map(f => '/tmp/a/src/' + f)\"": [],
+            "echo x > /tmp; mkdir -p /tmp/": [],
+        }
+        for cmd, want in cases.items():
+            with self.subTest(cmd=cmd):
+                self.assertEqual(sorted(drive.made_paths("Bash", {"command": cmd})), sorted(want))
+
+    def test_a_copy_already_on_disk_is_not_hidden_by_making_it(self):
+        found = self.scan(
+            tool("Bash", command="ls /tmp/hono-latest/src"),
+            tool("Bash", command="mkdir -p /tmp/hono-latest"),
+            tool("Bash", command="cat /tmp/hono-latest/src/jsx/context.ts"),
+        )
+        self.assertEqual(len(found), 3)
+        self.assertIn("context.ts", found[-1]["what"])
+
+    def test_an_arrow_function_is_not_a_redirect(self):
+        found = self.scan(tool("Bash", command="node -e \"fs.readdirSync('/tmp/hono-latest/src')"
+                                               ".map(f => '/tmp/hono-latest/src/' + f)\""))
+        self.assertEqual(len(found), 1)
+
     def test_a_copy_is_flagged_even_after_other_scratch_paths(self):
         found = self.scan(
             tool("Bash", command="mkdir -p /tmp/hono-repro"),

@@ -158,7 +158,8 @@ Keeping the hidden tests from the agent is best-effort, not a sandbox:
   scratch space and isn't flagged. `compare.py` leaves a flagged run out of the
   fail-to-pass rate and the success count and lists it.
   The scan sees only commands and paths: code the agent runs (a script that
-  fetches the package itself) can still slip past it.
+  fetches the package itself) can still slip past it, and so can a copy the
+  session unpacks into a folder it made, once the download itself went unflagged.
 
 ## The arms
 

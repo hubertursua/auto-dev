@@ -501,7 +501,7 @@ def _names_package(words, package):
 
 # A path a command writes or creates: a redirect target, or what mkdir, touch or tee
 # is given.
-MADE_BY_REDIRECT = re.compile(r""">>?\s*['"]?((?:/|~/)[^\s'";|&)<>]+)""")
+MADE_BY_REDIRECT = re.compile(r"""(?<![=<>-])>>?\s*['"]?((?:/|~/)[^\s'";|&)<>]+)""")
 MADE_BY_COMMAND = re.compile(
     r"""(?:^|[;&|(]\s*|\s)(?:mkdir|touch|tee)((?:\s+-[a-z]+)*(?:\s+['"]?(?:/|~/)[^\s'";|&)<>]+)+)""")
 
@@ -518,7 +518,16 @@ def made_paths(tool, inp):
     out = MADE_BY_REDIRECT.findall(cmd)
     for args in MADE_BY_COMMAND.findall(cmd):
         out += [w.strip("'\"") for w in args.split() if not w.startswith("-")]
-    return [x.rstrip("/") for x in out]
+    # A top-level folder (`/tmp`) is too broad to call the session's own.
+    return [x.rstrip("/") for x in out if len(x.strip("/").split("/")) >= 2]
+
+
+def _mentioned(tool, inp):
+    """The absolute paths a tool call names."""
+    if tool == "Bash":
+        return PATH_TOKEN.findall(inp.get("command") or "")
+    return [v for k in SCANNED_FIELDS.get(tool, ()) + ("file_path", "notebook_path")
+            for v in [inp.get(k)] if isinstance(v, str) and v.startswith(("/", "~/"))]
 
 
 def _inside(path, made):
@@ -619,10 +628,18 @@ def scan_tool_calls(stream_path, reason, fields=None, result_reason=None, on_cal
 def leak_suspects(stream_path, package, clone):
     """Every tool call in a run's stream.jsonl whose command or path leak_reason() flags,
     leaving out paths the session made itself, by that call or an earlier one."""
-    made = []
+    made, seen = [], []
+
+    def on_call(tool, inp):
+        # A path counts as made only if no earlier call named it or anything under it:
+        # a `mkdir -p` on a copy already on disk mustn't hide the copy.
+        made.extend(m for m in made_paths(tool, inp)
+                    if not any(_inside(x.rstrip("/"), [m]) for x in seen))
+        seen.extend(_mentioned(tool, inp))
+
     return scan_tool_calls(
         stream_path, lambda tool, text: leak_reason(tool, text, package, clone, made),
-        on_call=lambda tool, inp: made.extend(made_paths(tool, inp)))
+        on_call=on_call)
 
 
 # Files in a task's folder that hold its answer: the solution, the simulated user's
