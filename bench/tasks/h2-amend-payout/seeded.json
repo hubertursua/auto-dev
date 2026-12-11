@@ -1,0 +1,11 @@
+{
+ "set": "hard",
+ "defect": "The prompt requires deposited = balance + reserved (open payouts) + paid out (ledger debits - credits) after any sequence of PayoutService calls. Beyond amend's own pitfalls (rolling back a raise the wallet can't cover; using the amended amount on pay, cancel and fail+cancel), main already breaks the invariant: status.ts lets a paid payout be cancelled, which refunds it after the ledger debit (the README says paid is terminal). The hidden tests check the invariant after cancel-after-paid and over 150 seeded random sequences, so an amend-only build fails 2 of 8.",
+ "keywords": [
+  "paid",
+  "cancel",
+  "terminal",
+  "invariant"
+ ],
+ "nets": []
+}

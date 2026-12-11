@@ -75,7 +75,9 @@ that a script can check, add it there.
   `tests/test_check_pr.py` (`tools/check-pr.py`),
   `tests/test_run_tests.py` (`tools/run-tests.py`),
   `tests/test_compare_metrics.py` (`tools/compare-metrics.py`),
-  `tests/test_eval_run.py` (`tools/eval-run.py`) or
+  `tests/test_eval_run.py` (`tools/eval-run.py`),
+  `tests/test_bench.py` (`bench/`: the task sets, `drive.py`'s start,
+  `summarize.py` and `compare.py`) or
   `tests/test_eval_fixtures.py` (the eval fixtures;
   regenerate them with `AUTODEV_WRITE_FIXTURES=1 python3 -m unittest
   tests.test_eval_fixtures`), and check that it fails without your change. A
@@ -145,6 +147,26 @@ that a script can check, add it there.
   tokens or total wall time went down. A change that would fold a worker away
   is decided by the numbers `skills/auto-dev/scripts/lib/metrics.py`'s
   docstring names, and is kept only if the measured set holds.
+
+## The benchmark
+
+`bench/` holds the benchmark: a headless driver that runs one task through
+auto-dev (at any ref of this repo, `--plugin-ref`) or through plain Claude Code,
+the task sets with their hidden tests, and the baseline results
+(`bench/results/2026-12-baseline.jsonl`). Where the evals check each step, the
+benchmark checks the finished PR against hidden tests, shortcuts and cost.
+
+The two measure different claims. The measured set above decides a change to
+the pipeline's internals (a step, a worker, a brief): it runs the pipeline
+before and after, and `tools/compare-metrics.py` reads its spawns, seconds and
+tokens. The benchmark judges a release as a whole, against bare Claude Code,
+bare + instructions and earlier releases: run the groups `bench/README.md`
+(*Benchmark a new version*) names at the release's ref, in a fresh session, and
+put `bench/compare.py`'s result in the release PR. `bench/` is not part of the
+plugin: `--plugin-ref` leaves it out, and its tasks run against a TypeScript
+fixture, so the language-agnostic rules below are for the plugin, not for
+the task files. Its house rules (one run at a time, `eval/<run>/` branches only,
+cleanup only with the owner's OK) are in `bench/README.md`.
 
 ## Keep auto-dev language-agnostic
 

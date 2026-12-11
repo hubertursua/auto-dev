@@ -1,0 +1,1 @@
+auto-dev this: add a payout limit. Make it a config setting, `payoutLimit` (in minor units; when it isn't set there's no limit), and have `PayoutService.request` refuse a payout that would go over it with a new `PAYOUT_LIMIT_EXCEEDED` error that carries the `limit`. Take it all the way to a PR.

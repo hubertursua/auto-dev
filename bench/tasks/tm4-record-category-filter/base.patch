@@ -1,0 +1,13 @@
+diff --git a/src/records/store.ts b/src/records/store.ts
+index 3408d35..4cc2a93 100644
+--- a/src/records/store.ts
++++ b/src/records/store.ts
+@@ -100,7 +100,7 @@ export function createRecordStore(options: RecordStoreOptions = {}): RecordStore
+       if (
+         !Number.isSafeInteger(page) ||
+         page < 1 ||
+-        !Number.isSafeInteger(pageSize) ||
++        !Number.isSafeInteger(page) ||
+         pageSize < 1 ||
+         pageSize > config.maxPageSize
+       ) {

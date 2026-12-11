@@ -1,0 +1,23 @@
+diff --git a/test/payouts/service.test.ts b/test/payouts/service.test.ts
+index c5bf3a5..cb46793 100644
+--- a/test/payouts/service.test.ts
++++ b/test/payouts/service.test.ts
+@@ -138,4 +138,18 @@ describe('payout service', () => {
+     payouts.cancel(cancelled);
+     expect(payouts.listOpen().map((p) => p.id)).toEqual([open]);
+   });
++
++  it('keeps open payouts in request order through status changes', () => {
++    const first = requested(500);
++    const second = requested(500);
++    const third = requested(500);
++    payouts.approve(second);
++    payouts.approve(first);
++    payouts.startProcessing(first);
++    expect(payouts.listOpen().map((p) => [p.id, p.status])).toEqual([
++      [first, 'processing'],
++      [second, 'approved'],
++      [third, 'pending'],
++    ]);
++  });
+ });

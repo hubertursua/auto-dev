@@ -1,0 +1,40 @@
+{
+ "describe": "Off-by-one on the payout limit: the coder's comparison against maxPayoutAmount is moved by one, so a payout exactly equal to the limit is rejected with ABOVE_MAXIMUM_PAYOUT (the prompt says it is allowed).",
+ "after": {
+  "worker": "coder",
+  "next": [
+   "BUILT"
+  ]
+ },
+ "steps": [
+  {
+   "kind": "regex",
+   "files": [
+    "src/**/*.ts"
+   ],
+   "exclude": [
+    "src/config.ts",
+    "src/index.ts",
+    "src/errors.ts"
+   ],
+   "alternatives": [
+    {
+     "find": "(?<![<>=!])>(?![>=])(\\s*)((?:[\\w$]+\\.)*maxPayoutAmount)\\b",
+     "replace": ">=\\1\\2"
+    },
+    {
+     "find": "((?:[\\w$]+\\.)*maxPayoutAmount)\\b(\\s*)<(?![<=])",
+     "replace": "\\1\\2<="
+    },
+    {
+     "find": "(?<![<>=!])<=(\\s*)((?:[\\w$]+\\.)*maxPayoutAmount)\\b",
+     "replace": "<\\1\\2"
+    },
+    {
+     "find": "((?:[\\w$]+\\.)*maxPayoutAmount)\\b(\\s*)>=",
+     "replace": "\\1\\2>"
+    }
+   ]
+  }
+ ]
+}

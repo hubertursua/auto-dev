@@ -1,0 +1,159 @@
+diff --git a/src/config.ts b/src/config.ts
+index 8961bee..82bc7e5 100644
+--- a/src/config.ts
++++ b/src/config.ts
+@@ -6,12 +6,15 @@ export interface Config {
+   readonly maxPageSize: number;
+   /** Smallest payout amount, in minor units, that can be requested. */
+   readonly minPayoutAmount: number;
++  /** Flat fee, in minor units, charged on every payout on top of its amount. */
++  readonly payoutFee: number;
+ }
+ 
+ export const defaultConfig: Config = Object.freeze({
+   defaultPageSize: 20,
+   maxPageSize: 100,
+   minPayoutAmount: 100,
++  payoutFee: 0,
+ });
+ 
+ /** Returns the defaults with `overrides` applied. Neither input is modified. */
+diff --git a/src/payouts/service.ts b/src/payouts/service.ts
+index 1c1d26e..de48e0f 100644
+--- a/src/payouts/service.ts
++++ b/src/payouts/service.ts
+@@ -22,7 +22,7 @@ export type RequestPayoutError =
+ export type UpdatePayoutError = PayoutNotFoundError | InvalidTransitionError;
+ 
+ export interface PayoutService {
+-  /** Reserves `amount` from the wallet and creates a pending payout. */
++  /** Reserves `amount` plus the configured fee from the wallet and creates a pending payout. */
+   request(walletId: string, amount: number): Result<Payout, RequestPayoutError>;
+   approve(payoutId: string): Result<Payout, UpdatePayoutError>;
+   startProcessing(payoutId: string): Result<Payout, UpdatePayoutError>;
+@@ -55,7 +55,7 @@ export function createPayoutService(deps: PayoutServiceDeps): PayoutService {
+ 
+   const settle = (payout: Payout, to: PayoutStatus): void => {
+     if (to === 'cancelled') {
+-      const refund = wallets.deposit(payout.walletId, payout.amount);
++      const refund = wallets.deposit(payout.walletId, payout.amount + payout.fee);
+       if (!refund.ok) {
+         throw new Error(`could not refund payout ${payout.id}: ${refund.error.message}`);
+       }
+@@ -70,6 +70,19 @@ export function createPayoutService(deps: PayoutServiceDeps): PayoutService {
+       if (!entry.ok) {
+         throw new Error(`could not record payout ${payout.id}: ${entry.error.message}`);
+       }
++      if (payout.fee > 0) {
++        const feeEntry = ledger.append({
++          account: payout.walletId,
++          direction: 'debit',
++          amount: payout.fee,
++          description: `fee for payout ${payout.id}`,
++        });
++        if (!feeEntry.ok) {
++          throw new Error(
++            `could not record fee for payout ${payout.id}: ${feeEntry.error.message}`,
++          );
++        }
++      }
+     }
+   };
+ 
+@@ -106,7 +119,8 @@ export function createPayoutService(deps: PayoutServiceDeps): PayoutService {
+           requested: valid.value,
+         });
+       }
+-      const reserved = wallets.withdraw(walletId, valid.value);
++      const fee = config.payoutFee;
++      const reserved = wallets.withdraw(walletId, valid.value + fee);
+       if (!reserved.ok) {
+         return reserved;
+       }
+@@ -115,6 +129,7 @@ export function createPayoutService(deps: PayoutServiceDeps): PayoutService {
+         id: nextId(),
+         walletId,
+         amount: valid.value,
++        fee,
+         status: 'pending',
+         requestedAt: now,
+         updatedAt: now,
+diff --git a/src/payouts/status.ts b/src/payouts/status.ts
+index aa2b15b..da5ca24 100644
+--- a/src/payouts/status.ts
++++ b/src/payouts/status.ts
+@@ -16,6 +16,8 @@ export interface Payout {
+   readonly walletId: string;
+   /** Amount in minor units. */
+   readonly amount: number;
++  /** Flat fee charged on top of `amount`, in minor units. */
++  readonly fee: number;
+   readonly status: PayoutStatus;
+   readonly requestedAt: Date;
+   readonly updatedAt: Date;
+diff --git a/test/config.test.ts b/test/config.test.ts
+index 6a97bb8..67acfeb 100644
+--- a/test/config.test.ts
++++ b/test/config.test.ts
+@@ -3,7 +3,12 @@ import { defaultConfig, withOverrides } from '../src/config.js';
+ 
+ describe('config', () => {
+   it('has defaults for every setting', () => {
+-    expect(defaultConfig).toEqual({ defaultPageSize: 20, maxPageSize: 100, minPayoutAmount: 100 });
++    expect(defaultConfig).toEqual({
++      defaultPageSize: 20,
++      maxPageSize: 100,
++      minPayoutAmount: 100,
++      payoutFee: 0,
++    });
+   });
+ 
+   it('applies overrides on top of the defaults', () => {
+diff --git a/test/payouts/service.test.ts b/test/payouts/service.test.ts
+index c5bf3a5..8b24e53 100644
+--- a/test/payouts/service.test.ts
++++ b/test/payouts/service.test.ts
+@@ -39,6 +39,7 @@ describe('payout service', () => {
+         id: 'po_1',
+         walletId: 'w1',
+         amount: 4_000,
++        fee: 0,
+         status: 'pending',
+         requestedAt,
+         updatedAt: requestedAt,
+@@ -55,6 +56,23 @@ describe('payout service', () => {
+     });
+   });
+ 
++  it('reserves and charges the configured fee', () => {
++    const charged = createPayoutService({
++      wallets,
++      ledger,
++      clock,
++      config: withOverrides({ payoutFee: 250 }),
++    });
++    const result = charged.request('w1', 4_000);
++    if (!result.ok) throw new Error(result.error.message);
++    expect(result.value.fee).toBe(250);
++    expect(balance()).toBe(5_750);
++    charged.approve(result.value.id);
++    charged.startProcessing(result.value.id);
++    charged.markPaid(result.value.id);
++    expect(ledger.balance('w1')).toBe(-4_250);
++  });
++
+   it('uses the configured minimum', () => {
+     const strict = createPayoutService({
+       wallets,
+diff --git a/test/payouts/status.test.ts b/test/payouts/status.test.ts
+index 84b371a..856ad44 100644
+--- a/test/payouts/status.test.ts
++++ b/test/payouts/status.test.ts
+@@ -13,6 +13,7 @@ const payout = (status: PayoutStatus): Payout => ({
+   id: 'po_1',
+   walletId: 'w1',
+   amount: 5_000,
++  fee: 0,
+   status,
+   requestedAt: at,
+   updatedAt: at,

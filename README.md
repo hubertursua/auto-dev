@@ -1564,7 +1564,10 @@ skills/auto-dev/
                         (not run directly)
   evals/                evals.json (pipeline evals, with fixtures in files/)
                         and trigger-eval.json (should / shouldn't trigger)
-tests/                  unit tests for the helper scripts, tools/ and the eval fixtures
+bench/                  the benchmark: a headless driver, task sets with hidden tests,
+                        the prototype arms and the baseline results (bench/README.md);
+                        not part of the plugin a run loads
+tests/                  unit tests for the helper scripts, tools/, bench/ and the eval fixtures
   fake_gh/              a fake `gh` that plays back scripted responses
 tools/check-repo.py     checks that the repo's files agree with each other
 tools/check-pr.py       checks a branch name and PR title against the conventions

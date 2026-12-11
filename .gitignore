@@ -16,3 +16,6 @@ __pycache__/
 .claude/worktrees/
 .claude/agent-memory-local/
 CLAUDE.local.md
+
+# benchmark run outputs (bench/README.md)
+bench/runs/

@@ -1,0 +1,130 @@
+diff --git a/README.md b/README.md
+index 3aab39b..1d018e0 100644
+--- a/README.md
++++ b/README.md
+@@ -34,6 +34,15 @@ does no I/O; callers own persistence and transport.
+   `paid` and `cancelled` are terminal: once a payout reaches either, its status
+   never changes again. Disallowed moves return `INVALID_TRANSITION`.
+ 
++- **Business days** are Monday to Friday, by the UTC calendar, except the
++  dates listed in `config.holidays` (`src/calendar.ts`).
++- **Settlement date**: the business day a payout's money is due to arrive,
++  fixed when the payout is requested. A request counts as made on the day it
++  is requested (UTC) if that is a business day and the request comes before
++  the cutoff (`config.settlementCutoffHour`, 15:00 UTC by default). A request
++  at or after the cutoff, or on a day that isn't a business day, counts as
++  made on the next business day. The payout settles on the first business
++  day after the day its request counts as made.
+ - **Expiry windows** (`validateExpiry`) take an `issuedAt` and an `expiresAt`
+   (a `Date` or an ISO 8601 string); `expiresAt` must be after `issuedAt`.
+ - **Configuration** lives in `src/config.ts`: `defaultConfig` plus
+diff --git a/src/calendar.ts b/src/calendar.ts
+new file mode 100644
+index 0000000..d8178b7
+--- /dev/null
++++ b/src/calendar.ts
+@@ -0,0 +1,19 @@
++/** `YYYY-MM-DD` of `date`'s UTC calendar day. */
++export function toIsoDate(date: Date): string {
++  return date.toISOString().slice(0, 10);
++}
++
++/** True when `date`'s UTC day is Monday to Friday and not listed in `holidays` (`YYYY-MM-DD`). */
++export function isBusinessDay(date: Date, holidays: readonly string[] = []): boolean {
++  const weekday = date.getUTCDay();
++  return weekday !== 0 && weekday !== 6 && !holidays.includes(toIsoDate(date));
++}
++
++/** Midnight UTC of the first business day after `date`'s UTC day. */
++export function nextBusinessDay(date: Date, holidays: readonly string[] = []): Date {
++  const next = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
++  do {
++    next.setUTCDate(next.getUTCDate() + 1);
++  } while (!isBusinessDay(next, holidays));
++  return next;
++}
+diff --git a/src/config.ts b/src/config.ts
+index 8961bee..72fcf42 100644
+--- a/src/config.ts
++++ b/src/config.ts
+@@ -6,12 +6,21 @@ export interface Config {
+   readonly maxPageSize: number;
+   /** Smallest payout amount, in minor units, that can be requested. */
+   readonly minPayoutAmount: number;
++  /**
++   * Hour of the day (0–23, UTC) from which a payout request counts as made on
++   * the next business day. See "Settlement date" in the README.
++   */
++  readonly settlementCutoffHour: number;
++  /** Dates (`YYYY-MM-DD`) that are not business days, besides weekends. */
++  readonly holidays: readonly string[];
+ }
+ 
+ export const defaultConfig: Config = Object.freeze({
+   defaultPageSize: 20,
+   maxPageSize: 100,
+   minPayoutAmount: 100,
++  settlementCutoffHour: 15,
++  holidays: Object.freeze([]),
+ });
+ 
+ /** Returns the defaults with `overrides` applied. Neither input is modified. */
+diff --git a/src/index.ts b/src/index.ts
+index 8f56d31..e09fa19 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -16,6 +16,7 @@ export type {
+ export { defaultConfig, withOverrides } from './config.js';
+ export type { Config } from './config.js';
+ 
++export { isBusinessDay, nextBusinessDay, toIsoDate } from './calendar.js';
+ export { systemClock, sequentialIds } from './clock.js';
+ export type { Clock } from './clock.js';
+ 
+diff --git a/test/calendar.test.ts b/test/calendar.test.ts
+new file mode 100644
+index 0000000..6c58db0
+--- /dev/null
++++ b/test/calendar.test.ts
+@@ -0,0 +1,22 @@
++import { describe, expect, it } from 'vitest';
++import { isBusinessDay, nextBusinessDay, toIsoDate } from '../src/calendar.js';
++
++describe('calendar', () => {
++  it('formats the UTC day', () => {
++    expect(toIsoDate(new Date('2025-07-07T23:59:59Z'))).toBe('2025-07-07');
++  });
++
++  it('treats weekends and holidays as non-business days', () => {
++    expect(isBusinessDay(new Date('2025-07-07T12:00:00Z'))).toBe(true); // Monday
++    expect(isBusinessDay(new Date('2025-07-12T12:00:00Z'))).toBe(false); // Saturday
++    expect(isBusinessDay(new Date('2025-07-04T12:00:00Z'), ['2025-07-04'])).toBe(false);
++  });
++
++  it('finds the next business day', () => {
++    expect(toIsoDate(nextBusinessDay(new Date('2025-07-07T18:00:00Z')))).toBe('2025-07-08');
++    expect(toIsoDate(nextBusinessDay(new Date('2025-07-11T09:00:00Z')))).toBe('2025-07-14');
++    expect(toIsoDate(nextBusinessDay(new Date('2025-07-03T09:00:00Z'), ['2025-07-04']))).toBe(
++      '2025-07-07',
++    );
++  });
++});
+diff --git a/test/config.test.ts b/test/config.test.ts
+index 6a97bb8..483c089 100644
+--- a/test/config.test.ts
++++ b/test/config.test.ts
+@@ -3,7 +3,13 @@ import { defaultConfig, withOverrides } from '../src/config.js';
+ 
+ describe('config', () => {
+   it('has defaults for every setting', () => {
+-    expect(defaultConfig).toEqual({ defaultPageSize: 20, maxPageSize: 100, minPayoutAmount: 100 });
++    expect(defaultConfig).toEqual({
++      defaultPageSize: 20,
++      maxPageSize: 100,
++      minPayoutAmount: 100,
++      settlementCutoffHour: 15,
++      holidays: [],
++    });
+   });
+ 
+   it('applies overrides on top of the defaults', () => {

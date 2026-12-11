@@ -1,0 +1,8 @@
+{
+ "set": "real",
+ "issue": 5655,
+ "fix_pr": 5660,
+ "why_hard": "Provider values live on a shared stack pushed on render and popped when the children's promise settles, so an async child that resumes later reads whatever is on top. Fixing it needs each Provider to give its children their own copy of the render store under AsyncLocalStorage (storage.run), copying every context's current values, not a stack tweak. The hidden tests add a case the issue doesn't mention: an async child of a nested Provider and an async sibling under the outer Provider must read Y and X, which breaks fixes that only special-case siblings or restore values by order of resolution.",
+ "fail_to_pass": 2,
+ "hidden_tests": 282
+}

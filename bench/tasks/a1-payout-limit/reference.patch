@@ -1,0 +1,137 @@
+diff --git a/README.md b/README.md
+index 3aab39b..bf76a34 100644
+--- a/README.md
++++ b/README.md
+@@ -31,6 +31,10 @@ does no I/O; callers own persistence and transport.
+   | `paid`       | —                              |
+   | `cancelled`  | —                              |
+ 
++  A wallet's payouts are capped per UTC calendar day when `config.payoutLimit`
++  is set: the payouts it requested that day, other than cancelled ones, plus the
++  new one may not exceed it (`PAYOUT_LIMIT_EXCEEDED`).
++
+   `paid` and `cancelled` are terminal: once a payout reaches either, its status
+   never changes again. Disallowed moves return `INVALID_TRANSITION`.
+ 
+diff --git a/src/config.ts b/src/config.ts
+index 8961bee..749835f 100644
+--- a/src/config.ts
++++ b/src/config.ts
+@@ -6,6 +6,12 @@ export interface Config {
+   readonly maxPageSize: number;
+   /** Smallest payout amount, in minor units, that can be requested. */
+   readonly minPayoutAmount: number;
++  /**
++   * Most a wallet may request in payouts per UTC calendar day, in minor units,
++   * counting every payout requested that day that has not been cancelled.
++   * No limit when unset.
++   */
++  readonly payoutLimit?: number;
+ }
+ 
+ export const defaultConfig: Config = Object.freeze({
+diff --git a/src/errors.ts b/src/errors.ts
+index 380c9ff..adac13d 100644
+--- a/src/errors.ts
++++ b/src/errors.ts
+@@ -48,6 +48,13 @@ export interface BelowMinimumPayoutError extends LibraryError<'BELOW_MINIMUM_PAY
+   readonly requested: number;
+ }
+ 
++export interface PayoutLimitExceededError extends LibraryError<'PAYOUT_LIMIT_EXCEEDED'> {
++  readonly limit: number;
++  /** What the wallet has already requested that day, before this payout. */
++  readonly used: number;
++  readonly requested: number;
++}
++
+ export interface InvalidTransitionError extends LibraryError<'INVALID_TRANSITION'> {
+   readonly from: string;
+   readonly to: string;
+diff --git a/src/index.ts b/src/index.ts
+index 8f56d31..673615a 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -8,6 +8,7 @@ export type {
+   WalletExistsError,
+   PayoutNotFoundError,
+   BelowMinimumPayoutError,
++  PayoutLimitExceededError,
+   InvalidTransitionError,
+   InvalidDateError,
+   InvalidPageError,
+diff --git a/src/payouts/service.ts b/src/payouts/service.ts
+index 1c1d26e..9dccb8a 100644
+--- a/src/payouts/service.ts
++++ b/src/payouts/service.ts
+@@ -7,6 +7,7 @@ import {
+   type InsufficientFundsError,
+   type InvalidAmountError,
+   type InvalidTransitionError,
++  type PayoutLimitExceededError,
+   type PayoutNotFoundError,
+   type Result,
+   type WalletNotFoundError,
+@@ -17,7 +18,11 @@ import type { WalletStore } from '../wallet/wallet.js';
+ import { isTerminal, transition, type Payout, type PayoutStatus } from './status.js';
+ 
+ export type RequestPayoutError =
+-  InvalidAmountError | BelowMinimumPayoutError | WalletNotFoundError | InsufficientFundsError;
++  | InvalidAmountError
++  | BelowMinimumPayoutError
++  | PayoutLimitExceededError
++  | WalletNotFoundError
++  | InsufficientFundsError;
+ 
+ export type UpdatePayoutError = PayoutNotFoundError | InvalidTransitionError;
+ 
+@@ -73,6 +78,23 @@ export function createPayoutService(deps: PayoutServiceDeps): PayoutService {
+     }
+   };
+ 
++  const utcDay = (date: Date): string => date.toISOString().slice(0, 10);
++
++  /** What `walletId` has requested on `day` (UTC), not counting cancelled payouts. */
++  const requestedOn = (walletId: string, day: string): number => {
++    let total = 0;
++    for (const payout of payouts.values()) {
++      if (
++        payout.walletId === walletId &&
++        payout.status !== 'cancelled' &&
++        utcDay(payout.requestedAt) === day
++      ) {
++        total += payout.amount;
++      }
++    }
++    return total;
++  };
++
+   const move = (payoutId: string, to: PayoutStatus): Result<Payout, UpdatePayoutError> => {
+     const current = payouts.get(payoutId);
+     if (current === undefined) {
+@@ -106,11 +128,24 @@ export function createPayoutService(deps: PayoutServiceDeps): PayoutService {
+           requested: valid.value,
+         });
+       }
++      const now = clock();
++      const limit = config.payoutLimit;
++      if (limit !== undefined) {
++        const used = requestedOn(walletId, utcDay(now));
++        if (used + valid.value > limit) {
++          return err({
++            code: 'PAYOUT_LIMIT_EXCEEDED',
++            message: `wallet ${walletId} may request at most ${String(limit)} per day; ${String(used)} already requested, ${String(valid.value)} more requested`,
++            limit,
++            used,
++            requested: valid.value,
++          });
++        }
++      }
+       const reserved = wallets.withdraw(walletId, valid.value);
+       if (!reserved.ok) {
+         return reserved;
+       }
+-      const now = clock();
+       const payout: Payout = Object.freeze({
+         id: nextId(),
+         walletId,

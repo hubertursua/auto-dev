@@ -1,0 +1,49 @@
+diff --git a/src/index.ts b/src/index.ts
+index 8f56d31..1de809d 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -26,6 +26,7 @@ export {
+   listAllowedCategories,
+ } from './records/categories.js';
+ export type { RecordContext } from './records/categories.js';
++export { CSV_COLUMNS, toCsvRow } from './records/export.js';
+ export { createRecordStore } from './records/store.js';
+ export type {
+   Page,
+diff --git a/src/records/export.ts b/src/records/export.ts
+new file mode 100644
+index 0000000..ad72d53
+--- /dev/null
++++ b/src/records/export.ts
+@@ -0,0 +1,31 @@
++import type { PaymentRecord } from './store.js';
++
++/** Column order of {@link toCsvRow}. */
++export const CSV_COLUMNS = [
++  'id',
++  'context',
++  'category',
++  'amount',
++  'currency',
++  'reference',
++  'createdAt',
++] as const;
++
++function escapeField(value: string): string {
++  return /[",\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
++}
++
++/** One CSV line for `record`, with the fields in {@link CSV_COLUMNS} order. */
++export function toCsvRow(record: PaymentRecord): string {
++  return [
++    record.id,
++    record.context,
++    record.category,
++    String(record.amount),
++    record.currency,
++    record.reference,
++    record.createdAt.toISOString(),
++  ]
++    .map(escapeField)
++    .join(',');
++}

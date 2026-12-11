@@ -1,0 +1,127 @@
+diff --git a/src/errors.ts b/src/errors.ts
+index 380c9ff..b274c50 100644
+--- a/src/errors.ts
++++ b/src/errors.ts
+@@ -59,3 +59,8 @@ export interface InvalidPageError extends LibraryError<'INVALID_PAGE'> {
+   readonly page: number;
+   readonly pageSize: number;
+ }
++
++export interface InvalidCategoryError extends LibraryError<'INVALID_CATEGORY'> {
++  readonly context: string;
++  readonly category: string;
++}
+diff --git a/src/index.ts b/src/index.ts
+index 8f56d31..a2d1dcf 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -11,6 +11,7 @@ export type {
+   InvalidTransitionError,
+   InvalidDateError,
+   InvalidPageError,
++  InvalidCategoryError,
+ } from './errors.js';
+ 
+ export { defaultConfig, withOverrides } from './config.js';
+@@ -28,6 +29,7 @@ export {
+ export type { RecordContext } from './records/categories.js';
+ export { createRecordStore } from './records/store.js';
+ export type {
++  ListOptions,
+   Page,
+   PageOptions,
+   PaymentRecord,
+diff --git a/src/records/store.ts b/src/records/store.ts
+index 4cc2a93..ff5f902 100644
+--- a/src/records/store.ts
++++ b/src/records/store.ts
+@@ -1,7 +1,13 @@
+ import { sequentialIds, systemClock, type Clock } from '../clock.js';
+ import { defaultConfig, type Config } from '../config.js';
+-import { err, ok, type InvalidPageError, type Result } from '../errors.js';
+-import { isRecordContext, type RecordContext } from './categories.js';
++import {
++  err,
++  ok,
++  type InvalidCategoryError,
++  type InvalidPageError,
++  type Result,
++} from '../errors.js';
++import { isRecordContext, listAllowedCategories, type RecordContext } from './categories.js';
+ 
+ export interface RecordInput {
+   readonly context: RecordContext;
+@@ -24,6 +30,11 @@ export interface PageOptions {
+   readonly pageSize?: number;
+ }
+ 
++export interface ListOptions extends PageOptions {
++  /** Only records in this category, which must be allowed for the context. */
++  readonly category?: string;
++}
++
+ export interface Page<T> {
+   readonly items: readonly T[];
+   readonly page: number;
+@@ -38,8 +49,8 @@ export interface RecordStore {
+   get(id: string): PaymentRecord | undefined;
+   list(
+     context: RecordContext,
+-    options?: PageOptions,
+-  ): Result<Page<PaymentRecord>, InvalidPageError>;
++    options?: ListOptions,
++  ): Result<Page<PaymentRecord>, InvalidPageError | InvalidCategoryError>;
+ }
+ 
+ export interface RecordStoreOptions {
+@@ -96,7 +107,7 @@ export function createRecordStore(options: RecordStoreOptions = {}): RecordStore
+       return records.get(id);
+     },
+ 
+-    list(context, { page = 1, pageSize = config.defaultPageSize } = {}) {
++    list(context, { page = 1, pageSize = config.defaultPageSize, category } = {}) {
+       if (
+         !Number.isSafeInteger(page) ||
+         page < 1 ||
+@@ -111,7 +122,18 @@ export function createRecordStore(options: RecordStoreOptions = {}): RecordStore
+           pageSize,
+         });
+       }
+-      const matching = [...records.values()].filter((record) => record.context === context);
++      if (category !== undefined && !listAllowedCategories(context).includes(category)) {
++        return err({
++          code: 'INVALID_CATEGORY',
++          message: `category ${category} is not allowed for ${context} records`,
++          context,
++          category,
++        });
++      }
++      const matching = [...records.values()].filter(
++        (record) =>
++          record.context === context && (category === undefined || record.category === category),
++      );
+       const start = (page - 1) * pageSize;
+       return ok({
+         items: matching.slice(start, start + pageSize),
+diff --git a/test/records/store.test.ts b/test/records/store.test.ts
+index 342a97b..b1a2c5b 100644
+--- a/test/records/store.test.ts
++++ b/test/records/store.test.ts
+@@ -136,4 +136,17 @@ describe('list', () => {
+       error: { code: 'INVALID_PAGE', page: 0 },
+     });
+   });
++
++  it('filters by an allowed category and rejects any other', () => {
++    const store = seeded(3);
++    store.createRecord({ ...invoice, category: 'goods', reference: 'INV-G' });
++    expect(store.list('invoice', { category: 'goods' })).toMatchObject({
++      ok: true,
++      value: { total: 1, items: [{ reference: 'INV-G' }] },
++    });
++    expect(store.list('invoice', { category: 'fee' })).toMatchObject({
++      ok: false,
++      error: { code: 'INVALID_CATEGORY', context: 'invoice', category: 'fee' },
++    });
++  });
+ });

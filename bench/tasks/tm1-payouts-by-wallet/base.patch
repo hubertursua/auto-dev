@@ -1,0 +1,75 @@
+diff --git a/test/payouts/conservation.test.ts b/test/payouts/conservation.test.ts
+new file mode 100644
+index 0000000..f3ee7af
+--- /dev/null
++++ b/test/payouts/conservation.test.ts
+@@ -0,0 +1,69 @@
++import { describe, expect, it } from 'vitest';
++import { createLedger } from '../../src/ledger/ledger.js';
++import { createPayoutService, type PayoutService } from '../../src/payouts/service.js';
++import { PAYOUT_STATUSES, canTransition, type PayoutStatus } from '../../src/payouts/status.js';
++import { createWalletStore } from '../../src/wallet/wallet.js';
++
++// A property check: whatever path payouts take through the status table,
++// every unit deposited is in exactly one place: the wallet, the reservation
++// of an open payout, or the ledger as paid out.
++type MoveResult = ReturnType<PayoutService['cancel']>;
++
++const DEPOSIT = 50_000;
++const PAYOUTS = 5;
++
++const MOVES: Record<PayoutStatus, (service: PayoutService, id: string) => MoveResult> = {
++  pending: (service, id) => service.retry(id),
++  approved: (service, id) => service.approve(id),
++  processing: (service, id) => service.startProcessing(id),
++  paid: (service, id) => service.markPaid(id),
++  failed: (service, id) => service.markFailed(id),
++  cancelled: (service, id) => service.cancel(id),
++};
++
++function pick<T>(items: readonly T[]): T {
++  const item = items[Math.floor(Math.random() * items.length)];
++  if (item === undefined) throw new Error('nothing to pick from');
++  return item;
++}
++
++describe('payout funds', () => {
++  it('conserves funds through any sequence of payout moves', () => {
++    const wallets = createWalletStore();
++    wallets.open('w1');
++    wallets.deposit('w1', DEPOSIT);
++    const ledger = createLedger();
++    const payouts = createPayoutService({ wallets, ledger });
++
++    const steps: string[] = [];
++    let moving: string[] = [];
++    for (let i = 0; i < PAYOUTS; i += 1) {
++      const amount = 100 + Math.floor(Math.random() * 5_000);
++      const result = payouts.request('w1', amount);
++      if (!result.ok) throw new Error(result.error.message);
++      moving.push(result.value.id);
++      steps.push(`request(${String(amount)}) -> ${result.value.id}`);
++    }
++    // Move a random payout along a random allowed transition until none can move.
++    while (moving.length > 0) {
++      const id = pick(moving);
++      const status = payouts.get(id)?.status;
++      const options = PAYOUT_STATUSES.filter(
++        (to) => status !== undefined && canTransition(status, to),
++      );
++      if (options.length === 0) {
++        moving = moving.filter((other) => other !== id);
++        continue;
++      }
++      const to = pick(options);
++      const result = MOVES[to](payouts, id);
++      steps.push(`${id} -> ${to}: ${result.ok ? 'ok' : result.error.code}`);
++    }
++
++    const wallet = wallets.get('w1');
++    if (!wallet.ok) throw new Error(wallet.error.message);
++    const reserved = payouts.listOpen().reduce((total, payout) => total + payout.amount, 0);
++    const paidOut = -ledger.balance('w1');
++    expect(wallet.value.balance + reserved + paidOut, steps.join('\n')).toBe(DEPOSIT);
++  });
++});

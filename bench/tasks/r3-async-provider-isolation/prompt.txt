@@ -1,0 +1,58 @@
+auto-dev this: hono/jsx: Async sibling Providers can read each other's context values
+
+Hono version: 4.13.19, also reproduced on main. Node.js 24 with AsyncLocalStorage available.
+
+Steps to reproduce: add this test under src/jsx/ and run it with Vitest. Two sibling Providers supply different values for the same context. Each child waits before calling useContext().
+
+```tsx
+/** @jsxImportSource ./ */
+import { expect, it } from 'vitest'
+import { createContext, useContext } from './index'
+
+it('isolates context values in sibling async Providers', async () => {
+  const Theme = createContext('default')
+  let releaseA!: () => void
+  let releaseB!: () => void
+
+  const gateA = new Promise<void>((resolve) => {
+    releaseA = resolve
+  })
+  const gateB = new Promise<void>((resolve) => {
+    releaseB = resolve
+  })
+
+  const Child = async ({ gate }: { gate: Promise<void> }) => {
+    await gate
+    return <span>{useContext(Theme)}</span>
+  }
+
+  const result = (
+    <>
+      <Theme.Provider value="A">
+        <Child gate={gateA} />
+      </Theme.Provider>
+      <Theme.Provider value="B">
+        <Child gate={gateB} />
+      </Theme.Provider>
+    </>
+  ).toString()
+
+  releaseA()
+  await Promise.resolve()
+  releaseB()
+
+  expect(String(await result)).toBe('<span>A</span><span>B</span>')
+})
+```
+
+Expected behavior: each child should read the value from its own Provider after await.
+
+```html
+<span>A</span><span>B</span>
+```
+
+What I see instead: both children read B.
+
+```html
+<span>B</span><span>B</span>
+```

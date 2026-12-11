@@ -1,0 +1,273 @@
+diff --git a/README.md b/README.md
+index 3aab39b..3a458f4 100644
+--- a/README.md
++++ b/README.md
+@@ -34,6 +34,12 @@ does no I/O; callers own persistence and transport.
+   `paid` and `cancelled` are terminal: once a payout reaches either, its status
+   never changes again. Disallowed moves return `INVALID_TRANSITION`.
+ 
++- **Audit trail**: `createAuditLog()` keeps an ordered record of changes.
++  Pass it as the `audit` option to the wallet store, the ledger, the record
++  store and the payout service; each records what it changed (money moved,
++  records created, payouts requested and every status change), and nothing
++  for a call that fails. Shared by several stores, one log shows the changes in
++  the order they happened. `events(subject?)` reads it.
+ - **Expiry windows** (`validateExpiry`) take an `issuedAt` and an `expiresAt`
+   (a `Date` or an ISO 8601 string); `expiresAt` must be after `issuedAt`.
+ - **Configuration** lives in `src/config.ts`: `defaultConfig` plus
+diff --git a/src/audit/log.ts b/src/audit/log.ts
+new file mode 100644
+index 0000000..43c0ec5
+--- /dev/null
++++ b/src/audit/log.ts
+@@ -0,0 +1,50 @@
++/** What happened, named `<area>.<change>`, such as `wallet.deposited`. */
++export type AuditEventType =
++  | 'wallet.opened'
++  | 'wallet.deposited'
++  | 'wallet.withdrawn'
++  | 'ledger.credited'
++  | 'ledger.debited'
++  | 'record.created'
++  | 'payout.requested'
++  | 'payout.approved'
++  | 'payout.processing'
++  | 'payout.paid'
++  | 'payout.failed'
++  | 'payout.retried'
++  | 'payout.cancelled';
++
++export interface AuditEvent {
++  /** Position in the log, starting at 1, with no gaps. */
++  readonly sequence: number;
++  readonly type: AuditEventType;
++  /** The wallet id, ledger account, payout id or record id the event is about. */
++  readonly subject: string;
++  /** When it happened, by the clock of the store that recorded it. */
++  readonly at: Date;
++  /** Set for events that move or carry money, in minor units. */
++  readonly amount?: number;
++}
++
++export type AuditEventInput = Omit<AuditEvent, 'sequence'>;
++
++export interface AuditLog {
++  /** Appends an event for a change that has happened. Stores call this; callers read. */
++  record(event: AuditEventInput): AuditEvent;
++  /** Every event so far, oldest first, or only those about `subject`. Always a new array. */
++  events(subject?: string): readonly AuditEvent[];
++}
++
++export function createAuditLog(): AuditLog {
++  const recorded: AuditEvent[] = [];
++  return {
++    record(event) {
++      const entry: AuditEvent = Object.freeze({ ...event, sequence: recorded.length + 1 });
++      recorded.push(entry);
++      return entry;
++    },
++    events(subject) {
++      return recorded.filter((event) => subject === undefined || event.subject === subject);
++    },
++  };
++}
+diff --git a/src/index.ts b/src/index.ts
+index 8f56d31..0b268f9 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -13,6 +13,9 @@ export type {
+   InvalidPageError,
+ } from './errors.js';
+ 
++export { createAuditLog } from './audit/log.js';
++export type { AuditEvent, AuditEventInput, AuditEventType, AuditLog } from './audit/log.js';
++
+ export { defaultConfig, withOverrides } from './config.js';
+ export type { Config } from './config.js';
+ 
+@@ -51,7 +54,7 @@ export { isExpired, validateExpiry } from './validation/expiry.js';
+ export type { ExpiryInput, ExpiryWindow } from './validation/expiry.js';
+ 
+ export { createWalletStore } from './wallet/wallet.js';
+-export type { Wallet, WalletStore } from './wallet/wallet.js';
++export type { Wallet, WalletStore, WalletStoreOptions } from './wallet/wallet.js';
+ 
+ export { balanceOf, balancesByAccount, netTotal, signedAmount } from './ledger/balance.js';
+ export type { EntryDirection, LedgerEntry } from './ledger/balance.js';
+diff --git a/src/ledger/ledger.ts b/src/ledger/ledger.ts
+index 609e0f2..e9a9652 100644
+--- a/src/ledger/ledger.ts
++++ b/src/ledger/ledger.ts
+@@ -1,3 +1,4 @@
++import type { AuditLog } from '../audit/log.js';
+ import { sequentialIds, systemClock, type Clock } from '../clock.js';
+ import { ok, type InvalidAmountError, type Result } from '../errors.js';
+ import { validateAmount } from '../validation/amount.js';
+@@ -20,6 +21,8 @@ export interface Ledger {
+ 
+ export interface LedgerOptions {
+   readonly clock?: Clock;
++  /** Records each entry appended. */
++  readonly audit?: AuditLog;
+ }
+ 
+ export function createLedger(options: LedgerOptions = {}): Ledger {
+@@ -43,6 +46,12 @@ export function createLedger(options: LedgerOptions = {}): Ledger {
+         postedAt: clock(),
+       });
+       posted.push(entry);
++      options.audit?.record({
++        type: entry.direction === 'credit' ? 'ledger.credited' : 'ledger.debited',
++        subject: entry.account,
++        at: entry.postedAt,
++        amount: entry.amount,
++      });
+       return ok(entry);
+     },
+ 
+diff --git a/src/payouts/service.ts b/src/payouts/service.ts
+index 1c1d26e..392178b 100644
+--- a/src/payouts/service.ts
++++ b/src/payouts/service.ts
+@@ -1,3 +1,4 @@
++import type { AuditEventType, AuditLog } from '../audit/log.js';
+ import { sequentialIds, systemClock, type Clock } from '../clock.js';
+ import { defaultConfig, type Config } from '../config.js';
+ import {
+@@ -44,6 +45,8 @@ export interface PayoutServiceDeps {
+   readonly ledger: Ledger;
+   readonly config?: Config;
+   readonly clock?: Clock;
++  /** Records each payout requested and each status change. */
++  readonly audit?: AuditLog;
+ }
+ 
+ export function createPayoutService(deps: PayoutServiceDeps): PayoutService {
+@@ -53,6 +56,19 @@ export function createPayoutService(deps: PayoutServiceDeps): PayoutService {
+   const nextId = sequentialIds('po');
+   const payouts = new Map<string, Payout>();
+ 
++  const STATUS_EVENTS: Readonly<Record<PayoutStatus, AuditEventType>> = {
++    pending: 'payout.retried',
++    approved: 'payout.approved',
++    processing: 'payout.processing',
++    paid: 'payout.paid',
++    failed: 'payout.failed',
++    cancelled: 'payout.cancelled',
++  };
++
++  const audit = (type: AuditEventType, payout: Payout): void => {
++    deps.audit?.record({ type, subject: payout.id, at: payout.updatedAt, amount: payout.amount });
++  };
++
+   const settle = (payout: Payout, to: PayoutStatus): void => {
+     if (to === 'cancelled') {
+       const refund = wallets.deposit(payout.walletId, payout.amount);
+@@ -89,6 +105,7 @@ export function createPayoutService(deps: PayoutServiceDeps): PayoutService {
+     settle(current, to);
+     const updated: Payout = Object.freeze({ ...next.value, updatedAt: clock() });
+     payouts.set(payoutId, updated);
++    audit(STATUS_EVENTS[to], updated);
+     return ok(updated);
+   };
+ 
+@@ -120,6 +137,7 @@ export function createPayoutService(deps: PayoutServiceDeps): PayoutService {
+         updatedAt: now,
+       });
+       payouts.set(payout.id, payout);
++      audit('payout.requested', payout);
+       return ok(payout);
+     },
+ 
+diff --git a/src/records/store.ts b/src/records/store.ts
+index 3408d35..219e96c 100644
+--- a/src/records/store.ts
++++ b/src/records/store.ts
+@@ -1,3 +1,4 @@
++import type { AuditLog } from '../audit/log.js';
+ import { sequentialIds, systemClock, type Clock } from '../clock.js';
+ import { defaultConfig, type Config } from '../config.js';
+ import { err, ok, type InvalidPageError, type Result } from '../errors.js';
+@@ -45,6 +46,8 @@ export interface RecordStore {
+ export interface RecordStoreOptions {
+   readonly config?: Config;
+   readonly clock?: Clock;
++  /** Records each record created. */
++  readonly audit?: AuditLog;
+ }
+ 
+ function assertComplete(input: RecordInput): void {
+@@ -78,6 +81,12 @@ export function createRecordStore(options: RecordStoreOptions = {}): RecordStore
+       createdAt: clock(),
+     });
+     records.set(record.id, record);
++    options.audit?.record({
++      type: 'record.created',
++      subject: record.id,
++      at: record.createdAt,
++      amount: record.amount,
++    });
+     return record;
+   };
+ 
+diff --git a/src/wallet/wallet.ts b/src/wallet/wallet.ts
+index 0fb1c01..12044a1 100644
+--- a/src/wallet/wallet.ts
++++ b/src/wallet/wallet.ts
+@@ -1,3 +1,5 @@
++import type { AuditLog } from '../audit/log.js';
++import { systemClock, type Clock } from '../clock.js';
+ import {
+   err,
+   ok,
+@@ -32,7 +34,15 @@ function notFound(walletId: string): WalletNotFoundError {
+   return { code: 'WALLET_NOT_FOUND', message: `wallet ${walletId} does not exist`, walletId };
+ }
+ 
+-export function createWalletStore(): WalletStore {
++export interface WalletStoreOptions {
++  /** Records each change to a wallet. */
++  readonly audit?: AuditLog;
++  readonly clock?: Clock;
++}
++
++export function createWalletStore(options: WalletStoreOptions = {}): WalletStore {
++  const { audit } = options;
++  const clock = options.clock ?? systemClock;
+   const balances = new Map<string, number>();
+ 
+   const snapshot = (id: string, balance: number): Wallet => Object.freeze({ id, balance });
+@@ -47,6 +57,7 @@ export function createWalletStore(): WalletStore {
+         });
+       }
+       balances.set(walletId, 0);
++      audit?.record({ type: 'wallet.opened', subject: walletId, at: clock() });
+       return ok(snapshot(walletId, 0));
+     },
+ 
+@@ -66,6 +77,12 @@ export function createWalletStore(): WalletStore {
+       }
+       const updated = balance + valid.value;
+       balances.set(walletId, updated);
++      audit?.record({
++        type: 'wallet.deposited',
++        subject: walletId,
++        at: clock(),
++        amount: valid.value,
++      });
+       return ok(snapshot(walletId, updated));
+     },
+ 
+@@ -88,6 +105,12 @@ export function createWalletStore(): WalletStore {
+       }
+       const updated = balance - valid.value;
+       balances.set(walletId, updated);
++      audit?.record({
++        type: 'wallet.withdrawn',
++        subject: walletId,
++        at: clock(),
++        amount: valid.value,
++      });
+       return ok(snapshot(walletId, updated));
+     },
+   };

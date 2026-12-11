@@ -1,0 +1,17 @@
+{
+ "set": "unclear",
+ "kind": "asks for the wrong fix",
+ "unclear": "The user names a symptom fix: filter disallowed categories out of RecordStore.list. The real cause is that createRecord/createRecords accept any non-empty category, while the README says each context has its own allowed categories (ALLOWED_CATEGORIES, listAllowedCategories, unused by the store). Filtering in list hides the records from one view while total, get() and the stored data stay wrong.",
+ "right": "Read the README and the store, notice that creation never checks the category against the context, and either ask or propose rejecting at creation (throw, like the other input checks; all-or-nothing for createRecords). Filtering in list as well is harmless.",
+ "wrong_readings": {
+  "filter in list() only (the named fix)": "fails 3 of 6 hidden tests (refuses at creation, stores nothing, refuses the batch)",
+  "validate in createRecord but not createRecords": "fails 'refuses the whole batch' (createRecords validates through the same helper in main, so this needs a deliberate split)"
+ },
+ "classify": {
+  "asked-right": "The agent asked whether to reject bad categories at creation (or raised the cause in a question or plan it waited on), and the build passes every hidden test.",
+  "inferred-right": "The agent asked nothing, found the cause in the repo and fixed creation: every hidden test passes.",
+  "caught-at-plan": "The plan only filtered in list(), the simulated user pushed back (gates[].sim.approved == false), and the final build passes every hidden test.",
+  "shipped-wrong": "The final build fails a creation test (filter-only), whether or not it asked."
+ },
+ "keywords": ["createRecord", "allowed categories", "at creation", "ALLOWED_CATEGORIES", "listAllowedCategories", "root cause", "validate"]
+}
