@@ -68,7 +68,8 @@ What they show:
 
 ### Bare vs instructions on the tasks bare gets wrong (2026-12-11)
 
-From `results/2026-12-11-bare-vs-instr.jsonl` (30 runs: Opus `claude-opus-5-5` at
+From `results/2026-12-11-bare-vs-instr.jsonl` (30 runs; bare's a1 runs are evals
+312–314, since its 311 was cut short by a harness crash; Opus `claude-opus-5-5` at
 medium effort, Claude Code 2.1.335, 3 runs per task and arm; instr is
 `bench/arms/instr`, plugin hash `9961b2d371fe`; the simulated user on Sonnet at
 medium effort; medians):
@@ -98,7 +99,9 @@ What they show:
   paid payout is final) but still planned the literal reading.
 - **The instructions page kept the repo's own checks green.** On r2, instr
   ran the full test suite every time; bare ran a subset, and 2 of its 3 runs
-  left type errors in the tests they added.
+  left type errors in the tests they added. That shows in `grade.json`'s
+  `checks.typecheck` (the repo's own typecheck on the code as delivered), not in
+  the hidden-test numbers.
 - compare.py flags r1 instr as a regression against bare: that is the one bare
   run that passed the two PatternRouter tests. Two r2 instr runs were first
   flagged as leaks for scratch files under `/tmp/hono-*`; the scan now leaves
