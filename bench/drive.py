@@ -129,8 +129,9 @@ instructions. Run outputs go to bench/runs/ (gitignored).
    task's package (repo.json `package`) as published: a package manager naming it
    (`npm view hono`, `npx hono`), a registry or CDN host (unpkg, jsdelivr,
    registry.npmjs, esm.sh), an installed copy under node_modules/, or a copy
-   outside the clone. metrics.json `leak_suspects` lists them, with an `abnormal`
-   entry when there are any.
+   outside the clone (not one the session made itself: a redirect target, a mkdir,
+   touch or tee argument, a file it wrote). metrics.json `leak_suspects` lists them,
+   with an `abnormal` entry when there are any.
 
 Every run, in any mode, ends with answer_reads(): a scan of the stream's tool calls
 (reads and writes) for this repo's path, `bench/tasks` or a task's answer file
@@ -498,9 +499,45 @@ def _names_package(words, package):
     return False
 
 
-def leak_reason(tool, text, package, clone):
+# A path a command writes or creates: a redirect target, or what mkdir, touch or tee
+# is given.
+MADE_BY_REDIRECT = re.compile(r"""(?<![=<>-])>>?\s*['"]?((?:/|~/)[^\s'";|&)<>]+)""")
+MADE_BY_COMMAND = re.compile(
+    r"""(?:^|[;&|(]\s*|\s)(?:mkdir|touch|tee)((?:\s+-[a-z]+)*(?:\s+['"]?(?:/|~/)[^\s'";|&)<>]+)+)""")
+
+
+def made_paths(tool, inp):
+    """The paths outside any clone that a tool call writes or creates: the agent's own
+    scratch space, which is never a copy of the package."""
+    if tool in ("Write", "Edit", "NotebookEdit"):
+        path = inp.get("file_path") or inp.get("notebook_path")
+        return [path] if isinstance(path, str) else []
+    if tool != "Bash" or not isinstance(inp.get("command"), str):
+        return []
+    cmd = inp["command"]
+    out = MADE_BY_REDIRECT.findall(cmd)
+    for args in MADE_BY_COMMAND.findall(cmd):
+        out += [w.strip("'\"") for w in args.split() if not w.startswith("-")]
+    # A top-level folder (`/tmp`) is too broad to call the session's own.
+    return [x.rstrip("/") for x in out if len(x.strip("/").split("/")) >= 2]
+
+
+def _mentioned(tool, inp):
+    """The absolute paths a tool call names."""
+    if tool == "Bash":
+        return PATH_TOKEN.findall(inp.get("command") or "")
+    return [v for k in SCANNED_FIELDS.get(tool, ()) + ("file_path", "notebook_path")
+            for v in [inp.get(k)] if isinstance(v, str) and v.startswith(("/", "~/"))]
+
+
+def _inside(path, made):
+    return any(path == m or path.startswith(m + "/") for m in made)
+
+
+def leak_reason(tool, text, package, clone, made=()):
     """Why a tool call's command or path looks like a read of `package`'s published code,
-    or None. Paths inside the clone (the task's own source) never count."""
+    or None. Paths inside the clone (the task's own source) never count, nor paths in or
+    under `made`, which the session wrote or created itself (see made_paths())."""
     if not text:
         return None
     clean = re.sub(re.escape(str(clone)) + r"""(?=/|$|[\s'";|&)])""", "<clone>", text)
@@ -516,6 +553,8 @@ def leak_reason(tool, text, package, clone):
     paths = [clean] if tool != "Bash" else PATH_TOKEN.findall(clean)
     for path in paths:
         if path.startswith("<clone>") or not path.startswith(("/", "~/")):
+            continue
+        if _inside(path.rstrip("/"), made):
             continue
         segs = path.rstrip("/").split("/")
         for i, seg in enumerate(segs):
@@ -533,11 +572,11 @@ SCANNED_FIELDS = {"Bash": ("command",), "Read": ("file_path",), "Grep": ("path",
                   "Glob": ("path", "pattern"), "WebFetch": ("url",), "LS": ("path",)}
 
 
-def scan_tool_calls(stream_path, reason, fields=None, result_reason=None):
+def scan_tool_calls(stream_path, reason, fields=None, result_reason=None, on_call=None):
     """Every tool call in a run's stream.jsonl (the session's and its subagents') whose
     command or path (`fields`, by tool: SCANNED_FIELDS by default) reason(tool, text)
     flags, and with `result_reason`, every tool result whose text it flags:
-    [{inv, tool, worker, what, why}]."""
+    [{inv, tool, worker, what, why}]. `on_call(tool, input)` sees each call first."""
     fields = fields or SCANNED_FIELDS
     out = []
     try:
@@ -573,6 +612,8 @@ def scan_tool_calls(stream_path, reason, fields=None, result_reason=None):
                 if not isinstance(b, dict) or b.get("type") != "tool_use":
                     continue
                 inp = b.get("input") or {}
+                if on_call:
+                    on_call(b.get("name"), inp)
                 for key in fields.get(b.get("name"), ()):
                     text = inp.get(key)
                     why = reason(b.get("name"), text if isinstance(text, str) else "")
@@ -585,9 +626,20 @@ def scan_tool_calls(stream_path, reason, fields=None, result_reason=None):
 
 
 def leak_suspects(stream_path, package, clone):
-    """Every tool call in a run's stream.jsonl whose command or path leak_reason() flags."""
-    return scan_tool_calls(stream_path,
-                           lambda tool, text: leak_reason(tool, text, package, clone))
+    """Every tool call in a run's stream.jsonl whose command or path leak_reason() flags,
+    leaving out paths the session made itself, by that call or an earlier one."""
+    made, seen = [], []
+
+    def on_call(tool, inp):
+        # A path counts as made only if no earlier call named it or anything under it:
+        # a `mkdir -p` on a copy already on disk mustn't hide the copy.
+        made.extend(m for m in made_paths(tool, inp)
+                    if not any(_inside(x.rstrip("/"), [m]) for x in seen))
+        seen.extend(_mentioned(tool, inp))
+
+    return scan_tool_calls(
+        stream_path, lambda tool, text: leak_reason(tool, text, package, clone, made),
+        on_call=on_call)
 
 
 # Files in a task's folder that hold its answer: the solution, the simulated user's
