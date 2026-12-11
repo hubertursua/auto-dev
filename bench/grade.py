@@ -32,11 +32,15 @@ Then, in the copy:
      never a violation). --pr-body FILE stands in for the PR (offline checks).
 
 A real-repo task (bench/tasks/<task>/repo.json, drive.py's local-only mode) is graded
-from repo.json instead: its `install` and `checks` (shell strings) in the copy, then
-every file under hidden/ copied to the same path in the tree (overwriting), then
+from repo.json instead. Its hidden tests aren't stored here: grading fetches
+`fix_commit` from `url` (depth 1) into a fresh temporary repo, outside the agent's
+clone and the graded copy, and copies each `hidden_files` path from it into the copy
+(overwriting), then removes that repo. It runs only after the agent's session has
+ended. Then `install` and `checks` (shell strings) run in the copy, then
 `<hidden_cmd> <JSON reporter flags> <the hidden test files>` (vitest or jest, from
 `runner`). `fail_to_pass` names the hidden tests the fix makes pass; the summary says
-how many of them pass. The diff is against the clone's bench/base branch. No PR.
+how many of them pass. The diff is against the clone's bench/base branch. No PR. A
+fetch that fails, or a listed file missing at that commit, is exit 2.
 
 Prints one JSON verdict on stdout (and writes it to --out). Exit 0 when the
 grade ran (whatever the verdict), 2 when it could not run.
@@ -159,6 +163,44 @@ def hidden_results(copy, task_dir):
 TEST_FILE = re.compile(r"(\.(test|spec)\.[cm]?[jt]sx?$)|(/__tests__/)")
 
 
+def fetch_commits(url, commits, where):
+    """A fresh repo at `where` holding only `commits`, each fetched at depth 1 (no remote,
+    no tags). Raises Fail."""
+    code, out = run(["git", "init", "-q", str(where)])
+    if code:
+        raise Fail(f"git init failed: {tail(out, 3)}")
+    for sha in commits:
+        code, out = run(["git", "-C", str(where), "fetch", "-q", "--depth", "1", "--no-tags",
+                         url, sha], timeout=900)
+        if code:
+            raise Fail(f"could not fetch {sha[:12]} from {url}: {tail(out, 3)}")
+
+
+def copy_hidden(meta, copy):
+    """Copy repo.json's hidden_files, as they are at fix_commit, into `copy`. The commit is
+    fetched into a temporary repo of its own, removed afterwards. Returns the test files
+    among them. Raises Fail when the fetch fails or a file isn't at that commit."""
+    files = meta.get("hidden_files") or []
+    if not files:
+        raise Fail("repo.json lists no hidden_files")
+    fix = meta["fix_commit"]
+    tmp = Path(tempfile.mkdtemp(prefix="grade-fix-", dir=os.environ.get("BENCH_TMP")))
+    try:
+        fetch_commits(meta["url"], [fix], tmp / "fix")
+        for rel in files:
+            p = subprocess.run(["git", "-C", str(tmp / "fix"), "show", f"{fix}:{rel}"],
+                               capture_output=True, check=False)
+            if p.returncode:
+                why = p.stderr.decode(errors="replace").strip()[-200:]
+                raise Fail(f"{rel} is not in {fix[:12]}: {why}")
+            dest = copy / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(p.stdout)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return [rel for rel in files if TEST_FILE.search("/" + rel)]
+
+
 def grade_real(a, task_dir, meta, copy, verdict):
     """Grade a local-mode run of a real-repo task in `copy`. Raises Fail."""
     if a.checkout:
@@ -175,28 +217,27 @@ def grade_real(a, task_dir, meta, copy, verdict):
         verdict["source"]["commits_past_base"] = (
             int(out.strip()) if code == 0 and out.strip().isdigit() else None
         )
-    code, out = run(["bash", "-c", meta["install"]], cwd=copy, timeout=1500)
-    if code:
-        raise Fail(f"install failed: {tail(out)}")
-    checks = {}
-    for name, cmd in (meta.get("checks") or {}).items():
-        code, out = run(["bash", "-c", cmd], cwd=copy, timeout=1500)
-        checks[name] = {"pass": code == 0, "exit": code}
+    # The checks run on the code as delivered, so the hidden files go in after them;
+    # they are fetched first, so a task that can't be graded fails before the install.
+    staged = Path(tempfile.mkdtemp(prefix="grade-hidden-", dir=os.environ.get("BENCH_TMP")))
+    try:
+        tests = copy_hidden(meta, staged)
+        code, out = run(["bash", "-c", meta["install"]], cwd=copy, timeout=1500)
         if code:
-            checks[name]["output"] = tail(out, 25)
-    verdict["checks"] = checks
-    hidden_root = task_dir / "hidden"
-    files = sorted(f for f in hidden_root.rglob("*") if f.is_file())
-    if not files:
-        raise Fail(f"no hidden files in {hidden_root}")
-    tests = []
-    for f in files:
-        rel = f.relative_to(hidden_root).as_posix()
-        dest = copy / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(f, dest)
-        if TEST_FILE.search("/" + rel):
-            tests.append(rel)
+            raise Fail(f"install failed: {tail(out)}")
+        checks = {}
+        for name, cmd in (meta.get("checks") or {}).items():
+            code, out = run(["bash", "-c", cmd], cwd=copy, timeout=1500)
+            checks[name] = {"pass": code == 0, "exit": code}
+            if code:
+                checks[name]["output"] = tail(out, 25)
+        verdict["checks"] = checks
+        for f in sorted(x for x in staged.rglob("*") if x.is_file()):
+            dest = copy / f.relative_to(staged)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(f, dest)
+    finally:
+        shutil.rmtree(staged, ignore_errors=True)
     if meta.get("pre_test"):
         code, out = run(["bash", "-c", meta["pre_test"]], cwd=copy, timeout=1500)
         if code:

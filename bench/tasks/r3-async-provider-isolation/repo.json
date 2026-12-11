@@ -4,6 +4,7 @@
  "fix_commit": "24f5adac3a4713e8898839f68b0ac88e3d450f3e",
  "issue": 5655,
  "fix_pr": 5660,
+ "package": "hono",
  "license": "MIT",
  "install": "npx -y pnpm@12.6.0 install --frozen-lockfile",
  "checks": {
@@ -12,6 +13,9 @@
   "test": "rm -rf dist && npx vp pack && cp ./package.cjs.json ./dist/cjs/package.json && cp ./package.cjs.json ./dist/types/package.json && npx vp test --run"
  },
  "runner": "vitest",
+ "hidden_files": [
+  "src/jsx/index.test.tsx"
+ ],
  "hidden_cmd": "npx vitest run --project main --coverage.enabled=false",
  "fail_to_pass": [
   "Context async component isolates the values of sibling Providers",

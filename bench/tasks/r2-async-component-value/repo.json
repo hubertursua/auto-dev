@@ -4,6 +4,7 @@
  "fix_commit": "6e8fbe186665d48a59c9aafc5e065925a168a37b",
  "issue": 5575,
  "fix_pr": 5594,
+ "package": "hono",
  "license": "MIT",
  "install": "npx -y pnpm@12.6.0 install --frozen-lockfile",
  "checks": {
@@ -12,6 +13,11 @@
   "test": "rm -rf dist && npx vp pack && cp ./package.cjs.json ./dist/cjs/package.json && cp ./package.cjs.json ./dist/types/package.json && npx vp test --run"
  },
  "runner": "vitest",
+ "hidden_files": [
+  "src/helper/html/index.test.ts",
+  "src/jsx/index.test.tsx",
+  "src/jsx/streaming.test.tsx"
+ ],
  "hidden_cmd": "npx vitest run --project main --coverage.enabled=false",
  "fail_to_pass": [
   "render to string Component returning null, sync and async",

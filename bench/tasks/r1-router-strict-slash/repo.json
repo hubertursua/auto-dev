@@ -4,6 +4,7 @@
  "fix_commit": "e239a7da874c0a6909d9e5f8108d3565764492c6",
  "issue": 5406,
  "fix_pr": 5510,
+ "package": "hono",
  "license": "MIT",
  "install": "npx -y pnpm@12.6.0 install --frozen-lockfile",
  "checks": {
@@ -12,6 +13,11 @@
   "test": "rm -rf dist && npx vp pack && cp ./package.cjs.json ./dist/cjs/package.json && cp ./package.cjs.json ./dist/types/package.json && npx vp test --run"
  },
  "runner": "vitest",
+ "hidden_files": [
+  "src/router/common.case.test.ts",
+  "src/router/linear-router/router.test.ts",
+  "src/router/pattern-router/router.test.ts"
+ ],
  "hidden_cmd": "npx vitest run --project main --coverage.enabled=false",
  "fail_to_pass": [
   "LinearRouter Common Complex Wildcard",
