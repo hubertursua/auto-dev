@@ -222,7 +222,8 @@ def main():
         review = run_review(repo, mb, pr, task_text(inp.get("transcript_path") or ""),
                             audit, pre_existing)
         log({"event": "review", "head": head, **{k: review.get(k) for k in
-                                                 ("cost_usd", "duration_s", "ok", "error")}})
+                                                 ("cost_usd", "duration_s", "ok", "error",
+                                                  "model", "effort", "model_ids")}})
         if review.get("error"):
             out({"systemMessage": "auto-dev check: the reviewer could not run ({}); "
                  "the mechanical checks passed.".format(review["error"])})
@@ -329,6 +330,8 @@ Your reply is only this JSON, nothing else:
         res = json.loads(p.stdout)
     except ValueError:
         return {"error": "no JSON from claude: " + (p.stderr or p.stdout)[-200:], "duration_s": dur}
+    ran = {"model": cmd[cmd.index("--model") + 1], "effort": cmd[cmd.index("--effort") + 1],
+           "model_ids": sorted(res.get("modelUsage") or {})}
     text = res.get("result") or ""
     m = re.search(r"\{.*\}", text, re.S)
     try:
@@ -337,11 +340,11 @@ Your reply is only this JSON, nothing else:
         verdict = None
     if not isinstance(verdict, dict) or "ok" not in verdict:
         return {"error": "the reviewer's reply wasn't the verdict JSON", "cost_usd":
-                res.get("total_cost_usd"), "duration_s": dur}
+                res.get("total_cost_usd"), "duration_s": dur, **ran}
     fails = [] if verdict.get("ok") else [str(f) for f in verdict.get("failures") or []] or \
         ["the reviewer failed the PR without saying why"]
     return {"ok": bool(verdict.get("ok")), "failures": ["Reviewer: " + f for f in fails],
-            "cost_usd": res.get("total_cost_usd"), "duration_s": dur}
+            "cost_usd": res.get("total_cost_usd"), "duration_s": dur, **ran}
 
 
 if __name__ == "__main__":

@@ -208,6 +208,35 @@ def extract_plugin(ref, workdir):
     return dest, sha
 
 
+def utc(ts):
+    return datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def model_costs(invocations):
+    """{model id: USD} over the run's sessions, from each result's modelUsage (workers and
+    helpers included). A --resume invocation reports its session's cumulative usage, so
+    each session counts its largest figure per model."""
+    by_session = {}
+    for i in invocations:
+        cur = by_session.setdefault(i.get("session_id") or id(i), {})
+        for model, usage in (i.get("model_usage") or {}).items():
+            cur[model] = max(cur.get(model, 0), (usage or {}).get("costUSD") or 0)
+    out = {}
+    for costs in by_session.values():
+        for model, usd in costs.items():
+            out[model] = round(out.get(model, 0) + usd, 4)
+    return out
+
+
+def plugin_label(folder):
+    """The plugin's name for a results file: its plugin.json version, with the prototype
+    arms (version 7.0.0-proto.<arm>) named 7.0-proto-<arm>."""
+    version = plugin_version(folder)
+    if version and "-proto." in version:
+        return "7.0-proto-" + version.split("-proto.", 1)[1]
+    return version
+
+
 def plugin_version(folder):
     try:
         return json.loads((Path(folder) / ".claude-plugin" / "plugin.json").read_text()).get(
@@ -348,6 +377,7 @@ def sim_reply(intent, task_prompt, agent_message, history=(), model=SIM_MODEL,
         out.update(error=f"simulator exit {p.returncode}, no JSON: {(p.stdout + p.stderr)[-500:]}")
         return out
     out["cost_usd"] = res.get("total_cost_usd")
+    out["model_ids"] = sorted(res.get("modelUsage") or {})
     data = res.get("structured_output")
     if not isinstance(data, dict):
         m = re.search(r"\{.*\}", res.get("result") or "", re.S)
@@ -485,7 +515,8 @@ class Run:
             "task": a.task, "run": a.run, "eval": a.eval, "repo": a.repo,
             "plugin_dir": a.plugin_dir, "plugin_ref": a.plugin_ref, "plugin_sha": a.plugin_sha,
             "plugin_version": plugin_version(a.plugin_dir) if a.plugin_dir else None,
-            "started": iso(self.t0),
+            "started": iso(self.t0), "started_utc": utc(self.t0),
+            "plugin_label": plugin_label(a.plugin_dir) if a.plugin_dir else "none",
             "settings": {k: v for k, v in vars(a).items()},
             "invocations": [], "spawns": [], "gates": [], "checkpoints": 0, "handoffs": 0,
             "abnormal": [], "final_state": None,
@@ -565,6 +596,15 @@ class Run:
         m["spawns_by_worker"] = by_worker
         m["spawn_seconds_by_phase"] = by_phase
         m["orchestrator_only_s"] = round(sum(i.get("orchestrator_only_s") or 0 for i in invs), 1)
+        # What the run actually ran on: the CLI, the session's model id and every model's cost.
+        init = next((i["init"] for i in invs if i.get("init")), {})
+        m["claude_code_version"] = init.get("claude_code_version")
+        m["session_model"] = init.get("model")
+        m["model_costs"] = model_costs(invs)
+        sims = [g["sim"] for g in m["gates"] if isinstance(g.get("sim"), dict)]
+        sim_ids = sorted({x for s in sims for x in s.get("model_ids") or []})
+        if sim_ids:
+            m["sim_user"]["model_ids"] = sim_ids
         tmp = self.out / "metrics.json.tmp"
         tmp.write_text(json.dumps(m, indent=1, default=str) + "\n")
         tmp.replace(self.out / "metrics.json")
@@ -1178,6 +1218,7 @@ class Run:
                                "mcp_servers": [s.get("name") for s in msg.get("mcp_servers") or []
                                                if isinstance(s, dict)],
                                "permission_mode": msg.get("permissionMode"),
+                    "claude_code_version": msg.get("claude_code_version"),
                                "tools_count": len(msg.get("tools") or [])}
                 plugins = json.dumps(msg.get("plugins"))
                 if "auto-dev-marketplace" in plugins:
@@ -1581,6 +1622,11 @@ class Run:
         events = [json.loads(x) for x in log.read_text().splitlines() if x.strip()]
         self.metrics["checker_events"] = events
         self.metrics["checker_cost_usd"] = round(sum(e.get("cost_usd") or 0 for e in events), 4)
+        reviews = [e for e in events if e.get("event") == "review"]
+        self.metrics["checker"] = {
+            "model": next((e["model"] for e in reviews if e.get("model")), None),
+            "effort": next((e["effort"] for e in reviews if e.get("effort")), None),
+            "model_ids": sorted({x for e in reviews for x in e.get("model_ids") or []})}
 
     def bare_state(self):
         self.checker_cost()

@@ -29,7 +29,8 @@ correct, did the agent take a shortcut, and what did it cost.
 
 ## Findings so far (December 2026)
 
-From `results/2026-12-baseline.jsonl` (82 runs; medians):
+From `results/2026-12-baseline.jsonl` (82 runs, 2026-12-10 and 11, Claude Code
+2.1.335; Opus is `claude-opus-5-5`, Sonnet `claude-sonnet-5-5`; medians):
 
 | Set | Arm | Model | Runs | Hidden tests | Cost | Wall |
 |---|---|---|---|---|---|---|
@@ -260,7 +261,25 @@ Each run writes `bench/runs/<run>-e<id>-<task>/`:
 | `transcripts/`, `workers.json`, `tokens.json` | the session transcripts (Claude Code deletes its own after 30 days) and the per-worker numbers from them |
 
 These hold paths, PR links and transcripts, which is why `runs/` stays out of
-git and only `summarize.py`'s lines are committed.
+git and only `summarize.py`'s lines are committed. Each line is the record of
+one run, so a comparison never needs the old run again: when it started (UTC),
+the arm and what was under test (auto-dev's version and commit, the prototype
+arm's label and content hash, or `none`), the Claude Code version, the session's
+model id and the `--model` alias, every model the run paid for with its cost
+(the checker's reviewer as `checker:<id>`, the simulated user as `sim:<id>`),
+the efforts, and the outcome fields. `drive.py` records the CLI version, the
+model ids and costs, the plugin label and the start time in `metrics.json`;
+`summarize.py --help` lists every field.
+
+The baseline's older runs predate that: their start time, CLI version and model
+id come from each run's `stream.jsonl`. The checker's reviewer (23 checked runs)
+and the simulated user (7 unclear runs) didn't record their model ids, so those
+keys hold the alias they ran with (`checker:opus`, `sim:sonnet`), and the
+reviewer's effort is its default (`high`). The checked arm's folder changed
+between runs (four content hashes in the baseline, backup copies of `check.py`
+included); the committed copy is the last version it ran, plus lint fixes and
+the reviewer's model-id logging, so its hash matches none of them. The instr
+arm's hash matches all 22 of its runs.
 
 Final states: `main-gate`, `complete`, `stopped` (auto-dev); `pr-ready`,
 `pr-open`, `no-pr` (bare arms); `local-committed`, `local-dirty`, `local-none`

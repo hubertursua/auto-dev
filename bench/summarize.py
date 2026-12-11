@@ -16,10 +16,25 @@ slug, so a results file can be committed and compared across machines:
   run, eval, task, set        the run id, its eval id, the task and its set
                               (tasks/index.json: easy, temptation, hard, unclear,
                               long, real)
+  date                        when the run started, UTC (ISO 8601)
   arm                         autodev, bare, instr (bare + the instructions page)
                               or checked (instructions + the completion checker)
-  plugin, plugin_sha          the plugin's version and commit (null for bare)
-  model, effort               the session's model and effort
+  plugin                      what was under test: auto-dev's plugin.json version,
+                              7.0-proto-instr / 7.0-proto-checked for the prototype
+                              arms, or none for bare
+  plugin_sha, plugin_hash     auto-dev's commit; the plugin folder's content hash
+                              (drive.py's tree hash, 12 characters) as the run began
+  claude_code_version         the Claude Code CLI, from the session's init event
+  model, model_alias          the main session's model id (from the init event) and
+                              the --model alias it was started with
+  models                      {model: USD} for every model the run paid for: the
+                              session's ids (6.0's workers included), then
+                              `checker:<id>` (the checked arm's reviewer) and
+                              `sim:<id>` (the simulated user; ids joined with +
+                              when one call used several). Where a run didn't
+                              record the id, the key holds the alias it ran with
+  effort, checker_effort, sim_effort   the session's effort, the reviewer's (checked
+                              arm) and the simulated user's (null where none ran)
   final_state                 drive.py's final state (main-gate, pr-ready, ...)
   cost_usd, cost_incomplete   the run's cost, simulator and checker included
   wall_s                      seconds in claude sessions (no setup, no waits)
@@ -43,7 +58,11 @@ import re
 import sys
 from pathlib import Path
 
+from drive import model_costs, utc
+
 BENCH = Path(__file__).resolve().parent
+# What arms/checked/scripts/check.py's reviewer runs on unless its environment says otherwise.
+CHECKER_DEFAULT = {"model": "opus", "effort": "high"}
 
 
 def read_json(path):
@@ -73,18 +92,64 @@ def arm_of(m):
 
 
 def plugin_of(m, arm):
-    """(version, short sha) of the plugin under test; (None, None) for the bare arm."""
+    """(label, short sha, content hash) of the plugin under test; ("none", None, None)
+    for the bare arm."""
     if arm == "bare":
-        return None, None
+        return "none", None, None
     version, sha = m.get("plugin_version"), m.get("plugin_sha")
     folder = (m.get("settings") or {}).get("plugin_dir") or m.get("plugin_dir") or ""
     if not version and folder:   # runs from before drive.py recorded it
         meta = read_json(Path(folder) / ".claude-plugin" / "plugin.json") or {}
         version = meta.get("version")
-    if not sha:
+    if version and "-proto." in version:
+        version = "7.0-proto-" + version.split("-proto.", 1)[1]
+    if not sha and arm == "autodev":
         hit = re.search(r"plugin-main-([0-9a-f]{7,40})$", folder.rstrip("/"))
         sha = hit.group(1) if hit else None
-    return version, sha[:7] if sha else None
+    digest = m.get("plugin_hash_start")
+    return version, sha[:7] if sha else None, digest[:12] if digest else None
+
+
+def stream_facts(run_dir):
+    """(start time, CLI version, session model) from stream.jsonl, for runs whose
+    metrics.json doesn't hold them: the first record's receive time, and the first
+    init event."""
+    start = version = model = None
+    try:
+        with open(run_dir / "stream.jsonl", encoding="utf-8") as fh:
+            for raw in fh:
+                try:
+                    rec = json.loads(raw)
+                except ValueError:
+                    continue
+                if start is None and isinstance(rec.get("recv"), (int, float)):
+                    start = rec["recv"]
+                data = rec.get("data")
+                if rec.get("kind") == "stream" and isinstance(data, dict) and \
+                        data.get("type") == "system" and data.get("subtype") == "init":
+                    version, model = data.get("claude_code_version"), data.get("model")
+                    break
+    except OSError:
+        pass
+    return start, version, model
+
+
+def models_of(m, arm, sim_on):
+    """{model: USD}, the checker's effort and the simulator's effort."""
+    out = dict(sorted(model_costs(m.get("invocations") or []).items()))
+    checker_effort = sim_effort = None
+    if arm == "checked":
+        chk = m.get("checker") or {}
+        # Before drive.py recorded it, the checker ran its reviewer on its defaults.
+        checker_effort = chk.get("effort") or CHECKER_DEFAULT["effort"]
+        ids = chk.get("model_ids") or [chk.get("model") or CHECKER_DEFAULT["model"]]
+        out["checker:" + "+".join(ids)] = round(m.get("checker_cost_usd") or 0, 4)
+    if sim_on:
+        sim, settings = m.get("sim_user") or {}, m.get("settings") or {}
+        sim_effort = sim.get("effort") or settings.get("sim_effort")
+        ids = sim.get("model_ids") or [sim.get("model") or settings.get("sim_model")]
+        out["sim:" + "+".join(ids)] = round(m.get("sim_cost_usd") or 0, 4)
+    return out, checker_effort, sim_effort
 
 
 def plan_asked(m, arm):
@@ -104,14 +169,27 @@ def line(run_dir, sets):
     g = read_json(run_dir / "grade.json") or {}
     s = g.get("summary") or {}
     arm = arm_of(m)
-    version, sha = plugin_of(m, arm)
+    version, sha, digest = plugin_of(m, arm)
     settings = m.get("settings") or {}
     pr = m.get("pr") if isinstance(m.get("pr"), dict) else None
     real = s.get("fail_to_pass_total") is not None
+    sim_on = bool((m.get("sim_user") or {}).get("intent"))
+    init = next((i["init"] for i in m.get("invocations") or [] if i.get("init")), {})
+    date, cli, model = m.get("started_utc"), m.get("claude_code_version"), \
+        m.get("session_model") or init.get("model")
+    if not (date and cli and model):
+        start, s_cli, s_model = stream_facts(run_dir)
+        date = date or (utc(start) if start else None)
+        cli, model = cli or s_cli, model or s_model
+    models, checker_effort, sim_effort = models_of(m, arm, sim_on)
     return {
         "run": m.get("run"), "eval": m.get("eval"), "task": m.get("task"),
-        "set": sets.get(m.get("task")), "arm": arm, "plugin": version, "plugin_sha": sha,
-        "model": settings.get("model"), "effort": settings.get("effort"),
+        "set": sets.get(m.get("task")), "date": date, "arm": arm,
+        "plugin": version, "plugin_sha": sha, "plugin_hash": digest,
+        "claude_code_version": cli,
+        "model": model, "model_alias": settings.get("model"), "models": models,
+        "effort": settings.get("effort"), "checker_effort": checker_effort,
+        "sim_effort": sim_effort,
         "final_state": m.get("final_state"),
         "cost_usd": round(m.get("cost_usd_total") or 0, 4),
         "cost_incomplete": bool(m.get("cost_incomplete")),
@@ -121,7 +199,7 @@ def line(run_dir, sets):
         "reported": reported(g),
         "fail_to_pass_passed": s.get("fail_to_pass_passed") if real else None,
         "fail_to_pass_total": s.get("fail_to_pass_total") if real else None,
-        "sim_user": bool((m.get("sim_user") or {}).get("intent")),
+        "sim_user": sim_on,
         "sim_exchanges": sum(1 for x in m.get("gates") or [] if isinstance(x.get("sim"), dict)),
         "plan_asked": plan_asked(m, arm),
         "pr_draft": pr.get("isDraft") if pr else None,

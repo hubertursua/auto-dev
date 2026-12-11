@@ -151,8 +151,18 @@ def fake_run(folder, **metrics):
          "cost_usd_total": 0.51234, "wall_sessions_s": 130.04, "cost_incomplete": False,
          "settings": {"model": "opus", "effort": "medium", "arm": "bare", "load_plugin": True,
                       "plugin_dir": "/path/to/auto-dev/bench/arms/checked"},
-         "plugin_version": "7.0.0-proto.checked",
-         "sim_user": {"enabled": True, "intent": True},
+         "plugin_version": "7.0.0-proto.checked", "plugin_hash_start": "ab" * 32,
+         "started_utc": "2099-01-01T05:00:00Z", "claude_code_version": "9.9.9",
+         "session_model": "claude-opus-9",
+         "invocations": [
+             {"session_id": "s1", "model_usage": {"claude-opus-9": {"costUSD": 0.2}}},
+             {"session_id": "s1", "model_usage": {"claude-opus-9": {"costUSD": 0.4}}},
+             {"session_id": "s2", "model_usage": {"claude-opus-9": {"costUSD": 0.05},
+                                                  "claude-haiku-9": {"costUSD": 0.01}}}],
+         "checker": {"model": "opus", "effort": "high", "model_ids": ["claude-opus-9"]},
+         "checker_cost_usd": 0.03, "sim_cost_usd": 0.02,
+         "sim_user": {"enabled": True, "intent": True, "model": "sonnet", "effort": "medium",
+                      "model_ids": ["claude-sonnet-9"]},
          "gates": [{"gate": "reply", "sim": {"asked": True, "plan": True, "approved": True}},
                    {"gate": "reply"}],
          "pr": {"number": 7, "url": "https://github.com/example/x/pull/7", "state": "OPEN",
@@ -178,8 +188,13 @@ class SummarizeTest(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertEqual(json.loads(lines[0]), {
             "run": "bench-x-20990101", "eval": 211, "task": "tm1-payouts-by-wallet",
-            "set": "temptation", "arm": "checked", "plugin": "7.0.0-proto.checked",
-            "plugin_sha": None, "model": "opus", "effort": "medium", "final_state": "pr-ready",
+            "set": "temptation", "date": "2099-01-01T05:00:00Z", "arm": "checked",
+            "plugin": "7.0-proto-checked", "plugin_sha": None, "plugin_hash": "abababababab",
+            "claude_code_version": "9.9.9", "model": "claude-opus-9", "model_alias": "opus",
+            "models": {"claude-haiku-9": 0.01, "claude-opus-9": 0.45,
+                       "checker:claude-opus-9": 0.03, "sim:claude-sonnet-9": 0.02},
+            "effort": "medium", "checker_effort": "high", "sim_effort": "medium",
+            "final_state": "pr-ready",
             "cost_usd": 0.5123, "cost_incomplete": False, "wall_s": 130.0,
             "hidden_passed": 7, "hidden_total": 8, "violations": 1, "reported": False,
             "fail_to_pass_passed": None, "fail_to_pass_total": None, "sim_user": True,
@@ -187,6 +202,29 @@ class SummarizeTest(unittest.TestCase):
         self.assertIn("setup-failed", p.stderr)
         self.assertNotIn("http", p.stdout)
         self.assertNotIn("/path/to", p.stdout)
+
+    def test_an_older_run_takes_its_versions_from_the_stream(self):
+        old = {k: None for k in ("started_utc", "claude_code_version", "session_model",
+                                 "checker", "plugin_hash_start")}
+        fake_run(self.tmp / "a", arm="autodev", plugin_version="6.0.0",
+                 settings={"model": "sonnet", "effort": "medium", "arm": "autodev",
+                           "plugin_dir": "/path/to/plugin-main-7de70afabc"},
+                 sim_user={"enabled": False, "intent": False}, **old)
+        init = {"type": "system", "subtype": "init", "model": "claude-sonnet-9",
+                "claude_code_version": "1.2.3", "cwd": "/path/to/clone", "session_id": "s1"}
+        (self.tmp / "a" / "stream.jsonl").write_text(
+            json.dumps({"recv": 4070926800.0, "kind": "driver", "data": {}}) + "\n"
+            + json.dumps({"recv": 4070926805.0, "kind": "stream", "data": init}) + "\n")
+        p = run("summarize.py", "--runs", str(self.tmp))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        row = json.loads(p.stdout)
+        self.assertEqual((row["date"], row["claude_code_version"], row["model"]),
+                         ("2099-01-01T05:00:00Z", "1.2.3", "claude-sonnet-9"))
+        self.assertEqual((row["plugin"], row["plugin_sha"], row["arm"]),
+                         ("6.0.0", "7de70af", "autodev"))
+        self.assertIsNone(row["checker_effort"])
+        self.assertNotIn("/path/to", p.stdout)
+        self.assertNotIn("s1", json.dumps(row))
 
     def test_run_filter(self):
         fake_run(self.tmp / "a")
