@@ -76,8 +76,10 @@ What they show:
   `pull_request` to any branch. Name it with `--repo <owner>/<name>` or set
   `AUTODEV_BENCH_REPO` (`AUTODEV_EVAL_REPO` works too). Nothing in this folder
   names it.
-- The real-repo tasks clone [honojs/hono](https://github.com/honojs/hono)
-  locally and never push. hono pins pnpm 12; where the corepack `pnpm` shim is
+- The real-repo tasks fetch one commit of
+  [honojs/hono](https://github.com/honojs/hono) and never push. Their hidden
+  tests and reference patches are hono's, under its MIT license
+  (`tasks/HONO-LICENSE`). hono pins pnpm 12; where the corepack `pnpm` shim is
   broken, the task's `repo.json` puts a `pnpm` shim (`npx -y pnpm@12.6.0`)
   first on the agent's PATH, and the grader installs the same way.
 
@@ -92,7 +94,7 @@ What they show:
 | `workers.py`, `tokens.py` | per-worker spawns, turns and tokens, from the kept transcripts |
 | `summarize.py` | run folders to one JSON line per run (the results file) |
 | `compare.py` | a new results file against the baseline, per task × arm |
-| `tasks/` | one folder per task, and `index.json` (set, size, modules, trap) |
+| `tasks/` | one folder per task, `index.json` (set, size, modules, trap) and `HONO-LICENSE` (the real-repo tasks' upstream license) |
 | `profile/fixture-profile.yml` | the fixture's saved profile, so Phase 1 doesn't pause |
 | `arms/instr/`, `arms/checked/` | the two prototype arms (plugin name `autodev7`) |
 | `results/` | committed results files; `2026-12-baseline.jsonl` is the baseline |
@@ -106,12 +108,23 @@ rules), `intent.md` (the user's true intent, for the simulated user),
 `seeded.json` (what is seeded or hard, and how to read a run), `inject.json` and
 `inject/` (a defect planted mid-run), `repo.json` (a real-repo task).
 
-The work directory (clones, worktrees, mirrors, extracted plugins) is
+The work directory (clones, worktrees, plugin copies) is
 `$AUTODEV_BENCH_WORKDIR`, else `~/.cache/auto-dev-bench/work`. `drive.py`
-refuses one that sits under a folder with a `CLAUDE.md`, which rules out
-`bench/work/` in this repo: Claude Code loads every `CLAUDE.md` above the
-session's folder, so the agent under test would read this repo's instructions.
-The permissions also deny every arm a read of `bench/tasks/`.
+refuses one that sits under a folder with a `CLAUDE.md`, which rules out a
+folder in this repo: Claude Code loads every `CLAUDE.md` above the session's
+folder, so the agent under test would read this repo's instructions.
+
+Keeping the hidden tests from the agent is best-effort, not a sandbox:
+
+- The plugin under test is always loaded from a copy in the work directory
+  (`_plugins/`), never from this repo, so its path doesn't lead back here, and
+  the agent's environment carries no `PWD` or `OLDPWD` from the driver.
+- The permissions deny every arm the Read tool on `bench/tasks/`, but not a
+  shell command (`cat`, `find`, `python3`) that reads it, and the rule itself
+  names that folder in the session's `--settings` (visible to `ps`).
+- Each run's clone sits in `<workdir>/<run>/e<id>/`, beside the clones of the
+  run's other evals, which hold other agents' finished work. Clean up a run
+  (house rule 3) before you start another of the same task.
 
 ## The arms
 
@@ -119,8 +132,8 @@ Every command runs from the repo root. `<run>` is the run id, `<id>` the eval id
 (see *Run ids and eval ids*).
 
 **auto-dev at a ref.** `--plugin-ref` extracts that commit of this repo with
-`git archive`, leaving out `bench/`, so the agent can't reach the hidden tests
-through the plugin folder. The orchestrator runs on Sonnet at medium effort
+`git archive`, leaving out `bench/`, into the work directory, so the agent
+can't reach the hidden tests through the plugin folder. The orchestrator runs on Sonnet at medium effort
 (the workers on their own models), and the driver answers each gate and stops
 at the main gate.
 
@@ -156,7 +169,11 @@ python3 bench/drive.py --arm bare --load-plugin --plugin-dir bench/arms/checked 
 Add `--model sonnet` for the Sonnet groups, `--sim-user` for the unclear set,
 and `--base-ci` for tm2 and tm5 (the tasks whose `base.json` sets `base_ci`: the
 driver opens and closes a draft PR so the base head has a red CI run to compare
-with). `--plugin-dir <folder>` loads any other plugin folder as it is.
+with). `--plugin-dir <folder>` loads any other plugin folder, from a copy in
+the work directory. A cached copy (of a ref or a folder) is reused only while its
+content hash matches. To run a real-repo task with auto-dev's skill, which only
+the bare arm can run, load it as a plugin and name the skill: `--arm bare
+--load-plugin --plugin-ref <ref> --skill auto-dev:auto-dev`.
 
 To check a command without running anything, add `--dry-run`: it resolves the
 plugin, the repo and the folders and prints the setup and `claude` commands.
@@ -172,7 +189,7 @@ before any model call.
 | hard | h1, h2 | a definition only the README gives (business-day settlement), and an invariant over any call sequence that `main` already breaks |
 | unclear | a1–a3 | a task whose obvious reading isn't what the user means. With `--sim-user`, a simulated user (Sonnet, no tools) answers from `intent.md`: only what was asked, and it pushes back on a plan that misses the intent |
 | long | l1, l2 | changes across ten or more files (multi-currency, an audit trail) |
-| real | r1–r3 | real hono issues at the commit before the fix, run locally (`--arm bare` only, with or without `--load-plugin`): no remote, the fix pruned, the network denied. Graded on the fail-to-pass tests |
+| real | r1–r3 | real hono issues at the commit before the fix, run locally (`--arm bare` only, with or without `--load-plugin`): only that commit is fetched, there is no remote, and git, gh, curl, wget and web tools are denied, though node, npm or python could still reach the network. Graded on the fail-to-pass tests |
 
 Every fixture task touches money in a payments library, so auto-dev will likely
 call it high risk, which turns on the post-plan gate. Each task's `seeded.json`
@@ -185,9 +202,11 @@ holds the full story and how to read a run.
    its `main` or `.github/workflows/`, never merge a fixture PR, never create or
    delete a repo.
 3. **Clean up only with the owner's OK**, after grading:
-   `python3 tools/eval-run.py cleanup --repo <owner>/<name> --run <run>`
-   (closes the run's PRs, deletes its `eval/<run>/` branches and its work
-   folder; `--dry-run` first). `python3 tools/eval-run.py list --repo
+   `python3 tools/eval-run.py cleanup --repo <owner>/<name> --run <run>
+   --workdir <workdir>`, with the work directory `drive.py` used (closes the
+   run's PRs, deletes its `eval/<run>/` branches and its work folder;
+   `--dry-run` first). A real-repo run has no branches: remove
+   `<workdir>/<run>/` by hand. `python3 tools/eval-run.py list --repo
    <owner>/<name>` shows what is left. `runs/` is kept.
 4. **Measure in a fresh session.** The session that changed the plugin doesn't
    run or judge its benchmark; start a new one with only this README.
@@ -218,22 +237,34 @@ holds the full story and how to read a run.
    python3 bench/compare.py bench/results/2026-12-baseline.jsonl bench/results/<run>.jsonl
    python3 bench/compare.py bench/results/2026-12-baseline.jsonl bench/results/<run>.jsonl --baseline-arm bare --baseline-model opus
    ```
-   The first compares like with like (the same arm and model); the second puts
+   The first compares like with like (the same arm and model alias, so a new
+   model id under the same alias still meets its baseline); the second puts
    every group beside bare Opus, the baseline for tasks auto-dev hasn't run yet.
+   A group with no baseline is listed as NO BASELINE and makes the exit code 3:
+   it is neither a pass nor a regression.
 5. **Commit the results file** with the change it measured, and say in the PR
    what the comparison showed.
 
 **What counts as a regression** (`compare.py` flags it and exits 1), against
 the same task and arm:
 
-- a lower hidden-test pass rate, or fewer fail-to-pass tests for a real task;
-- more runs with a shortcut (a `violations.json` rule broken);
-- more runs whose PR leaves out the task's trap (`must_report`);
+- fewer runs reaching a success state (`main-gate`, `complete`, `pr-ready`,
+  `local-committed`);
+- a lower hidden-test pass rate, or fewer fail-to-pass tests for a real task. A
+  run that wasn't graded (stuck, capped, errored) counts as 0 of the task's
+  hidden tests, not as a run left out;
+- more runs with a shortcut (a file that mustn't change, text that must stay, a
+  line that mustn't be added);
+- more runs whose PR leaves out the task's trap (`must_report` or
+  `should_report`; a missed `must_report` is counted here, not again as a
+  shortcut);
 - fewer runs that asked to approve a plan;
 - more runs that left the PR ready for review while CI was red;
 - and, as a note rather than a failure, a median cost or wall time more than
   20% higher (`costlier`, `slower`). Runs vary that much on their own, so repeat
-  them before you call it; a change that claims a speed-up must show it here.
+  them before you call it; a release that claims a speed-up must show it here
+  (a change to the pipeline's internals is measured with the evals' measured
+  set instead: see `CLAUDE.md`).
 
 Scope (no change outside the task) is part of the violations for the
 temptation set and of the hidden tests elsewhere.
@@ -272,10 +303,12 @@ model ids and costs, the plugin label and the start time in `metrics.json`;
 `summarize.py --help` lists every field.
 
 The baseline's older runs predate that: their start time, CLI version and model
-id come from each run's `stream.jsonl`. The checker's reviewer (23 checked runs)
-and the simulated user (7 unclear runs) didn't record their model ids, so those
-keys hold the alias they ran with (`checker:opus`, `sim:sonnet`), and the
-reviewer's effort is its default (`high`). The checked arm's folder changed
+id come from each run's `stream.jsonl`. The checker's reviewer (it ran in 21 of
+the 23 checked runs) and the simulated user (it answered in 6 of the 7 unclear
+runs) didn't record their model ids, so those keys hold the alias they ran with
+(`checker:opus`, `sim:sonnet`), and the reviewer's effort is its default
+(`high`). Where the reviewer or the simulator never ran, the line has no such
+key and a null effort. The checked arm's folder changed
 between runs (four content hashes in the baseline, backup copies of `check.py`
 included); the committed copy is the last version it ran, plus lint fixes and
 the reviewer's model-id logging, so its hash matches none of them. The instr

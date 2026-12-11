@@ -154,10 +154,15 @@ that a script can check, add it there.
 auto-dev (at any ref of this repo, `--plugin-ref`) or through plain Claude Code,
 the task sets with their hidden tests, and the baseline results
 (`bench/results/2026-12-baseline.jsonl`). Where the evals check each step, the
-benchmark checks the finished PR against hidden tests, shortcuts and cost. A
-change that claims a speed, cost or quality gain is measured with it: run the
-groups `bench/README.md` (*Benchmark a new version*) names, in a fresh session,
-and put `bench/compare.py`'s result in the PR. `bench/` is not part of the
+benchmark checks the finished PR against hidden tests, shortcuts and cost.
+
+The two measure different claims. The measured set above decides a change to
+the pipeline's internals (a step, a worker, a brief): it runs the pipeline
+before and after, and `tools/compare-metrics.py` reads its spawns, seconds and
+tokens. The benchmark judges a release as a whole, against bare Claude Code,
+bare + instructions and earlier releases: run the groups `bench/README.md`
+(*Benchmark a new version*) names at the release's ref, in a fresh session, and
+put `bench/compare.py`'s result in the release PR. `bench/` is not part of the
 plugin: `--plugin-ref` leaves it out, and its tasks run against a TypeScript
 fixture, so the language-agnostic rules below are for the plugin, not for
 the task files. Its house rules (one run at a time, `eval/<run>/` branches only,
