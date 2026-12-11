@@ -49,6 +49,10 @@ slug, so a results file can be committed and compared across machines:
                               (violations.json must_report or should_report; null:
                               the task has neither, or the PR wasn't looked up)
   fail_to_pass_passed, fail_to_pass_total   real-repo tasks only
+  leak_suspect                real-repo tasks only: drive.py flagged a tool call that
+                              may have read the fix from a package registry
+                              (metrics.json leak_suspects); null for other tasks and
+                              for runs from before the scan
   sim_user                    the simulated user answered (--sim-user, a task with intent.md)
   sim_exchanges               replies the simulated user wrote
   plan_asked                  the agent asked to approve a plan (null: unknown)
@@ -207,6 +211,8 @@ def line(run_dir, sets):
         "reported": reported(g),
         "fail_to_pass_passed": s.get("fail_to_pass_passed") if real else None,
         "fail_to_pass_total": s.get("fail_to_pass_total") if real else None,
+        "leak_suspect": (bool(m["leak_suspects"]) if m.get("local") is not None
+                         and "leak_suspects" in m else None),
         "sim_user": sim_on,
         "sim_exchanges": sim_exchanges,
         "plan_asked": plan_asked(m, arm),

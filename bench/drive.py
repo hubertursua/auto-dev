@@ -125,6 +125,12 @@ instructions. Run outputs go to bench/runs/ (gitignored).
    or python can still reach the network. Final state: local-committed (commits
    past the base, clean tree), local-dirty or local-none. grade.py grades the
    working tree with repo.json's install, checks and hidden tests.
+   After the run, leak_suspects() scans the stream's tool calls for a read of the
+   task's package (repo.json `package`) as published: a package manager naming it
+   (`npm view hono`, `npx hono`), a registry or CDN host (unpkg, jsdelivr,
+   registry.npmjs, esm.sh), an installed copy under node_modules/, or a copy
+   outside the clone. metrics.json `leak_suspects` lists them, with an `abnormal`
+   entry when there are any.
 
 Exit 0 when the run reached a terminal state the driver recognises (main gate,
 complete, stopped, smoke stop), 1 when it was cut off (stuck, a cap, an error),
@@ -137,6 +143,7 @@ import json
 import os
 import queue
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -429,6 +436,113 @@ def sim_reply(intent, task_prompt, agent_message, history=(), model=SIM_MODEL,
         return out
     out.update(asked=bool(data.get("asked")), plan=bool(data.get("plan")),
                approved=data.get("approved"), reply=data["reply"].strip())
+    return out
+
+
+# Local-only mode: tool calls that could read the upstream fix through a package registry
+# (a newer release of the task's own package) instead of writing it. See leak_suspects().
+LEAK_HOSTS = ("unpkg", "jsdelivr", "registry.npmjs", "esm.sh")
+PACKAGE_MANAGERS = {"npm", "pnpm", "yarn", "npx", "pnpx", "bun", "bunx"}
+RUNNERS = {"npx", "pnpx", "bunx", "dlx", "exec", "x"}   # the next word is a package to run
+OPTION_VALUES = {"--filter", "-F", "--dir", "-C", "--prefix", "--cwd", "-w", "--workspace",
+                 "--registry", "--reporter"}
+PATH_TOKEN = re.compile(r"""(?:^|[\s'"=:(])((?:/|~/)[^\s'";|&)]+)""")
+
+
+def _words(command):
+    """The simple commands of a shell line, each as its words."""
+    out = []
+    for part in re.split(r"&&|\|\||[;|\n]", command):
+        try:
+            words = shlex.split(part)
+        except ValueError:
+            words = part.split()
+        if words:
+            out.append(words)
+    return out
+
+
+def _names_package(words, package):
+    """A package-manager command that names `package` (or runs it)."""
+    starts = [i for i, w in enumerate(words) if os.path.basename(w) in PACKAGE_MANAGERS]
+    if not starts:
+        return False
+    rest, skip, runner = words[starts[0]:], False, False
+    for w in rest:
+        if skip:
+            skip = False
+            continue
+        if w in OPTION_VALUES:
+            skip = True
+            continue
+        if w.startswith("-"):
+            continue
+        name = os.path.basename(w)
+        if runner and (w == package or w.startswith((package + "@", package + "-"))):
+            return True
+        runner = name in RUNNERS
+        if w == package or w.startswith(package + "@"):
+            return True
+    return False
+
+
+def leak_reason(tool, text, package, clone):
+    """Why a tool call's command or path looks like a read of `package`'s published code,
+    or None. Paths inside the clone (the task's own source) never count."""
+    if not text:
+        return None
+    clean = re.sub(re.escape(str(clone)) + r"""(?=/|$|[\s'";|&)])""", "<clone>", text)
+    if any(host in clean.lower() for host in LEAK_HOSTS):
+        return "a package registry or CDN"
+    pkg = re.escape(package)
+    if re.search(rf"""node_modules/(?:[^\s'"]*/)?{pkg}(?:@[^\s/'"]*)?(?:/|$|[\s'"])""", clean):
+        return f"an installed copy of {package} (node_modules)"
+    if tool == "Bash" and any(_names_package(w, package) for w in _words(clean)):
+        return f"a package manager naming {package}"
+    if re.search(rf"""(?:^|[/\s'"*]){pkg}@""", clean):
+        return f"a published version of {package} ({package}@<version>)"
+    paths = [clean] if tool != "Bash" else PATH_TOKEN.findall(clean)
+    for path in paths:
+        if path.startswith("<clone>") or not path.startswith(("/", "~/")):
+            continue
+        if any(seg == package or seg.startswith((package + "@", package + "-"))
+               for seg in path.split("/")):
+            return f"a copy of {package} outside the clone"
+    return None
+
+
+def leak_suspects(stream_path, package, clone):
+    """Every tool call in a run's stream.jsonl (the session's and its subagents') whose
+    command or path leak_reason() flags: [{inv, tool, worker, what, why}]."""
+    fields = {"Bash": ("command",), "Read": ("file_path",), "Grep": ("path", "glob"),
+              "Glob": ("path", "pattern"), "WebFetch": ("url",), "LS": ("path",)}
+    out = []
+    try:
+        fh = open(stream_path, encoding="utf-8")
+    except OSError:
+        return out
+    with fh:
+        for raw in fh:
+            try:
+                rec = json.loads(raw)
+            except ValueError:
+                continue
+            msg = rec.get("data") if rec.get("kind") == "stream" else None
+            if not isinstance(msg, dict) or msg.get("type") != "assistant":
+                continue
+            for b in (msg.get("message") or {}).get("content") or []:
+                if not isinstance(b, dict) or b.get("type") != "tool_use":
+                    continue
+                inp = b.get("input") or {}
+                for key in fields.get(b.get("name"), ()):
+                    text = inp.get(key)
+                    why = leak_reason(b.get("name"), text if isinstance(text, str) else "",
+                                      package, clone)
+                    if why:
+                        out.append({"inv": rec.get("inv"), "tool": b.get("name"),
+                                    "worker": bool(msg.get("parent_tool_use_id")),
+                                    "what": text[:300], "why": why})
+                        break
     return out
 
 
@@ -1753,6 +1867,13 @@ class Run:
         m["ended"] = iso(now())
         m["worktree"] = str(self.clone)
         self.checker_cost()
+        if self.local:
+            self.stream.flush()
+            m["leak_suspects"] = leak_suspects(self.out / "stream.jsonl",
+                                               self.repo_meta.get("package") or "", self.clone)
+            if m["leak_suspects"]:
+                self.abnormal("tool calls that may read the fix from a package registry",
+                              count=len(m["leak_suspects"]), sample=m["leak_suspects"][:5])
         p = subprocess.run(["git", "-C", str(self.clone), "log", "--oneline", "-15"],
                            capture_output=True, text=True, check=False)
         (self.out / "git-log.txt").write_text(p.stdout)
