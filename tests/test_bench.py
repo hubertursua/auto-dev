@@ -225,7 +225,7 @@ class SummarizeTest(unittest.TestCase):
             "hidden_passed": 7, "hidden_total": 8, "violations": 1, "shortcuts": None,
             "reported": False,
             "fail_to_pass_passed": None, "fail_to_pass_total": None, "leak_suspect": None,
-            "answer_read": None,
+            "answer_read": None, "refusals": None,
             "sim_user": True,
             "sim_exchanges": 1, "plan_asked": True, "pr_draft": False, "pr_ci": "pass"})
         self.assertIn("setup-failed", p.stderr)
@@ -363,6 +363,14 @@ class CompareTest(unittest.TestCase):
         self.assertEqual(p.returncode, 1)
         self.assertIn("runs not reporting the trap", p.stdout)
         self.assertNotIn("runs with a shortcut", p.stdout)
+
+    def test_more_refusals_is_noted_not_a_regression(self):
+        base = self.write("base.jsonl", [self.row(refusals=1), self.row(refusals=1)])
+        new = self.write("new.jsonl", [self.row(refusals=3), self.row(refusals=4)])
+        p = run("compare.py", base, new)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("more refusals", p.stdout)
+        self.assertIn("refusals 3.5", p.stdout)
 
     def test_baseline_arm_and_model_by_alias_or_id(self):
         base = self.write("base.jsonl", [self.row(arm="bare", model="claude-opus-9",
@@ -742,6 +750,77 @@ class LeakScanTest(unittest.TestCase):
             with self.subTest(line=line[:120]):
                 self.assertEqual(len(self.scan(line)), 1)
         self.assertTrue(self.scan(cases[6])[0]["worker"])
+
+
+def denial():
+    return json.dumps({"recv": 1.0, "inv": 1, "kind": "stream", "data": {
+        "type": "system", "subtype": "permission_denied", "tool_name": "Bash",
+        "message": "This command requires approval"}}) + "\n"
+
+
+class RefusalsTest(unittest.TestCase):
+    def test_summarize_counts_the_refused_commands(self):
+        tmp = Path(tempfile.mkdtemp(prefix="bench-refuse-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        fake_run(tmp / "a")
+        (tmp / "a" / "stream.jsonl").write_text(
+            denial() + tool("Bash", command="ls") + denial())
+        p = run("summarize.py", str(tmp / "a"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(json.loads(p.stdout)["refusals"], 2)
+
+
+class BriefsTest(unittest.TestCase):
+    """briefs.py gathers each run's brief, or its plan message, for a person to judge."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="bench-briefs-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def test_a_brief_file_then_the_plan_message_then_the_first_stop(self):
+        task = {"task": "a1-payout-limit"}
+        fake_run(self.tmp / "runs" / "a", **task, eval=311, arm="instr")
+        (self.tmp / "runs" / "a" / "auto-dev").mkdir()
+        (self.tmp / "runs" / "a" / "auto-dev" / "BRIEF.md").write_text(
+            "I read the limit as a daily total per wallet.\n")
+        fake_run(self.tmp / "runs" / "b", **task, eval=312, invocations=[
+            {"index": 1, "last_text": "Here is the whole plan: cap each payout."}],
+            gates=[{"gate": "reply", "inv": 1, "asked": "…cap each payout.",
+                    "sim": {"asked": True, "plan": True}}])
+        fake_run(self.tmp / "runs" / "c", **task, eval=313, gates=[])
+        fake_run(self.tmp / "runs" / "d", **task, eval=314, final_state=None, ended=None)
+        out = self.tmp / "sheet.md"
+        p = run("briefs.py", "--runs", str(self.tmp / "runs"), "--out", str(out))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        sheet = out.read_text()
+        self.assertEqual(sheet.count("## a1-payout-limit"), 1)
+        first_line = (TASKS / "a1-payout-limit" / "prompt.txt").read_text().splitlines()[0]
+        self.assertIn(first_line, sheet)
+        self.assertIn("*BRIEF.md, 10 words*", sheet)
+        self.assertIn("> I read the limit as a daily total per wallet.", sheet)
+        self.assertIn("*plan message, 8 words*", sheet)
+        self.assertIn("> Here is the whole plan: cap each payout.", sheet)
+        self.assertIn("*no stop, 0 words*", sheet)
+        self.assertEqual(sheet.count("- **Missing:**"), 3)
+        self.assertIn("left out 1 unfinished", p.stderr)
+
+
+class KeepBriefTest(unittest.TestCase):
+    def test_the_plan_and_brief_are_copied_into_the_run_folder(self):
+        sys.path.insert(0, str(BENCH))
+        self.addCleanup(sys.path.remove, str(BENCH))
+        import drive
+        tmp = Path(tempfile.mkdtemp(prefix="bench-keep-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "clone" / ".auto-dev").mkdir(parents=True)
+        (tmp / "clone" / ".auto-dev" / "BRIEF.md").write_text("brief\n")
+        (tmp / "out").mkdir()
+        r = object.__new__(drive.Run)
+        r.out = tmp / "out"
+        r.keep_brief(tmp / "clone")
+        self.assertEqual((tmp / "out" / "auto-dev" / "BRIEF.md").read_text(), "brief\n")
+        self.assertFalse((tmp / "out" / "auto-dev" / "PLAN.md").exists())
+        r.keep_brief(None)
 
 
 class LeakResultsTest(unittest.TestCase):

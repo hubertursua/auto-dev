@@ -369,6 +369,7 @@ Each run writes `bench/runs/<run>-e<id>-<task>/`:
 | `grade.json` | hidden tests, the fixture's own lint, typecheck, format and suite, PR and CI, violations |
 | `stream.jsonl` | every stream-json line with its receive time (`tail -f` it to watch a run) |
 | `final-autodev/`, `snapshots/` | the run's `.auto-dev/` at the end, and each verifier or reviewer pass's reports as it ended |
+| `auto-dev/` | a bare-arm run's `.auto-dev/PLAN.md` and `BRIEF.md` at the end, when the page under test wrote them |
 | `transcripts/`, `workers.json`, `tokens.json` | the session transcripts (Claude Code deletes its own after 30 days) and the per-worker numbers from them |
 
 These hold paths, PR links and transcripts, which is why `runs/` stays out of
@@ -393,6 +394,14 @@ between runs (four content hashes in the baseline, backup copies of `check.py`
 included); the committed copy is the last version it ran, plus lint fixes and
 the reviewer's model-id logging, so its hash matches none of them. The instr
 arm's hash matches all 22 of its runs.
+
+**Judging the briefs.** Whether a plan brief tells its reader enough to
+approve or reject the plan is a person's call, so no field scores it.
+`python3 bench/briefs.py --run <run> [--run <run>] --out <file>.md` gathers each
+run's `auto-dev/BRIEF.md`, or else the message it asked for plan approval
+with, under its task's prompt, with blanks to mark: could you decide from this
+alone, what was missing, what was too much. The sheet names no path; keep it
+out of git with the runs.
 
 Final states: `main-gate`, `complete`, `stopped` (auto-dev); `pr-ready`,
 `pr-open`, `no-pr` (bare arms); `local-committed`, `local-dirty`, `local-none`
