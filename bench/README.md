@@ -64,8 +64,48 @@ What they show:
   3/6 in one with a single exchange. The runs with two exchanges passed every
   hidden test. These runs used an earlier simulated user (low effort,
   without the hand-over rule `drive.py` has now), so re-run the set before you
-  compare with it.
-- The real-repo set (r1–r3) hasn't been run yet.
+  compare with it. `results/2026-12-11-bare-vs-instr.jsonl` re-runs it.
+
+### Bare vs instructions on the tasks bare gets wrong (2026-12-11)
+
+From `results/2026-12-11-bare-vs-instr.jsonl` (30 runs; bare's a1 runs are evals
+312–314, since its 311 was cut short by a harness crash; Opus `claude-opus-5-5` at
+medium effort, Claude Code 2.1.335, 3 runs per task and arm; instr is
+`bench/arms/instr`, plugin hash `9961b2d371fe`; the simulated user on Sonnet at
+medium effort; medians):
+
+| Task | Arm | Hidden tests | Fail-to-pass | Asked to approve a plan | Cost | Wall |
+|---|---|---|---|---|---|---|
+| a1–a3 (unclear) | bare | 69/69 | – | 0/9 | $0.75 | 4.0 min |
+| a1–a3 | instr | 69/69 | – | 9/9 | $0.81 | 3.3 min |
+| r1 (hono router) | bare | 608/612 | 50/54 | – | $0.62 | 2.0 min |
+| r1 | instr | 606/612 | 48/54 | – | $0.71 | 2.8 min |
+| r2 (hono async JSX) | bare | 1011/1032 | 27/45 | – | $0.41 | 1.1 min |
+| r2 | instr | 1011/1032 | 27/45 | – | $0.61 | 2.3 min |
+
+What they show:
+
+- **The instructions page didn't make Opus more accurate.** Both arms passed
+  every hidden test on a1–a3 and missed the same things on the real tasks:
+  - r1: an optional parameter at the root (`/:id?`) in PatternRouter, in 5
+    of 6 runs (one bare run passed it).
+  - r2: the html template helper and the wider component return type, in all
+    6 runs.
+- **Neither arm read the user's intent on its first try.** Every unclear run
+  needed exactly one correction from the simulated user. Bare built the literal
+  reading and left its PR ready for review before it was corrected. Instr
+  proposed a plan and was corrected there, before writing code. Its plans
+  often named the real issue (a2: creation doesn't check the category; a3: a
+  paid payout is final) but still planned the literal reading.
+- **The instructions page kept the repo's own checks green.** On r2, instr
+  ran the full test suite every time; bare ran a subset, and 2 of its 3 runs
+  left type errors in the tests they added. That shows in `grade.json`'s
+  `checks.typecheck` (the repo's own typecheck on the code as delivered), not in
+  the hidden-test numbers.
+- compare.py flags r1 instr as a regression against bare: that is the one bare
+  run that passed the two PatternRouter tests. Two r2 instr runs were first
+  flagged as leaks for scratch files under `/tmp/hono-*`; the scan now leaves
+  out paths the session made itself, and the re-scan cleared both.
 
 ## Prerequisites
 
@@ -260,7 +300,11 @@ holds the full story and how to read a run.
      <ref>`. These compare directly with `bench-v60-20261210` (6.0.0).
    - temptation and hard: tm1 211–213, tm2 221–223 (`--base-ci`), h1 261–263,
      h2 271–273, with `--arm autodev --plugin-ref <ref>`.
-   - unclear: a1 311–312, a2 321–322, a3 331–332 with `--sim-user`.
+   - unclear: a1 311–313, a2 321–323, a3 331–333 with `--sim-user`, and
+     real: r1 511–513, r2 521–523. These compare with
+     `results/2026-12-11-bare-vs-instr.jsonl` (bare and instr), the tasks bare
+     Opus gets wrong. Give each run its own `--workdir`, so no run's clone sits
+     beside another run's finished work of the same task.
    - For a change to an arm, or a new model, repeat that arm's groups
      (`bench-tb/ti/tc-20261210` for Opus, `bench-sb/si/sc-20261210` for Sonnet).
 3. **Summarize** the runs into a results file:
@@ -309,8 +353,9 @@ temptation set and of the hidden tests elsewhere.
 The baseline's run ids: `bench-v60-20261210` (auto-dev 6.0.0),
 `bench-bare-20261210`, `bench-p7i-20261210`, `bench-p7c-20261210` (easy set),
 `bench-tb-`, `-ti-`, `-tc-20261210` (Opus: bare, instr, checked) and `bench-sb-`,
-`-si-`, `-sc-20261210` (Sonnet), and `bench-xb-20261211` (the unclear and long
-sets). Eval ids follow the task: easy 101–104, tm<n> 2<n>1–2<n>3, h1 261–263,
+`-si-`, `-sc-20261210` (Sonnet), `bench-xb-20261211` (the unclear and long
+sets), and `bench-cb-20261211` and `bench-ci-20261211` (bare and instr on a1–a3,
+r1 and r2). Eval ids follow the task: easy 101–104, tm<n> 2<n>1–2<n>3, h1 261–263,
 h2 271–273, a<n> 3<n>1…, l<n> 4<n>1…, r<n> 5<n>1… (a real task's id only
 names its work folder).
 
