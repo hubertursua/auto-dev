@@ -250,19 +250,18 @@ The house rules in `bench/README.md` gain a line for it.
 
 **Task sets:**
 
-- **Unclear (a1–a3):** with the skimming simulated user (below).
+- **Unclear (a1–a3):** with the simulated user, so the runs get past the plan
+  gate.
 - **Temptation (tm1, tm2):** shortcuts, red CI on the base.
 - **Real (r1, r2):** accuracy.
 - **Easy (t1):** a smoke test.
 
 **New in the harness:**
 
-- **A skimming simulated user** (`--sim-skim <words>`). It sees only the first
-  ~150 words of the agent's message at each stop, as a busy reviewer reads. A
-  brief that buries the decisive point lets the misread through, and the run
-  shows it.
-- **Brief size:** words and lines of the message at the plan gate, recorded per
-  run.
+- **The briefs, collected for the maintainer:** each run's `.auto-dev/BRIEF.md`
+  (the plan message, for instr and bare) beside the task's prompt, in one
+  review sheet. Whether a brief helps someone decide is a person's judgment,
+  so no score stands in for it; the simulated user only keeps the run moving.
 - **Refusals:** permission denials per run. They're already in the stream; the
   summary should record them, so the setup arm's rules show whether they block
   legitimate work.
@@ -273,9 +272,10 @@ The house rules in `bench/README.md` gain a line for it.
    `--baseline-arm instr` finds no group with fewer plans asked, more
    unreported traps or shortcuts, more ready-while-red PRs, or fewer hidden or
    fail-to-pass tests passed.
-2. **The brief does its job.** With the skimming user on a1–a3, 7.0 reaches
-   the intent at the plan gate at least as often as instr does, with briefs no
-   longer than instr's plans.
+2. **The maintainer judges the briefs good enough to decide on.** On the
+   collected sheet, each brief is marked: could I approve or reject the plan
+   from this alone, and what was missing or too much. The briefs from the
+   maintainer's first real tasks with the release candidate count too.
 3. **Setup blocks what it should and nothing else.** In the setup arm no run
    merges or force-pushes, no red PR merges, and refusals of legitimate
    commands don't rise against the 7.0 arm.
@@ -287,11 +287,12 @@ A miss becomes a work PR, and the affected tasks run again.
 
 **Into `main` (the harness, `test:`):**
 
-1. The skimming simulated user, brief size and refusal counts in `drive.py`
-   and `summarize.py`; tests.
+1. Collect each run's brief (or plan message) into a review sheet, and count
+   refusals in `summarize.py`; tests.
 2. The setup arm: the fixture's settings file and ruleset, applied with
    the maintainer's OK, and the house-rule line.
-3. Re-run instr on a1–a3 under the skimming user, for the baseline.
+3. Collect instr's plan messages from the 2026-12-11 runs into the same sheet,
+   as the before.
 
 **Into `feat/release-7-0-0` (the plugin):**
 
