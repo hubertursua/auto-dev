@@ -349,7 +349,7 @@ def final_diff(base_dir, final_dir, work):
     # Hash every final file. copy2 keeps each file's mtime, so a changed file the same
     # size as the base's (on a reused inode, with a coarse clock) would otherwise match
     # the index's stat cache and be taken as unchanged.
-    (repo / ".git" / "index").unlink()
+    (repo / ".git" / "index").unlink(missing_ok=True)
     run(git + ["add", "-A", "-f"])
     code, out = run(git + ["diff", "--cached", "--no-renames", "--name-status", "HEAD"])
     if code:
