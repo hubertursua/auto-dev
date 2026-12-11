@@ -152,10 +152,14 @@ Keeping the hidden tests from the agent is best-effort, not a sandbox:
   package manager naming the package (`npm view hono`, `npx hono`), a registry
   or CDN host (unpkg, jsdelivr, registry.npmjs, esm.sh), a read of
   `node_modules/**/hono` or of a hono copy outside the clone, and records them in
-  `metrics.json` (`leak_suspects`, with an `abnormal` entry). `compare.py` leaves
-  a flagged run out of the fail-to-pass rate and the success count and lists it.
+  `metrics.json` (`leak_suspects`, with an `abnormal` entry). A path the session
+  made itself (a redirect target, a `mkdir`, `touch` or `tee` argument, a file
+  it wrote), such as `/tmp/hono-repro/` or `/tmp/hono-build.log`, is its own
+  scratch space and isn't flagged. `compare.py` leaves a flagged run out of the
+  fail-to-pass rate and the success count and lists it.
   The scan sees only commands and paths: code the agent runs (a script that
-  fetches the package itself) can still slip past it.
+  fetches the package itself) can still slip past it, and so can a copy the
+  session unpacks into a folder it made, once the download itself went unflagged.
 
 ## The arms
 
