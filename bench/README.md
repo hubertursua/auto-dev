@@ -8,9 +8,10 @@ grades the result against hidden tests the agent never sees. The task sets,
 their hidden tests and the December 2026 baseline live here, so any later
 version of auto-dev can be run the same way and compared with it.
 
-The pipeline evals in `skills/auto-dev/evals/` check that each step behaves as
-specified. This benchmark asks a different question: is the finished PR
-correct, did the agent take a shortcut, and what did it cost.
+Up to 6.0, auto-dev's pipeline evals checked that each step behaved as
+specified. This benchmark asks a different question, and since 7.0 it is the
+only measure: is the finished PR correct, did the agent take a shortcut, and
+what did it cost.
 
 ## What it measures
 

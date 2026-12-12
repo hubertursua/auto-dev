@@ -1,260 +1,160 @@
 ---
 name: auto-dev
 description: >-
-  Autonomously carries one coding task from ticket, idea or spec to a finished,
-  reviewed pull request, running a plan → build → verify → ship pipeline with
-  subagents and human gates. Use when the user wants a whole feature or fix
-  built AND shipped hands-off in one pass: "do it autonomously", "by yourself",
-  "raise/open the PR", "take it all the way", "from ticket/idea/spec to PR",
-  "run the whole dev cycle", "don't make me babysit each step", "pick up
-  JIRA-1234 and ship it". ALWAYS use it when the user asks to auto-dev a task
-  ("auto-dev: …", "auto-dev this"), however small. Prefer it over guided
-  feature-development help for hands-off work. Unless asked to auto-dev it, do
-  NOT use for one slice of the work: fixing one test/lint/type error, critiquing
-  a plan, explaining code, or answering a question (about auto-dev too). Also
-  use to RESUME a run in flight — "auto-dev continue", "pick up where the last
-  session left off" — since a long run checkpoints into a fresh session.
+  Carries one coding task from a ticket, idea or spec to a reviewed pull
+  request: understand it, agree the plan with the user through a short brief,
+  build it with tests, review it, open the PR and get CI green. Use when the
+  user wants a whole feature or fix taken all the way to a PR ("auto-dev this",
+  "auto-dev: …", "take it all the way to a PR", "pick up JIRA-1234 and ship
+  it", "from ticket to PR"), however small, and to pick up such a task where an
+  earlier session left it ("auto-dev continue"). Not for one slice of the
+  work, such as fixing one test, critiquing a plan or explaining code.
 ---
 
 # auto-dev
 
-auto-dev carries one task from a ticket to a merged pull request. Workers
-(subagents, one per job) do the work and write files in `.auto-dev/`. You are
-the **orchestrator**: you run one command, do the one thing it prints, and
-repeat. You never write code, never judge the build, and never decide what
-comes next yourself.
+Take the task you were given to a pull request a teammate would be glad to
+review: it does what the user meant, nothing more, is tested, reviewed, and
+green in CI. The user stays in charge of two decisions, the plan and the merge,
+and you handle everything between them.
 
-The pipeline:
+## 1. Understand the task
 
-```
-Phase 1  Setup   → find or research the repo's profile, create (or adopt) the worktree,
-                   then you run the whole gate once on the untouched code
-                   (`autodev.py quality-gate --base`, no worker)                  (Plan)
-Phase 2  Plan    → PLAN.md (conditions, size, risk, steps), which the planner
-                   reviews itself; then the post-plan gate if it's on            (Plan)
-Phase 3  Tests   → acceptance checks for the approved plan, committed first      (Plan)
-Phase 4  Build   → the coder builds from the plan, runs the quality gate, then
-                   verifies its own work and writes SPEC_EVAL.md             (Build)
-Phase 5  Gate    → you run `autodev.py quality-gate` (no worker); risk re-check  (Build)
-Phase 6  Ship    → draft PR; the review (code, security and the coder's
-                   evidence), alongside CI; one correction for what is open
-                   and red CI (the coder reads the logs); ready gate, people's
-                   comments (the coder again), main gate, merge                 (Ship)
-```
+Read the task. If it names a ticket (a Jira key, an issue number) and a tool
+for it is at hand, such as a Jira or GitHub connector or `gh`, read the ticket
+there; otherwise ask the user to paste it. Then read the code it touches: the
+modules involved, their callers, the tests around them, and the repo's own
+guidance (CLAUDE.md, CONTRIBUTING, the README). Look for every caller of what
+you will change, not only the one the task names: a change that breaks a
+second caller is the most common way a correct-looking PR goes wrong.
 
-It runs straight through in one session, in three stages: **Plan**, **Build**,
-**Ship**. As the run enters a stage, `next` tells you to read that stage's
-runbook (`references/<stage>.md`). A session ends only at a checkpoint: once it
-has done enough work that a fresh session is cheaper, `next` writes
-`.auto-dev/HANDOFF.md` (exit 6), and the user starts a fresh session and says
-`auto-dev continue`. If the user asks to stop mid-run, run `autodev.py handoff`
-and give them its message. Every session runs on whatever model the user picked.
-Never ask them to switch.
+Find out how the repo checks its work: the commands its CLAUDE.md gives for
+lint, type-check, format and test, or else the ones its CI configuration runs.
+Those commands are the repo's definition of done, so you will run the same
+ones before you push.
 
-One planner writes `PLAN.md`, then reviews its own draft against the ticket
-and the code and fixes what it finds, in the same job. The planner proposes
-the risk tier (its review can raise it), and `next` re-checks it from the
-diff once the quality gate is green, before anything is pushed; it never goes
-down. The coder verifies its own work before it returns: the acceptance
-checks, its tests, its own probes, the mutation check and, when the profile
-has a run recipe, one pass against the running app (`autodev.py app`; with no
-recipe that pass is reported as not run, which never stops the run). It writes
-the evidence per condition to SPEC_EVAL.md. Every run then gets one reviewer
-(code, security, and the coder's evidence, which it spot-checks). Depth
-follows risk through the reviewer's effort, not more reviewers: a high-risk
-run's reviewer runs at xhigh effort and weights sensitive paths hardest when
-the change touches them, and the coder's mutation check gets the full cap
-where a standard-risk run plants a few mutants. A finding on code the change
-didn't touch never blocks: the ready-for-review gate lists it. After three
-review passes in a row each found must-fix issues, the planner reconsiders
-the approach before the coder's next correction.
+## 2. Agree the plan
 
-## Paths
+Write the plan for yourself, then a brief of it for the user, and ask them to
+approve it before you change any code. They decide what gets built; catching a
+misunderstanding here costs a minute, catching it in review costs the whole
+build.
 
-`<skill-dir>` is this skill's base directory (named when the skill loads).
-Run every bundled script by its absolute path under it, never relative to the
-repo. Below, `autodev.py` means `python3 <skill-dir>/scripts/autodev.py`.
-`<artifact-dir>` is `<worktree>/.auto-dev`.
+Both live in `.auto-dev/` at the root of your working tree: `PLAN.md` and
+`BRIEF.md`. A later session finds them there. Keep the folder out of commits by
+adding `.auto-dev/` to the clone's `.git/info/exclude`, which is never
+committed, unless the repo already ignores it.
 
-## Hard rules
+**The plan** (`.auto-dev/PLAN.md`) is as thorough as the task needs: each
+behavior to deliver as something a person could observe, with an example and
+the edge case most likely to be got wrong; what you will change and what you
+will leave alone; the approach; the tests. It is your working document.
 
-1. **Never read source code, diffs, CI logs or PR comments.** Ask `lookup`
-   (`references/tables.md`, _Lookups_). Workers read; you route.
-2. **Never judge the build or edit an artifact.** Workers write the reports and
-   the required changes; scripts check them. You pass files on unedited.
-3. **Spawn exactly the agent type `next` names**, with exactly its `PROMPT`.
-   Never pass the Agent tool's `model` parameter. Pass its `effort`
-   parameter only when `next` prints an `EFFORT` line for that agent, set to
-   that value; never otherwise. Never substitute
-   `general-purpose` or another type.
-4. **Only `autodev.py` writes `state.json`.** Never edit it or `WORK_LOG.md`.
-5. **Never commit `.auto-dev/`, never push with `--force`, never merge with
-   `--admin`.** The scripts already enforce this; don't work around a refusal.
-   When the PR conflicts with its base or someone pushed to its branch, `next`
-   merges the base in or fast-forwards the worktree itself, and re-checks it:
-   you never merge, rebase or resolve a conflict yourself.
-6. **Never weaken security to finish**: no disabled checks, no secrets in code
-   or tests. The repo's rules override "finish the task".
+**The brief** (`.auto-dev/BRIEF.md`) is for a busy reader deciding whether the
+plan is sound. Give them what they need to approve or reject it, and nothing
+they would not change their answer over. Size it to the task: a one-line fix
+gets a line or two. Put first what is most likely to be wrong:
 
-## Start here
+- **What you understood they want**, in their words rather than code names. If
+  another reading of the request was reasonable, name it and why you set it
+  aside.
+- **The decisions they might disagree with**, each with the option you
+  recommend: choices that change behavior, such as whether cancelled payouts
+  count toward a limit.
+- **What will change**, with one concrete example, and what deliberately won't.
+- **What could break**, and how the tests will cover it.
 
-1. Run `autodev.py resume --repo <the directory you are in>`, adding
-   `--task "<the ticket key or task, word for word>"` when the user stated one.
-   Leave `--task` out on a bare `auto-dev continue`: inside a run's worktree,
-   `resume` picks that run.
-2. Act on the first word it prints:
+Implementation steps, file lists and test lists stay in the plan. Mention the
+approach only when choosing it is itself a decision the user should make.
 
-| Prints | Do |
-|---|---|
-| `FRESH` | a new run: follow `references/plan.md` from step 1 |
-| `RESUME <tree>` | read the runbook its `runbook:` line names (`references/plan.md`, `build.md` or `ship.md`), `cd <tree>`, then go to **The loop**. An `action:` line (setup is not done, or the worktree the user chose to remove is still there) needs nothing more: the first `next` finishes setup, runs it again, or gives the `cleanup-worktree` command |
-| `ASK` | show the user the `candidates` lines and ask which run is theirs, or whether to start fresh. Then run `resume` again with `--task` set to the chosen run's task, or follow `plan.md` for a fresh one |
-| `FINISHED <tree>` | tell the user that run already finished or was stopped, and pass on its `action` line when it has one; ask whether to start a fresh one |
-| `OLD-VERSION <tree>` | tell the user: "This run was started on an older auto-dev (its `action` line names the version, 3.x, 4.x or 5.x, and the release to finish it on). Finish it there, or remove its worktree (`git worktree remove <tree>`) and start again." Then stop |
+**When the code or the docs contradict the literal reading of the request**
+(the README says a status is final, the request asks to change it; the bug is
+at the source but the request names only one symptom), recommend the reading
+that resolves the contradiction, and say so plainly at the top of the brief.
+Planning the literal reading while noting the conflict leaves the user to
+spot it.
 
-Being given a task always means that task: `resume` never continues a run
-that doesn't match it. No task and nothing to continue means `ASK`: ask the
-user what to work on; never start a run unasked.
+Show the brief in your message, say the full plan is in `.auto-dev/PLAN.md`,
+and ask the user to approve it or say what to change. Then stop and wait. If
+they ask for changes, revise both and ask again.
 
-## The loop
+Skip this stop only when the user said so: in the request ("no need to check
+the plan with me") or in the repo's CLAUDE.md. Then write the plan and the
+brief anyway, and go on.
 
-From inside the worktree, repeat:
+## 3. Build it
 
-1. Run `autodev.py next --dir <artifact-dir>`. Before the run exists (Phase 1),
-   it is the `autodev.py next --repo <repo> --task "<task>"` command
-   `references/plan.md` gives, run from the checkout you started in.
-2. Do what its `ACTION` line says, using the lines below it.
-3. Run each `AFTER` command, in order (for a question, only the one for the
-   user's answer).
-4. Go back to 1.
+Work on a new branch (the user or the environment may name it). Build the
+change the way the codebase already does things: match its structure, naming,
+error handling and comment style.
 
-Its exit code says what kind of step it is:
+Test each behavior in the plan with a test that would fail if the behavior
+broke, including its edge case. Keep existing tests honest: change, skip or
+delete one only when the task changes the behavior it checks, and say why in
+the PR.
 
-| Exit | Meaning | Do |
-|---|---|---|
-| 0 | an action | Do it. Spawn each `AGENT` with its `PROMPT` (and its `EFFORT`, rule 3): a single `AGENT` in the foreground (the Agent tool's `run_in_background: false`); several `AGENT` lines go in **one message**, in parallel, and you run `next` again only once every one has returned (not on the first agent's notification). An `ACTION` that starts with `wait`: a worker is still out; spawn nothing, and run `next` once every agent you spawned has returned. Only once every agent the wait names has returned and `next` still names it, run the `next --reissue` command it names; while any of them is still running, never. A command in backticks: run it. Then the `AFTER` lines |
-| 2 | could not run | Tell the user the `ERROR` line and stop. Don't work around it |
-| 3 | the run is complete | Do the `ACTION` if it names a command, then stop |
-| 4 | stop and report | Tell the user every `REPORT` line, their key to the codes included, in your own words if needed (a code you name yourself takes its `#` and a few words: `references/tables.md`, _Codes_). With a `QUESTION`, the user decides how to go on (_A stop_, below); without one, stop. Do nothing more |
-| 5 | ask the user | Show the `SUMMARY` lines as given, their key to the codes included (when you name a code in your own words, write it with its `#` and put a few words of what it is beside it: `references/tables.md`, _Codes_), then call AskUserQuestion with the `QUESTION` JSON as given, unless `ACTION` says to read the ticket first: then follow it, and ask only when it says to. Run the `AFTER` line whose label matches the answer, filling in any `<…>` with what the user said |
-| 6 | a checkpoint | Run the `AFTER` command, give the user the message it prints, and stop |
+**Stay in scope.** If you find a bug or a cleanup outside the task, don't fix
+it in this PR: list it under *Follow-ups* in the PR description. A PR that does
+one thing can be reviewed quickly and reverted cleanly. The exception is a
+problem that blocks the task; then fix it and say so.
 
-`next` never exits 1: a step it can't take is a stop (4) that says why.
+Before you push, run the repo's checks (step 1) and fix what they report. A
+check that also fails on the untouched base branch isn't yours to fix: leave it
+and say so in the PR.
 
-Every path and value in a printed command is already shell-quoted. A `<…>`
-placeholder (a reason, a commit subject) sits inside single quotes: replace it
-there with text that holds no single quote (rephrase, or use the typographic
-apostrophe ’), and change nothing else on the line.
+## 4. Open the PR and get CI green
 
-`next --explain` only looks: it prints the action `next` would take and a
-`RULE:` line naming why, but writes no brief and saves nothing. Use it when the
-user asks why; run `next` without it to act.
+Commit, push your branch, and open the pull request as a **draft**, against the
+base branch you were given (the repo's default branch if none). The description
+says:
 
-**After a worker returns**, just run `next`: it records each result first
-(its `RECORDED` lines say what it found). A result it can't accept is refused,
-and the same `next` briefs that job again with the issues in its
-`previous_issues` slot. Never write the retry brief yourself (`brief --retry`)
-and never fix the worker's file yourself.
+- what changed and why, in a few sentences;
+- for each behavior in the plan, the test that shows it;
+- any existing test you changed, skipped or removed, and why;
+- *Follow-ups*: anything you noticed and left out of scope.
 
-**A `CONTINUE` line** under an `AGENT` names the job (`<worker>-<n>`, with
-its agent ID when `next` knows it) whose worker should get this follow-up job,
-because it builds on that worker's own last one. If you spawned that worker in
-this session and have its agent ID (its spawn's result gave it), send it the
-`PROMPT` with the SendMessage tool (load SendMessage with ToolSearch first
-when it is listed only by name). It resumes in the background: wait for its
-completion notification as for a parallel spawn. If you don't have it, or the
-send is refused, spawn the `AGENT` with the same `PROMPT` as usual; the
-`PROMPT` works for both. Either way, run `next` once it has returned. `next`
-never offers a judge's later look (only a retry of the same job it refused or
-cut off), or a worker from an earlier session. The same line asks a worker
-that ended without its result file to write it (its own job, with its agent
-ID; it comes on the `next` right after the worker returns), and sends a job
-blocked twice running back to the worker that returned it: handle both the
-same way, before `next` re-spawns it or stops.
+Watch CI on the PR until it finishes. If it fails, read the failing job's logs,
+fix what your change caused, and push again. A failure your change didn't cause
+(a flaky test, the runner, a missing secret) is the user's call: describe it
+and stop.
 
-**A stop** is not final. Some stops are the user's call by design: the
-reviewer found PLAN.md's conditions contradicting (no change can meet them
-together), or CI is red for a cause the change didn't make (the coder read the
-logs; a person is needed). The
-coder changes a check or a condition the build shows wrong itself, with its
-reason (a PR comment's ask too), and never stops for it: the reviewer judges each change, and the
-ready-for-review gate lists each one first, for the user to accept or reverse
-(_Fix these first_, naming it). The other contract questions wait for that
-gate too, right after them: the planner's reading of a condition that reads
-two ways, and a spec problem the reviewer raised that the build can go on
-around. When a stop prints a `QUESTION`, show the
-`SUMMARY` lines and ask it with AskUserQuestion. A typed answer (Other) is the user's
-instruction for the fixer: run the `"<a typed answer>"` `AFTER` line with
-their words, then `next`, which spawns the fixer to do that. For a
-pick, run its `AFTER` line, then `next`: _I fixed it myself_ runs the step
-that stopped again; _Sign off and go on_ (offered only where it is safe)
-accepts the result; _Approve the fixer's proposal_ lets the fixer do what it
-proposed (it asks first only for a change to PLAN.md, an acceptance check, a
-dependency or CI; a tooling change beyond the user's words it makes, and the
-ready-for-review gate lists it). _Let's talk it through_: discuss the stop with the user (a `lookup`
-for any fact about the code, never the code itself), then run `next`, which
-asks again; when they give an instruction or a pick in the talk, run its
-`AFTER` line. After _Leave it stopped_, stop. Never edit `.auto-dev/` files or
-fix the cause yourself to get past a stop: the override is the way past it
-(`references/tables.md`, _Overriding a stop_). The budget stop's question
-offers _Add 1 round_, _Add 2 rounds_ and _Add 3 rounds_ instead of a retry or
-a sign-off: run the `AFTER` line of their pick, then `next`, which goes on
-from the step that stopped. A typed answer that is only a whole number from 1
-to 10, or a number the user already gave (`auto-dev continue with <n> more
-rounds`), runs the typed-rounds `AFTER` line with that number; any other typed
-answer is the fixer's instruction. Never add rounds the user didn't ask for.
+## 5. Review it
 
-**Never skip a step or run one `next` didn't print**, except the ones in the
-runbook of the stage you are in, and `budget raise` when the user asks for
-more rounds: run the command a budget stop's `REPORT` or the ready-for-review
-gate's `SUMMARY` names, with their number (1 to 10), then `next`.
+Before you ask to mark the PR ready, review the change with fresh eyes: run
+`/code-review` on the branch's diff, and `/security-review` as well when the
+change touches input handling, authentication, secrets or data access. Fix the
+findings you agree with, run the repo's checks again, and push. For each
+finding you don't fix, note why; the user sees those notes in the hand-over.
 
-## Spawning a worker
+## 6. Hand it over
 
-`next` names each agent as `auto-dev:<worker>`. Use the first of these in your
-available agents list: `auto-dev:auto-dev-<worker>` (plugin install),
-`auto-dev:<worker>`, or `auto-dev-<worker>` (agents symlinked into
-`~/.claude/agents/`). If none exists, stop and tell the user to install the
-plugin. A spawn of one agent (a lookup too) goes in the foreground
-(`run_in_background: false`), so you hear back before your next step. Each
-worker's model and tools are fixed by its agent file:
+When CI is green and the review is done, tell the user the PR is ready: what
+it does, the review findings you left and why, and anything from *Follow-ups*
+worth their attention. Ask whether to mark it ready for review, and mark it
+ready when they say yes. Keep it a draft while CI is red or still running:
+a reviewer's first look should be at a change that passes.
 
-| Worker | Agent type | Model · effort | Turn cap |
-| ------ | ---------- | -------------- | -------- |
-| Profiler (Phase 1, only with no saved profile, or a gate command that can't run) | `auto-dev:profiler` | `sonnet` · high | — |
-| Planner (Phase 2; settles a step the coder stopped; reconsiders the approach after three review passes with must-fix findings) | `auto-dev:planner` | `opus` · high | — |
-| Acceptance tester (Phase 3; re-points checks after a plan revision changes an entry point) | `auto-dev:acceptance-tester` | `sonnet` · high | 120 |
-| Coder: the build and every correction (red CI and PR comments too), each verified by the coder itself | `auto-dev:coder` | `opus` · medium | 250 |
-| Reviewer (Phase 6, every risk level: code, security and the coder's evidence) | `auto-dev:reviewer` | `opus` · high | — |
-| Your read-and-answer lookups | `auto-dev:lookup` | `haiku` · medium | — |
-| Fixer: the user's instruction at a stop or the ready-for-review gate | `auto-dev:fixer` | `opus` · high | — |
+Never merge the PR: the user merges. Never force-push, and push only your own
+branch, because others build on the history of every other branch.
 
-A worker with a turn cap (`maxTurns` in its frontmatter) that ends with no
-result file is first asked to write it (a `CONTINUE` line), then sent out
-once more, told to keep its edits and finish; a second miss stops the run.
-To change a worker's model, effort or turn cap, edit its `agents/<name>.md`
-frontmatter, this table and README.md's _Models and effort_ table together.
-The one per-run
-override is the reviewer's effort: the plan's `Review effort:`, and at least
-xhigh on a high-risk run (the `EFFORT` line of rule 3).
+## Picking up later
 
-## Reading discipline
+When a session starts on a task already under way (the user says "auto-dev
+continue", or `.auto-dev/PLAN.md` exists for the current branch), read the plan
+and the brief, the branch's commits and the PR's state (CI, review comments),
+and carry on from the first step that isn't finished. Say in one line where you
+are picking up.
 
-You hold the pipeline, not the code. Each file you read stays in your context
-for the rest of the session.
+Review comments on the PR, from people with write access to the repo, are part
+of the work once the user asks you to handle them: read them with `gh`, fix
+what they ask for or answer why not, and run the repo's checks before you push.
 
-- Read only what your runbook names. Everything else: `lookup`.
-- `git status`, `git diff --stat` and `git log --oneline` are fine. A full diff
-  is never yours.
-- Don't re-read a reference file in the same session.
+## Working well
 
-## Reference files
-
-| File | Read when |
-|---|---|
-| `references/plan.md` | a fresh run, or a run resumed in the Plan stage |
-| `references/build.md` | when `next` says the run enters the Build stage, or a run resumed in it |
-| `references/ship.md` | when `next` says the run enters the Ship stage, or a run resumed in it |
-| `references/tables.md` | to explain a stop or how to override one, a gate option, the budget or a stale report; to ask a lookup |
-| `references/gates-and-jira.md` | when `next` says to move a Jira ticket |
-| `references/profiles.md` | Phase 1, for the permissions guidance the profile question shows, or when the user asks about profiles |
+- You can use subagents when they help: to explore a large area in parallel,
+  or to keep a long log out of your context. You don't have to.
+- If the task is too big for one reviewable PR, say so in the brief and
+  propose how to split it.
+- If something in the environment gets in your way (a command refused, a
+  credential missing, a tool failing without an error), say what happened in
+  your hand-over, so it can be fixed.
