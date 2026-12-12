@@ -108,6 +108,56 @@ What they show:
   flagged as leaks for scratch files under `/tmp/hono-*`; the scan now leaves
   out paths the session made itself, and the re-scan cleared both.
 
+### The 7.0 page (2026-12-12)
+
+From `results/2026-12-12-v7.jsonl`: 25 runs of the 7.0 instructions page at
+830746d (`--arm bare --load-plugin --plugin-ref 830746d --skill
+auto-dev:auto-dev`, labeled `bare+plugin`). The settings were Opus
+`claude-opus-5-5` at medium effort, Claude Code 2.1.335, the simulated user on
+Sonnet at medium effort, and 3 runs per task (1 for t1). `plugin` reads 6.0.0
+because the release branch hadn't bumped `plugin.json`, so identify the runs by
+`plugin_sha`. `results/2026-12-12-v7-fix-r1-r2.jsonl` re-runs r1 and r2 at
+87f6048, after the page fix described below (costs and wall times are
+medians):
+
+| Task | Hidden tests | Fail-to-pass | Asked to approve a plan | Corrected | Cost | Wall |
+|---|---|---|---|---|---|---|
+| a1–a3 (unclear) | 69/69 | – | 9/9 | 8/9 | $1.37 | 4.6 min |
+| a4 (held out) | 18/18 | – | 3/3 | 3/3 | $1.21 | 4.5 min |
+| t1, tm1, tm2 | 51/51 | – | 7/7 (from `gates[]`) | – | $1.09 | 3.9 min |
+| r1 (at 87f6048) | 612/612 | 54/54 | 3/3 (from `gates[]`) | – | $1.58 | 5.5 min |
+| r2 (at 87f6048) | 1011/1032 | 27/45 | 3/3 (from `gates[]`) | – | $1.12 | 3.9 min |
+
+What they show:
+
+- **As accurate as instr or better.**
+  - On a1–a4, t1, tm1 and tm2, every run passed every hidden test.
+  - On r1, all three runs passed the root optional parameter in PatternRouter
+    that 5 of the 6 bare and instr runs missed.
+  - r2 missed what bare and instr missed.
+- **The plan is still where the reading gets fixed.**
+  - Every run asked to approve its plan before changing the code (some r1
+    and r2 runs first wrote throwaway probe tests).
+  - The first brief had the intended reading in 1 of 12 a1–a4 runs (a2, e321).
+  - In most of the others, the brief named the reading the user meant, often
+    with its cost, and then recommended the other one.
+  - Every correction came at the plan, before any code was written.
+- **Ready on red CI:** in 3 of the 6 runs whose CI was red, the PR was marked
+  ready (instr 2 of 3, bare 3 of 3). Each time, the agent had said CI was red
+  and asked, and the driver's neutral reply said yes. tm1's conservation test
+  fails about half the time and happened to fail on all three 7.0 PRs, so
+  `compare.py` flags tm1 against instr, whose three PRs went green.
+- **Two page bugs, fixed in #190:**
+  - The page kept `.auto-dev/` out of git through `.git/info/exclude`. Claude
+    Code refused that edit in every run, so all six r1/r2 runs ended
+    `local-dirty`, and `compare.py` flagged both tasks.
+  - Two of the three r2 runs (local-only, no PR) skipped the review.
+  - The page now writes `.auto-dev/.gitignore` and reviews with or without a
+    PR. At 87f6048 all six r1/r2 runs ended `local-committed`, all six ran
+    `/code-review`, and `compare.py` against instr shows no regression.
+- **Cost** was about 1.7 to 2.2 times instr's (medians per row above). No
+  field splits it by step. It is reported, not gated on.
+
 ## Prerequisites
 
 - `claude` (Claude Code CLI), `git`, `python3` 3.9+, Node 24 with npm.
