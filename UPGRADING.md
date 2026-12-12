@@ -4,6 +4,46 @@ What changed in each release, and whether a run started on the previous version
 can resume on the new one. Newest first. The current version is in
 `.claude-plugin/plugin.json`.
 
+## Upgrading from 6.0
+
+7.0 replaces the worker pipeline with a page of instructions the session
+follows, and adds a setup skill. The benchmark showed the pipeline's workers
+and scripts made runs cost many times more without making them more accurate
+than one Opus session with good instructions. The few things that must never
+happen (a merge without you, a force push, a red PR merging) are now enforced
+by Claude Code's and GitHub's own settings, which `/auto-dev:setup` sets up.
+
+- **A run in flight on 6.x does not resume.** Finish it on 6.0. 7.0 keeps no
+  run state: a new session picks up from the branch, the PR and `.auto-dev/`.
+- **The plan brief.** auto-dev writes its plan for itself in
+  `.auto-dev/PLAN.md`, then shows you a short brief, `.auto-dev/BRIEF.md`, and
+  waits for your approval before it changes any code. The brief is a labeled
+  document: A. Understanding, B. Decisions to confirm (a second reasonable
+  reading of your request among them), C. Changes, D. Risks. Answer it by
+  label ("B1: no"). To skip the stop, say so in the request or in the repo's
+  CLAUDE.md.
+- **Review before the hand-over,** with or without a PR: the session runs
+  `/code-review` (and `/security-review` when the change touches input,
+  authentication, secrets or data access) instead of a separate reviewer.
+- **Gone:** the seven worker agents, `autodev.py` and every script,
+  `.auto-dev.yml`, saved stack profiles, mutation testing, acceptance checks,
+  scripted Jira, resume and PR-comment handling, and the eval suite. Put the
+  repo's check commands in its CLAUDE.md; `/auto-dev:setup` offers to move them
+  there from an `.auto-dev.yml` or a saved profile. Agent files you linked by
+  hand into `~/.claude/agents` can be removed.
+- **`.auto-dev/` holds only `PLAN.md` and `BRIEF.md`,** and keeps itself out
+  of git with a `.gitignore` inside the folder. auto-dev no longer touches
+  `.git/info/exclude`; an `.auto-dev/` line an earlier run added there is
+  harmless and can stay. If a formatter or linter in your checks walks the
+  whole tree without reading nested ignore files, add `.auto-dev/` to its
+  ignore file (setup offers to).
+- **`/auto-dev:setup`** (new) audits a repo and sets up, with your consent,
+  the check commands in CLAUDE.md, Claude Code permission rules that deny
+  merging and force pushes and allow the checks, and the ignore files. It
+  only proposes a GitHub ruleset for the default branch, with the command to
+  create it.
+- **Model.** The session writes the code, so run it on Opus.
+
 ## Upgrading from 5.3
 
 6.0 measures what each worker spawn costs and stops paying for what a worker

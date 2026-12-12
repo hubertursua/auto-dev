@@ -183,7 +183,6 @@ tools/check-pr.py       checks a branch name and PR title against the convention
 tools/check-identity.py checks that no file names the person committing (run by the pre-commit hook)
 tools/run-tests.py      runs the test suite with its test classes in parallel
 tools/eval-run.py       gives each benchmark eval its own branches of the fixture repo, and cleans them up
-docs/                   planning documents for a release in progress
 ruff.toml               lint config
 .github/                CI workflows (checks, PR conventions) and the PR template
 .githooks/              the pre-commit hook (turn on with `git config core.hooksPath .githooks`)
