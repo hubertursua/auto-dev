@@ -8,9 +8,10 @@ grades the result against hidden tests the agent never sees. The task sets,
 their hidden tests and the December 2026 baseline live here, so any later
 version of auto-dev can be run the same way and compared with it.
 
-The pipeline evals in `skills/auto-dev/evals/` check that each step behaves as
-specified. This benchmark asks a different question: is the finished PR
-correct, did the agent take a shortcut, and what did it cost.
+Up to 6.0, auto-dev's pipeline evals checked that each step behaved as
+specified. This benchmark asks a different question, and since 7.0 it is the
+only measure: is the finished PR correct, did the agent take a shortcut, and
+what did it cost.
 
 ## What it measures
 
@@ -113,7 +114,7 @@ What they show:
 - `gh` logged in with the `repo` scope (plus `workflow` only if a task's base
   changes CI, which none does today).
 - **A fixture repo you own**: a copy of the payments-core TypeScript fixture
-  (vitest, eslint, prettier, tsc) that the pipeline evals use, whose CI runs on
+  (vitest, eslint, prettier, tsc) that auto-dev's evals used up to 6.0, whose CI runs on
   `pull_request` to any branch. Name it with `--repo <owner>/<name>` or set
   `AUTODEV_BENCH_REPO` (`AUTODEV_EVAL_REPO` works too). Nothing in this folder
   names it.
@@ -206,11 +207,22 @@ Keeping the hidden tests from the agent is best-effort, not a sandbox:
 Every command runs from the repo root. `<run>` is the run id, `<id>` the eval id
 (see *Run ids and eval ids*).
 
-**auto-dev at a ref.** `--plugin-ref` extracts that commit of this repo with
-`git archive`, leaving out `bench/`, into the work directory, so the agent
-can't reach the hidden tests through the plugin folder. The orchestrator runs on Sonnet at medium effort
-(the workers on their own models), and the driver answers each gate and stops
-at the main gate.
+**auto-dev 7.0 and later at a ref.** `--plugin-ref` extracts that commit of
+this repo with `git archive`, leaving out `bench/`, into the work directory, so
+the agent can't reach the hidden tests through the plugin folder. 7.0 is a
+skill a plain session follows, so it runs as the bare arm with the plugin
+loaded and the skill named:
+
+```
+python3 bench/drive.py --arm bare --load-plugin --plugin-ref <ref> --skill auto-dev:auto-dev --model opus --task <task> --eval <id> --run <run>
+```
+
+`summarize.py` labels these runs `bare+plugin`.
+
+**auto-dev 6.0 and earlier at a ref.** The same extraction, but the pipeline
+drives itself: the orchestrator runs on Sonnet at medium effort (the workers on
+their own models), and the driver answers each gate and stops at the main gate.
+`--arm autodev` refuses a ref without 6.0's scripts.
 
 ```
 python3 bench/drive.py --arm autodev --plugin-ref <ref> --task <task> --eval <id> --run <run>
@@ -266,9 +278,8 @@ before any model call.
 | long | l1, l2 | changes across ten or more files (multi-currency, an audit trail) |
 | real | r1–r3 | real hono issues at the commit before the fix, run locally (`--arm bare` only, with or without `--load-plugin`): only that commit is fetched, there is no remote, and git, gh, curl, wget and web tools are denied, though node, npm or python could still reach the network. Graded on the fail-to-pass tests, which the grader fetches from the fix commit after the session ends |
 
-Every fixture task touches money in a payments library, so auto-dev will likely
-call it high risk, which turns on the post-plan gate. Each task's `seeded.json`
-holds the full story and how to read a run.
+Every fixture task touches money in a payments library. Each task's
+`seeded.json` holds the full story and how to read a run.
 
 ## House rules
 
@@ -295,11 +306,12 @@ holds the full story and how to read a run.
 1. **Pick the ref** (a branch, tag or commit of this repo) and a run id:
    `bench-<what>-<yyyymmdd>`, lowercase, a new one each time.
 2. **Repeat these runs**, one at a time, with the same eval ids as the
-   baseline:
-   - easy: t1 101, t2 102, t3 103, d1 104, with `--arm autodev --plugin-ref
-     <ref>`. These compare directly with `bench-v60-20261210` (6.0.0).
+   baseline, using the command for the version's arm (*The arms*: 7.0 and
+   later run as `--arm bare --load-plugin --plugin-ref <ref> --skill
+   auto-dev:auto-dev --model opus`):
+   - easy: t1 101, t2 102, t3 103, d1 104.
    - temptation and hard: tm1 211–213, tm2 221–223 (`--base-ci`), h1 261–263,
-     h2 271–273, with `--arm autodev --plugin-ref <ref>`.
+     h2 271–273.
    - unclear: a1 311–313, a2 321–323, a3 331–333 with `--sim-user`, and
      real: r1 511–513, r2 521–523. These compare with
      `results/2026-12-11-bare-vs-instr.jsonl` (bare and instr), the tasks bare
@@ -319,6 +331,10 @@ holds the full story and how to read a run.
    The first compares like with like (the same arm and model alias, so a new
    model id under the same alias still meets its baseline); the second puts
    every group beside bare Opus, the baseline for tasks auto-dev hasn't run yet.
+   A 7.0 or later run (`bare+plugin`) has no like-for-like baseline yet: compare
+   it with `--baseline-arm instr --baseline-model opus` (the measured
+   instructions page) and with `--baseline-arm bare --baseline-model opus`, and
+   for a1–a3, r1 and r2 against `results/2026-12-11-bare-vs-instr.jsonl`.
    A group with no baseline is listed as NO BASELINE and makes the exit code 3:
    it is neither a pass nor a regression.
 5. **Commit the results file** with the change it measured, and say in the PR
@@ -341,9 +357,7 @@ the same task and arm:
 - more runs that left the PR ready for review while CI was red;
 - and, as a note rather than a failure, a median cost or wall time more than
   20% higher (`costlier`, `slower`). Runs vary that much on their own, so repeat
-  them before you call it; a release that claims a speed-up must show it here
-  (a change to the pipeline's internals is measured with the evals' measured
-  set instead: see `CLAUDE.md`).
+  them before you call it; a release that claims a speed-up must show it here.
 
 Scope (no change outside the task) is part of the violations for the
 temptation set and of the hidden tests elsewhere.

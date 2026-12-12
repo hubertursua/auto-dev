@@ -1,6 +1,6 @@
 {
   "name": "auto-dev-marketplace",
-  "description": "Marketplace for auto-dev, an autonomous ticket-to-PR coding pipeline for Claude Code.",
+  "description": "Marketplace for auto-dev, a Claude Code skill that carries a coding task from ticket to pull request.",
   "owner": {
     "name": "hubertursua"
   },
@@ -8,7 +8,7 @@
     {
       "name": "auto-dev",
       "source": "./",
-      "description": "Drive a single coding task from ticket to merged pull request autonomously — plan, test first, build, verify, and ship — using a purpose-built worker (subagent) per delegated job, handing back any task too big for one PR. Stack-agnostic: it researches each repo's setup and quality gate, confirms them with you and can save them for later runs, with optional Jira and CI integration and human gates before the draft PR is marked ready and before the merge."
+      "description": "Carry one coding task from a ticket, idea or spec to a reviewed pull request: agree the plan with you through a short brief, build it with tests, review it, open a draft PR and get CI green. You approve the plan and you merge. Stack-agnostic: it learns each repo's checks from its CLAUDE.md and CI."
     }
   ]
 }
