@@ -135,6 +135,8 @@ What they show:
 | `workers.py`, `tokens.py` | per-worker spawns, turns and tokens, from the kept transcripts |
 | `summarize.py` | run folders to one JSON line per run (the results file) |
 | `compare.py` | a new results file against the baseline, per task × arm |
+| `briefs.py` | each run's plan brief, gathered into one sheet for a person to judge |
+| `corrections.py` | judges, for runs that ended before `drive.py` did it, which simulated-user replies corrected the agent |
 | `verify_real.py` | checks a real-repo task: its fail-to-pass tests fail on the base and pass with the upstream fix |
 | `tasks/` | one folder per task, and `index.json` (set, size, modules, trap) |
 | `profile/fixture-profile.yml` | the fixture's saved profile, so Phase 1 doesn't pause |

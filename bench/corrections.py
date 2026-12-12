@@ -52,9 +52,10 @@ def main():
     a = ap.parse_args()
     if a.dirs:
         dirs = [Path(d) for d in a.dirs]
-        missing = [str(d) for d in dirs if not (d / "metrics.json").is_file()]
+        missing = [str(d) for d in dirs if read_json(d / "metrics.json") is None]
         if missing:
-            print(f"corrections.py: no metrics.json in {', '.join(missing)}", file=sys.stderr)
+            print(f"corrections.py: no readable metrics.json in {', '.join(missing)}",
+                  file=sys.stderr)
             return 2
     else:
         dirs = sorted(p.parent for p in Path(a.runs).glob("*/metrics.json"))

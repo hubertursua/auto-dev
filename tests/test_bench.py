@@ -898,6 +898,33 @@ class CorrectionsTest(unittest.TestCase):
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("runs the user had to correct 0% -> 100%", p.stdout)
         self.assertIn("corrected 1/1", p.stdout)
+        (self.tmp / "runs" / "a" / "metrics.json").write_text("{not json")
+        p = run("corrections.py", str(self.tmp / "runs" / "a"), env=env)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("no readable metrics.json", p.stderr)
+
+    def test_the_simulated_user_s_call_and_its_answer(self):
+        sys.path.insert(0, str(BENCH))
+        self.addCleanup(sys.path.remove, str(BENCH))
+        import drive
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "claude").write_text(
+            "#!/usr/bin/env python3\nimport json, sys\n"
+            "assert '--tools' in sys.argv and '--json-schema' in sys.argv\n"
+            "print(json.dumps({'total_cost_usd': 0.02, 'modelUsage': {'claude-sonnet-9': {}},"
+            " 'structured_output': {'asked': True, 'plan': True, 'approved': False,"
+            " 'reply': ' No, a daily cap. '}}))\n")
+        (bin_dir / "claude").chmod(0o755)
+        with unittest.mock.patch.dict(os.environ,
+                                      {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}):
+            out = drive.sim_reply("intent", "prompt", "Plan: cap each payout?")
+        self.assertEqual({k: out[k] for k in ("asked", "plan", "approved", "reply", "cost_usd",
+                                              "model_ids")},
+                         {"asked": True, "plan": True, "approved": False,
+                          "reply": "No, a daily cap.", "cost_usd": 0.02,
+                          "model_ids": ["claude-sonnet-9"]})
+        self.assertNotIn("error", out)
 
 
 class KeepBriefTest(unittest.TestCase):
