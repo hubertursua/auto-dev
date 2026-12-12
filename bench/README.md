@@ -237,6 +237,42 @@ What they show:
 - **Cost** was 1.3 to 2.5 times instr's per task (medians), and $53.05 for
   both arms.
 
+### 7.1.0's brief rules on the unclear set (2026-12-12)
+
+From `results/2026-12-12-v7.1.0-unclear.jsonl`: 12 runs of a1–a4 at 5a14b7b,
+with the same arm and settings as the 7.0.0 arm above. a4 was no longer held
+out, and these rules came from its 7.0.0 runs. The brief counts were read from
+each run's transcript and `BRIEF.md` at each plan gate. Costs and wall times
+are medians:
+
+| Task | Hidden tests | Corrected at the plan | Cost | Wall |
+|---|---|---|---|---|
+| a1–a3 | 69/69 | 9/9 | $1.31 | 4.6 min |
+| a4 | 18/18 | 3/3 | $1.23 | 4.3 min |
+
+What they show:
+
+- **No regression.** `compare.py` against the 7.0.0 arm and against instr
+  flags nothing. Every run reached a ready PR with CI green, after one
+  correction at the plan (two in a1 e313).
+- **Labels held.** Across 13 revised briefs, no label was reused (7.0.0: two
+  a4 revisions reused one). Removed and replaced items stayed as
+  `Removed: …` lines in 10 of 12 runs.
+- **The "Unchanged" rule half took.**
+  - In a4, two of three runs made the balance helpers that leave the new data
+    out a B item, but recommended leaving them, the wrong way round; the
+    third listed them as unchanged.
+  - In a2, one run made `get` a B item, also recommending to leave it; two
+    listed it as unchanged.
+  - The Unchanged items on a1 and a3 were all things the user expects to stay.
+- **The first brief still misreads.** No first brief recommended the
+  intended reading (0 of 12, as in 7.0.0); 6 offered it as the alternative and
+  3 partly. a3's three briefs each raised the README conflict as an A1
+  contradiction but never offered keeping the payout `paid`.
+- **Voice:** three second-person slips in revisions ("Revised per your
+  answer").
+- Spend was $16.42.
+
 ## Prerequisites
 
 - `claude` (Claude Code CLI), `git`, `python3` 3.9+, Node 24 with npm.
