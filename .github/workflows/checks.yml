@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-24.04
     strategy:
       matrix:
-        # The oldest Python the README promises, and a current one.
+        # The oldest Python CLAUDE.md promises, and a current one.
         python: ["3.9", "3.13"]
     steps:
       - uses: actions/checkout@v4

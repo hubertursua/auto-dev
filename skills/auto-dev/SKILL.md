@@ -45,9 +45,9 @@ Both live in `.auto-dev/` at the root of your working tree: `PLAN.md` and
 and out of `git status`, with a `.gitignore` inside it that holds the single
 line `*`: it ignores the folder's files and itself. A formatter or linter that
 doesn't read that `.gitignore` may flag your files there; CI never sees them,
-so that failure isn't your change's. Leave the repo's own ignore files alone,
-and files under `.git/` too (Claude Code refuses edits there as sensitive), and
-mention it in your hand-over.
+so that failure isn't your change's: mention it in your hand-over. Leave the
+repo's own ignore files alone, and files under `.git/` too (Claude Code refuses
+edits there as sensitive).
 
 `PLAN.md` starts with the task and the branch you will work on. A plan already
 there for another task or branch belongs to earlier work: replace it.

@@ -4,9 +4,9 @@ description: >-
   Audits a repository for working with an agent such as auto-dev, reports what
   is missing, and sets up what the user agrees to: the repo's check commands
   in CLAUDE.md, Claude Code permission rules that deny merging and force
-  pushes and allow the checks, CI on pull requests, a GitHub ruleset on the
-  default branch, and keeping auto-dev's scratch folder out of the repo's
-  tools. Use when the user asks to set up or audit a repo for auto-dev or for
+  pushes and allow the checks, and keeping auto-dev's scratch folder out of
+  the repo's tools. It checks that CI runs on pull requests, and proposes a
+  GitHub ruleset for the default branch without creating it. Use when the user asks to set up or audit a repo for auto-dev or for
   agents ("auto-dev setup", "is this repo ready for auto-dev", "make this repo
   safe for an agent"), or after upgrading from auto-dev 6.x to move
   `.auto-dev.yml` commands into CLAUDE.md. Not for carrying out a task: that

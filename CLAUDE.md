@@ -187,8 +187,8 @@ follow the rules.
 **PR titles: `<type>: <summary>`.** `<type>!: <summary>` for a breaking
 change. The summary is imperative, lowercase after the colon, no trailing
 period, 72 characters at most in total: `fix: put the brief's riskiest
-decision first`. A PR that releases a version names it: `feat: add an audit
-and setup skill (7.1.0)`.
+decision first`. A PR that releases a version names it: `feat: keep the
+plan brief's labels across sessions (7.1.0)`.
 
 **Always squash merge.** Every PR lands on `main` as exactly one commit whose
 subject is the PR title, so the title is what the history shows. Never use a

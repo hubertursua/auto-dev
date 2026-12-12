@@ -13,8 +13,15 @@ than one Opus session with good instructions. The few things that must never
 happen (a merge without you, a force push, a red PR merging) are now enforced
 by Claude Code's and GitHub's own settings, which `/auto-dev:setup` sets up.
 
-- **A run in flight on 6.x does not resume.** Finish it on 6.0. 7.0 keeps no
-  run state: a new session picks up from the branch, the PR and `.auto-dev/`.
+- **A run in flight on 6.x does not resume.** Finish it before you update.
+  7.0 keeps no run state of its own: a new session picks up from the branch,
+  the PR and `.auto-dev/` ("auto-dev continue").
+- **auto-dev no longer merges.** It hands over a draft PR, or a ready one when
+  you say so and CI is green, and you merge. It doesn't move a Jira ticket.
+- **No worktree of its own.** 7.0 works on a new branch in the checkout you
+  start it in. Once a 6.x run is finished, remove its worktree (`git worktree
+  remove <path>`) and its `.auto-dev/` folder (`state.json`, `WORK_LOG.md`,
+  `HANDOFF.md` and the rest).
 - **The plan brief.** auto-dev writes its plan for itself in
   `.auto-dev/PLAN.md`, then shows you a short brief, `.auto-dev/BRIEF.md`, and
   waits for your approval before it changes any code. The brief is a labeled
@@ -25,12 +32,20 @@ by Claude Code's and GitHub's own settings, which `/auto-dev:setup` sets up.
 - **Review before the hand-over,** with or without a PR: the session runs
   `/code-review` (and `/security-review` when the change touches input,
   authentication, secrets or data access) instead of a separate reviewer.
-- **Gone:** the seven worker agents, `autodev.py` and every script,
-  `.auto-dev.yml`, saved stack profiles, mutation testing, acceptance checks,
-  scripted Jira, resume and PR-comment handling, and the eval suite. Put the
-  repo's check commands in its CLAUDE.md; `/auto-dev:setup` offers to move them
-  there from an `.auto-dev.yml` or a saved profile. Agent files you linked by
-  hand into `~/.claude/agents` can be removed.
+- **Gone:** the seven worker agents, `autodev.py` and every script, the
+  plugin's `SubagentStop` hook and `metrics.json`, `.auto-dev.yml`, saved stack
+  profiles, risk tiers and the size check (a task too big for one PR is now a
+  decision in the brief), the ready-for-review and main gates, mutation
+  testing, acceptance checks, scripted Jira, the scripted resume
+  (`HANDOFF.md`), the PR-comment triager, and the eval suite. "auto-dev
+  continue" still picks a task up, and auto-dev still handles a PR's review
+  comments when you ask it to.
+- **What you can remove.** Put the repo's check commands in its CLAUDE.md;
+  `/auto-dev:setup` offers to move them there from an `.auto-dev.yml` or a
+  saved profile. After that, `~/.config/auto-dev/` (profiles and metrics) can
+  be deleted, along with agent files you linked by hand into
+  `~/.claude/agents` and the permission rules 6.0's README had you add for the
+  profile folder, the plugin's scripts and the run's worktree.
 - **`.auto-dev/` holds only `PLAN.md` and `BRIEF.md`,** and keeps itself out
   of git with a `.gitignore` inside the folder. auto-dev no longer touches
   `.git/info/exclude`; an `.auto-dev/` line an earlier run added there is

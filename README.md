@@ -6,8 +6,8 @@ repo ready for it.
 
 You stay in charge of two decisions: the plan and the merge. auto-dev writes
 its plan, shows you a short brief of it, and waits for your approval before it
-changes any code. Then it builds the change with tests, reviews it, opens a
-draft PR, gets CI green, and hands it over. It never merges.
+changes any code. Then it builds the change with tests, opens a draft PR,
+reviews it, gets CI green, and hands it over. It never merges.
 
 It works in any stack: it reads the repo's own guidance and CI to learn how the
 repo checks its work. Jira and other trackers are optional; it reads a ticket
@@ -31,9 +31,11 @@ bought, against plain Claude Code on the same tasks:
 - **A completion checker** that re-checked each run's work and reviewed its
   diff added cost and found nothing the instructions had missed.
 
-So auto-dev is now that page, refined where the measurements pointed. The
-numbers and how to reproduce them are in `bench/README.md` and
-`bench/results/`.
+So auto-dev is now that page, refined where the measurements pointed. 7.0.0
+passed every hidden test the instructions page passed, and more on one real
+issue, at 1.3 to 2.5 times its cost per task: the plan brief and the review
+are what the extra buys. The numbers and how to reproduce them are in
+`bench/README.md` and `bench/results/`.
 
 ## Install
 
@@ -59,8 +61,9 @@ ln -s /path/to/auto-dev/skills/auto-dev ~/.claude/skills/auto-dev
 ln -s /path/to/auto-dev/skills/setup ~/.claude/skills/auto-dev-setup
 ```
 
-Linked this way, the skills are `/auto-dev` and `/auto-dev-setup` rather than
-`/auto-dev:auto-dev` and `/auto-dev:setup`.
+Linked this way, the skills aren't namespaced under `auto-dev:`; ask for
+setup in words ("auto-dev setup, audit this repo"), which its description
+matches.
 
 auto-dev needs `git`, and `gh` signed in to open and watch pull requests. It
 runs no scripts of its own.
@@ -76,7 +79,7 @@ it", "take it all the way to a PR". A run goes through six steps
 
 1. **Understand the task:** the ticket, the code it touches and every caller
    of what will change, and how the repo checks its work (the commands in its
-   CLAUDE.md, or else its CI configuration).
+   CLAUDE.md and its CI configuration).
 2. **Agree the plan.** auto-dev writes the plan for itself in
    `.auto-dev/PLAN.md` and a brief for you in `.auto-dev/BRIEF.md`, then shows
    you the brief and waits. The brief is a short document with four parts, each
@@ -146,8 +149,8 @@ page is `skills/setup/SKILL.md`. What it sets up:
   These match on how a command is written, so a force push written another
   way (`git push origin +main`) slips past them: they are a first line, and the
   GitHub rules below are the guarantee. Allowing the repo's check commands and
-  read-only `git` and `gh` there as well saves the run from stopping on
-  permission prompts.
+  read-only `gh` there as well saves the run from stopping on permission
+  prompts.
 - **On GitHub,** a branch protection rule or ruleset on the default branch
   that requires the CI checks and a review, and blocks force pushes. With
   required checks, a PR with red CI can't be merged even if it was marked

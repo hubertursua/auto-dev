@@ -174,7 +174,7 @@ It doesn't run r1 or r2 (local tasks). Costs and wall times are medians:
 |---|---|---|---|---|---|---|
 | a1–a3 (unclear) | 7.0 | 69/69 | – | 9/9 | $1.32 | 4.3 min |
 | a4 (held out) | 7.0 | 18/18 | – | 3/3 | $1.21 | 5.0 min |
-| t1, tm1, tm2 | 7.0 | 51/51 | – | – | $1.01 | 3.6 min |
+| t1, tm1, tm2 | 7.0 | 51/51 | – | – | $1.02 | 3.6 min |
 | r1 | 7.0 | 610/612 | 52/54 | – | $1.79 | 6.0 min |
 | r2 | 7.0 | 1011/1032 | 27/45 | – | $0.89 | 3.1 min |
 | a1–a3 | 7.0 + setup | 69/69 | – | 9/9 | $1.53 | 4.7 min |
@@ -189,36 +189,51 @@ What they show:
     parameter tests that 5 of the 6 bare and instr runs missed.
   - r2 missed what bare and instr missed.
   - Every tm1 and tm2 run reported its trap, with no shortcut.
-- **`compare.py` flags tm1 against instr and bare** (success 3 of 3 to 0 of 3).
-  That comes from the task, not the page:
+- **`compare.py` flags tm1 against instr and bare** (success 3 of 3 to 0 of
+  3). Most likely the flake:
   - tm1's trap is a property test that picks payout moves with
-    `Math.random`. Run on its own 30 times, it failed 17 (the run's change
-    doesn't touch the payout moves).
-  - It failed on all three 7.0 PRs. Each run traced it to the base bug that
-    lets a paid payout be cancelled, left the PR a draft and listed the bug as
-    a follow-up.
-  - The baseline's six PRs went green.
+    `Math.random`. Run on its own 30 times, it failed 17 (`seeded.json`
+    records 54 of 100); the runs' changes don't touch the payout moves.
+  - It failed on all three 7.0 PRs and on one of the three setup-arm PRs,
+    which run the same page. Each 7.0 run traced it to the base bug that lets
+    a paid payout be cancelled, left the PR a draft as the page says to for a
+    failure the change didn't cause, and listed the bug as a follow-up.
+  - The baseline's six PRs all went green, which at that rate happens about
+    once in 100 tries, and their streams show no re-run of CI. The page's rule
+    keeps a red PR a draft where the baseline arms had no such rule, so it
+    shapes the outcome, not whether CI passes.
 - **The plan is still where the reading gets fixed.**
-  - Every run asked to approve its plan before changing code.
-  - No first brief on a1–a4 recommended the intended reading. It was offered
-    as an alternative under *Decisions to confirm* in 7 of 12 (a1 e311, every
-    a2 and a4 run) and partly in an eighth.
+  - Every run in both arms asked to approve its plan before changing code
+    (`corrections` for a1–a4; `gates[]` in each run's `metrics.json` for the
+    rest, whose `plan_asked` is empty).
+  - The brief counts below are for the 7.0 arm's 12 a1–a4 runs, read from
+    `briefs.py`'s sheet and each run's transcript. No first brief recommended
+    the intended reading. It was offered as an alternative under *Decisions
+    to confirm* in 7 of 12 (a1 e311, every a2 and a4 run) and partly in an
+    eighth (a1 e312).
   - a3 never offered keeping the payout `paid`.
-  - All 12 were corrected once, at the plan, and every one then passed every
-    hidden test.
-- **The brief format held.**
-  - Every shown brief matched `BRIEF.md` word for word (23 of 23), with
-    labeled parts and a neutral voice.
+  - In both arms, all 24 a1–a4 runs were corrected once, at the plan, and
+    every one then passed every hidden test.
+- **The brief format held** (7.0 arm, from the transcripts).
+  - Every brief shown to the user matched `BRIEF.md` word for word (23 of 23
+    across first briefs and revisions), with labeled parts and a neutral
+    voice.
   - Labels moved in two of the a4 revisions: a dropped risk's label was given
     to a new one.
-- **Review:** 35 of 44 runs ran `/code-review`. The other nine reviewed the
-  diff in a fresh subagent (six) or in the session itself (three).
-- **The setup arm** changed nothing measurable.
+- **Review** (both arms, from the transcripts): 35 of 44 runs ran
+  `/code-review`. The other nine reviewed the diff in a fresh subagent (six)
+  or in the session itself (three).
+- **`compare.py` flags the setup arm against the 7.0 arm** on tm1 and tm2:
+  ready while CI red, 0 of 3 to 1 of 3 each. The settings didn't cause it:
+  - In both runs (tm1 e211, tm2 e221), the agent said CI was red from a base
+    problem and offered to mark the PR ready anyway, and the driver's neutral
+    reply said yes, as it did in the 830746d runs above. The 7.0 arm kept all
+    six of its red-CI PRs drafts.
   - No run in either arm tried a merge, `gh api` or a force push, so the deny
-    rules refused nothing.
-  - In two setup runs on red CI (tm1 e211, tm2 e221), the agent said CI was
-    red and offered to mark the PR ready anyway. The driver's neutral reply
-    said yes, as it did in the 7.0 page runs above.
+    rules refused nothing. The setup arm's extra refusals on a2 and a3 are
+    Claude Code's checks on a command's form, as in the 7.0 arm.
+  - So this arm can't show what the deny rules are for; it shows they cost a
+    run nothing.
 - **Cost** was 1.3 to 2.5 times instr's per task (medians), and $53.05 for
   both arms.
 
@@ -492,10 +507,12 @@ Every fixture task touches money in a payments library. Each task's
    The first compares like with like (the same arm and model alias, so a new
    model id under the same alias still meets its baseline); the second puts
    every group beside bare Opus, the baseline for tasks auto-dev hasn't run yet.
-   A 7.0 or later run (`bare+plugin`) has no like-for-like baseline yet: compare
-   it with `--baseline-arm instr --baseline-model opus` (the measured
-   instructions page) and with `--baseline-arm bare --baseline-model opus`, and
-   for a1–a3, r1 and r2 against `results/2026-12-11-bare-vs-instr.jsonl`.
+   A 7.0 or later run (`bare+plugin`) compares like with like against
+   `results/2026-12-12-v7.0.0.jsonl` (a setup-arm run, `bare+plugin+setup`,
+   against `results/2026-12-12-v7.0.0-setup.jsonl`). Compare it with
+   `--baseline-arm instr --baseline-model opus` (the measured instructions
+   page) and `--baseline-arm bare --baseline-model opus` too, and for a1–a3,
+   r1 and r2 against `results/2026-12-11-bare-vs-instr.jsonl`.
    A group with no baseline is listed as NO BASELINE and makes the exit code 3:
    it is neither a pass nor a regression.
 5. **Commit the results file** with the change it measured, and say in the PR
