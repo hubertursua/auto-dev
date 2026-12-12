@@ -122,20 +122,25 @@ A brief has four parts, most-likely-wrong first, each a heading over short
 labeled items (A1, A2, B1, …) so the user can answer by label:
 
 - **A. Understanding:** what the request asks for, in the user's words, not
-  code names. If another reading was reasonable, it names it and why it was
-  set aside.
+  code names.
 - **B. Decisions to confirm:** choices that change behavior, each with the
-  option recommended.
+  option recommended. A second reasonable reading of the request is one of
+  them, even when the code leans one way: the first run of this format
+  (2026-12-12) set the intended reading aside in A on a1, and only the
+  correction caught it. (a4's brief showed a similar miss; it is held out, so
+  no rule was written from it.)
 - **C. Changes:** what will change, with one concrete example, and what
   deliberately won't.
 - **D. Risks:** what could break, and the test that covers it.
 
 It is written as a document in a neutral voice, not as a message to the user
-("I understood you want…"). The message that shows it asks the user to
-approve or say what to change, by label, and says the full plan is in
-`.auto-dev/PLAN.md`. The maintainer asked for this shape after reading the
-first 7.0 briefs (2026-12-12): headings instead of bold lead-ins, items
-instead of paragraphs, labels to answer by, and no conversational tone.
+("I understood you want…"). The message that shows it asks the user to approve
+or say what to change, by label, and says the full plan is in
+`.auto-dev/PLAN.md`. The message shows the brief word for word, labels stay
+fixed across revisions, and a review fix that changes what the brief states
+updates it. The maintainer asked for this shape after reading the first 7.0
+briefs (2026-12-12): headings instead of bold lead-ins, items instead of
+paragraphs, labels to answer by, and no conversational tone.
 
 Implementation steps, file lists and test lists stay in the plan. An approach
 goes in the brief only when the choice of approach is itself a decision.

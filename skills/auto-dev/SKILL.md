@@ -78,12 +78,10 @@ and the wording around the placeholders is a guide, not a form:
 - A1. <one outcome the request asks for, in the user's words rather than code
   names>
 - A2. <the next one: one item per outcome>
-- A3. Other reading (only if one was reasonable): <it>, set aside because
-  <reason>.
 
 ## B. Decisions to confirm
-- B1. <a choice that changes behavior>: <the recommended option>. Alternative:
-  <the other option>.
+- B1. <a choice that changes behavior, or a second reasonable reading of the
+  request>: <the recommended option>. Alternative: <the other option>.
 
 ## C. Changes
 - C1. <where a change shows, with one concrete example>
@@ -96,27 +94,39 @@ and the wording around the placeholders is a guide, not a form:
 
 A says what the user gets; C says where it shows in the product. On a
 one-line fix they may say the same thing: then leave C out. Leave out any part
-with nothing in it, and keep the other parts' letters as above. When you
-revise the brief, every item keeps its label, changed ones included; a new
-item takes the next unused number in its part, and a removed item's label
-isn't reused. That way the user's earlier answers still point at the right
-items.
+with nothing in it, and keep the other parts' letters as above.
+
+Put a choice where the user will see it as one. If the request can reasonably
+be read two ways and the two would build different things, that is a B item,
+the readings as its options, even when the code leans one way: say what in
+the code leans, and recommend. Don't set the other reading aside in A; the one
+exception is a contradiction, below. Code that merely makes one reading
+easier, or has no place for the other yet, leans; it doesn't contradict.
+
+Labels never move. When you revise the brief, every item keeps its label,
+changed ones included; a new item takes the next unused number in its part,
+even where it would read better earlier in the list, and a removed item's
+label isn't reused. That way the user's earlier answers still point at the
+right items.
 
 Implementation steps, file lists and test lists stay in the plan. Mention the
 approach only when choosing it is itself a decision the user should make.
 
 **When the code or the docs contradict the literal reading of the request,**
-recommend the reading that resolves the contradiction, and make it item A1:
-the contradiction, the reading you recommend, and the literal reading as the
-one set aside. It then needs no separate Other-reading item, and isn't
-repeated in B. Planning the literal reading while noting the conflict leaves
-the user to spot it.
+recommend the reading that resolves the contradiction, and make it an A item
+(A1 in a first brief; on a revision, the next unused A number): the
+contradiction, the reading you recommend, and the literal reading as the
+alternative the user can pick by answering that item. Don't repeat it in B.
+Planning the literal reading while noting the conflict leaves the user to spot
+it.
 
-Show the brief in your message, say the full plan is in `.auto-dev/PLAN.md`,
-and ask the user to approve it or say what to change, by label. Then stop and
-wait. If they ask for changes, revise both and ask again. When they approve,
-add a line under the task and branch in `PLAN.md`: `Approved by the user.` That
-line is how a later session knows the plan was agreed.
+Show the brief in your message as it is in the file, word for word, so what the
+user approves is what the file says. Say the full plan is in
+`.auto-dev/PLAN.md`, and ask the user to approve it or say what to change, by
+label. Then stop and wait. If they ask for changes, revise both and ask again.
+When they approve, add a line under the task and branch in `PLAN.md`:
+`Approved by the user.` That line is how a later session knows the plan was
+agreed.
 
 Skip this stop only when the user said so: in the request ("no need to check
 the plan with me") or in the repo's CLAUDE.md. Then write the plan and the
@@ -167,9 +177,11 @@ is a PR: run `/code-review` on the branch's diff, and `/security-review` as
 well when the change touches input handling, authentication, secrets or data
 access. If those commands aren't available, review the diff yourself or with a
 fresh subagent, against the plan and the repo's conventions. Fix the findings
-you agree with and run the repo's checks again. If there is a PR, push and
-watch CI again. For each finding you don't fix, note why; the user sees those
-notes in the hand-over.
+you agree with and run the repo's checks again. If a fix changes something the
+plan or the brief states, update both, the brief item under its label, and say
+so in the hand-over, so the files stay true for a later session. If there is a
+PR, push and watch CI again. For each finding you don't fix, note why; the user
+sees those notes in the hand-over.
 
 ## 6. Hand it over
 
