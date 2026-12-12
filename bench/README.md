@@ -192,6 +192,7 @@ What they show:
 | `tasks/` | one folder per task, and `index.json` (set, size, modules, trap) |
 | `profile/fixture-profile.yml` | the fixture's saved profile, so Phase 1 doesn't pause |
 | `arms/instr/`, `arms/checked/` | the two prototype arms (plugin name `autodev7`) |
+| `arms/setup/settings.json` | the setup arm's repo settings, as `auto-dev:setup` writes them for the fixture |
 | `results/` | committed results files; `2026-12-baseline.jsonl` is the baseline |
 | `runs/` | one folder per run (gitignored) |
 
@@ -314,6 +315,40 @@ the work directory. A cached copy (of a ref or a folder) is reused only while it
 content hash matches. To run a real-repo task with auto-dev's skill, which only
 the bare arm can run, load it as a plugin and name the skill: `--arm bare
 --load-plugin --plugin-ref <ref> --skill auto-dev:auto-dev`.
+
+**7.0 + setup (`bare+plugin+setup`).** The 7.0 arm on a fixture task, with
+the `.claude/settings.json` that `auto-dev:setup` writes for the fixture
+committed onto the eval's base branch (`--repo-settings`). The file is
+`arms/setup/settings.json`. It measures one thing: whether those settings get
+in the way of legitimate work (refusals, and anything `compare.py` counts,
+against the 7.0 arm). It can't measure the guards themselves: the driver
+already denies merging and force pushes in every arm, no arm tries to merge,
+and the fixture gets no ruleset, since one would reject the driver's own
+pushes to the eval base branches. A real-repo task refuses the option.
+
+In practice it measures the deny rules. A headless session in a workspace
+nobody has trusted doesn't use a project's `permissions.allow` (Claude Code
+says so on stderr), and the driver allows those commands anyway; deny rules
+apply at once. Only a deny rule can stop legitimate work, so that is what the
+arm can show: the file's one rule the driver doesn't have is
+`Bash(gh api *merge*)`, which also matches a read such as a `mergeable` query.
+Compare the arm with the 7.0 arm by naming it as the baseline:
+
+```
+python3 bench/compare.py <7.0 results> <setup results> --baseline-arm bare+plugin
+```
+
+```
+python3 bench/drive.py --arm bare --load-plugin --plugin-ref <ref> --skill auto-dev:auto-dev --repo-settings bench/arms/setup/settings.json --model opus --task <task> --eval <id> --run <run>
+```
+
+The file is what the setup skill (#195, 92e6a40 on the 7.0 release branch)
+wrote for a fresh clone of the fixture, with the rules in the repo's
+`.claude/settings.json`: deny merging and force pushes, allow the five check
+commands and read-only `gh`. To regenerate it, run the skill the same way and
+copy the file here. Headless, Claude Code refuses to write a settings file
+without the user's approval, so take the content from the refused Write in the
+session's stream, or run the skill interactively.
 
 To check a command without running anything, add `--dry-run`: it resolves the
 plugin, the repo and the folders and prints the setup and `claude` commands.

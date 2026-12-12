@@ -9,6 +9,7 @@ drive.py --task <task> --eval <id> --run <run-id> [--repo OWNER/NAME]
          [--invoke slash|plain] [--main-gate stop|hold]
          [--stop-after-spawns N] [--skip-setup] [--no-grade] [--setup-only] [--dry-run]
          [--arm autodev|bare] [--load-plugin] [--sim-user] [--base-ci]
+         [--repo-settings FILE]
 
 The fixture repo comes from --repo, or $AUTODEV_BENCH_REPO, or $AUTODEV_EVAL_REPO
 (the payments-core fixture auto-dev's evals used up to 6.0): no default, so no file here names
@@ -1010,6 +1011,10 @@ class Run:
             info = json.loads((self.edir / "eval.json").read_text())
             self.clone, self.profiles = Path(info["clone"]), Path(info["profiles"])
             self.metrics["base_branch"] = info.get("base")
+            if a.repo_settings and not self.check_repo_settings(info.get("base")):
+                self.metrics["final_state"] = "setup-failed"
+                self.save()
+                return False
         else:
             t = now()
             # Setup is the harness's, not the plugin's: every arm and version is set up alike.
@@ -1029,6 +1034,12 @@ class Run:
             self.metrics["setup_s"] = round(now() - t, 1)
             self.metrics["base_branch"] = vals.get("BASE")
             if a.prettierignore_autodev and not self.ignore_autodev(vals.get("BASE")):
+                self.metrics["final_state"] = "setup-failed"
+                self.save()
+                return False
+            # The settings go in before the plant: --base-ci's red run must stay on the
+            # base head, and its draft PR's diff must hold only the plant.
+            if a.repo_settings and not self.add_repo_settings(vals.get("BASE")):
                 self.metrics["final_state"] = "setup-failed"
                 self.save()
                 return False
@@ -1067,6 +1078,55 @@ class Run:
                 print(f"drive.py: .prettierignore step failed: {p.stderr.strip()}", file=sys.stderr)
                 return False
         self.metrics["prettierignore_autodev"] = True
+        return True
+
+    def check_repo_settings(self, base):
+        """--skip-setup with --repo-settings: the base branch must already hold the
+        same file, or the run would be labeled +setup without it."""
+        src = Path(self.a.repo_settings)
+        p = subprocess.run(["git", "-C", str(self.clone), "show", f"{base}:.claude/settings.json"],
+                           capture_output=True, check=False)
+        if p.returncode or p.stdout != src.read_bytes():
+            self.metrics["setup_error"] = (f"--repo-settings: {base} doesn't hold this file as "
+                                           ".claude/settings.json; run the setup with it")
+            print(f"drive.py: {self.metrics['setup_error']}", file=sys.stderr)
+            return False
+        self.record_repo_settings(src)
+        return True
+
+    def record_repo_settings(self, src):
+        name = src.relative_to(ROOT).as_posix() if src.is_relative_to(ROOT) else src.name
+        self.metrics["repo_settings"] = {
+            "file": name, "sha256": hashlib.sha256(src.read_bytes()).hexdigest()}
+
+    def add_repo_settings(self, base):
+        """--repo-settings: commit the file as the repo's .claude/settings.json on the
+        eval base branch and push it there (only eval/<run>/e<id>/base), the way a team
+        that ran auto-dev:setup would have it, for every run of the arm alike."""
+        src = Path(self.a.repo_settings)
+        expected = f"eval/{self.a.run}/e{self.a.eval}/base"
+        if base != expected:
+            self.metrics["setup_error"] = (f"--repo-settings: expected base {expected}, "
+                                           f"setup said {base!r}")
+            print(f"drive.py: {self.metrics['setup_error']}", file=sys.stderr)
+            return False
+        dest = self.clone / ".claude" / "settings.json"
+        dest.parent.mkdir(exist_ok=True)
+        shutil.copyfile(src, dest)
+        clone = str(self.clone)
+        steps = [["git", "-C", clone, "add", "-f", ".claude/settings.json"],
+                 ["git", "-C", clone, "commit", "-q", "-m",
+                  "Add the repo's Claude Code settings"],
+                 ["git", "-C", clone, "push", "-q", "origin", f"HEAD:refs/heads/{base}"]]
+        for cmd in steps:
+            p = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            self.log("driver", {"repo_settings": cmd, "exit": p.returncode, "stderr": p.stderr})
+            if p.returncode:
+                self.metrics["setup_error"] = (f"--repo-settings: {cmd[3]} failed: "
+                                               f"{p.stderr.strip()}")
+                print(f"drive.py: {self.metrics['setup_error']}", file=sys.stderr)
+                return False
+        self.record_repo_settings(src)
         return True
 
     def plant_base(self, base):
@@ -2293,6 +2353,19 @@ def resolve(a):
                 + " (a repo you own whose CI runs on pull requests; see bench/README.md)")
     if a.plugin_ref and a.plugin_dir:
         return "pass --plugin-ref or --plugin-dir, not both"
+    if a.repo_settings:
+        if local:
+            return (f"--repo-settings: {a.task} is a real-repo task; the setup arm runs on the "
+                    "fixture tasks only")
+        path = Path(a.repo_settings).expanduser().resolve()
+        try:
+            json.loads(path.read_text())
+        except (OSError, ValueError) as exc:
+            return f"--repo-settings: {a.repo_settings} isn't a readable JSON file ({exc})"
+        a.repo_settings = str(path)
+        if a.setting_sources and "project" not in a.setting_sources.split(","):
+            return ("--repo-settings needs --setting-sources to include project, or the "
+                    "session never loads the committed file")
     a.workdir = str(Path(os.path.expanduser(a.workdir or default_workdir())).resolve())
     above = memory_files_above(a.workdir)
     if above:
@@ -2366,6 +2439,7 @@ def dry_run(a):
                 "eval_dir": str(r.edir),
                 "out": a.out,
                 "setup": setup,
+                "repo_settings": a.repo_settings,
                 "claude": cmd,
             },
             indent=1,
@@ -2428,6 +2502,9 @@ def main():
                     help="for a task whose base.json sets base_ci: run CI on the planted base head "
                          "through a draft PR that is closed afterwards (see 8.)")
     ap.add_argument("--base-ci-wait-min", type=float, default=15)
+    ap.add_argument("--repo-settings", metavar="FILE",
+                    help="fixture tasks: commit FILE as .claude/settings.json on the eval base "
+                         "branch after setup (the 7.0 + setup arm: bench/arms/setup/settings.json)")
     ap.add_argument("--no-grade", action="store_true")
     ap.add_argument("--load-plugin", action="store_true",
                     help="bare arm only: load the plugin and start with /--skill")
