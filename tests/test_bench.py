@@ -851,6 +851,28 @@ class BriefsTest(unittest.TestCase):
         self.assertIn("> A daily cap per wallet.", sheet)
         self.assertNotIn("New brief", sheet)
         self.assertIn("could you have caught the misreading?", sheet)
+        self.assertIn("from the first brief alone?", sheet)
+
+    def test_without_a_brief_file_the_final_brief_is_the_last_plan_message(self):
+        corrected = {"asked": True, "plan": True, "corrected": True, "reply": "No, daily."}
+        fake_run(self.tmp / "runs" / "a", task="a1-payout-limit", eval=311, invocations=[
+            {"index": 1, "last_text": "Plan one: cap each payout."},
+            {"index": 2, "last_text": "Plan two: a daily cap."}],
+            gates=[{"gate": "reply", "inv": 1, "sim": corrected},
+                   {"gate": "reply", "inv": 2, "sim": {"asked": True, "plan": True}}])
+        # Corrected, and no later plan: no final brief at all.
+        fake_run(self.tmp / "runs" / "b", task="a1-payout-limit", eval=312, invocations=[
+            {"index": 1, "last_text": "Only plan: cap each payout."}],
+            gates=[{"gate": "reply", "inv": 1, "sim": corrected}])
+        out = self.tmp / "sheet.md"
+        p = run("briefs.py", "--runs", str(self.tmp / "runs"), "--out", str(out))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        sheet = out.read_text()
+        self.assertIn("(last plan message, 5 words)", sheet)
+        self.assertEqual(sheet.count("> Plan one: cap each payout."), 1)
+        self.assertIn("> Plan two: a daily cap.", sheet)
+        self.assertEqual(sheet.count("> Only plan: cap each payout."), 1)
+        self.assertEqual(sheet.count("Final brief, after the correction"), 1)
 
 
 FAKE_CLAUDE = """#!/usr/bin/env python3

@@ -476,8 +476,8 @@ run's `auto-dev/BRIEF.md`, or else the message it asked for plan approval
 with, under its task's prompt, with blanks to mark: could you decide from this
 alone, what was missing, what was too much. When the simulated user corrected
 the first plan, the sheet shows that first brief, the reply and, folded, the
-brief written after it: the first one is the brief a person would have had to
-catch the misreading from. The sheet adds no path of its own,
+final brief (`BRIEF.md`, or else the last plan message): the first one is the
+brief a person would have had to catch the misreading from. The sheet adds no path of its own,
 but it quotes each brief as written, which may name one: keep it out of git with
 the runs.
 

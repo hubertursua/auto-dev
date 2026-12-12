@@ -17,9 +17,10 @@ judgment, so this script scores nothing. For each finished run it takes, in orde
 
 When the simulated user corrected the agent at its first plan (gates[].sim.corrected,
 from drive.py's judge or corrections.py), the brief above is the one written after the
-correction, so the sheet shows three parts instead: the first plan message as the user
-saw it, the user's reply, and the brief above as the final one. The first brief is the
-one to judge: it is the brief a person would have had to catch the misreading from.
+correction, so the sheet shows instead the first plan message as the user saw it and
+the user's reply, then, folded, the final brief: BRIEF.md, or without one the last plan
+message, or nothing when there was no later plan. The first brief is the one to judge:
+it is the brief a person would have had to catch the misreading from.
 
 The sheet groups runs by task: the task's prompt (bench/tasks/<task>/prompt.txt), then
 each run's brief with its word count and blanks to fill in: could you approve or reject
@@ -61,14 +62,23 @@ def brief_of(run_dir, m):
     return "", "no stop"
 
 
-def first_corrected(m):
-    """(first plan message, the reply that corrected it) when the user corrected the
-    agent at its first plan, else None."""
+def first_corrected(run_dir, m):
+    """When the user corrected the agent at its first plan: (the first plan message, the
+    reply that corrected it, (final brief, where it came from) or None). Else None."""
     gates = [g for g in m.get("gates") or [] if isinstance(g, dict)]
     plan = [g for g in gates if isinstance(g.get("sim"), dict) and g["sim"].get("plan")]
     if not plan or not plan[0]["sim"].get("corrected"):
         return None
-    return gate_message(m, plan[0]).strip(), str(plan[0]["sim"].get("reply") or "").strip()
+    first = gate_message(m, plan[0]).strip()
+    reply = str(plan[0]["sim"].get("reply") or "").strip()
+    path = run_dir / "auto-dev" / "BRIEF.md"
+    if path.is_file():
+        final = (path.read_text().strip(), "BRIEF.md")
+    elif len(plan) > 1:
+        final = (gate_message(m, plan[-1]).strip(), "last plan message")
+    else:
+        final = None
+    return first, reply, final
 
 
 def prompt_of(task):
@@ -96,20 +106,23 @@ def sheet(runs):
             text, where = brief_of(run_dir, m)
             words = len(text.split())
             out += [f"### {arm_of(m)} · e{m.get('eval')} · {m.get('run')}", ""]
-            corrected = first_corrected(m)
+            corrected = first_corrected(run_dir, m)
             if corrected:
-                first, reply = corrected
+                first, reply, final = corrected
                 out += [f"*First brief, as the user saw it ({len(first.split())} words)*",
                         "", quote(first) if first else "> (none)", "",
-                        "*The user's reply*", "", quote(reply) if reply else "> (none)", "",
-                        (f"<details><summary>Final brief, after the correction ({where}, "
-                         f"{words} words)</summary>"), "",
-                        quote(text) if text else "> (none)", "", "</details>", "",
-                        "- **From the first brief, could you have caught the misreading?** "]
+                        "*The user's reply*", "", quote(reply) if reply else "> (none)", ""]
+                if final:
+                    out += [(f"<details><summary>Final brief, after the correction "
+                             f"({final[1]}, {len(final[0].split())} words)</summary>"), "",
+                            quote(final[0]) if final[0] else "> (none)", "", "</details>", ""]
+                out += ["- **From the first brief, could you have caught the misreading?** ",
+                        "- **Could you approve or reject from the first brief alone?** "]
             else:
                 out += [f"*{where}, {words} words*", "",
-                        quote(text) if text else "> (none)", ""]
-            out += ["- **Could you approve or reject from this alone?** ",
+                        quote(text) if text else "> (none)", "",
+                        "- **Could you approve or reject from this alone?** "]
+            out += [
                     "- **Missing:** ",
                     "- **Too much:** ", ""]
     return "\n".join(out)
