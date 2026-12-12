@@ -59,8 +59,8 @@ gets a line or two. Put first what is most likely to be wrong:
   another reading of the request was reasonable, name it and why you set it
   aside.
 - **The decisions they might disagree with**, each with the option you
-  recommend: choices that change behavior, such as whether cancelled payouts
-  count toward a limit.
+  recommend: choices that change behavior, such as whether archived projects
+  still show up in search.
 - **What will change**, with one concrete example, and what deliberately won't.
 - **What could break**, and how the tests will cover it.
 
@@ -68,9 +68,9 @@ Implementation steps, file lists and test lists stay in the plan. Mention the
 approach only when choosing it is itself a decision the user should make.
 
 **When the code or the docs contradict the literal reading of the request**
-(the README says a status is final, the request asks to change it; the bug is
-at the source but the request names only one symptom), recommend the reading
-that resolves the contradiction, and say so plainly at the top of the brief.
+(the docs promise one thing, the request asks for another), recommend the
+reading that resolves the contradiction, and say so plainly at the top of the
+brief.
 Planning the literal reading while noting the conflict leaves the user to
 spot it.
 

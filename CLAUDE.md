@@ -50,6 +50,9 @@ every run, so every line costs every user.
 - **Describe the goal, not a script.** Say what done looks like and let the
   model choose how. No step-by-step reasoning rituals, no required phrasings.
 - **Say each rule once.** A repeated rule drifts.
+- **Take no example from the benchmark's tasks.** The page is measured on
+  them (`bench/tasks/`), so an example that echoes a task's trap or intent
+  hands the run its answer and spoils the measurement.
 - **Measure a behavior change.** A change to what a run does is judged with the
   benchmark before it ships (*The benchmark* below). A wording fix that
   changes no behavior isn't.
