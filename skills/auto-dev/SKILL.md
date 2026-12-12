@@ -66,8 +66,8 @@ gets a line or two. Put first what is most likely to be wrong:
   another reading of the request was reasonable, name it and why you set it
   aside.
 - **The decisions they might disagree with**, each with the option you
-  recommend: choices that change behavior, such as whether an expired
-  invitation can still be accepted.
+  recommend: choices that change behavior, such as whether a renamed page
+  keeps its old link working.
 - **What will change**, with one concrete example, and what deliberately won't.
 - **What could break**, and how the tests will cover it.
 
