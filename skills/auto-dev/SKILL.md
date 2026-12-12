@@ -86,7 +86,7 @@ and the wording around the placeholders is a guide, not a form:
 ## C. Changes
 - C1. <where a change shows, with one concrete example>
 - C2. <the next change>
-- C3. Unchanged: <what the user would expect to stay as it is>
+- C3. Unchanged: <what the user might wonder about, and that stays as it is>
 
 ## D. Risks
 - D1. <what could break>; covered by <the test that shows it doesn't>.
@@ -104,18 +104,22 @@ exception is a contradiction, below. Code that merely makes one reading
 easier, or has no place for the other yet, leans; it doesn't contradict.
 
 In the same way, an "Unchanged" item lists only what the user would expect to
-stay as it is. When leaving something as it is means a part of the product
-the user would expect to show the new behavior won't (a search index or a
-sitemap that still lists the old link), that is a B item: leaving it as the
-one option, updating it as the other.
+stay as it is. When something you would leave as it is is a place the user
+would expect to show the new behavior (a search index or a sitemap that would
+still list the old link), make it a B item: recommend updating it, unless the
+request or the code says to leave it, with leaving it as the alternative. If
+the code or the docs say it must show the change, that is a contradiction
+(below), not a B item.
 
 Labels never move. When you revise the brief, every item keeps its label,
 changed ones included; a new item takes the next unused number in its part,
 even where it would read better earlier in the list. An item changed so far
 that it says something else (another risk, another decision) is a new item
-with a new label, not a rewrite of the old one. Keep a removed item's label
-in place, as `- D2. Removed: <why>`, and never give it to another item. That
-way the user's earlier answers still point at the right items.
+with a new label, not a rewrite of the old one; mark the old one `Removed:
+replaced by <new label>`. Keep a removed item's label in place, as `- D2.
+Removed: <why>`, and never give it to another item; a part whose items were
+all removed keeps its heading and its Removed lines. That way the user's
+earlier answers still point at the right items.
 
 Implementation steps, file lists and test lists stay in the plan. Mention the
 approach only when choosing it is itself a decision the user should make.

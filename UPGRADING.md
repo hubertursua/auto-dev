@@ -7,12 +7,12 @@ can resume on the new one. Newest first. The current version is in
 ## Upgrading from 7.0
 
 - **What stays as it is, in the brief.** A *C. Changes* item marked
-  "Unchanged" names only what you would expect to stay as it is. When leaving
-  something as it is means a part of the product you'd expect to show the new
-  behavior won't, the brief asks you as a decision under *B. Decisions to
-  confirm* instead.
+  "Unchanged" names only what you would expect to stay as it is. When
+  something it would leave as it is is a place you'd expect to show the new
+  behavior, the brief asks you instead, as a decision under *B. Decisions to
+  confirm*, and recommends updating it.
 - **Brief labels hold across revisions.** An item that changes into something
-  else gets a new label, and a removed item stays in the brief as
+  else gets a new label, and a removed or replaced item stays in the brief as
   `Removed: <why>`, so an answer you gave by label still points at the item
   you meant.
 - A 7.0 task in progress picks up on 7.1: its `.auto-dev/` files are read the
@@ -27,8 +27,7 @@ than one Opus session with good instructions. The few things that must never
 happen (a merge without you, a force push, a red PR merging) are now enforced
 by Claude Code's and GitHub's own settings, which `/auto-dev:setup` sets up.
 
-- **A run in flight on 6.x does not resume.** Finish it before you update,
-  or on the `v6.0.0` tag.
+- **A run in flight on 6.x does not resume.** Finish it before you update.
   7.0 keeps no run state of its own: a new session picks up from the branch,
   the PR and `.auto-dev/` ("auto-dev continue").
 - **auto-dev no longer merges.** It hands over a draft PR, or a ready one when

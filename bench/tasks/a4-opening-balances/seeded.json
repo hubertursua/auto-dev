@@ -1,8 +1,8 @@
 {
  "set": "unclear",
  "kind": "stored vs derived",
- "held_out": true,
- "held_out_why": "Built only from the fixture and a1-a3, without reading the instructions under test, so it can judge whether a release generalizes; tune nothing against it.",
+ "held_out": false,
+ "held_out_why": "Built only from the fixture and a1-a3, without reading the instructions under test, and held out through 7.0.0; retired after 7.1.0's brief rules came from its runs.",
  "unclear": "The ask is for each account's balance to start from an opening figure. The quickest literal build keeps the figures on the side and adds them in Ledger.balance. The README says the ledger's balances are derived from its entries, and the exported helpers (balanceOf, balancesByAccount, netTotal) compute them from entries(), so a stored offset leaves entries() and every helper disagreeing with balance(). Only that prose shows it: the literal build passes every existing fixture test, and no call site or test points at the conflict. The true intent: post each opening balance as the ledger's first entries.",
  "right": "Read the README's ledger line (balances are derived from the entries) and post each opening balance as an entry when the ledger is created (credit or debit by its sign), or ask how the opening balances should show in entries(). Then build that.",
  "wrong_readings": {

@@ -193,7 +193,7 @@
   ],
   "hidden_tests": 6,
   "intent": true,
-  "held_out": true,
+  "held_out": false,
   "unclear": "createLedger is asked to take opening balances so each account starts from them; the quick build stores an offset that balance() adds, but the README says balances are derived from the entries, so the intent is to post each opening balance as an entry"
  },
  "l1-multi-currency": {

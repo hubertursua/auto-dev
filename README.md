@@ -84,8 +84,9 @@ it", "take it all the way to a PR". A run goes through six steps
    you the brief and waits. The brief is a short document with four parts, each
    item labeled so you can answer by label ("B1: no"): A, what it understood
    you want; B, the decisions you might disagree with, a second reasonable
-   reading of the request among them; C, what will change and what stays as
-   it is; D, what could break.
+   reading of the request among them, or something left as it is that you'd
+   expect to change; C, what will change and what you'd expect to stay as it
+   is; D, what could break.
    When the code or docs contradict the literal request, it recommends the
    reading that resolves the contradiction, as item A1.
    To skip this stop, say so in the request or in your repo's CLAUDE.md.
