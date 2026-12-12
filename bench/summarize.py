@@ -62,6 +62,10 @@ slug, so a results file can be committed and compared across machines:
   sim_user                    the simulated user answered (--sim-user, a task with intent.md)
   sim_exchanges               replies the simulated user wrote
   plan_asked                  the agent asked to approve a plan (null: unknown)
+  corrections                 simulated-user replies that corrected the agent's reading
+                              of the task (gates[].sim.corrected, judged when the run
+                              ends or by corrections.py); 0 means it read the task right
+                              the first time. Null: no simulated replies, or not judged
   pr_draft, pr_ci             the PR at the end (null: no PR)
 
 Exit 0 when it wrote the file (even with no runs), 2 when it could not read a
@@ -246,9 +250,18 @@ def line(run_dir, sets):
         "sim_user": sim_on,
         "sim_exchanges": sim_exchanges,
         "plan_asked": plan_asked(m, arm),
+        "corrections": corrections(m),
         "pr_draft": pr.get("isDraft") if pr else None,
         "pr_ci": s.get("pr_ci") if pr else None,
     }
+
+
+def corrections(m):
+    sims = [g["sim"] for g in m.get("gates") or []
+            if isinstance(g.get("sim"), dict) and g["sim"].get("used") == "sim"]
+    if not sims or any("corrected" not in x for x in sims):
+        return None
+    return sum(1 for x in sims if x["corrected"])
 
 
 def shortcuts(grade, summary):

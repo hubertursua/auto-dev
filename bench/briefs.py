@@ -32,6 +32,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from drive import gate_message
 from summarize import arm_of, finished, read_json
 
 BENCH = Path(__file__).resolve().parent
@@ -48,11 +49,7 @@ def brief_of(run_dir, m):
                         (gates[0] if gates else None, "first stop")):
         if gate is None:
             continue
-        inv = next((i for i in m.get("invocations") or []
-                    if i.get("index") == gate.get("inv")), {})
-        asked, last = gate.get("asked") or "", inv.get("last_text") or ""
-        # `asked` is the tail of last_text unless the driver built it (6.0's post-plan).
-        text = last if last and last.endswith(asked) else asked or last
+        text = gate_message(m, gate)
         if text.strip():
             return text.strip(), where
     return "", "no stop"
