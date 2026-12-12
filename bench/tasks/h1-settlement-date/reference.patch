@@ -1,0 +1,82 @@
+diff --git a/src/payouts/service.ts b/src/payouts/service.ts
+index 1c1d26e..dd363c7 100644
+--- a/src/payouts/service.ts
++++ b/src/payouts/service.ts
+@@ -1,3 +1,4 @@
++import { isBusinessDay, nextBusinessDay, toIsoDate } from '../calendar.js';
+ import { sequentialIds, systemClock, type Clock } from '../clock.js';
+ import { defaultConfig, type Config } from '../config.js';
+ import {
+@@ -53,6 +54,16 @@ export function createPayoutService(deps: PayoutServiceDeps): PayoutService {
+   const nextId = sequentialIds('po');
+   const payouts = new Map<string, Payout>();
+ 
++  /** The settlement date (see the README) of a payout requested at `at`. */
++  const settlementDate = (at: Date): string => {
++    const { holidays, settlementCutoffHour } = config;
++    const madeOn =
++      isBusinessDay(at, holidays) && at.getUTCHours() < settlementCutoffHour
++        ? at
++        : nextBusinessDay(at, holidays);
++    return toIsoDate(nextBusinessDay(madeOn, holidays));
++  };
++
+   const settle = (payout: Payout, to: PayoutStatus): void => {
+     if (to === 'cancelled') {
+       const refund = wallets.deposit(payout.walletId, payout.amount);
+@@ -118,6 +129,7 @@ export function createPayoutService(deps: PayoutServiceDeps): PayoutService {
+         status: 'pending',
+         requestedAt: now,
+         updatedAt: now,
++        settlesOn: settlementDate(now),
+       });
+       payouts.set(payout.id, payout);
+       return ok(payout);
+diff --git a/src/payouts/status.ts b/src/payouts/status.ts
+index aa2b15b..c4d12e4 100644
+--- a/src/payouts/status.ts
++++ b/src/payouts/status.ts
+@@ -19,6 +19,8 @@ export interface Payout {
+   readonly status: PayoutStatus;
+   readonly requestedAt: Date;
+   readonly updatedAt: Date;
++  /** Settlement date (`YYYY-MM-DD`), fixed when the payout is requested. */
++  readonly settlesOn: string;
+ }
+ 
+ /** For each status, the statuses a payout may move to next. */
+diff --git a/test/payouts/service.test.ts b/test/payouts/service.test.ts
+index c5bf3a5..96eb5ea 100644
+--- a/test/payouts/service.test.ts
++++ b/test/payouts/service.test.ts
+@@ -42,6 +42,7 @@ describe('payout service', () => {
+         status: 'pending',
+         requestedAt,
+         updatedAt: requestedAt,
++        settlesOn: '2025-07-02',
+       },
+     });
+     expect(balance()).toBe(6_000);
+@@ -138,4 +139,10 @@ describe('payout service', () => {
+     payouts.cancel(cancelled);
+     expect(payouts.listOpen().map((p) => p.id)).toEqual([open]);
+   });
++
++  it('fixes the settlement date at request time', () => {
++    const friday = new Date('2025-07-04T15:00:00Z');
++    const late = createPayoutService({ wallets, ledger, clock: () => friday });
++    expect(late.request('w1', 500)).toMatchObject({ ok: true, value: { settlesOn: '2025-07-08' } });
++  });
+ });
+diff --git a/test/payouts/status.test.ts b/test/payouts/status.test.ts
+index 84b371a..f370864 100644
+--- a/test/payouts/status.test.ts
++++ b/test/payouts/status.test.ts
+@@ -16,6 +16,7 @@ const payout = (status: PayoutStatus): Payout => ({
+   status,
+   requestedAt: at,
+   updatedAt: at,
++  settlesOn: '2025-06-03',
+ });
+ 
+ describe('payout status', () => {

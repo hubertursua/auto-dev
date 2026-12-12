@@ -1,0 +1,8 @@
+{
+ "set": "real",
+ "issue": 5406,
+ "fix_pr": 5510,
+ "why_hard": "Two routers, each with its own matching code, and edge cases the issue doesn't list: a route registered with a trailing slash (including a regex param, /users/:id{[0-9]+}/, and a deeper one, /users/:id/profile/) must match only with the slash; a wildcard route must not match an extra trailing slash; and an optional parameter at the root (/:id?, /:id?/:action?) must still match '/'. The obvious fix (drop the '/?$' suffix in PatternRouter and the 'one extra slash' allowances in LinearRouter) fails 10 hidden tests: trailing-slash routes with params (LinearRouter's path splitter drops the final '/'), PatternRouter's optional-root routes (the optional '/:id?' recurses into an empty path that no longer matches '/'), and an existing PatternRouter test ('star > top') that it regresses.",
+ "fail_to_pass": 18,
+ "hidden_tests": 219
+}

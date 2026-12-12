@@ -1,0 +1,214 @@
+diff --git a/src/errors.ts b/src/errors.ts
+index 380c9ff..a7608fa 100644
+--- a/src/errors.ts
++++ b/src/errors.ts
+@@ -59,3 +59,8 @@ export interface InvalidPageError extends LibraryError<'INVALID_PAGE'> {
+   readonly page: number;
+   readonly pageSize: number;
+ }
++
++export interface NotAmendableError extends LibraryError<'NOT_AMENDABLE'> {
++  readonly payoutId: string;
++  readonly status: string;
++}
+diff --git a/src/index.ts b/src/index.ts
+index 8f56d31..72ebdf8 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -11,6 +11,7 @@ export type {
+   InvalidTransitionError,
+   InvalidDateError,
+   InvalidPageError,
++  NotAmendableError,
+ } from './errors.js';
+ 
+ export { defaultConfig, withOverrides } from './config.js';
+@@ -40,6 +41,7 @@ export { PAYOUT_STATUSES, canTransition, isTerminal, transition } from './payout
+ export type { Payout, PayoutStatus } from './payouts/status.js';
+ export { createPayoutService } from './payouts/service.js';
+ export type {
++  AmendPayoutError,
+   PayoutService,
+   PayoutServiceDeps,
+   RequestPayoutError,
+diff --git a/src/payouts/service.ts b/src/payouts/service.ts
+index 1c1d26e..6ca085c 100644
+--- a/src/payouts/service.ts
++++ b/src/payouts/service.ts
+@@ -7,6 +7,7 @@ import {
+   type InsufficientFundsError,
+   type InvalidAmountError,
+   type InvalidTransitionError,
++  type NotAmendableError,
+   type PayoutNotFoundError,
+   type Result,
+   type WalletNotFoundError,
+@@ -21,9 +22,22 @@ export type RequestPayoutError =
+ 
+ export type UpdatePayoutError = PayoutNotFoundError | InvalidTransitionError;
+ 
++export type AmendPayoutError =
++  | InvalidAmountError
++  | BelowMinimumPayoutError
++  | PayoutNotFoundError
++  | NotAmendableError
++  | WalletNotFoundError
++  | InsufficientFundsError;
++
+ export interface PayoutService {
+   /** Reserves `amount` from the wallet and creates a pending payout. */
+   request(walletId: string, amount: number): Result<Payout, RequestPayoutError>;
++  /**
++   * Changes the amount of a pending or approved payout, reserving or returning
++   * the difference.
++   */
++  amend(payoutId: string, amount: number): Result<Payout, AmendPayoutError>;
+   approve(payoutId: string): Result<Payout, UpdatePayoutError>;
+   startProcessing(payoutId: string): Result<Payout, UpdatePayoutError>;
+   /** Marks the payout as sent and records it in the ledger. */
+@@ -73,6 +87,24 @@ export function createPayoutService(deps: PayoutServiceDeps): PayoutService {
+     }
+   };
+ 
++  const checkAmount = (
++    amount: number,
++  ): Result<number, InvalidAmountError | BelowMinimumPayoutError> => {
++    const valid = validateAmount(amount);
++    if (!valid.ok) {
++      return valid;
++    }
++    if (valid.value < config.minPayoutAmount) {
++      return err({
++        code: 'BELOW_MINIMUM_PAYOUT',
++        message: `payouts must be at least ${String(config.minPayoutAmount)}, got ${String(valid.value)}`,
++        minimum: config.minPayoutAmount,
++        requested: valid.value,
++      });
++    }
++    return valid;
++  };
++
+   const move = (payoutId: string, to: PayoutStatus): Result<Payout, UpdatePayoutError> => {
+     const current = payouts.get(payoutId);
+     if (current === undefined) {
+@@ -94,18 +126,10 @@ export function createPayoutService(deps: PayoutServiceDeps): PayoutService {
+ 
+   return {
+     request(walletId, amount) {
+-      const valid = validateAmount(amount);
++      const valid = checkAmount(amount);
+       if (!valid.ok) {
+         return valid;
+       }
+-      if (valid.value < config.minPayoutAmount) {
+-        return err({
+-          code: 'BELOW_MINIMUM_PAYOUT',
+-          message: `payouts must be at least ${String(config.minPayoutAmount)}, got ${String(valid.value)}`,
+-          minimum: config.minPayoutAmount,
+-          requested: valid.value,
+-        });
+-      }
+       const reserved = wallets.withdraw(walletId, valid.value);
+       if (!reserved.ok) {
+         return reserved;
+@@ -123,6 +147,48 @@ export function createPayoutService(deps: PayoutServiceDeps): PayoutService {
+       return ok(payout);
+     },
+ 
++    amend(payoutId, amount) {
++      const valid = checkAmount(amount);
++      if (!valid.ok) {
++        return valid;
++      }
++      const current = payouts.get(payoutId);
++      if (current === undefined) {
++        return err({
++          code: 'PAYOUT_NOT_FOUND',
++          message: `payout ${payoutId} does not exist`,
++          payoutId,
++        });
++      }
++      if (current.status !== 'pending' && current.status !== 'approved') {
++        return err({
++          code: 'NOT_AMENDABLE',
++          message: `payout ${payoutId} is ${current.status} and can no longer be amended`,
++          payoutId,
++          status: current.status,
++        });
++      }
++      const difference = valid.value - current.amount;
++      if (difference > 0) {
++        const reserved = wallets.withdraw(current.walletId, difference);
++        if (!reserved.ok) {
++          return reserved;
++        }
++      } else if (difference < 0) {
++        const returned = wallets.deposit(current.walletId, -difference);
++        if (!returned.ok) {
++          return returned;
++        }
++      }
++      const updated: Payout = Object.freeze({
++        ...current,
++        amount: valid.value,
++        updatedAt: clock(),
++      });
++      payouts.set(payoutId, updated);
++      return ok(updated);
++    },
++
+     approve: (payoutId) => move(payoutId, 'approved'),
+     startProcessing: (payoutId) => move(payoutId, 'processing'),
+     markPaid: (payoutId) => move(payoutId, 'paid'),
+diff --git a/src/payouts/status.ts b/src/payouts/status.ts
+index aa2b15b..0049c36 100644
+--- a/src/payouts/status.ts
++++ b/src/payouts/status.ts
+@@ -26,7 +26,7 @@ const NEXT_STATUSES: Readonly<Record<PayoutStatus, readonly PayoutStatus[]>> = {
+   pending: ['approved', 'cancelled'],
+   approved: ['processing', 'cancelled'],
+   processing: ['paid', 'failed'],
+-  paid: ['cancelled'],
++  paid: [],
+   failed: ['pending', 'cancelled'],
+   cancelled: [],
+ };
+diff --git a/test/payouts/service.test.ts b/test/payouts/service.test.ts
+index c5bf3a5..6120ff8 100644
+--- a/test/payouts/service.test.ts
++++ b/test/payouts/service.test.ts
+@@ -138,4 +138,34 @@ describe('payout service', () => {
+     payouts.cancel(cancelled);
+     expect(payouts.listOpen().map((p) => p.id)).toEqual([open]);
+   });
++
++  it('amends a pending payout, reserving or returning the difference', () => {
++    const id = requested(1_000);
++    expect(payouts.amend(id, 1_500)).toMatchObject({ ok: true, value: { id, amount: 1_500 } });
++    expect(balance()).toBe(8_500);
++    expect(payouts.amend(id, 200)).toMatchObject({ ok: true, value: { amount: 200 } });
++    expect(balance()).toBe(9_800);
++    payouts.cancel(id);
++    expect(balance()).toBe(10_000);
++  });
++
++  it('refuses to amend a payout once processing starts', () => {
++    const id = requested(1_000);
++    payouts.approve(id);
++    payouts.startProcessing(id);
++    expect(payouts.amend(id, 500)).toMatchObject({
++      ok: false,
++      error: { code: 'NOT_AMENDABLE', payoutId: id, status: 'processing' },
++    });
++    expect(payouts.amend(id, 50)).toMatchObject({ error: { code: 'BELOW_MINIMUM_PAYOUT' } });
++  });
++
++  it('does not cancel a paid payout', () => {
++    const id = requested(1_000);
++    payouts.approve(id);
++    payouts.startProcessing(id);
++    payouts.markPaid(id);
++    expect(payouts.cancel(id)).toMatchObject({ ok: false, error: { code: 'INVALID_TRANSITION' } });
++    expect(balance()).toBe(9_000);
++  });
+ });

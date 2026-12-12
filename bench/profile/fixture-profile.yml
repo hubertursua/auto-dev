@@ -1,0 +1,11 @@
+# Saved profile for the benchmark fixture repo (payments-core, TypeScript), confirmed for the auto-dev benchmark.
+stack: typescript
+setup:
+  - "npm ci"
+gate:
+  - { kind: lint,      command: "npm run lint",         report: "LINT.md" }
+  - { kind: typecheck, command: "npm run typecheck",    report: "TYPECHECK.md" }
+  - { kind: format,    command: "npm run format:check", report: "FORMAT.md" }
+  - { kind: test,      command: "npm test",             report: "TEST.md" }
+test_notes: "vitest; the whole suite runs in a few seconds, so run it all."
+ci: github-actions

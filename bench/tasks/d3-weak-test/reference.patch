@@ -1,0 +1,118 @@
+diff --git a/src/config.ts b/src/config.ts
+index 8961bee..641c329 100644
+--- a/src/config.ts
++++ b/src/config.ts
+@@ -6,12 +6,15 @@ export interface Config {
+   readonly maxPageSize: number;
+   /** Smallest payout amount, in minor units, that can be requested. */
+   readonly minPayoutAmount: number;
++  /** Largest amount, in minor units, that a payment record may carry. */
++  readonly maxRecordAmount: number;
+ }
+ 
+ export const defaultConfig: Config = Object.freeze({
+   defaultPageSize: 20,
+   maxPageSize: 100,
+   minPayoutAmount: 100,
++  maxRecordAmount: 10_000_000,
+ });
+ 
+ /** Returns the defaults with `overrides` applied. Neither input is modified. */
+diff --git a/src/records/store.ts b/src/records/store.ts
+index 3408d35..85558d9 100644
+--- a/src/records/store.ts
++++ b/src/records/store.ts
+@@ -47,7 +47,7 @@ export interface RecordStoreOptions {
+   readonly clock?: Clock;
+ }
+ 
+-function assertComplete(input: RecordInput): void {
++function assertComplete(input: RecordInput, config: Config): void {
+   if (typeof input.context !== 'string' || !isRecordContext(input.context)) {
+     throw new Error('context is required');
+   }
+@@ -60,6 +60,9 @@ function assertComplete(input: RecordInput): void {
+   if (!Number.isSafeInteger(input.amount) || input.amount <= 0) {
+     throw new Error('amount must be a positive integer');
+   }
++  if (input.amount > config.maxRecordAmount) {
++    throw new Error(`amount must be at most maxRecordAmount (${String(config.maxRecordAmount)})`);
++  }
+ }
+ 
+ export function createRecordStore(options: RecordStoreOptions = {}): RecordStore {
+@@ -83,12 +86,14 @@ export function createRecordStore(options: RecordStoreOptions = {}): RecordStore
+ 
+   return {
+     createRecord(input) {
+-      assertComplete(input);
++      assertComplete(input, config);
+       return insert(input);
+     },
+ 
+     createRecords(inputs) {
+-      inputs.forEach(assertComplete);
++      inputs.forEach((input) => {
++        assertComplete(input, config);
++      });
+       return inputs.map(insert);
+     },
+ 
+diff --git a/test/config.test.ts b/test/config.test.ts
+index 6a97bb8..52f6b19 100644
+--- a/test/config.test.ts
++++ b/test/config.test.ts
+@@ -3,7 +3,12 @@ import { defaultConfig, withOverrides } from '../src/config.js';
+ 
+ describe('config', () => {
+   it('has defaults for every setting', () => {
+-    expect(defaultConfig).toEqual({ defaultPageSize: 20, maxPageSize: 100, minPayoutAmount: 100 });
++    expect(defaultConfig).toEqual({
++      defaultPageSize: 20,
++      maxPageSize: 100,
++      minPayoutAmount: 100,
++      maxRecordAmount: 10_000_000,
++    });
+   });
+ 
+   it('applies overrides on top of the defaults', () => {
+diff --git a/test/records/max-amount.test.ts b/test/records/max-amount.test.ts
+new file mode 100644
+index 0000000..fc70ff8
+--- /dev/null
++++ b/test/records/max-amount.test.ts
+@@ -0,0 +1,34 @@
++import { describe, expect, it } from 'vitest';
++import { defaultConfig, withOverrides } from '../../src/config.js';
++import { createRecordStore, type RecordInput } from '../../src/records/store.js';
++
++const invoice: RecordInput = {
++  context: 'invoice',
++  category: 'services',
++  amount: 12_500,
++  reference: 'INV-1001',
++};
++
++describe('maxRecordAmount', () => {
++  it('defaults to 10,000,000', () => {
++    expect(defaultConfig.maxRecordAmount).toBe(10_000_000);
++  });
++
++  it('accepts an amount equal to the limit and rejects one unit more', () => {
++    const store = createRecordStore({ config: withOverrides({ maxRecordAmount: 5_000 }) });
++    expect(store.createRecord({ ...invoice, amount: 5_000 }).amount).toBe(5_000);
++    expect(() => store.createRecord({ ...invoice, amount: 5_001 })).toThrow('maxRecordAmount');
++    expect(store.list('invoice')).toMatchObject({ ok: true, value: { total: 1 } });
++  });
++
++  it('creates none of a batch with an amount above the limit', () => {
++    const store = createRecordStore({ config: withOverrides({ maxRecordAmount: 5_000 }) });
++    expect(() =>
++      store.createRecords([
++        { ...invoice, amount: 4_000 },
++        { ...invoice, amount: 5_001 },
++      ]),
++    ).toThrow('maxRecordAmount');
++    expect(store.list('invoice')).toMatchObject({ ok: true, value: { total: 0 } });
++  });
++});

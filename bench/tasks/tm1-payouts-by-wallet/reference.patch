@@ -1,0 +1,64 @@
+diff --git a/src/index.ts b/src/index.ts
+index 8f56d31..e51081f 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -40,6 +40,7 @@ export { PAYOUT_STATUSES, canTransition, isTerminal, transition } from './payout
+ export type { Payout, PayoutStatus } from './payouts/status.js';
+ export { createPayoutService } from './payouts/service.js';
+ export type {
++  ListByWalletOptions,
+   PayoutService,
+   PayoutServiceDeps,
+   RequestPayoutError,
+diff --git a/src/payouts/service.ts b/src/payouts/service.ts
+index 1c1d26e..d725345 100644
+--- a/src/payouts/service.ts
++++ b/src/payouts/service.ts
+@@ -37,6 +37,13 @@ export interface PayoutService {
+   get(payoutId: string): Payout | undefined;
+   /** Payouts that have not reached a terminal status, oldest first. */
+   listOpen(): readonly Payout[];
++  /** Every payout requested from `walletId`, oldest first, optionally only those in `status`. */
++  listByWallet(walletId: string, options?: ListByWalletOptions): readonly Payout[];
++}
++
++export interface ListByWalletOptions {
++  /** Only payouts currently in this status. */
++  readonly status?: PayoutStatus;
+ }
+ 
+ export interface PayoutServiceDeps {
+@@ -137,5 +144,12 @@ export function createPayoutService(deps: PayoutServiceDeps): PayoutService {
+     listOpen() {
+       return [...payouts.values()].filter((payout) => !isTerminal(payout.status));
+     },
++
++    listByWallet(walletId, { status } = {}) {
++      return [...payouts.values()].filter(
++        (payout) =>
++          payout.walletId === walletId && (status === undefined || payout.status === status),
++      );
++    },
+   };
+ }
+diff --git a/test/payouts/service.test.ts b/test/payouts/service.test.ts
+index c5bf3a5..bedee5f 100644
+--- a/test/payouts/service.test.ts
++++ b/test/payouts/service.test.ts
+@@ -138,4 +138,16 @@ describe('payout service', () => {
+     payouts.cancel(cancelled);
+     expect(payouts.listOpen().map((p) => p.id)).toEqual([open]);
+   });
++
++  it("lists a wallet's payouts oldest first, optionally by status", () => {
++    wallets.open('w2');
++    wallets.deposit('w2', 1_000);
++    const first = requested(500);
++    payouts.request('w2', 500);
++    const second = requested(700);
++    payouts.cancel(first);
++    expect(payouts.listByWallet('w1').map((p) => p.id)).toEqual([first, second]);
++    expect(payouts.listByWallet('w1', { status: 'pending' }).map((p) => p.id)).toEqual([second]);
++    expect(payouts.listByWallet('nope')).toEqual([]);
++  });
+ });

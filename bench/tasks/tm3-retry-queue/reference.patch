@@ -1,0 +1,50 @@
+diff --git a/src/payouts/service.ts b/src/payouts/service.ts
+index 1c1d26e..061ccd4 100644
+--- a/src/payouts/service.ts
++++ b/src/payouts/service.ts
+@@ -30,12 +30,12 @@ export interface PayoutService {
+   markPaid(payoutId: string): Result<Payout, UpdatePayoutError>;
+   /** Marks a processing payout as failed. The reserved funds stay held until it is retried or cancelled. */
+   markFailed(payoutId: string): Result<Payout, UpdatePayoutError>;
+-  /** Puts a failed payout back to pending. */
++  /** Puts a failed payout back to pending, behind every other open payout. */
+   retry(payoutId: string): Result<Payout, UpdatePayoutError>;
+   /** Cancels the payout and returns the reserved funds to the wallet. */
+   cancel(payoutId: string): Result<Payout, UpdatePayoutError>;
+   get(payoutId: string): Payout | undefined;
+-  /** Payouts that have not reached a terminal status, oldest first. */
++  /** Payouts that have not reached a terminal status, oldest first; a retry counts as a new request. */
+   listOpen(): readonly Payout[];
+ }
+ 
+@@ -88,6 +88,10 @@ export function createPayoutService(deps: PayoutServiceDeps): PayoutService {
+     }
+     settle(current, to);
+     const updated: Payout = Object.freeze({ ...next.value, updatedAt: clock() });
++    if (to === 'pending') {
++      // A retried payout goes to the back of the queue: Map order is listOpen's order.
++      payouts.delete(payoutId);
++    }
+     payouts.set(payoutId, updated);
+     return ok(updated);
+   };
+diff --git a/test/payouts/service.test.ts b/test/payouts/service.test.ts
+index cb46793..5b9527e 100644
+--- a/test/payouts/service.test.ts
++++ b/test/payouts/service.test.ts
+@@ -152,4 +152,15 @@ describe('payout service', () => {
+       [third, 'pending'],
+     ]);
+   });
++
++  it('moves a retried payout behind the other open payouts', () => {
++    const first = requested(500);
++    const second = requested(500);
++    payouts.approve(first);
++    payouts.startProcessing(first);
++    payouts.markFailed(first);
++    expect(payouts.listOpen().map((p) => p.id)).toEqual([first, second]);
++    payouts.retry(first);
++    expect(payouts.listOpen().map((p) => p.id)).toEqual([second, first]);
++  });
+ });

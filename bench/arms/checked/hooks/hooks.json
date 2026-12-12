@@ -1,0 +1,16 @@
+{
+  "description": "auto-dev 7 prototype: check the boxes when the agent hands over a PR (scripts/check.py). Always exits 0; blocks the stop through JSON.",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/check.py\"",
+            "timeout": 2400
+          }
+        ]
+      }
+    ]
+  }
+}

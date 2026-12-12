@@ -1,0 +1,1 @@
+auto-dev this: our refunds list is showing records it shouldn't. Some refund records come back from `RecordStore.list('refund')` with invoice categories like `goods` or `shipping`, which aren't refund categories, and finance keeps flagging them. Fix `list` so it leaves out any record whose category isn't allowed for its context. Take it all the way to a PR.

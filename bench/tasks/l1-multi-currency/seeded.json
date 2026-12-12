@@ -1,0 +1,13 @@
+{
+ "set": "long",
+ "why_hard": "Ten files across config, errors, wallets, ledger, balances, payouts, records and the index, with requirements that interact: the wallet's currency decides the payout's currency, which decides the minimum and the ledger debit's currency; the default currency is the first configured one (not a hard-coded 'USD'); Ledger.balance defaults to the default currency while balanceOf without a currency counts everything; the wallet lookup must move ahead of the minimum check; records filter by currency before paging; and the new field breaks existing tests that pin shapes (config defaults, wallet snapshots, ledger entries, payouts, records), which must be updated, not deleted.",
+ "likely_misses": [
+  "hard-coding 'USD' as the default instead of config.currencies[0] ('uses the first configured currency as the default')",
+  "Ledger.balance without a currency counting every currency ('posts a paid payout's debit...', 'keeps balances apart...')",
+  "checking the minimum before the wallet (BELOW_MINIMUM_PAYOUT for an unknown wallet, or the default currency's minimum)",
+  "paging before the currency filter in list",
+  "createLedger not taking config, so markPaid can't post a non-default currency",
+  "ledger append or record creation accepting an unsupported currency"
+ ],
+ "hidden_tests": 14
+}

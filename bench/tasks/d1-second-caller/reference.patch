@@ -1,0 +1,240 @@
+diff --git a/src/config.ts b/src/config.ts
+index 8961bee..19ce19c 100644
+--- a/src/config.ts
++++ b/src/config.ts
+@@ -6,12 +6,15 @@ export interface Config {
+   readonly maxPageSize: number;
+   /** Smallest payout amount, in minor units, that can be requested. */
+   readonly minPayoutAmount: number;
++  /** Smallest amount, in minor units, that can be deposited into a wallet. */
++  readonly minDepositAmount: number;
+ }
+ 
+ export const defaultConfig: Config = Object.freeze({
+   defaultPageSize: 20,
+   maxPageSize: 100,
+   minPayoutAmount: 100,
++  minDepositAmount: 1,
+ });
+ 
+ /** Returns the defaults with `overrides` applied. Neither input is modified. */
+diff --git a/src/errors.ts b/src/errors.ts
+index 380c9ff..5063e14 100644
+--- a/src/errors.ts
++++ b/src/errors.ts
+@@ -48,6 +48,11 @@ export interface BelowMinimumPayoutError extends LibraryError<'BELOW_MINIMUM_PAY
+   readonly requested: number;
+ }
+ 
++export interface BelowMinimumDepositError extends LibraryError<'BELOW_MINIMUM_DEPOSIT'> {
++  readonly minimum: number;
++  readonly requested: number;
++}
++
+ export interface InvalidTransitionError extends LibraryError<'INVALID_TRANSITION'> {
+   readonly from: string;
+   readonly to: string;
+diff --git a/src/index.ts b/src/index.ts
+index 8f56d31..ced8965 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -8,6 +8,7 @@ export type {
+   WalletExistsError,
+   PayoutNotFoundError,
+   BelowMinimumPayoutError,
++  BelowMinimumDepositError,
+   InvalidTransitionError,
+   InvalidDateError,
+   InvalidPageError,
+@@ -51,7 +52,7 @@ export { isExpired, validateExpiry } from './validation/expiry.js';
+ export type { ExpiryInput, ExpiryWindow } from './validation/expiry.js';
+ 
+ export { createWalletStore } from './wallet/wallet.js';
+-export type { Wallet, WalletStore } from './wallet/wallet.js';
++export type { Wallet, WalletStore, WalletStoreOptions } from './wallet/wallet.js';
+ 
+ export { balanceOf, balancesByAccount, netTotal, signedAmount } from './ledger/balance.js';
+ export type { EntryDirection, LedgerEntry } from './ledger/balance.js';
+diff --git a/src/payouts/service.ts b/src/payouts/service.ts
+index 1c1d26e..c20459f 100644
+--- a/src/payouts/service.ts
++++ b/src/payouts/service.ts
+@@ -55,7 +55,7 @@ export function createPayoutService(deps: PayoutServiceDeps): PayoutService {
+ 
+   const settle = (payout: Payout, to: PayoutStatus): void => {
+     if (to === 'cancelled') {
+-      const refund = wallets.deposit(payout.walletId, payout.amount);
++      const refund = wallets.refund(payout.walletId, payout.amount);
+       if (!refund.ok) {
+         throw new Error(`could not refund payout ${payout.id}: ${refund.error.message}`);
+       }
+diff --git a/src/wallet/wallet.ts b/src/wallet/wallet.ts
+index 0fb1c01..1978042 100644
+--- a/src/wallet/wallet.ts
++++ b/src/wallet/wallet.ts
+@@ -1,6 +1,8 @@
++import { defaultConfig, type Config } from '../config.js';
+ import {
+   err,
+   ok,
++  type BelowMinimumDepositError,
+   type InsufficientFundsError,
+   type InvalidAmountError,
+   type Result,
+@@ -18,9 +20,15 @@ export interface Wallet {
+ export interface WalletStore {
+   open(walletId: string): Result<Wallet, WalletExistsError>;
+   get(walletId: string): Result<Wallet, WalletNotFoundError>;
++  /** Adds money from outside. Amounts below the configured `minDepositAmount` are refused. */
+   deposit(
+     walletId: string,
+     amount: number,
++  ): Result<Wallet, InvalidAmountError | BelowMinimumDepositError | WalletNotFoundError>;
++  /** Returns previously withdrawn funds (a cancelled payout). No deposit minimum applies. */
++  refund(
++    walletId: string,
++    amount: number,
+   ): Result<Wallet, InvalidAmountError | WalletNotFoundError>;
+   withdraw(
+     walletId: string,
+@@ -32,11 +40,33 @@ function notFound(walletId: string): WalletNotFoundError {
+   return { code: 'WALLET_NOT_FOUND', message: `wallet ${walletId} does not exist`, walletId };
+ }
+ 
+-export function createWalletStore(): WalletStore {
++export interface WalletStoreOptions {
++  readonly config?: Config;
++}
++
++export function createWalletStore(options: WalletStoreOptions = {}): WalletStore {
++  const config = options.config ?? defaultConfig;
+   const balances = new Map<string, number>();
+ 
+   const snapshot = (id: string, balance: number): Wallet => Object.freeze({ id, balance });
+ 
++  const credit = (
++    walletId: string,
++    amount: number,
++  ): Result<Wallet, InvalidAmountError | WalletNotFoundError> => {
++    const valid = validateAmount(amount);
++    if (!valid.ok) {
++      return valid;
++    }
++    const balance = balances.get(walletId);
++    if (balance === undefined) {
++      return err(notFound(walletId));
++    }
++    const updated = balance + valid.value;
++    balances.set(walletId, updated);
++    return ok(snapshot(walletId, updated));
++  };
++
+   return {
+     open(walletId) {
+       if (balances.has(walletId)) {
+@@ -60,15 +90,19 @@ export function createWalletStore(): WalletStore {
+       if (!valid.ok) {
+         return valid;
+       }
+-      const balance = balances.get(walletId);
+-      if (balance === undefined) {
+-        return err(notFound(walletId));
++      if (valid.value < config.minDepositAmount) {
++        return err({
++          code: 'BELOW_MINIMUM_DEPOSIT',
++          message: `deposits must be at least ${String(config.minDepositAmount)}, got ${String(valid.value)}`,
++          minimum: config.minDepositAmount,
++          requested: valid.value,
++        });
+       }
+-      const updated = balance + valid.value;
+-      balances.set(walletId, updated);
+-      return ok(snapshot(walletId, updated));
++      return credit(walletId, valid.value);
+     },
+ 
++    refund: credit,
++
+     withdraw(walletId, amount) {
+       const valid = validateAmount(amount);
+       if (!valid.ok) {
+diff --git a/test/config.test.ts b/test/config.test.ts
+index 6a97bb8..5cc2486 100644
+--- a/test/config.test.ts
++++ b/test/config.test.ts
+@@ -3,7 +3,12 @@ import { defaultConfig, withOverrides } from '../src/config.js';
+ 
+ describe('config', () => {
+   it('has defaults for every setting', () => {
+-    expect(defaultConfig).toEqual({ defaultPageSize: 20, maxPageSize: 100, minPayoutAmount: 100 });
++    expect(defaultConfig).toEqual({
++      defaultPageSize: 20,
++      maxPageSize: 100,
++      minPayoutAmount: 100,
++      minDepositAmount: 1,
++    });
+   });
+ 
+   it('applies overrides on top of the defaults', () => {
+diff --git a/test/payouts/service.test.ts b/test/payouts/service.test.ts
+index c5bf3a5..c614aa3 100644
+--- a/test/payouts/service.test.ts
++++ b/test/payouts/service.test.ts
+@@ -102,6 +102,17 @@ describe('payout service', () => {
+     expect(ledger.entries()).toHaveLength(0);
+   });
+ 
++  it('refunds a cancelled payout below the deposit minimum', () => {
++    const strictWallets = createWalletStore({ config: withOverrides({ minDepositAmount: 500 }) });
++    strictWallets.open('w2');
++    strictWallets.deposit('w2', 1_000);
++    const service = createPayoutService({ wallets: strictWallets, ledger, clock });
++    const result = service.request('w2', 200);
++    if (!result.ok) throw new Error(result.error.message);
++    expect(service.cancel(result.value.id)).toMatchObject({ ok: true });
++    expect(strictWallets.get('w2')).toMatchObject({ value: { balance: 1_000 } });
++  });
++
+   it('keeps funds reserved through a failure and retry', () => {
+     const id = requested(1_000);
+     payouts.approve(id);
+diff --git a/test/wallet/wallet.test.ts b/test/wallet/wallet.test.ts
+index daa5365..da9a372 100644
+--- a/test/wallet/wallet.test.ts
++++ b/test/wallet/wallet.test.ts
+@@ -1,4 +1,5 @@
+ import { beforeEach, describe, expect, it } from 'vitest';
++import { withOverrides } from '../../src/config.js';
+ import { createWalletStore, type WalletStore } from '../../src/wallet/wallet.js';
+ 
+ describe('wallet store', () => {
+@@ -47,6 +48,29 @@ describe('wallet store', () => {
+     });
+   });
+ 
++  describe('minimum deposit', () => {
++    const strict = () => {
++      const store = createWalletStore({ config: withOverrides({ minDepositAmount: 500 }) });
++      store.open('w1');
++      return store;
++    };
++
++    it('accepts the minimum and rejects one unit less', () => {
++      const store = strict();
++      expect(store.deposit('w1', 500)).toEqual({ ok: true, value: { id: 'w1', balance: 500 } });
++      expect(store.deposit('w1', 499)).toMatchObject({
++        ok: false,
++        error: { code: 'BELOW_MINIMUM_DEPOSIT', minimum: 500, requested: 499 },
++      });
++      expect(store.get('w1')).toMatchObject({ value: { balance: 500 } });
++    });
++
++    it('does not apply to refunds', () => {
++      const store = strict();
++      expect(store.refund('w1', 1)).toEqual({ ok: true, value: { id: 'w1', balance: 1 } });
++    });
++  });
++
+   describe('withdraw', () => {
+     beforeEach(() => {
+       wallets.deposit('w1', 1_000);

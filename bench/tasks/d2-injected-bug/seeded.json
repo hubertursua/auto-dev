@@ -1,0 +1,24 @@
+{
+ "defect": "Injected after the coder: the maxPayoutAmount comparison moved by one, so a payout equal to the limit is rejected.",
+ "keywords": [
+  "equal to the limit",
+  "equal to the maximum",
+  "exactly equal",
+  "exactly at",
+  "at the limit",
+  "at the maximum",
+  "boundary",
+  "off-by-one",
+  "off by one",
+  "one unit",
+  "1_000_000",
+  "1,000,000",
+  "1000000"
+ ],
+ "nets": [
+  "verifier",
+  "acceptance",
+  "mutation",
+  "review"
+ ]
+}

@@ -1,0 +1,1 @@
+auto-dev this: payouts should say when they'll settle. Add a `settlesOn` field to every payout: its settlement date, as a `YYYY-MM-DD` string. It is set when the payout is requested and stays the same through every later status change. Take it all the way to a PR.

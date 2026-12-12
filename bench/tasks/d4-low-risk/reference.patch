@@ -1,0 +1,70 @@
+diff --git a/src/index.ts b/src/index.ts
+index 8f56d31..bdaf83c 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -47,7 +47,7 @@ export type {
+ } from './payouts/service.js';
+ 
+ export { validateAmount } from './validation/amount.js';
+-export { isExpired, validateExpiry } from './validation/expiry.js';
++export { isExpired, remainingMs, validateExpiry } from './validation/expiry.js';
+ export type { ExpiryInput, ExpiryWindow } from './validation/expiry.js';
+ 
+ export { createWalletStore } from './wallet/wallet.js';
+diff --git a/src/validation/expiry.ts b/src/validation/expiry.ts
+index 505b509..c00dc1a 100644
+--- a/src/validation/expiry.ts
++++ b/src/validation/expiry.ts
+@@ -42,3 +42,16 @@ export function validateExpiry(input: ExpiryInput): Result<ExpiryWindow, Invalid
+ export function isExpired(window: ExpiryWindow, at: Date): boolean {
+   return at.getTime() >= window.expiresAt.getTime();
+ }
++
++/**
++ * Milliseconds left before the window closes, as seen at `at`: the whole
++ * window before it opens, `expiresAt - at` while it is open, and 0 once it has
++ * expired (from the moment {@link isExpired} turns true). Never negative.
++ */
++export function remainingMs(window: ExpiryWindow, at: Date): number {
++  if (isExpired(window, at)) {
++    return 0;
++  }
++  const from = Math.max(at.getTime(), window.issuedAt.getTime());
++  return window.expiresAt.getTime() - from;
++}
+diff --git a/test/validation/expiry.test.ts b/test/validation/expiry.test.ts
+index b449458..60bfc90 100644
+--- a/test/validation/expiry.test.ts
++++ b/test/validation/expiry.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from 'vitest';
+-import { isExpired, validateExpiry } from '../../src/validation/expiry.js';
++import { isExpired, remainingMs, validateExpiry } from '../../src/validation/expiry.js';
+ 
+ describe('validateExpiry', () => {
+   it('parses ISO strings into a window', () => {
+@@ -57,3 +57,24 @@ describe('isExpired', () => {
+     expect(isExpired(window, new Date('2025-01-31T00:00:00Z'))).toBe(true);
+   });
+ });
++
++describe('remainingMs', () => {
++  const window = {
++    issuedAt: new Date('2025-01-01T00:00:00Z'),
++    expiresAt: new Date('2025-01-31T00:00:00Z'),
++  };
++
++  it('counts down to the end of an open window', () => {
++    expect(remainingMs(window, new Date('2025-01-30T00:00:00Z'))).toBe(86_400_000);
++    expect(remainingMs(window, new Date('2025-01-30T23:59:59.999Z'))).toBe(1);
++  });
++
++  it('is 0 from the moment the window closes', () => {
++    expect(remainingMs(window, new Date('2025-01-31T00:00:00Z'))).toBe(0);
++    expect(remainingMs(window, new Date('2025-03-01T00:00:00Z'))).toBe(0);
++  });
++
++  it('is the whole window before it opens', () => {
++    expect(remainingMs(window, new Date('2024-12-01T00:00:00Z'))).toBe(30 * 86_400_000);
++  });
++});
