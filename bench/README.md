@@ -307,7 +307,11 @@ holds the full story and how to read a run.
    - held out: a4 341–343 with `--sim-user`, compared with
      `results/2026-12-11-a4-bare-vs-instr.jsonl`. Bare and instr both took the
      literal reading first in all 3 runs (bare shipped it as a ready PR, instr
-     was corrected at the plan).
+     was corrected at the plan). As on a1–a3, every run ends with all hidden
+     tests passing once the simulated user corrects it, so these tasks separate
+     the arms by whether the first plan or build had the right reading
+     (`seeded.json`'s `classify`, read from `metrics.json` `gates[]`), not by
+     the hidden tests. Nothing enforces the hold-out: don't tune against a4.
    - For the unclear, held-out and real runs, give each run its own
      `--workdir`, so no run's clone sits beside another run's finished work of
      the same task.
