@@ -1036,6 +1036,10 @@ class Run:
                 self.metrics["final_state"] = "setup-failed"
                 self.save()
                 return False
+            if a.repo_settings and not self.add_repo_settings(vals.get("BASE")):
+                self.metrics["final_state"] = "setup-failed"
+                self.save()
+                return False
         (self.edir / "tmp").mkdir(exist_ok=True)
         self.metrics.update(edir=str(self.edir), clone=str(self.clone),
                             profiles=str(self.profiles))
@@ -1067,6 +1071,38 @@ class Run:
                 print(f"drive.py: .prettierignore step failed: {p.stderr.strip()}", file=sys.stderr)
                 return False
         self.metrics["prettierignore_autodev"] = True
+        return True
+
+    def add_repo_settings(self, base):
+        """--repo-settings: commit the file as the repo's .claude/settings.json on the
+        eval base branch and push it there (only eval/<run>/e<id>/base), the way a team
+        that ran auto-dev:setup would have it, for every run of the arm alike."""
+        src = Path(self.a.repo_settings)
+        expected = f"eval/{self.a.run}/e{self.a.eval}/base"
+        if base != expected:
+            self.metrics["setup_error"] = (f"--repo-settings: expected base {expected}, "
+                                           f"setup said {base!r}")
+            print(f"drive.py: {self.metrics['setup_error']}", file=sys.stderr)
+            return False
+        dest = self.clone / ".claude" / "settings.json"
+        dest.parent.mkdir(exist_ok=True)
+        shutil.copyfile(src, dest)
+        clone = str(self.clone)
+        steps = [["git", "-C", clone, "add", "-f", ".claude/settings.json"],
+                 ["git", "-C", clone, "commit", "-q", "-m",
+                  "Add the repo's Claude Code settings"],
+                 ["git", "-C", clone, "push", "-q", "origin", f"HEAD:refs/heads/{base}"]]
+        for cmd in steps:
+            p = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            self.log("driver", {"repo_settings": cmd, "exit": p.returncode, "stderr": p.stderr})
+            if p.returncode:
+                self.metrics["setup_error"] = (f"--repo-settings: {cmd[3]} failed: "
+                                               f"{p.stderr.strip()}")
+                print(f"drive.py: {self.metrics['setup_error']}", file=sys.stderr)
+                return False
+        name = src.relative_to(ROOT).as_posix() if src.is_relative_to(ROOT) else src.name
+        self.metrics["repo_settings"] = {
+            "file": name, "sha256": hashlib.sha256(src.read_bytes()).hexdigest()}
         return True
 
     def plant_base(self, base):
@@ -2293,6 +2329,16 @@ def resolve(a):
                 + " (a repo you own whose CI runs on pull requests; see bench/README.md)")
     if a.plugin_ref and a.plugin_dir:
         return "pass --plugin-ref or --plugin-dir, not both"
+    if a.repo_settings:
+        if local:
+            return (f"--repo-settings: {a.task} is a real-repo task; the setup arm runs on the "
+                    "fixture tasks only")
+        path = Path(a.repo_settings).expanduser().resolve()
+        try:
+            json.loads(path.read_text())
+        except (OSError, ValueError) as exc:
+            return f"--repo-settings: {a.repo_settings} isn't a readable JSON file ({exc})"
+        a.repo_settings = str(path)
     a.workdir = str(Path(os.path.expanduser(a.workdir or default_workdir())).resolve())
     above = memory_files_above(a.workdir)
     if above:
@@ -2426,6 +2472,9 @@ def main():
                     help="for a task whose base.json sets base_ci: run CI on the planted base head "
                          "through a draft PR that is closed afterwards (see 8.)")
     ap.add_argument("--base-ci-wait-min", type=float, default=15)
+    ap.add_argument("--repo-settings", metavar="FILE",
+                    help="fixture tasks: commit FILE as .claude/settings.json on the eval base "
+                         "branch after setup (the 7.0 + setup arm: bench/arms/setup/settings.json)")
     ap.add_argument("--no-grade", action="store_true")
     ap.add_argument("--load-plugin", action="store_true",
                     help="bare arm only: load the plugin and start with /--skill")

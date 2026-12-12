@@ -169,6 +169,63 @@ class DriverTest(unittest.TestCase):
         self.assertIn("Bash(pnpm:*)", settings["permissions"]["allow"])
 
 
+class RepoSettingsTest(unittest.TestCase):
+    """--repo-settings commits the setup arm's settings file onto the eval base branch."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="bench-settings-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def test_a_real_task_refuses_it(self):
+        f = self.tmp / "settings.json"
+        f.write_text("{}")
+        p = run("drive.py", "--task", "r1-router-strict-slash", "--eval", "1", "--run",
+                "bench-test", "--workdir", str(self.tmp), "--arm", "bare",
+                "--repo-settings", str(f), "--dry-run", env=clean_env())
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("fixture tasks only", p.stderr)
+
+    def test_a_file_that_isnt_json_is_refused(self):
+        f = self.tmp / "settings.json"
+        f.write_text("{not json")
+        p = run("drive.py", "--task", "t1-funds-message", "--eval", "1", "--run", "bench-test",
+                "--repo", "example-owner/example-fixture", "--workdir", str(self.tmp),
+                "--arm", "bare", "--repo-settings", str(f), "--dry-run", env=clean_env())
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("isn't a readable JSON file", p.stderr)
+
+    def test_it_is_committed_and_pushed_to_the_base_branch_only(self):
+        sys.path.insert(0, str(BENCH))
+        self.addCleanup(sys.path.remove, str(BENCH))
+        import drive
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        origin, clone = self.tmp / "origin.git", self.tmp / "clone"
+        subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+        subprocess.run(["git", "clone", "-q", str(origin), str(clone)], check=True)
+        subprocess.run(git + ["-C", str(clone), "commit", "-q", "--allow-empty", "-m", "i"],
+                       check=True)
+        base = "eval/bench-test/e1/base"
+        subprocess.run(["git", "-C", str(clone), "checkout", "-q", "-b", base], check=True)
+        subprocess.run(["git", "-C", str(clone), "config", "user.name", "t"], check=True)
+        subprocess.run(["git", "-C", str(clone), "config", "user.email", "t@example.com"],
+                       check=True)
+        src = self.tmp / "settings.json"
+        src.write_text('{"permissions": {"deny": ["Bash(gh pr merge:*)"]}}\n')
+        r = object.__new__(drive.Run)
+        r.a = argparse.Namespace(repo_settings=str(src), run="bench-test", eval=1)
+        r.clone, r.metrics = clone, {}
+        r.log = lambda *args: None
+        self.assertFalse(r.add_repo_settings("eval/bench-test/e2/base"))
+        self.assertTrue(r.add_repo_settings(base))
+        shown = subprocess.run(["git", "-C", str(origin), "show", f"{base}:.claude/settings.json"],
+                               capture_output=True, text=True, check=True).stdout
+        self.assertIn("gh pr merge", shown)
+        heads = subprocess.run(["git", "-C", str(origin), "branch", "--format=%(refname:short)"],
+                               capture_output=True, text=True, check=True).stdout.split()
+        self.assertEqual(heads, [base])
+        self.assertEqual(r.metrics["repo_settings"]["file"], "settings.json")
+
+
 def fake_run(folder, **metrics):
     folder.mkdir(parents=True)
     m = {"task": "tm1-payouts-by-wallet", "run": "bench-x-20990101", "eval": 211,
@@ -257,6 +314,19 @@ class SummarizeTest(unittest.TestCase):
         self.assertEqual(list(row["models"]), ["claude-haiku-9", "claude-opus-9"])
         self.assertNotIn("/path/to", p.stdout)
         self.assertNotIn("s1", json.dumps(row))
+
+    def test_the_setup_arm_is_labeled_apart_and_keeps_its_plugin(self):
+        fake_run(self.tmp / "a", plugin_version="7.0.0", plugin_sha="e8734a5",
+                 settings={"model": "opus", "effort": "medium", "arm": "bare",
+                           "load_plugin": True, "plugin_dir": "/path/to/plugin-main-e8734a5",
+                           "repo_settings": "/path/to/auto-dev/bench/arms/setup/settings.json"})
+        p = run("summarize.py", "--runs", str(self.tmp))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        row = json.loads(p.stdout)
+        self.assertEqual((row["arm"], row["plugin"], row["plugin_sha"]),
+                         ("bare+plugin+setup", "7.0.0", "e8734a5"))
+        self.assertTrue(row["plan_asked"])
+        self.assertNotIn("/path/to", p.stdout)
 
     def test_run_filter(self):
         fake_run(self.tmp / "a")

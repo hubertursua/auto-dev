@@ -97,7 +97,13 @@ def task_sets():
 
 
 def arm_of(m):
+    """The arm's label; a run with the repo's settings committed (--repo-settings, the
+    setup arm) adds "+setup", so compare.py keeps it apart from the same arm without."""
     s = m.get("settings") or {}
+    return base_arm(m, s) + ("+setup" if s.get("repo_settings") else "")
+
+
+def base_arm(m, s):
     if (m.get("arm") or s.get("arm")) != "bare":
         return "autodev"
     if not s.get("load_plugin"):
@@ -210,9 +216,9 @@ def line(run_dir, sets):
         raise ValueError(f"{run_dir}: no readable metrics.json")
     g = read_json(run_dir / "grade.json") or {}
     s = g.get("summary") or {}
-    arm = arm_of(m)
-    version, sha, digest = plugin_of(m, arm)
     settings = m.get("settings") or {}
+    arm, kind = arm_of(m), base_arm(m, settings)   # kind: the arm without "+setup"
+    version, sha, digest = plugin_of(m, kind)
     pr = m.get("pr") if isinstance(m.get("pr"), dict) else None
     real = s.get("fail_to_pass_total") is not None
     sim_on = bool((m.get("sim_user") or {}).get("intent"))
@@ -224,7 +230,7 @@ def line(run_dir, sets):
         date = date or (utc(start) if start else None)
         cli, model = cli or s_cli, model or s_model
     sim_exchanges = sum(1 for x in m.get("gates") or [] if isinstance(x.get("sim"), dict))
-    models, checker_effort, sim_effort = models_of(m, arm, sim_exchanges > 0)
+    models, checker_effort, sim_effort = models_of(m, kind, sim_exchanges > 0)
     return {
         "run": m.get("run"), "eval": m.get("eval"), "task": m.get("task"),
         "set": sets.get(m.get("task")), "date": date, "arm": arm,
@@ -249,7 +255,7 @@ def line(run_dir, sets):
         "refusals": refusals(run_dir),
         "sim_user": sim_on,
         "sim_exchanges": sim_exchanges,
-        "plan_asked": plan_asked(m, arm),
+        "plan_asked": plan_asked(m, kind),
         "corrections": corrections(m),
         "pr_draft": pr.get("isDraft") if pr else None,
         "pr_ci": s.get("pr_ci") if pr else None,
