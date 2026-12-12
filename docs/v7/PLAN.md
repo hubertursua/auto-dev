@@ -109,7 +109,7 @@ plan and what the user sees at the gate are two documents for two readers:
 - **The brief** is for the user: enough to judge whether the plan is sound and
   nothing more, in `.auto-dev/BRIEF.md` and shown in the message that asks for
   approval. The page describes that goal and lets the agent size the brief to
-  the task. A one-line fix gets a one-line brief.
+  the task. A one-line fix gets an item or two.
 
 `.auto-dev/` sits in the worktree, so a new session finds it. The page keeps
 it out of commits with a `.gitignore` inside the folder holding `*`. (An
@@ -118,25 +118,31 @@ under `.git/` as sensitive, so in every benchmark run of that draft the folder
 showed up as untracked.) Setup offers to add it to `.gitignore` and to the
 formatter's ignore file, so the repo's own tools leave it alone.
 
-A brief says, most-likely-wrong first:
+A brief has four parts, most-likely-wrong first, each a heading over short
+labeled items (A1, A2, B1, …) so the user can answer by label:
 
-1. **What I understood you want,** in the user's words, not code names. If
-   another reading was reasonable, name it and why it was set aside.
-2. **The decisions you might disagree with,** each with the one recommended:
-   choices that change behavior, such as whether cancelled payouts count
-   toward a limit.
-3. **What will change,** with one concrete example, and what deliberately
-   won't.
-4. **What could break,** and how the tests will cover it.
-5. **The ask:** approve, or say what to change. The full plan is in
-   `.auto-dev/PLAN.md` for anyone who wants it.
+- **A. Understanding:** what the request asks for, in the user's words, not
+  code names. If another reading was reasonable, it names it and why it was
+  set aside.
+- **B. Decisions to confirm:** choices that change behavior, each with the
+  option recommended.
+- **C. Changes:** what will change, with one concrete example, and what
+  deliberately won't.
+- **D. Risks:** what could break, and the test that covers it.
+
+It is written as a document in a neutral voice, not as a message to the user
+("I understood you want…"). The message that shows it asks the user to
+approve or say what to change, by label, and says the full plan is in
+`.auto-dev/PLAN.md`. The maintainer asked for this shape after reading the
+first 7.0 briefs (2026-12-12): headings instead of bold lead-ins, items
+instead of paragraphs, labels to answer by, and no conversational tone.
 
 Implementation steps, file lists and test lists stay in the plan. An approach
 goes in the brief only when the choice of approach is itself a decision.
 
 **When the code or the docs contradict the literal reading of the request,
 the plan recommends the reading that resolves the contradiction,** and the
-brief says so plainly. On a2 and a3 the page's plans noticed the
+brief says so as item A1. On a2 and a3 the page's plans noticed the
 contradiction, then planned the literal reading anyway. This is the one change
 in sight that could make the first try more accurate.
 
