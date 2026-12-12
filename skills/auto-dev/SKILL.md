@@ -41,13 +41,12 @@ misunderstanding here costs a minute, catching it in review costs the whole
 build.
 
 Both live in `.auto-dev/` at the root of your working tree: `PLAN.md` and
-`BRIEF.md`. A later session finds them there. Keep the folder out of commits by
-adding `.auto-dev/` to the repo's exclude file, which is never committed
-(`git rev-parse --git-path info/exclude` names it; in a linked worktree it is
-the main clone's), unless the repo already ignores it. A formatter or linter
-that doesn't read git's ignore files may flag your files there; CI never sees
-them, so that failure isn't your change's. Leave the repo's ignore files alone
-and mention it in your hand-over.
+`BRIEF.md`. A later session finds them there. Keep the folder out of commits,
+and out of `git status`, with a `.gitignore` inside it that holds the single
+line `*`: it ignores the folder's files and itself. Don't edit anything under
+`.git/`. A formatter or linter that doesn't read that file may flag your files
+there; CI never sees them, so that failure isn't your change's. Leave the
+repo's own ignore files alone and mention it in your hand-over.
 
 `PLAN.md` starts with the task and the branch you will work on. A plan already
 there for another task or branch belongs to earlier work: replace it.
@@ -129,8 +128,8 @@ the PR, leave the PR a draft, and go on to the review and the hand-over.
 
 ## 5. Review it
 
-Before you ask to mark the PR ready, review the change with fresh eyes: run
-`/code-review` on the branch's diff, and `/security-review` as well when the
+Before you hand over, review the change with fresh eyes, whether or not there
+is a PR: run `/code-review` on the branch's diff, and `/security-review` as well when the
 change touches input handling, authentication, secrets or data access. If
 those commands aren't available, review the diff yourself or with a fresh
 subagent, against the plan and the repo's conventions. Fix the findings you

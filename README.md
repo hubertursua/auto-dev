@@ -85,7 +85,7 @@ it", "take it all the way to a PR". A run goes through six steps
    pushed.
 4. **Open a draft PR and get CI green,** fixing the failures the change
    caused.
-5. **Review it** with Claude Code's `/code-review`, and `/security-review` when
+5. **Review it,** PR or not, with Claude Code's `/code-review`, and `/security-review` when
    the change touches input, authentication, secrets or data access. Findings
    it agrees with get fixed; the rest are listed for you with the reason.
 6. **Hand it over:** a summary, the open review findings and the follow-ups,
@@ -98,10 +98,11 @@ that isn't finished. Ask it to handle the PR's review comments and it reads
 them with `gh` and answers or fixes each.
 
 **The `.auto-dev/` folder** holds only the plan and the brief. auto-dev keeps
-it out of commits through the repo's local exclude file (`.git/info/exclude`),
-which is never committed. If a formatter or linter in your checks walks the
-whole tree without reading git's ignore files, add `.auto-dev/` to your
-`.gitignore` or to that tool's ignore file; a run leaves those files alone.
+it out of commits with a `.gitignore` inside the folder that ignores
+everything in it, itself included, so it never touches your repo's ignore
+files or `.git/`. If a formatter or linter in your checks walks the whole tree
+without reading that file, add `.auto-dev/` to that tool's ignore file; a run
+leaves the repo's ignore files alone.
 
 ## Making a repo safe for an agent
 

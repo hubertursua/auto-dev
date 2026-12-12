@@ -112,8 +112,9 @@ plan and what the user sees at the gate are two documents for two readers:
   the task. A one-line fix gets a one-line brief.
 
 `.auto-dev/` sits in the worktree, so a new session finds it. The page keeps
-it out of commits by adding it to the clone's `.git/info/exclude`, which is
-never committed. Setup offers to add it to `.gitignore` and to the formatter's
+it out of commits with a `.gitignore` inside the folder holding `*`. (An
+earlier draft used the clone's `.git/info/exclude`; Claude Code refuses edits
+under `.git/` as sensitive, so every benchmark run left the folder untracked.) Setup offers to add it to `.gitignore` and to the formatter's
 ignore file, so the repo's own tools leave it alone.
 
 A brief says, most-likely-wrong first:
