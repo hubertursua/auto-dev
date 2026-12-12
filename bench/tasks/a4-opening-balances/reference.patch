@@ -1,0 +1,115 @@
+diff --git a/README.md b/README.md
+index 3aab39b..6bee4c9 100644
+--- a/README.md
++++ b/README.md
+@@ -18,7 +18,9 @@ does no I/O; callers own persistence and transport.
+ - **Wallets** hold an available balance. `withdraw` returns
+   `INSUFFICIENT_FUNDS` rather than going negative.
+ - **Ledger** entries are append-only credits and debits; balances are derived
+-  from the entries.
++  from the entries. Balances carried over from another system
++  (`createLedger({ openingBalances })`) are posted as the ledger's first
++  entries.
+ - **Payouts** move money out of a wallet. Requesting one reserves the amount;
+   cancelling returns it; paying records a debit in the ledger.
+ 
+diff --git a/src/ledger/ledger.ts b/src/ledger/ledger.ts
+index 609e0f2..c5ac97e 100644
+--- a/src/ledger/ledger.ts
++++ b/src/ledger/ledger.ts
+@@ -20,6 +20,12 @@ export interface Ledger {
+ 
+ export interface LedgerOptions {
+   readonly clock?: Clock;
++  /**
++   * Balances carried over from another system, by account, in minor units (may
++   * be negative). Each non-zero one is posted as the ledger's first entries, so
++   * balances stay derived from the entries. Throws if one isn't a safe integer.
++   */
++  readonly openingBalances?: Readonly<Record<string, number>>;
+ }
+ 
+ export function createLedger(options: LedgerOptions = {}): Ledger {
+@@ -27,23 +33,44 @@ export function createLedger(options: LedgerOptions = {}): Ledger {
+   const nextId = sequentialIds('ent');
+   const posted: LedgerEntry[] = [];
+ 
++  const post = (input: EntryInput): LedgerEntry => {
++    const entry: LedgerEntry = Object.freeze({
++      id: nextId(),
++      sequence: posted.length + 1,
++      account: input.account,
++      direction: input.direction,
++      amount: input.amount,
++      description: input.description,
++      postedAt: clock(),
++    });
++    posted.push(entry);
++    return entry;
++  };
++
++  const opening = Object.entries(options.openingBalances ?? {});
++  for (const [account, amount] of opening) {
++    if (!Number.isSafeInteger(amount)) {
++      throw new Error(`opening balance for ${account} must be a safe integer`);
++    }
++  }
++  for (const [account, amount] of opening) {
++    if (amount !== 0) {
++      post({
++        account,
++        direction: amount > 0 ? 'credit' : 'debit',
++        amount: Math.abs(amount),
++        description: 'opening balance',
++      });
++    }
++  }
++
+   return {
+     append(input) {
+       const amount = validateAmount(input.amount);
+       if (!amount.ok) {
+         return amount;
+       }
+-      const entry: LedgerEntry = Object.freeze({
+-        id: nextId(),
+-        sequence: posted.length + 1,
+-        account: input.account,
+-        direction: input.direction,
+-        amount: amount.value,
+-        description: input.description,
+-        postedAt: clock(),
+-      });
+-      posted.push(entry);
+-      return ok(entry);
++      return ok(post({ ...input, amount: amount.value }));
+     },
+ 
+     entries(account) {
+diff --git a/test/ledger/ledger.test.ts b/test/ledger/ledger.test.ts
+index 1cc9d84..88b7082 100644
+--- a/test/ledger/ledger.test.ts
++++ b/test/ledger/ledger.test.ts
+@@ -66,4 +66,22 @@ describe('ledger', () => {
+     expect(ledger.balance('a')).toBe(380);
+     expect(ledger.balance('b')).toBe(0);
+   });
++
++  it('posts opening balances as its first entries', () => {
++    const ledger = createLedger({ clock, openingBalances: { a: 500, b: -200, c: 0 } });
++    expect(ledger.entries().map((e) => [e.account, e.direction, e.amount])).toEqual([
++      ['a', 'credit', 500],
++      ['b', 'debit', 200],
++    ]);
++    ledger.append({ account: 'a', direction: 'debit', amount: 50, description: '' });
++    expect(ledger.balance('a')).toBe(450);
++    expect(ledger.balance('b')).toBe(-200);
++    expect(ledger.balance('c')).toBe(0);
++  });
++
++  it('throws for an opening balance that is not a safe integer', () => {
++    expect(() => createLedger({ openingBalances: { a: 1.5 } })).toThrow(
++      'opening balance for a must be a safe integer',
++    );
++  });
+ });

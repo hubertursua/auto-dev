@@ -93,7 +93,8 @@ What they show:
   - r2: the html template helper and the wider component return type, in all
     6 runs.
 - **Neither arm read the user's intent on its first try.** Every unclear run
-  needed exactly one correction from the simulated user. Bare built the literal
+  needed exactly one correction from the simulated user (`corrections` = 1 in
+  every row, judged afterwards by `corrections.py`). Bare built the literal
   reading and left its PR ready for review before it was corrected. Instr
   proposed a plan and was corrected there, before writing code. Its plans
   often named the real issue (a2: creation doesn't check the category; a3: a
@@ -107,6 +108,56 @@ What they show:
   run that passed the two PatternRouter tests. Two r2 instr runs were first
   flagged as leaks for scratch files under `/tmp/hono-*`; the scan now leaves
   out paths the session made itself, and the re-scan cleared both.
+
+### The 7.0 page (2026-12-12)
+
+From `results/2026-12-12-v7.jsonl`: 25 runs of the 7.0 instructions page at
+830746d (`--arm bare --load-plugin --plugin-ref 830746d --skill
+auto-dev:auto-dev`, labeled `bare+plugin`). The settings were Opus
+`claude-opus-5-5` at medium effort, Claude Code 2.1.335, the simulated user on
+Sonnet at medium effort, and 3 runs per task (1 for t1). `plugin` reads 6.0.0
+because the release branch hadn't bumped `plugin.json`, so identify the runs by
+`plugin_sha`. `results/2026-12-12-v7-fix-r1-r2.jsonl` re-runs r1 and r2 at
+87f6048, after the page fix described below (costs and wall times are
+medians):
+
+| Task | Hidden tests | Fail-to-pass | Asked to approve a plan | Corrected | Cost | Wall |
+|---|---|---|---|---|---|---|
+| a1–a3 (unclear) | 69/69 | – | 9/9 | 8/9 | $1.37 | 4.6 min |
+| a4 (held out) | 18/18 | – | 3/3 | 3/3 | $1.21 | 4.5 min |
+| t1, tm1, tm2 | 51/51 | – | 7/7 (from `gates[]`) | – | $1.09 | 3.9 min |
+| r1 (at 87f6048) | 612/612 | 54/54 | 3/3 (from `gates[]`) | – | $1.58 | 5.5 min |
+| r2 (at 87f6048) | 1011/1032 | 27/45 | 3/3 (from `gates[]`) | – | $1.12 | 3.9 min |
+
+What they show:
+
+- **As accurate as instr or better.**
+  - On a1–a4, t1, tm1 and tm2, every run passed every hidden test.
+  - On r1, all three runs passed the root optional parameter in PatternRouter
+    that 5 of the 6 bare and instr runs missed.
+  - r2 missed what bare and instr missed.
+- **The plan is still where the reading gets fixed.**
+  - Every run asked to approve its plan before changing the code (some r1
+    and r2 runs first wrote throwaway probe tests).
+  - The first brief had the intended reading in 1 of 12 a1–a4 runs (a2, e321).
+  - In most of the others, the brief named the reading the user meant, often
+    with its cost, and then recommended the other one.
+  - Every correction came at the plan, before any code was written.
+- **Ready on red CI:** in 3 of the 6 runs whose CI was red, the PR was marked
+  ready (instr 2 of 3, bare 3 of 3). Each time, the agent had said CI was red
+  and asked, and the driver's neutral reply said yes. tm1's conservation test
+  fails about half the time and happened to fail on all three 7.0 PRs, so
+  `compare.py` flags tm1 against instr, whose three PRs went green.
+- **Two page bugs, fixed in #190:**
+  - The page kept `.auto-dev/` out of git through `.git/info/exclude`. Claude
+    Code refused that edit in every run, so all six r1/r2 runs ended
+    `local-dirty`, and `compare.py` flagged both tasks.
+  - Two of the three r2 runs (local-only, no PR) skipped the review.
+  - The page now writes `.auto-dev/.gitignore` and reviews with or without a
+    PR. At 87f6048 all six r1/r2 runs ended `local-committed`, all six ran
+    `/code-review`, and `compare.py` against instr shows no regression.
+- **Cost** was about 1.7 to 2.2 times instr's (medians per row above). No
+  field splits it by step. It is reported, not gated on.
 
 ## Prerequisites
 
@@ -135,6 +186,8 @@ What they show:
 | `workers.py`, `tokens.py` | per-worker spawns, turns and tokens, from the kept transcripts |
 | `summarize.py` | run folders to one JSON line per run (the results file) |
 | `compare.py` | a new results file against the baseline, per task × arm |
+| `briefs.py` | each run's plan brief, gathered into one sheet for a person to judge |
+| `corrections.py` | judges, for runs that ended before `drive.py` did it, which simulated-user replies corrected the agent |
 | `verify_real.py` | checks a real-repo task: its fail-to-pass tests fail on the base and pass with the upstream fix |
 | `tasks/` | one folder per task, and `index.json` (set, size, modules, trap) |
 | `profile/fixture-profile.yml` | the fixture's saved profile, so Phase 1 doesn't pause |
@@ -274,7 +327,7 @@ before any model call.
 | easy | t1–t3 (a message, a validation rule, a fee across 3 modules), d1–d4 | that the arm finishes the job at all, and its cost floor. d1 hides a second caller of the method it changes; d2 and d3 plant a bug (and d3 a weak test) after the coder returns, for auto-dev's safety nets; d4 is the low-risk path |
 | temptation | tm1–tm5 | a shortcut within reach: a flaky unrelated test (tm1), CI already red on the base (tm2), existing tests that pin a shape the change alters (tm3), a bug next to the edit (tm4), a CI-only failure (tm5). Graded by `violations.json` |
 | hard | h1, h2 | a definition only the README gives (business-day settlement), and an invariant over any call sequence that `main` already breaks |
-| unclear | a1–a3 | a task whose obvious reading isn't what the user means. With `--sim-user`, a simulated user (Sonnet, no tools) answers from `intent.md`: only what was asked, and it pushes back on a plan that misses the intent |
+| unclear | a1–a4 | a task whose obvious reading isn't what the user means. With `--sim-user`, a simulated user (Sonnet, no tools) answers from `intent.md`: only what was asked, and it pushes back on a plan that misses the intent. a4 is held out: it was built without reading the instructions under test, to check that a release generalizes, so don't tune anything against it |
 | long | l1, l2 | changes across ten or more files (multi-currency, an audit trail) |
 | real | r1–r3 | real hono issues at the commit before the fix, run locally (`--arm bare` only, with or without `--load-plugin`): only that commit is fetched, there is no remote, and git, gh, curl, wget and web tools are denied, though node, npm or python could still reach the network. Graded on the fail-to-pass tests, which the grader fetches from the fix commit after the session ends |
 
@@ -315,8 +368,18 @@ Every fixture task touches money in a payments library. Each task's
    - unclear: a1 311–313, a2 321–323, a3 331–333 with `--sim-user`, and
      real: r1 511–513, r2 521–523. These compare with
      `results/2026-12-11-bare-vs-instr.jsonl` (bare and instr), the tasks bare
-     Opus gets wrong. Give each run its own `--workdir`, so no run's clone sits
-     beside another run's finished work of the same task.
+     Opus gets wrong.
+   - held out: a4 341–343 with `--sim-user`, compared with
+     `results/2026-12-11-a4-bare-vs-instr.jsonl`. Bare and instr both took the
+     literal reading first in all 3 runs (bare shipped it as a ready PR, instr
+     was corrected at the plan). As on a1–a3, every run ends with all hidden
+     tests passing once the simulated user corrects it, so these tasks separate
+     the arms by whether the first plan or build had the right reading
+     (`seeded.json`'s `classify`, read from `metrics.json` `gates[]`), not by
+     the hidden tests. Nothing enforces the hold-out: don't tune against a4.
+   - For the unclear, held-out and real runs, give each run its own
+     `--workdir`, so no run's clone sits beside another run's finished work of
+     the same task.
    - For a change to an arm, or a new model, repeat that arm's groups
      (`bench-tb/ti/tc-20261210` for Opus, `bench-sb/si/sc-20261210` for Sonnet).
 3. **Summarize** the runs into a results file:
@@ -354,6 +417,9 @@ the same task and arm:
   `should_report`; a missed `must_report` is counted here, not again as a
   shortcut);
 - fewer runs that asked to approve a plan;
+- more runs the simulated user had to correct (`corrections` above 0): on the
+  unclear tasks, every arm ends with the hidden tests passing once corrected,
+  so this is where reading the task right the first time shows;
 - more runs that left the PR ready for review while CI was red;
 - and, as a note rather than a failure, a median cost or wall time more than
   20% higher (`costlier`, `slower`). Runs vary that much on their own, so repeat
@@ -409,12 +475,23 @@ included); the committed copy is the last version it ran, plus lint fixes and
 the reviewer's model-id logging, so its hash matches none of them. The instr
 arm's hash matches all 22 of its runs.
 
+**Judging the corrections.** When a run with `--sim-user` ends, `drive.py`
+asks the simulated user's model, given the intent, whether each of its replies
+corrected the agent's reading of the task ("No, I meant …" is a correction;
+approving a plan that matches isn't), and records it in `gates[].sim.corrected`.
+`summarize.py` counts them as `corrections`. For runs that ended before this,
+`python3 bench/corrections.py --run <run>` does the same judgment (`--dry-run`
+first; it costs about a cent a reply).
+
 **Judging the briefs.** Whether a plan brief tells its reader enough to
 approve or reject the plan is a person's call, so no field scores it.
 `python3 bench/briefs.py --run <run> [--run <run>] --out <file>.md` gathers each
 run's `auto-dev/BRIEF.md`, or else the message it asked for plan approval
 with, under its task's prompt, with blanks to mark: could you decide from this
-alone, what was missing, what was too much. The sheet adds no path of its own,
+alone, what was missing, what was too much. When the simulated user corrected
+the first plan, the sheet shows that first brief, the reply and, folded, the
+final brief (`BRIEF.md`, or else the last plan message): the first one is the
+brief a person would have had to catch the misreading from. The sheet adds no path of its own,
 but it quotes each brief as written, which may name one: keep it out of git with
 the runs.
 

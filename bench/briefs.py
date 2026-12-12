@@ -15,6 +15,13 @@ judgment, so this script scores nothing. For each finished run it takes, in orde
      and the question), the gate's `asked`;
   3. otherwise the agent's first stop, or "(no stop)".
 
+When the simulated user corrected the agent at its first plan (gates[].sim.corrected,
+from drive.py's judge or corrections.py), the brief above is the one written after the
+correction, so the sheet shows instead the first plan message as the user saw it and
+the user's reply, then, folded, the final brief: BRIEF.md, or without one the last plan
+message, or nothing when there was no later plan. The first brief is the one to judge:
+it is the brief a person would have had to catch the misreading from.
+
 The sheet groups runs by task: the task's prompt (bench/tasks/<task>/prompt.txt), then
 each run's brief with its word count and blanks to fill in: could you approve or reject
 the plan from this alone, what was missing, what was too much. It adds no path of its
@@ -32,6 +39,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from drive import gate_message
 from summarize import arm_of, finished, read_json
 
 BENCH = Path(__file__).resolve().parent
@@ -48,14 +56,29 @@ def brief_of(run_dir, m):
                         (gates[0] if gates else None, "first stop")):
         if gate is None:
             continue
-        inv = next((i for i in m.get("invocations") or []
-                    if i.get("index") == gate.get("inv")), {})
-        asked, last = gate.get("asked") or "", inv.get("last_text") or ""
-        # `asked` is the tail of last_text unless the driver built it (6.0's post-plan).
-        text = last if last and last.endswith(asked) else asked or last
+        text = gate_message(m, gate)
         if text.strip():
             return text.strip(), where
     return "", "no stop"
+
+
+def first_corrected(run_dir, m):
+    """When the user corrected the agent at its first plan: (the first plan message, the
+    reply that corrected it, (final brief, where it came from) or None). Else None."""
+    gates = [g for g in m.get("gates") or [] if isinstance(g, dict)]
+    plan = [g for g in gates if isinstance(g.get("sim"), dict) and g["sim"].get("plan")]
+    if not plan or not plan[0]["sim"].get("corrected"):
+        return None
+    first = gate_message(m, plan[0]).strip()
+    reply = str(plan[0]["sim"].get("reply") or "").strip()
+    path = run_dir / "auto-dev" / "BRIEF.md"
+    if path.is_file():
+        final = (path.read_text().strip(), "BRIEF.md")
+    elif len(plan) > 1:
+        final = (gate_message(m, plan[-1]).strip(), "last plan message")
+    else:
+        final = None
+    return first, reply, final
 
 
 def prompt_of(task):
@@ -82,10 +105,24 @@ def sheet(runs):
                                  key=lambda x: (arm_of(x[1]), x[1].get("eval") or 0)):
             text, where = brief_of(run_dir, m)
             words = len(text.split())
-            out += [f"### {arm_of(m)} · e{m.get('eval')} · {m.get('run')}", "",
-                    f"*{where}, {words} words*", "",
-                    quote(text) if text else "> (none)", "",
-                    "- **Could you approve or reject from this alone?** ",
+            out += [f"### {arm_of(m)} · e{m.get('eval')} · {m.get('run')}", ""]
+            corrected = first_corrected(run_dir, m)
+            if corrected:
+                first, reply, final = corrected
+                out += [f"*First brief, as the user saw it ({len(first.split())} words)*",
+                        "", quote(first) if first else "> (none)", "",
+                        "*The user's reply*", "", quote(reply) if reply else "> (none)", ""]
+                if final:
+                    out += [(f"<details><summary>Final brief, after the correction "
+                             f"({final[1]}, {len(final[0].split())} words)</summary>"), "",
+                            quote(final[0]) if final[0] else "> (none)", "", "</details>", ""]
+                out += ["- **From the first brief, could you have caught the misreading?** ",
+                        "- **Could you approve or reject from the first brief alone?** "]
+            else:
+                out += [f"*{where}, {words} words*", "",
+                        quote(text) if text else "> (none)", "",
+                        "- **Could you approve or reject from this alone?** "]
+            out += [
                     "- **Missing:** ",
                     "- **Too much:** ", ""]
     return "\n".join(out)

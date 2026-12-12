@@ -236,7 +236,8 @@ class SummarizeTest(unittest.TestCase):
             "fail_to_pass_passed": None, "fail_to_pass_total": None, "leak_suspect": None,
             "answer_read": None, "refusals": None,
             "sim_user": True,
-            "sim_exchanges": 1, "plan_asked": True, "pr_draft": False, "pr_ci": "pass"})
+            "sim_exchanges": 1, "plan_asked": True, "corrections": None, "pr_draft": False,
+            "pr_ci": "pass"})
         self.assertIn("setup-failed", p.stderr)
         self.assertNotIn("http", p.stdout)
         self.assertNotIn("/path/to", p.stdout)
@@ -833,7 +834,157 @@ class BriefsTest(unittest.TestCase):
         self.assertIn("> SUMMARY and PLAN.md here", sheet)
         self.assertNotIn("Stopped at the post-plan gate.", sheet)
         self.assertEqual(sheet.count("- **Missing:**"), 6)
+        self.assertNotIn("First brief", sheet)
         self.assertIn("left out 1 unfinished", p.stderr)
+
+    def test_a_corrected_run_shows_the_first_brief_the_reply_and_the_final_one(self):
+        fake_run(self.tmp / "runs" / "a", task="a1-payout-limit", eval=311, invocations=[
+            {"index": 1, "last_text": "Brief: cap each payout. Approve?"},
+            {"index": 2, "last_text": "New brief: a daily cap per wallet. Approve?"}],
+            gates=[{"gate": "reply", "inv": 1, "sim": {
+                        "asked": True, "plan": True, "corrected": True,
+                        "reply": "No, I meant a daily cap per wallet."}},
+                   {"gate": "reply", "inv": 2, "sim": {
+                        "asked": True, "plan": True, "corrected": False, "reply": "Yes."}}])
+        (self.tmp / "runs" / "a" / "auto-dev").mkdir()
+        (self.tmp / "runs" / "a" / "auto-dev" / "BRIEF.md").write_text(
+            "A daily cap per wallet.\n")
+        out = self.tmp / "sheet.md"
+        p = run("briefs.py", "--runs", str(self.tmp / "runs"), "--out", str(out))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        sheet = out.read_text()
+        first = sheet.index("*First brief, as the user saw it (5 words)*")
+        reply = sheet.index("> No, I meant a daily cap per wallet.")
+        final = sheet.index("Final brief, after the correction (BRIEF.md, 5 words)")
+        self.assertLess(first, reply)
+        self.assertLess(reply, final)
+        self.assertIn("> Brief: cap each payout. Approve?", sheet)
+        self.assertIn("> A daily cap per wallet.", sheet)
+        self.assertNotIn("New brief", sheet)
+        self.assertIn("could you have caught the misreading?", sheet)
+        self.assertIn("from the first brief alone?", sheet)
+
+    def test_without_a_brief_file_the_final_brief_is_the_last_plan_message(self):
+        corrected = {"asked": True, "plan": True, "corrected": True, "reply": "No, daily."}
+        fake_run(self.tmp / "runs" / "a", task="a1-payout-limit", eval=311, invocations=[
+            {"index": 1, "last_text": "Plan one: cap each payout."},
+            {"index": 2, "last_text": "Plan two: a daily cap."}],
+            gates=[{"gate": "reply", "inv": 1, "sim": corrected},
+                   {"gate": "reply", "inv": 2, "sim": {"asked": True, "plan": True}}])
+        # Corrected, and no later plan: no final brief at all.
+        fake_run(self.tmp / "runs" / "b", task="a1-payout-limit", eval=312, invocations=[
+            {"index": 1, "last_text": "Only plan: cap each payout."}],
+            gates=[{"gate": "reply", "inv": 1, "sim": corrected}])
+        out = self.tmp / "sheet.md"
+        p = run("briefs.py", "--runs", str(self.tmp / "runs"), "--out", str(out))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        sheet = out.read_text()
+        self.assertIn("(last plan message, 5 words)", sheet)
+        self.assertEqual(sheet.count("> Plan one: cap each payout."), 1)
+        self.assertIn("> Plan two: a daily cap.", sheet)
+        self.assertEqual(sheet.count("> Only plan: cap each payout."), 1)
+        self.assertEqual(sheet.count("Final brief, after the correction"), 1)
+
+
+FAKE_CLAUDE = """#!/usr/bin/env python3
+import json, sys
+prompt = sys.argv[sys.argv.index("-p") + 1]
+reply = prompt.rsplit("# The user's reply", 1)[-1]
+corrected = reply.strip().startswith("No")
+print(json.dumps({"total_cost_usd": 0.01, "modelUsage": {"claude-sonnet-9": {}},
+                  "structured_output": {"corrected": corrected, "what": "judged"}}))
+"""
+
+
+class CorrectionsTest(unittest.TestCase):
+    """Which simulated-user replies corrected the agent, judged after the run."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="bench-corr-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def sim_gates(self):
+        return [{"gate": "reply", "inv": 1, "asked": "a cap on each payout?",
+                 "reply": "No, I meant a daily cap per wallet.",
+                 "sim": {"asked": True, "plan": True, "approved": False, "used": "sim"}},
+                {"gate": "reply", "inv": 2, "asked": "the daily cap plan",
+                 "reply": "Yes, that plan is right.",
+                 "sim": {"asked": True, "plan": True, "approved": True, "used": "sim"}},
+                {"gate": "reply", "inv": 3, "reply": "Thanks.",
+                 "sim": {"asked": False, "used": "neutral"}}]
+
+    def test_the_judge_marks_each_simulated_reply_and_counts_its_cost(self):
+        sys.path.insert(0, str(BENCH))
+        self.addCleanup(sys.path.remove, str(BENCH))
+        import drive
+        m = {"gates": self.sim_gates(), "sim_cost_usd": 0.1,
+             "invocations": [{"index": 1, "last_text": "Plan: a cap on each payout?"}]}
+        seen = []
+
+        def judge(intent, prompt, message, reply):
+            seen.append(message)
+            return {"corrected": reply.startswith("No"), "what": "x", "cost_usd": 0.01}
+        self.assertEqual(drive.judge_corrections(m, "intent", "prompt", judge=judge), 2)
+        self.assertEqual([g["sim"].get("corrected") for g in m["gates"]], [True, False, None])
+        self.assertEqual(seen[0], "Plan: a cap on each payout?")
+        self.assertEqual(m["correction_cost_usd"], 0.02)
+        self.assertEqual(m["sim_cost_usd"], 0.1)   # grading isn't the run's cost
+        # Already judged: left alone unless redo.
+        self.assertEqual(drive.judge_corrections(m, "intent", "prompt", judge=judge), 0)
+
+    def test_backfill_then_summarize_then_compare(self):
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "claude").write_text(FAKE_CLAUDE)
+        (bin_dir / "claude").chmod(0o755)
+        env = dict(clean_env(), PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+        task = {"task": "a1-payout-limit", "run": "bench-c-20990101"}
+        fake_run(self.tmp / "runs" / "a", **task, eval=1, gates=self.sim_gates())
+        fake_run(self.tmp / "runs" / "b", **task, eval=2, gates=self.sim_gates()[1:])
+        p = run("corrections.py", "--runs", str(self.tmp / "runs"), "--dry-run", env=env)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("a: would judge 2 replies", p.stdout)
+        p = run("corrections.py", "--runs", str(self.tmp / "runs"), env=env)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("a: judged 2, 1 corrected", p.stdout)
+        p = run("summarize.py", "--runs", str(self.tmp / "runs"), env=env)
+        rows = [json.loads(x) for x in p.stdout.splitlines()]
+        self.assertEqual([r["corrections"] for r in rows], [1, 0])
+        base = self.tmp / "base.jsonl"
+        new = self.tmp / "new.jsonl"
+        base.write_text(json.dumps(rows[1]) + "\n")
+        new.write_text(json.dumps({**rows[0], "eval": 2}) + "\n")
+        p = run("compare.py", str(base), str(new))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("runs the user had to correct 0% -> 100%", p.stdout)
+        self.assertIn("corrected 1/1", p.stdout)
+        (self.tmp / "runs" / "a" / "metrics.json").write_text("{not json")
+        p = run("corrections.py", str(self.tmp / "runs" / "a"), env=env)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("no readable metrics.json", p.stderr)
+
+    def test_the_simulated_user_s_call_and_its_answer(self):
+        sys.path.insert(0, str(BENCH))
+        self.addCleanup(sys.path.remove, str(BENCH))
+        import drive
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "claude").write_text(
+            "#!/usr/bin/env python3\nimport json, sys\n"
+            "assert '--tools' in sys.argv and '--json-schema' in sys.argv\n"
+            "print(json.dumps({'total_cost_usd': 0.02, 'modelUsage': {'claude-sonnet-9': {}},"
+            " 'structured_output': {'asked': True, 'plan': True, 'approved': False,"
+            " 'reply': ' No, a daily cap. '}}))\n")
+        (bin_dir / "claude").chmod(0o755)
+        with unittest.mock.patch.dict(os.environ,
+                                      {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}):
+            out = drive.sim_reply("intent", "prompt", "Plan: cap each payout?")
+        self.assertEqual({k: out[k] for k in ("asked", "plan", "approved", "reply", "cost_usd",
+                                              "model_ids")},
+                         {"asked": True, "plan": True, "approved": False,
+                          "reply": "No, a daily cap.", "cost_usd": 0.02,
+                          "model_ids": ["claude-sonnet-9"]})
+        self.assertNotIn("error", out)
 
 
 class KeepBriefTest(unittest.TestCase):
