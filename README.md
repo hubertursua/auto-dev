@@ -33,8 +33,7 @@ bought, against plain Claude Code on the same tasks:
 
 So auto-dev is now that page, refined where the measurements pointed. 7.0.0
 passed every hidden test the instructions page passed, and more on one real
-issue, at 1.3 to 2.5 times its cost per task: the plan brief and the review
-are what the extra buys. The numbers and how to reproduce them are in
+issue, at 1.3 to 2.5 times its cost per task. The numbers and how to reproduce them are in
 `bench/README.md` and `bench/results/`.
 
 ## Install
