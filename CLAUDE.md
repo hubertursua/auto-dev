@@ -1,11 +1,12 @@
 # auto-dev — notes for agents working on this repo
 
-This repo is the auto-dev plugin: one skill, `skills/auto-dev/SKILL.md`, a page
-of instructions a Claude Code session follows to carry a task to a pull
-request. It ships no scripts and no agents. The rest of the repo is its
-tooling: `bench/`, the benchmark that measures each release, `tools/`, the
-repo's own checks, and their tests. `README.md` is the user-facing description,
-and it is the file most often left stale.
+This repo is the auto-dev plugin: two skills, each a page of instructions.
+`skills/auto-dev/SKILL.md` is the one a Claude Code session follows to carry a
+task to a pull request; `skills/setup/SKILL.md` audits a repo and sets up what
+an agent needs there. It ships no scripts and no agents. The rest of the repo
+is its tooling: `bench/`, the benchmark that measures each release, `tools/`,
+the repo's own checks, and their tests. `README.md` is the user-facing
+description, and it is the file most often left stale.
 
 ## Before every push
 
@@ -38,10 +39,11 @@ this file names that doesn't exist, and a path from one person's machine
 (`/Users/<name>`, a folder of your own under `~`). When you add a sync rule
 below that a script can check, add it there.
 
-## Changing the skill
+## Changing the skills
 
 `skills/auto-dev/SKILL.md` is the whole method. A session reads all of it on
-every run, so every line costs every user.
+every run, so every line costs every user. The rules below hold for
+`skills/setup/SKILL.md` too.
 
 - **Say why.** A rule the model can't see the reason for gets applied in the
   wrong places. Give the reason in the same sentence, and save emphatic

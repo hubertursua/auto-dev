@@ -1,7 +1,8 @@
 # auto-dev
 
-A Claude Code skill that carries one coding task, from a ticket, an idea or a
-spec, to a reviewed pull request with CI green.
+A Claude Code plugin that carries one coding task, from a ticket, an idea or a
+spec, to a reviewed pull request with CI green, and a setup skill that gets a
+repo ready for it.
 
 You stay in charge of two decisions: the plan and the merge. auto-dev writes
 its plan, shows you a short brief of it, and waits for your approval before it
@@ -50,12 +51,16 @@ Or from a local clone, point at the directory that contains `.claude-plugin/`:
 /plugin install auto-dev@auto-dev-marketplace
 ```
 
-Without the plugin system, link the skill into your user folder instead
+Without the plugin system, link the skills into your user folder instead
 (replace `/path/to/auto-dev` with where you cloned this repo):
 
 ```
 ln -s /path/to/auto-dev/skills/auto-dev ~/.claude/skills/auto-dev
+ln -s /path/to/auto-dev/skills/setup ~/.claude/skills/auto-dev-setup
 ```
+
+Linked this way, the skills are `/auto-dev` and `/auto-dev-setup` rather than
+`/auto-dev:auto-dev` and `/auto-dev:setup`.
 
 auto-dev needs `git`, and `gh` signed in to open and watch pull requests. It
 runs no scripts of its own.
@@ -111,7 +116,15 @@ leaves the repo's ignore files alone.
 
 The things that must never happen, whatever the model does, are enforced
 better by Claude Code's and GitHub's own settings than by instructions. They
-then apply to every session and every person, not only to auto-dev runs:
+then apply to every session and every person, not only to auto-dev runs.
+
+Run `/auto-dev:setup` in the repo once, and again when its CI or tooling
+changes. It audits the repo, reports what's missing with a label on each
+item, and sets up what you agree to: it shows each file change before making
+it, and asks whether the Claude Code rules go in the repo's settings or your
+own. It only proposes the GitHub ruleset, with the command to create it,
+because that affects everyone on the repo and needs admin rights. The skill's
+page is `skills/setup/SKILL.md`. What it sets up:
 
 - **In `.claude/settings.json`** (the repo's, shared with the team, or your
   own `~/.claude/settings.json`), deny merging and force pushes:
@@ -121,6 +134,7 @@ then apply to every session and every person, not only to auto-dev runs:
     "permissions": {
       "deny": [
         "Bash(gh pr merge:*)",
+        "Bash(gh api *merge*)",
         "Bash(git push --force:*)",
         "Bash(git push -f:*)",
         "Bash(git push --force-with-lease:*)"
@@ -129,8 +143,8 @@ then apply to every session and every person, not only to auto-dev runs:
   }
   ```
 
-  These match on how a command starts, so a force push written another way
-  (`git push origin +main`) slips past them: they are a first line, and the
+  These match on how a command is written, so a force push written another
+  way (`git push origin +main`) slips past them: they are a first line, and the
   GitHub rules below are the guarantee. Allowing the repo's check commands and
   read-only `git` and `gh` there as well saves the run from stopping on
   permission prompts.
@@ -140,6 +154,10 @@ then apply to every session and every person, not only to auto-dev runs:
   ready too early.
 - **In the repo's CLAUDE.md,** the commands that install, lint, type-check,
   format and test, as CI runs them. Every session reads them there.
+- **In `.gitignore` and the formatter's ignore file,** `.auto-dev/`, so tools
+  that walk the whole tree leave a run's plan and brief alone.
+- **From auto-dev 6.x,** the commands in an `.auto-dev.yml` or a saved profile
+  move into CLAUDE.md.
 
 ## The benchmark
 
@@ -155,6 +173,8 @@ with them; `bench/README.md` says how.
 .claude-plugin/         plugin.json (name, version) and marketplace.json
 skills/auto-dev/
   SKILL.md              the instructions page a run follows
+skills/setup/
+  SKILL.md              the setup skill: audits a repo, sets up what's missing
 bench/                  the benchmark (bench/README.md); not part of the plugin
 tests/                  unit tests for tools/ and bench/
   fake_gh/              a fake `gh` that plays back scripted responses
