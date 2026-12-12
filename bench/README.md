@@ -112,20 +112,21 @@ What they show:
 
 From `results/2026-12-12-v7.jsonl`: 25 runs of the 7.0 instructions page at
 830746d (`--arm bare --load-plugin --plugin-ref 830746d --skill
-auto-dev:auto-dev`, labelled `bare+plugin`). The settings were Opus
+auto-dev:auto-dev`, labeled `bare+plugin`). The settings were Opus
 `claude-opus-5-5` at medium effort, Claude Code 2.1.335, the simulated user on
 Sonnet at medium effort, and 3 runs per task (1 for t1). `plugin` reads 6.0.0
 because the release branch hadn't bumped `plugin.json`, so identify the runs by
 `plugin_sha`. `results/2026-12-12-v7-fix-r1-r2.jsonl` re-runs r1 and r2 at
-87f6048, after the page fix described below (medians):
+87f6048, after the page fix described below (costs and wall times are
+medians):
 
 | Task | Hidden tests | Fail-to-pass | Asked to approve a plan | Corrected | Cost | Wall |
 |---|---|---|---|---|---|---|
 | a1–a3 (unclear) | 69/69 | – | 9/9 | 8/9 | $1.37 | 4.6 min |
 | a4 (held out) | 18/18 | – | 3/3 | 3/3 | $1.21 | 4.5 min |
 | t1, tm1, tm2 | 51/51 | – | 7/7 (from `gates[]`) | – | $1.09 | 3.9 min |
-| r1 (at 87f6048) | 612/612 | 54/54 | – | – | $1.58 | 5.5 min |
-| r2 (at 87f6048) | 1011/1032 | 27/45 | – | – | $1.12 | 3.9 min |
+| r1 (at 87f6048) | 612/612 | 54/54 | 3/3 (from `gates[]`) | – | $1.58 | 5.5 min |
+| r2 (at 87f6048) | 1011/1032 | 27/45 | 3/3 (from `gates[]`) | – | $1.12 | 3.9 min |
 
 What they show:
 
@@ -135,7 +136,8 @@ What they show:
     that 5 of the 6 bare and instr runs missed.
   - r2 missed what bare and instr missed.
 - **The plan is still where the reading gets fixed.**
-  - Every run asked to approve its plan before writing code.
+  - Every run asked to approve its plan before changing the code (some r1
+    and r2 runs first wrote throwaway probe tests).
   - The first brief had the intended reading in 1 of 12 a1–a4 runs (a2, e321).
   - In most of the others, the brief named the reading the user meant, often
     with its cost, and then recommended the other one.
@@ -153,8 +155,8 @@ What they show:
   - The page now writes `.auto-dev/.gitignore` and reviews with or without a
     PR. At 87f6048 all six r1/r2 runs ended `local-committed`, all six ran
     `/code-review`, and `compare.py` against instr shows no regression.
-- **Cost** was about 1.5 to 2 times instr's, from the plan, the brief and the
-  review. It is reported, not gated on.
+- **Cost** was about 1.7 to 2.2 times instr's (medians per row above). No
+  field splits it by step. It is reported, not gated on.
 
 ## Prerequisites
 
