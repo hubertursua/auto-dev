@@ -112,9 +112,11 @@ plan and what the user sees at the gate are two documents for two readers:
   the task. A one-line fix gets a one-line brief.
 
 `.auto-dev/` sits in the worktree, so a new session finds it. The page keeps
-it out of commits by adding it to the clone's `.git/info/exclude`, which is
-never committed. Setup offers to add it to `.gitignore` and to the formatter's
-ignore file, so the repo's own tools leave it alone.
+it out of commits with a `.gitignore` inside the folder holding `*`. (An
+earlier draft used the clone's `.git/info/exclude`; Claude Code refuses edits
+under `.git/` as sensitive, so in every benchmark run of that draft the folder
+showed up as untracked.) Setup offers to add it to `.gitignore` and to the
+formatter's ignore file, so the repo's own tools leave it alone.
 
 A brief says, most-likely-wrong first:
 
@@ -141,15 +143,15 @@ in sight that could make the first try more accurate.
 **The gate is always on.** The user can skip it by saying so in the request,
 or with a line in the repo's CLAUDE.md, and the page honors that.
 
-### Review before ready
+### Review before the hand-over
 
-Every run reviews its change before it asks to mark the PR ready. Once the
+Every run reviews its change before it hands over, PR or not. Once the
 repo's checks pass, the agent runs Claude Code's built-in `/code-review` on the
 branch's diff, and `/security-review` when the change touches input handling,
 auth, secrets or data access. It fixes the findings it agrees with. It lists
 in the hand-over the ones it doesn't fix, with the reason for each, so the
 user sees them before deciding. Fixes go through the repo's checks again
-before the push.
+before any push.
 
 ### Lifecycle without scripts
 

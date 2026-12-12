@@ -41,13 +41,13 @@ misunderstanding here costs a minute, catching it in review costs the whole
 build.
 
 Both live in `.auto-dev/` at the root of your working tree: `PLAN.md` and
-`BRIEF.md`. A later session finds them there. Keep the folder out of commits by
-adding `.auto-dev/` to the repo's exclude file, which is never committed
-(`git rev-parse --git-path info/exclude` names it; in a linked worktree it is
-the main clone's), unless the repo already ignores it. A formatter or linter
-that doesn't read git's ignore files may flag your files there; CI never sees
-them, so that failure isn't your change's. Leave the repo's ignore files alone
-and mention it in your hand-over.
+`BRIEF.md`. A later session finds them there. Keep the folder out of commits,
+and out of `git status`, with a `.gitignore` inside it that holds the single
+line `*`: it ignores the folder's files and itself. A formatter or linter that
+doesn't read that `.gitignore` may flag your files there; CI never sees them,
+so that failure isn't your change's. Leave the repo's own ignore files alone,
+and files under `.git/` too (Claude Code refuses edits there as sensitive), and
+mention it in your hand-over.
 
 `PLAN.md` starts with the task and the branch you will work on. A plan already
 there for another task or branch belongs to earlier work: replace it.
@@ -114,8 +114,9 @@ and say so in the PR.
 ## 4. Open the PR and get CI green
 
 Commit, push your branch, and open the pull request as a **draft**, against the
-base branch you were given (the repo's default branch if none). The description
-says:
+base branch you were given (the repo's default branch if none). If the user
+asked for no PR, or there is no remote to push to, commit on your branch, skip
+the rest of this step and go on to the review. The description says:
 
 - what changed and why, in a few sentences;
 - for each behavior in the plan, the test that shows it;
@@ -129,22 +130,24 @@ the PR, leave the PR a draft, and go on to the review and the hand-over.
 
 ## 5. Review it
 
-Before you ask to mark the PR ready, review the change with fresh eyes: run
-`/code-review` on the branch's diff, and `/security-review` as well when the
-change touches input handling, authentication, secrets or data access. If
-those commands aren't available, review the diff yourself or with a fresh
-subagent, against the plan and the repo's conventions. Fix the findings you
-agree with, run the repo's checks again, and push. For each finding you don't
-fix, note why; the user sees those notes in the hand-over.
+Before you hand over, review the change with fresh eyes, whether or not there
+is a PR: run `/code-review` on the branch's diff, and `/security-review` as
+well when the change touches input handling, authentication, secrets or data
+access. If those commands aren't available, review the diff yourself or with a
+fresh subagent, against the plan and the repo's conventions. Fix the findings
+you agree with and run the repo's checks again. If there is a PR, push and
+watch CI again. For each finding you don't fix, note why; the user sees those
+notes in the hand-over.
 
 ## 6. Hand it over
 
-When the review is done, tell the user where the PR stands: what it does, CI's
-state (and any failure your change didn't cause), the review findings you left
-and why, and anything from *Follow-ups* worth their attention. If CI is green,
-ask whether to mark it ready for review, and mark it ready when they say yes.
-Keep it a draft while CI is red or still running: a reviewer's first look
-should be at a change that passes.
+When the review is done, tell the user where the work stands: what it does,
+the branch and its commits, and, if there is a PR, the PR and CI's state (and
+any failure your change didn't cause); the review findings you left and why;
+and anything from *Follow-ups* worth their attention. If there is a PR and CI
+is green, ask whether to mark it ready for review, and mark it ready when they
+say yes. Keep it a draft while CI is red or still running: a reviewer's first
+look should be at a change that passes.
 
 Never merge the PR: the user merges. Never force-push, and push only your own
 branch, because others build on the history of every other branch.
@@ -153,7 +156,8 @@ branch, because others build on the history of every other branch.
 
 When a session starts on a task already under way (the user says "auto-dev
 continue", or `.auto-dev/PLAN.md` names the current branch), read the plan and
-the brief, the branch's commits and the PR's state (CI, review comments), and
+the brief, the branch's commits and the PR's state if there is one (CI, review
+comments), and
 carry on from the first step that isn't finished. Say in one line where you
 are picking up. A plan without its `Approved by the user.` or `Approval
 skipped:` line hasn't been agreed: show the brief again and wait.
