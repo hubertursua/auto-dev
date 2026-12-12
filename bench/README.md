@@ -307,8 +307,10 @@ holds the full story and how to read a run.
    - held out: a4 341–343 with `--sim-user`, compared with
      `results/2026-12-11-a4-bare-vs-instr.jsonl`. Bare and instr both took the
      literal reading first in all 3 runs (bare shipped it as a ready PR, instr
-     was corrected at the plan). Give each run its own `--workdir`, so no run's clone sits
-     beside another run's finished work of the same task.
+     was corrected at the plan).
+   - For the unclear, held-out and real runs, give each run its own
+     `--workdir`, so no run's clone sits beside another run's finished work of
+     the same task.
    - For a change to an arm, or a new model, repeat that arm's groups
      (`bench-tb/ti/tc-20261210` for Opus, `bench-sb/si/sc-20261210` for Sonnet).
 3. **Summarize** the runs into a results file:
