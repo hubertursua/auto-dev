@@ -60,28 +60,50 @@ will leave alone; the approach; the tests. It is your working document.
 **The brief** (`.auto-dev/BRIEF.md`) is for a busy reader deciding whether the
 plan is sound. Give them what they need to approve or reject it, and nothing
 they would not change their answer over. Size it to the task: a one-line fix
-gets a line or two. Put first what is most likely to be wrong:
+gets an item or two.
 
-- **What you understood they want**, in their words rather than code names. If
-  another reading of the request was reasonable, name it and why you set it
-  aside.
-- **The decisions they might disagree with**, each with the option you
-  recommend: choices that change behavior, such as whether a renamed page
-  keeps its old link working.
-- **What will change**, with one concrete example, and what deliberately won't.
-- **What could break**, and how the tests will cover it.
+Write it as a document, not as a message to the user: a heading for each
+part, short items rather than paragraphs, and a neutral voice that states
+the plan ("Renamed pages keep redirecting from the old link"), not one that
+talks to the reader ("I understood that you want…"). Give each item a label,
+its part's letter and a number, so the user can answer by label ("B1: use the
+other option"). The parts, in this order, so that what is most likely to be
+wrong comes first:
 
+```markdown
+# Brief: <the task in a few words>
+
+## A. Understanding
+- A1. <each behavior the request asks for, as something a person could observe,
+  in the user's words rather than code names>
+- A2. Other reading: <another reasonable reading of the request>, set aside
+  because <reason>.
+
+## B. Decisions to confirm
+- B1. <a choice that changes behavior>: <the recommended option>. Alternative:
+  <the other option>.
+
+## C. Changes
+- C1. <what will change, with one concrete example>
+- C2. Unchanged: <what deliberately won't change>
+
+## D. Risks
+- D1. <what could break>; covered by <the test that shows it doesn't>.
+```
+
+Leave out a part with nothing in it, and keep the other parts' letters as
+above. When you revise the brief, keep the labels of the items you didn't
+change, so the user's earlier answers still point at the right items.
 Implementation steps, file lists and test lists stay in the plan. Mention the
 approach only when choosing it is itself a decision the user should make.
 
 **When the code or the docs contradict the literal reading of the request,**
-recommend the reading that resolves the contradiction, and say so plainly at
-the top of the brief.
-Planning the literal reading while noting the conflict leaves the user to
-spot it.
+recommend the reading that resolves the contradiction, and make it item A1:
+the contradiction and the reading you recommend. Planning the literal reading
+while noting the conflict leaves the user to spot it.
 
 Show the brief in your message, say the full plan is in `.auto-dev/PLAN.md`,
-and ask the user to approve it or say what to change. Then stop and wait. If
+and ask the user to approve it or say what to change, by label. Then stop and wait. If
 they ask for changes, revise both and ask again. When they approve, add a line
 under the task and branch in `PLAN.md`: `Approved by the user.` That line is
 how a later session knows the plan was agreed.
