@@ -101,6 +101,7 @@ revise the brief, every item keeps its label, changed ones included; a new
 item takes the next unused number in its part, and a removed item's label
 isn't reused. That way the user's earlier answers still point at the right
 items.
+
 Implementation steps, file lists and test lists stay in the plan. Mention the
 approach only when choosing it is itself a decision the user should make.
 
