@@ -474,7 +474,10 @@ approve or reject the plan is a person's call, so no field scores it.
 `python3 bench/briefs.py --run <run> [--run <run>] --out <file>.md` gathers each
 run's `auto-dev/BRIEF.md`, or else the message it asked for plan approval
 with, under its task's prompt, with blanks to mark: could you decide from this
-alone, what was missing, what was too much. The sheet adds no path of its own,
+alone, what was missing, what was too much. When the simulated user corrected
+the first plan, the sheet shows that first brief, the reply and, folded, the
+final brief (`BRIEF.md`, or else the last plan message): the first one is the
+brief a person would have had to catch the misreading from. The sheet adds no path of its own,
 but it quotes each brief as written, which may name one: keep it out of git with
 the runs.
 
