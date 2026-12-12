@@ -85,9 +85,10 @@ it", "take it all the way to a PR". A run goes through six steps
    pushed.
 4. **Open a draft PR and get CI green,** fixing the failures the change
    caused.
-5. **Review it,** PR or not, with Claude Code's `/code-review`, and `/security-review` when
-   the change touches input, authentication, secrets or data access. Findings
-   it agrees with get fixed; the rest are listed for you with the reason.
+5. **Review it,** PR or not, with Claude Code's `/code-review`, and
+   `/security-review` when the change touches input, authentication, secrets
+   or data access. Findings it agrees with get fixed; the rest are listed for
+   you with the reason.
 6. **Hand it over:** a summary, the open review findings and the follow-ups,
    and a question: mark it ready for review? It stays a draft while CI is red.
    You merge.
