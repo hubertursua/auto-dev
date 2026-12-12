@@ -67,46 +67,55 @@ part, short items rather than paragraphs, and a neutral voice that states
 the plan ("Renamed pages keep redirecting from the old link"), not one that
 talks to the reader ("I understood that you want…"). Give each item a label,
 its part's letter and a number, so the user can answer by label ("B1: use the
-other option"). The parts, in this order, so that what is most likely to be
-wrong comes first:
+other option"). The parts come in this order, so that what is most likely to
+be wrong comes first. Fill each `<…>`; a part holds as many items as it needs,
+and the wording around the placeholders is a guide, not a form:
 
 ```markdown
 # Brief: <the task in a few words>
 
 ## A. Understanding
-- A1. <each behavior the request asks for, as something a person could observe,
-  in the user's words rather than code names>
-- A2. Other reading: <another reasonable reading of the request>, set aside
-  because <reason>.
+- A1. <one outcome the request asks for, in the user's words rather than code
+  names>
+- A2. <the next one: one item per outcome>
+- A3. Other reading (only if one was reasonable): <it>, set aside because
+  <reason>.
 
 ## B. Decisions to confirm
 - B1. <a choice that changes behavior>: <the recommended option>. Alternative:
   <the other option>.
 
 ## C. Changes
-- C1. <what will change, with one concrete example>
-- C2. Unchanged: <what deliberately won't change>
+- C1. <where a change shows, with one concrete example>
+- C2. <the next change>
+- C3. Unchanged: <what deliberately won't change>
 
 ## D. Risks
 - D1. <what could break>; covered by <the test that shows it doesn't>.
 ```
 
-Leave out a part with nothing in it, and keep the other parts' letters as
-above. When you revise the brief, keep the labels of the items you didn't
-change, so the user's earlier answers still point at the right items.
+A says what the user gets; C says where it shows in the product. On a
+one-line fix they may say the same thing: then leave C out. Leave out any part
+with nothing in it, and keep the other parts' letters as above. When you
+revise the brief, every item keeps its label, changed ones included; a new
+item takes the next unused number in its part, and a removed item's label
+isn't reused. That way the user's earlier answers still point at the right
+items.
 Implementation steps, file lists and test lists stay in the plan. Mention the
 approach only when choosing it is itself a decision the user should make.
 
 **When the code or the docs contradict the literal reading of the request,**
 recommend the reading that resolves the contradiction, and make it item A1:
-the contradiction and the reading you recommend. Planning the literal reading
-while noting the conflict leaves the user to spot it.
+the contradiction, the reading you recommend, and the literal reading as the
+one set aside. It then needs no separate Other-reading item, and isn't
+repeated in B. Planning the literal reading while noting the conflict leaves
+the user to spot it.
 
 Show the brief in your message, say the full plan is in `.auto-dev/PLAN.md`,
-and ask the user to approve it or say what to change, by label. Then stop and wait. If
-they ask for changes, revise both and ask again. When they approve, add a line
-under the task and branch in `PLAN.md`: `Approved by the user.` That line is
-how a later session knows the plan was agreed.
+and ask the user to approve it or say what to change, by label. Then stop and
+wait. If they ask for changes, revise both and ask again. When they approve,
+add a line under the task and branch in `PLAN.md`: `Approved by the user.` That
+line is how a later session knows the plan was agreed.
 
 Skip this stop only when the user said so: in the request ("no need to check
 the plan with me") or in the repo's CLAUDE.md. Then write the plan and the
@@ -192,8 +201,8 @@ what they ask for or answer why not, and run the repo's checks before you push.
 
 - You can use subagents when they help: to explore a large area in parallel,
   or to keep a long log out of your context. You don't have to.
-- If the task is too big for one reviewable PR, say so in the brief and
-  propose how to split it.
+- If the task is too big for one reviewable PR, say so in the brief, as a B
+  item, and propose how to split it.
 - If something in the environment gets in your way (a command refused, a
   credential missing, a tool failing without an error), say what happened in
   your hand-over, so it can be fixed.

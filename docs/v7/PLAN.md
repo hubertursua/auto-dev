@@ -109,7 +109,7 @@ plan and what the user sees at the gate are two documents for two readers:
 - **The brief** is for the user: enough to judge whether the plan is sound and
   nothing more, in `.auto-dev/BRIEF.md` and shown in the message that asks for
   approval. The page describes that goal and lets the agent size the brief to
-  the task. A one-line fix gets a one-line brief.
+  the task. A one-line fix gets an item or two.
 
 `.auto-dev/` sits in the worktree, so a new session finds it. The page keeps
 it out of commits with a `.gitignore` inside the folder holding `*`. (An
