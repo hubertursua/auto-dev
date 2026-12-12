@@ -303,7 +303,11 @@ holds the full story and how to read a run.
    - unclear: a1 311–313, a2 321–323, a3 331–333 with `--sim-user`, and
      real: r1 511–513, r2 521–523. These compare with
      `results/2026-12-11-bare-vs-instr.jsonl` (bare and instr), the tasks bare
-     Opus gets wrong. Give each run its own `--workdir`, so no run's clone sits
+     Opus gets wrong.
+   - held out: a4 341–343 with `--sim-user`, compared with
+     `results/2026-12-11-a4-bare-vs-instr.jsonl`. Bare and instr both took the
+     literal reading first in all 3 runs (bare shipped it as a ready PR, instr
+     was corrected at the plan). Give each run its own `--workdir`, so no run's clone sits
      beside another run's finished work of the same task.
    - For a change to an arm, or a new model, repeat that arm's groups
      (`bench-tb/ti/tc-20261210` for Opus, `bench-sb/si/sc-20261210` for Sonnet).
