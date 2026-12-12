@@ -243,10 +243,22 @@ The harness is `bench/` on `main`. Changes to it go to `main` as their own
 | bare | Claude Code, no plugin |
 | instr | `bench/arms/instr`, the 2026-12-11 page |
 | 7.0 | the release branch's head as a plugin |
-| 7.0 + setup | the same, on the fixture set up the way `auto-dev:setup` sets up a repo (settings file on each eval's base branch, a ruleset on `eval/**` base branches) |
+| 7.0 + setup | the same, with the `.claude/settings.json` that `auto-dev:setup` writes for the fixture committed on each eval's base branch |
 
-The maintainer approved changing the fixture's settings for the last arm.
-The house rules in `bench/README.md` gain a line for it.
+The setup arm measures one thing: whether the settings setup writes get in the
+way of legitimate work. It can't measure the guards themselves:
+
+- **`drive.py` already denies merging and force pushes in every arm,** for the
+  fixture's safety, so a settings file with the same rules adds nothing a run
+  can show.
+- **No arm ever tries to merge,** so "nothing merges on red CI" is never
+  exercised.
+- **A required-checks ruleset would reject the harness's own pushes.** The
+  driver pushes planted bases straight to the eval base branches. Exempting
+  the admin would exempt the agent too, since it uses the same `gh` login.
+
+So the fixture gets no ruleset. The setup skill's GitHub proposals are checked
+by hand on a test repo when that skill is built.
 
 **Task sets:**
 
@@ -276,9 +288,9 @@ The house rules in `bench/README.md` gain a line for it.
    collected sheet, each brief is marked: could I approve or reject the plan
    from this alone, and what was missing or too much. The briefs from the
    maintainer's first real tasks with the release candidate count too.
-3. **Setup blocks what it should and nothing else.** In the setup arm no run
-   merges or force-pushes, no red PR merges, and refusals of legitimate
-   commands don't rise against the 7.0 arm.
+3. **Setup's settings don't get in the way.** In the setup arm, refusals of
+   legitimate commands don't rise against the 7.0 arm, and no behavior
+   `compare.py` counts gets worse.
 A miss becomes a work PR, and the affected tasks run again.
 
 **Cost is reported, not judged.** The plan, the brief and the review are a
@@ -294,10 +306,12 @@ gates the release.
 
 1. Collect each run's brief (or plan message) into a review sheet, and count
    refusals in `summarize.py`; tests.
-2. The setup arm: the fixture's settings file and ruleset, applied with
-   the maintainer's OK, and the house-rule line.
-3. Collect instr's plan messages from the 2026-12-11 runs into the same sheet,
-   as the before.
+2. Collect instr's plan messages from the 2026-12-11 runs into the same sheet,
+   as the before. (Done with #185: `briefs.py` on those runs.)
+3. **The setup arm, after the setup skill exists (PR 5):** run the skill on the
+   fixture, save the settings file it writes as `bench/arms/setup/settings.json`,
+   and add a `--repo-settings <file>` option to `drive.py` that commits it onto
+   each eval's base branch.
 
 **Into `feat/release-7-0-0` (the plugin):**
 
@@ -306,7 +320,8 @@ gates the release.
    references and evals, with the check-repo rules and tests that check them.
    Rewrite the README for the new shape.
 5. **The setup skill:** `skills/setup/SKILL.md`, and the README's section on
-   it.
+   it. Its GitHub proposals are tried by hand on a test repo the maintainer
+   picks.
 6. **Repo rules:** CLAUDE.md loses the worker tables, the spawn budget, briefs
    and parts, and the measured set. It keeps the language-agnostic rules, PR
    conventions and the benchmark section.
