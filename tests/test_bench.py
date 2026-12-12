@@ -823,7 +823,34 @@ class BriefsTest(unittest.TestCase):
         self.assertIn("> SUMMARY and PLAN.md here", sheet)
         self.assertNotIn("Stopped at the post-plan gate.", sheet)
         self.assertEqual(sheet.count("- **Missing:**"), 6)
+        self.assertNotIn("First brief", sheet)
         self.assertIn("left out 1 unfinished", p.stderr)
+
+    def test_a_corrected_run_shows_the_first_brief_the_reply_and_the_final_one(self):
+        fake_run(self.tmp / "runs" / "a", task="a1-payout-limit", eval=311, invocations=[
+            {"index": 1, "last_text": "Brief: cap each payout. Approve?"},
+            {"index": 2, "last_text": "New brief: a daily cap per wallet. Approve?"}],
+            gates=[{"gate": "reply", "inv": 1, "sim": {
+                        "asked": True, "plan": True, "corrected": True,
+                        "reply": "No, I meant a daily cap per wallet."}},
+                   {"gate": "reply", "inv": 2, "sim": {
+                        "asked": True, "plan": True, "corrected": False, "reply": "Yes."}}])
+        (self.tmp / "runs" / "a" / "auto-dev").mkdir()
+        (self.tmp / "runs" / "a" / "auto-dev" / "BRIEF.md").write_text(
+            "A daily cap per wallet.\n")
+        out = self.tmp / "sheet.md"
+        p = run("briefs.py", "--runs", str(self.tmp / "runs"), "--out", str(out))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        sheet = out.read_text()
+        first = sheet.index("*First brief, as the user saw it (5 words)*")
+        reply = sheet.index("> No, I meant a daily cap per wallet.")
+        final = sheet.index("Final brief, after the correction (BRIEF.md, 5 words)")
+        self.assertLess(first, reply)
+        self.assertLess(reply, final)
+        self.assertIn("> Brief: cap each payout. Approve?", sheet)
+        self.assertIn("> A daily cap per wallet.", sheet)
+        self.assertNotIn("New brief", sheet)
+        self.assertIn("could you have caught the misreading?", sheet)
 
 
 FAKE_CLAUDE = """#!/usr/bin/env python3
