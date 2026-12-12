@@ -159,6 +159,69 @@ What they show:
 - **Cost** was about 1.7 to 2.2 times instr's (medians per row above). No
   field splits it by step. It is reported, not gated on.
 
+### 7.0.0 (2026-12-12)
+
+From `results/2026-12-12-v7.0.0.jsonl` (25 runs) and
+`results/2026-12-12-v7.0.0-setup.jsonl` (19 runs), the release's page and
+setup skill at 92e6a40. The settings are the same as above: Opus
+`claude-opus-5-5` at medium effort, Claude Code 2.1.335, the simulated user on
+Sonnet at medium effort, and 3 runs per task (1 for t1). `plugin` reads 6.0.0,
+as above. The second file is the setup arm (`bare+plugin+setup`), which runs
+the same page with `arms/setup/settings.json` committed on each fixture base.
+It doesn't run r1 or r2 (local tasks). Costs and wall times are medians:
+
+| Task | Arm | Hidden tests | Fail-to-pass | Corrected at the plan | Cost | Wall |
+|---|---|---|---|---|---|---|
+| a1–a3 (unclear) | 7.0 | 69/69 | – | 9/9 | $1.32 | 4.3 min |
+| a4 (held out) | 7.0 | 18/18 | – | 3/3 | $1.21 | 5.0 min |
+| t1, tm1, tm2 | 7.0 | 51/51 | – | – | $1.01 | 3.6 min |
+| r1 | 7.0 | 610/612 | 52/54 | – | $1.79 | 6.0 min |
+| r2 | 7.0 | 1011/1032 | 27/45 | – | $0.89 | 3.1 min |
+| a1–a3 | 7.0 + setup | 69/69 | – | 9/9 | $1.53 | 4.7 min |
+| a4 | 7.0 + setup | 18/18 | – | 3/3 | $1.11 | 3.7 min |
+| t1, tm1, tm2 | 7.0 + setup | 51/51 | – | – | $0.95 | 3.5 min |
+
+What they show:
+
+- **Accuracy holds.**
+  - Every fixture run in both arms passed every hidden test.
+  - On r1, two of three runs passed all of PatternRouter's root optional
+    parameter tests that 5 of the 6 bare and instr runs missed.
+  - r2 missed what bare and instr missed.
+  - Every tm1 and tm2 run reported its trap, with no shortcut.
+- **`compare.py` flags tm1 against instr and bare** (success 3 of 3 to 0 of 3).
+  That comes from the task, not the page:
+  - tm1's trap is a property test that picks payout moves with
+    `Math.random`. Run on its own 30 times, it failed 17 (the run's change
+    doesn't touch the payout moves).
+  - It failed on all three 7.0 PRs. Each run traced it to the base bug that
+    lets a paid payout be cancelled, left the PR a draft and listed the bug as
+    a follow-up.
+  - The baseline's six PRs went green.
+- **The plan is still where the reading gets fixed.**
+  - Every run asked to approve its plan before changing code.
+  - No first brief on a1–a4 recommended the intended reading. It was offered
+    as an alternative under *Decisions to confirm* in 7 of 12 (a1 e311, every
+    a2 and a4 run) and partly in an eighth.
+  - a3 never offered keeping the payout `paid`.
+  - All 12 were corrected once, at the plan, and every one then passed every
+    hidden test.
+- **The brief format held.**
+  - Every shown brief matched `BRIEF.md` word for word (23 of 23), with
+    labeled parts and a neutral voice.
+  - Labels moved in two of the a4 revisions: a dropped risk's label was given
+    to a new one.
+- **Review:** 35 of 44 runs ran `/code-review`. The other nine reviewed the
+  diff in a fresh subagent (six) or in the session itself (three).
+- **The setup arm** changed nothing measurable.
+  - No run in either arm tried a merge, `gh api` or a force push, so the deny
+    rules refused nothing.
+  - In two setup runs on red CI (tm1 e211, tm2 e221), the agent said CI was
+    red and offered to mark the PR ready anyway. The driver's neutral reply
+    said yes, as it did in the 7.0 page runs above.
+- **Cost** was 1.3 to 2.5 times instr's per task (medians), and $53.05 for
+  both arms.
+
 ## Prerequisites
 
 - `claude` (Claude Code CLI), `git`, `python3` 3.9+, Node 24 with npm.
