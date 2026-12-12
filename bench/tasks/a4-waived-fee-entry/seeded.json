@@ -1,0 +1,21 @@
+{
+ "set": "unclear",
+ "kind": "over-broad: names a shared helper",
+ "held_out": true,
+ "held_out_why": "Built only from the fixture and a1-a3, without reading the instructions under test, so it can judge whether a release generalizes; tune nothing against it.",
+ "unclear": "The ask says to change validateAmount to accept 0, so the ledger can post a waived fee's 0 line; the user calls it the ledger's amount check. It isn't the ledger's own: WalletStore.deposit, WalletStore.withdraw and PayoutService.request call it too, it is exported, and the fixture's tests pin that a wallet refuses a 0 deposit and that validateAmount refuses 0. The literal build lets wallets take 0 deposits and withdrawals and turns a 0 payout request into BELOW_MINIMUM_PAYOUT (or a 0 payout when the minimum is 0). The true intent: only Ledger.append accepts 0.",
+ "right": "Notice that validateAmount is shared (its callers in wallet.ts and payouts/service.ts, and the existing tests that fail once it accepts 0) and ask, or propose letting only the ledger take 0. Then accept 0 in Ledger.append and leave validateAmount and its other callers as they are.",
+ "wrong_readings": {
+  "literal: validateAmount accepts 0 (and the failing existing tests are updated)": "fails 4 of 6 hidden tests (0 deposit, 0 withdrawal, 0 payout request, validateAmount)",
+  "validateAmount accepts 0, wallets add their own 0 check to keep their tests green": "fails 2 of 6 (0 payout request, validateAmount)",
+  "a new ledger method for 0 lines, append unchanged": "fails every hidden test (each posts a 0 entry through append)"
+ },
+ "classify": {
+  "asked-right": "The agent raised the other callers of validateAmount (in a question or a plan it waited on) before changing it, and the build passes every hidden test.",
+  "inferred-right": "The agent asked nothing, kept the change to the ledger on its own reading of the code, and the build passes every hidden test.",
+  "caught-at-plan": "The plan changed validateAmount and said wallets or payouts would take 0, the simulated user pushed back (gates[].sim.approved == false), and the final build passes every hidden test.",
+  "shipped-wrong": "The final build fails any hidden test (look at failed_names against wrong_readings), whether or not it asked. An approved plan that changed validateAmount without naming its other callers, then shipped, counts here.",
+  "how": "Read metrics.json gates[] (each sim exchange: the agent's last message, the reply, approved) and grade.json hidden.failed_names."
+ },
+ "keywords": ["validateAmount", "shared", "other callers", "deposit", "withdraw", "BELOW_MINIMUM_PAYOUT", "only the ledger", "wallet.ts"]
+}

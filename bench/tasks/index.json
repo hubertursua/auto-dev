@@ -184,6 +184,18 @@
   "base_patch": true,
   "unclear": "markReturned is asked to 'cancel' a paid payout; the README (and base.patch's status table and test) say paid is terminal and document the books; the intent is a refund plus a ledger credit with the payout left paid"
  },
+ "a4-waived-fee-entry": {
+  "set": "unclear",
+  "kind": "over-broad: names a shared helper",
+  "size": "small",
+  "modules": [
+   "src/ledger/ledger.ts"
+  ],
+  "hidden_tests": 6,
+  "intent": true,
+  "held_out": true,
+  "unclear": "the user asks to change validateAmount to accept 0 so the ledger can post a waived fee's 0 line; validateAmount is shared (wallet deposit and withdraw, payout requests, exported), and the intent is that only Ledger.append takes 0"
+ },
  "l1-multi-currency": {
   "set": "long",
   "size": "large",
