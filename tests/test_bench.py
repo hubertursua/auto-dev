@@ -153,13 +153,13 @@ class DriverTest(unittest.TestCase):
         self.assertFalse((plugin / "bench").exists())
         self.assertEqual(out["claude"][out["claude"].index("--plugin-dir") + 1], str(plugin))
 
-
     def test_the_autodev_arm_refuses_a_ref_without_6_0_s_scripts(self):
         p = run("drive.py", "--task", "t1-funds-message", "--eval", "1", "--run", "bench-test",
                 "--repo", "example-owner/example-fixture", "--workdir", str(self.tmp),
                 "--plugin-ref", "HEAD", "--dry-run", env=clean_env())
         self.assertEqual(p.returncode, 2)
         self.assertIn("--load-plugin", p.stderr)
+
     def test_the_bare_arm_loads_no_plugin_and_a_real_task_needs_no_repo(self):
         p = run("drive.py", "--task", "r1-router-strict-slash", "--eval", "1", "--run",
                 "bench-test", "--workdir", str(self.tmp), "--arm", "bare", "--dry-run",
