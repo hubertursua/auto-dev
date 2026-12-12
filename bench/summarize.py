@@ -97,10 +97,12 @@ def task_sets():
 
 
 def arm_of(m):
-    """The arm's label; a run with the repo's settings committed (--repo-settings, the
-    setup arm) adds "+setup", so compare.py keeps it apart from the same arm without."""
+    """The arm's label; a run whose base branch got the repo's settings committed
+    (metrics.json `repo_settings`, written once drive.py committed or checked the file:
+    the setup arm) adds "+setup", so compare.py keeps it apart from the same arm
+    without."""
     s = m.get("settings") or {}
-    return base_arm(m, s) + ("+setup" if s.get("repo_settings") else "")
+    return base_arm(m, s) + ("+setup" if m.get("repo_settings") else "")
 
 
 def base_arm(m, s):

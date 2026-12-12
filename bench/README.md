@@ -314,12 +314,24 @@ already denies merging and force pushes in every arm, no arm tries to merge,
 and the fixture gets no ruleset, since one would reject the driver's own
 pushes to the eval base branches. A real-repo task refuses the option.
 
+In practice it measures the deny rules. A headless session in a workspace
+nobody has trusted doesn't use a project's `permissions.allow` (Claude Code
+says so on stderr), and the driver allows those commands anyway; deny rules
+apply at once. Only a deny rule can stop legitimate work, so that is what the
+arm can show: the file's one rule the driver doesn't have is
+`Bash(gh api *merge*)`, which also matches a read such as a `mergeable` query.
+Compare the arm with the 7.0 arm by naming it as the baseline:
+
+```
+python3 bench/compare.py <7.0 results> <setup results> --baseline-arm bare+plugin
+```
+
 ```
 python3 bench/drive.py --arm bare --load-plugin --plugin-ref <ref> --skill auto-dev:auto-dev --repo-settings bench/arms/setup/settings.json --model opus --task <task> --eval <id> --run <run>
 ```
 
-The file is what the setup skill (`skills/setup/SKILL.md` at 569187c) wrote
-for a fresh clone of the fixture, with the rules in the repo's
+The file is what the setup skill (#195, 92e6a40 on the 7.0 release branch)
+wrote for a fresh clone of the fixture, with the rules in the repo's
 `.claude/settings.json`: deny merging and force pushes, allow the five check
 commands and read-only `gh`. To regenerate it, run the skill the same way and
 copy the file here. Headless, Claude Code refuses to write a settings file

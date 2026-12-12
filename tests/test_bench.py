@@ -194,6 +194,64 @@ class RepoSettingsTest(unittest.TestCase):
         self.assertEqual(p.returncode, 2)
         self.assertIn("isn't a readable JSON file", p.stderr)
 
+    def test_settings_without_project_sources_are_refused(self):
+        f = self.tmp / "settings.json"
+        f.write_text("{}")
+        p = run("drive.py", "--task", "t1-funds-message", "--eval", "1", "--run", "bench-test",
+                "--repo", "example-owner/example-fixture", "--workdir", str(self.tmp),
+                "--arm", "bare", "--repo-settings", str(f), "--setting-sources", "user",
+                "--dry-run", env=clean_env())
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("include project", p.stderr)
+
+    def test_the_settings_go_in_before_the_plant(self):
+        # --base-ci's red run has to stay on the base head, so the plant comes last.
+        sys.path.insert(0, str(BENCH))
+        self.addCleanup(sys.path.remove, str(BENCH))
+        import drive
+        f = self.tmp / "settings.json"
+        f.write_text("{}")
+        order = []
+        r = object.__new__(drive.Run)
+        r.a = argparse.Namespace(workdir=str(self.tmp), run="bench-test", eval=1, repo="o/r",
+                                 skip_setup=False, prettierignore_autodev=False,
+                                 repo_settings=str(f))
+        r.local, r.metrics = False, {}
+        r.log = r.save = lambda *args, **kw: None
+        r.plugin_hash = lambda: None
+        r.add_repo_settings = lambda base: order.append("settings") or True
+        r.plant_base = lambda base: order.append("plant") or True
+        out = "CLONE: /c\nPROFILES: /p\nBASE: eval/bench-test/e1/base\n"
+        done = subprocess.CompletedProcess([], 0, stdout=out, stderr="")
+        with unittest.mock.patch.object(drive.subprocess, "run", return_value=done), \
+                unittest.mock.patch.object(drive.Path, "mkdir"):
+            self.assertTrue(r.setup())
+        self.assertEqual(order, ["settings", "plant"])
+
+    def test_skip_setup_checks_the_base_already_holds_the_file(self):
+        sys.path.insert(0, str(BENCH))
+        self.addCleanup(sys.path.remove, str(BENCH))
+        import drive
+        clone = self.tmp / "clone"
+        git = ["git", "-C", str(clone), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(["git", "init", "-q", "-b", "eval/bench-test/e1/base", str(clone)],
+                       check=True)
+        (clone / ".claude").mkdir()
+        (clone / ".claude" / "settings.json").write_text('{"a": 1}\n')
+        subprocess.run(git + ["add", "-f", "."], check=True)
+        subprocess.run(git + ["commit", "-q", "-m", "s"], check=True)
+        same, other = self.tmp / "same.json", self.tmp / "other.json"
+        same.write_text('{"a": 1}\n')
+        other.write_text('{"a": 2}\n')
+        r = object.__new__(drive.Run)
+        r.clone, r.metrics = clone, {}
+        r.a = argparse.Namespace(repo_settings=str(other))
+        self.assertFalse(r.check_repo_settings("eval/bench-test/e1/base"))
+        self.assertNotIn("repo_settings", r.metrics)
+        r.a = argparse.Namespace(repo_settings=str(same))
+        self.assertTrue(r.check_repo_settings("eval/bench-test/e1/base"))
+        self.assertEqual(r.metrics["repo_settings"]["file"], "same.json")
+
     def test_it_is_committed_and_pushed_to_the_base_branch_only(self):
         sys.path.insert(0, str(BENCH))
         self.addCleanup(sys.path.remove, str(BENCH))
@@ -319,7 +377,8 @@ class SummarizeTest(unittest.TestCase):
         fake_run(self.tmp / "a", plugin_version="7.0.0", plugin_sha="e8734a5",
                  settings={"model": "opus", "effort": "medium", "arm": "bare",
                            "load_plugin": True, "plugin_dir": "/path/to/plugin-main-e8734a5",
-                           "repo_settings": "/path/to/auto-dev/bench/arms/setup/settings.json"})
+                           "repo_settings": "/path/to/auto-dev/bench/arms/setup/settings.json"},
+                 repo_settings={"file": "bench/arms/setup/settings.json", "sha256": "ab" * 32})
         p = run("summarize.py", "--runs", str(self.tmp))
         self.assertEqual(p.returncode, 0, p.stderr)
         row = json.loads(p.stdout)
@@ -327,6 +386,12 @@ class SummarizeTest(unittest.TestCase):
                          ("bare+plugin+setup", "7.0.0", "e8734a5"))
         self.assertTrue(row["plan_asked"])
         self.assertNotIn("/path/to", p.stdout)
+        # The option alone, with no record that the file was committed, is no setup arm.
+        fake_run(self.tmp / "o" / "b", eval=212, plugin_version="7.0.0", settings={
+            "model": "opus", "effort": "medium", "arm": "bare", "load_plugin": True,
+            "plugin_dir": "/path/to/plugin-main-e8734a5", "repo_settings": "x.json"})
+        p = run("summarize.py", "--runs", str(self.tmp / "o"))
+        self.assertEqual(json.loads(p.stdout)["arm"], "bare+plugin")
 
     def test_run_filter(self):
         fake_run(self.tmp / "a")
