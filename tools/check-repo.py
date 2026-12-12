@@ -2,7 +2,8 @@
 """Check that the files in this repo agree with each other.
 
 Run from anywhere: python3 tools/check-repo.py
-Exit 0 when every check passes, 1 when any fails (each failure is printed).
+Exit 0 when every check passes, 1 when any fails (each failure is printed), 2
+when it could not run (the repo's files can't be listed).
 
 Checks:
 - every JSON file parses;
@@ -164,8 +165,9 @@ def check_personal_paths(root=ROOT):
                              "--others", "--exclude-standard"],
                             capture_output=True, text=True, check=False)
     if listed.returncode != 0:
-        fail(f"could not list the repo's files: {listed.stderr.strip()}")
-        return
+        print(f"check-repo.py: could not list the repo's files: {listed.stderr.strip()}",
+              file=sys.stderr)
+        sys.exit(2)
     for name in sorted(set(filter(None, listed.stdout.split("\0")))):
         try:
             text = (root / name).read_text(encoding="utf-8")

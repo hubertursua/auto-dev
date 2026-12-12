@@ -11,7 +11,7 @@ drive.py --task <task> --eval <id> --run <run-id> [--repo OWNER/NAME]
          [--arm autodev|bare] [--load-plugin] [--sim-user] [--base-ci]
 
 The fixture repo comes from --repo, or $AUTODEV_BENCH_REPO, or $AUTODEV_EVAL_REPO
-(the same fixture the pipeline evals use): no default, so no file here names
+(the payments-core fixture auto-dev's evals used up to 6.0): no default, so no file here names
 anyone's GitHub account. A real-repo task (tasks/<task>/repo.json) needs none.
 
 The plugin under test is always a copy in <workdir>/_plugins/, never a folder in
@@ -2222,7 +2222,9 @@ def resolve(a):
         script = Path(a.plugin_dir) / "skills" / "auto-dev" / "scripts" / "autodev.py"
         if not script.is_file():
             return (
-                f"{a.plugin_dir} is not an auto-dev plugin (no skills/auto-dev/scripts/autodev.py)"
+                f"{a.plugin_dir} has no skills/auto-dev/scripts/autodev.py: --arm autodev "
+                "runs 6.0 and earlier; run 7.0 and later with --arm bare --load-plugin "
+                "--skill auto-dev:auto-dev"
             )
     if not local and not a.dry_run and not EVAL_RUN.is_file():
         return f"no {EVAL_RUN.relative_to(ROOT)} in this checkout"

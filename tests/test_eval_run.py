@@ -2,7 +2,7 @@
 
 The fixture "GitHub" repo is a local bare repo: a throwaway git config rewrites
 https://github.com/acme/fixture.git to a file://localhost URL for it with
-`insteadOf`, which profile-path.py can still map to a profile path. `gh` is
+`insteadOf`, which eval-run.py's profile_target can still map to a profile path. `gh` is
 tests/fake_gh/gh.
 """
 

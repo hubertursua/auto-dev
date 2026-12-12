@@ -23,7 +23,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Install lint and test dependencies
-        run: pip install ruff pyyaml
+        run: pip install ruff
       - name: Lint
         run: ruff check .
       - name: Repo consistency

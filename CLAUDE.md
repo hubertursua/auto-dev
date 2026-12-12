@@ -175,8 +175,8 @@ A breaking change (a run in flight can't be picked up on the new version, or
 something a user set up stops working) adds `!` and is a major bump.
 
 **Branches: `<type>/<short-kebab-description>`.** Lowercase, words joined by
-single hyphens, no ticket numbers or dates: `fix/mutate-mtime`,
-`feat/acceptance-tester`, `docs/readme-refresh`. Always branch from an
+single hyphens, no ticket numbers or dates: `fix/brief-order`,
+`feat/setup-skill`, `docs/readme-refresh`. Always branch from an
 up-to-date `main`, and never commit to `main` directly. The one exception:
 Claude Code cloud sessions are assigned a `claude/…` branch and can't choose
 another, so the check accepts `claude/<anything>`; the PR title must still
@@ -184,9 +184,9 @@ follow the rules.
 
 **PR titles: `<type>: <summary>`.** `<type>!: <summary>` for a breaking
 change. The summary is imperative, lowercase after the colon, no trailing
-period, 72 characters at most in total: `fix: give each mutant its own mtime`.
-A PR that releases a version names it: `feat: verify builds by running
-held-out checks (3.4.0)`.
+period, 72 characters at most in total: `fix: put the brief's riskiest
+decision first`. A PR that releases a version names it: `feat: add an audit
+and setup skill (7.1.0)`.
 
 **Always squash merge.** Every PR lands on `main` as exactly one commit whose
 subject is the PR title, so the title is what the history shows. Never use a

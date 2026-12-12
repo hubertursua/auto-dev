@@ -1,17 +1,17 @@
-# auto-dev pipeline scratch (planning artifacts, never shippable)
+# a run's plan and brief (never committed)
 .auto-dev/
 
-# skill-creator eval scratch (workspaces, run outputs)
+# skill-creator scratch (workspaces, run outputs)
 *-workspace/
 
-# python bytecode from running bundled scripts
+# python bytecode from running the tools and the benchmark
 __pycache__/
 
 # macOS finder metadata
 .DS_Store
 
 # Claude Code: personal files stay out of git. Shared files such as
-# .claude/settings.json, agents/, skills/ and commands/ are committed.
+# .claude/settings.json and skills/ are committed.
 .claude/*.local.*
 .claude/worktrees/
 .claude/agent-memory-local/

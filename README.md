@@ -20,14 +20,15 @@ Until 6.0, auto-dev ran a fixed team of worker agents, driven step by step by
 a state machine. The benchmark in `bench/` measured what that structure
 bought, against plain Claude Code on the same tasks:
 
-- **6.0 cost about 13 times as much** and took about 10 times as long, for the
+- **6.0 cost about 13 times as much** and took about 11 times as long, for the
   same hidden-test results.
 - **A one-page set of instructions matched plain Claude Code's accuracy on
-  every task set,** including the tasks plain Claude Code gets wrong, and
-  brought the behavior that matters: it agreed the plan first, stayed in scope,
-  reported the traps it found in the PR, and ran the repo's full checks.
-- **A completion checker** that re-checked each run's work caught nothing in 20
-  runs.
+  every set it ran** (easy, temptation, hard, unclear intent, real issues),
+  including the tasks plain Claude Code gets wrong, and brought the behavior
+  that matters: it agreed the plan first, stayed in scope, reported the traps
+  it found in the PR, and ran the repo's full checks.
+- **A completion checker** that re-checked each run's work and reviewed its
+  diff added cost and found nothing the instructions had missed.
 
 So auto-dev is now that page, refined where the measurements pointed. The
 numbers and how to reproduce them are in `bench/README.md` and
@@ -97,9 +98,10 @@ that isn't finished. Ask it to handle the PR's review comments and it reads
 them with `gh` and answers or fixes each.
 
 **The `.auto-dev/` folder** holds only the plan and the brief. auto-dev keeps
-it out of commits through the clone's `.git/info/exclude`. If a formatter or
-linter in your checks walks the whole tree without reading git's ignore
-files, add `.auto-dev/` to that tool's ignore file.
+it out of commits through the repo's local exclude file (`.git/info/exclude`),
+which is never committed. If a formatter or linter in your checks walks the
+whole tree without reading git's ignore files, add `.auto-dev/` to your
+`.gitignore` or to that tool's ignore file; a run leaves those files alone.
 
 ## Making a repo safe for an agent
 
@@ -123,8 +125,11 @@ then apply to every session and every person, not only to auto-dev runs:
   }
   ```
 
-  Allowing the repo's check commands and read-only `git` and `gh` there as well
-  saves the run from stopping on permission prompts.
+  These match on how a command starts, so a force push written another way
+  (`git push origin +main`) slips past them: they are a first line, and the
+  GitHub rules below are the guarantee. Allowing the repo's check commands and
+  read-only `git` and `gh` there as well saves the run from stopping on
+  permission prompts.
 - **On GitHub,** a branch protection rule or ruleset on the default branch
   that requires the CI checks and a review, and blocks force pushes. With
   required checks, a PR with red CI can't be merged even if it was marked

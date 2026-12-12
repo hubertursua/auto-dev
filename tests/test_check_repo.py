@@ -37,6 +37,21 @@ class CheckRepoTest(unittest.TestCase):
             tool.check_paths((doc,), root)
         self.assertEqual(tool.errors, ["README.md: names tools/gone.py, which does not exist"])
 
+    def test_plugin_metadata_must_agree_and_carry_a_version(self):
+        tool = load_tool()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".claude-plugin").mkdir()
+            (root / ".claude-plugin" / "plugin.json").write_text(
+                '{"name": "x", "version": "7.0", "description": "a"}')
+            (root / ".claude-plugin" / "marketplace.json").write_text(
+                '{"plugins": [{"name": "x", "description": "b"}]}')
+            tool.ROOT = root
+            tool.check_plugin_metadata()
+        self.assertEqual(len(tool.errors), 2, tool.errors)
+        self.assertIn("different plugin descriptions", tool.errors[0])
+        self.assertIn("is not X.Y.Z", tool.errors[1])
+
     def test_a_skill_without_a_name_fails(self):
         tool = load_tool()
         with tempfile.TemporaryDirectory() as tmp:

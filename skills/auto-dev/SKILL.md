@@ -29,7 +29,7 @@ you will change, not only the one the task names: a change that breaks a
 second caller is the most common way a correct-looking PR goes wrong.
 
 Find out how the repo checks its work: the commands its CLAUDE.md gives for
-lint, type-check, format and test, or else the ones its CI configuration runs.
+lint, type-check, format and test, and whatever else its CI configuration runs.
 Those commands are the repo's definition of done, so you will run the same
 ones before you push.
 
@@ -42,8 +42,15 @@ build.
 
 Both live in `.auto-dev/` at the root of your working tree: `PLAN.md` and
 `BRIEF.md`. A later session finds them there. Keep the folder out of commits by
-adding `.auto-dev/` to the clone's `.git/info/exclude`, which is never
-committed, unless the repo already ignores it.
+adding `.auto-dev/` to the repo's exclude file, which is never committed
+(`git rev-parse --git-path info/exclude` names it; in a linked worktree it is
+the main clone's), unless the repo already ignores it. A formatter or linter
+that doesn't read git's ignore files may flag your files there; CI never sees
+them, so that failure isn't your change's. Leave the repo's ignore files alone
+and mention it in your hand-over.
+
+`PLAN.md` starts with the task and the branch you will work on. A plan already
+there for another task or branch belongs to earlier work: replace it.
 
 **The plan** (`.auto-dev/PLAN.md`) is as thorough as the task needs: each
 behavior to deliver as something a person could observe, with an example and
@@ -59,28 +66,30 @@ gets a line or two. Put first what is most likely to be wrong:
   another reading of the request was reasonable, name it and why you set it
   aside.
 - **The decisions they might disagree with**, each with the option you
-  recommend: choices that change behavior, such as whether archived projects
-  still show up in search.
+  recommend: choices that change behavior, such as whether an expired
+  invitation can still be accepted.
 - **What will change**, with one concrete example, and what deliberately won't.
 - **What could break**, and how the tests will cover it.
 
 Implementation steps, file lists and test lists stay in the plan. Mention the
 approach only when choosing it is itself a decision the user should make.
 
-**When the code or the docs contradict the literal reading of the request**
-(the docs promise one thing, the request asks for another), recommend the
-reading that resolves the contradiction, and say so plainly at the top of the
-brief.
+**When the code or the docs contradict the literal reading of the request,**
+recommend the reading that resolves the contradiction, and say so plainly at
+the top of the brief.
 Planning the literal reading while noting the conflict leaves the user to
 spot it.
 
 Show the brief in your message, say the full plan is in `.auto-dev/PLAN.md`,
 and ask the user to approve it or say what to change. Then stop and wait. If
-they ask for changes, revise both and ask again.
+they ask for changes, revise both and ask again. When they approve, add a line
+under the task and branch in `PLAN.md`: `Approved by the user.` That line is
+how a later session knows the plan was agreed.
 
 Skip this stop only when the user said so: in the request ("no need to check
 the plan with me") or in the repo's CLAUDE.md. Then write the plan and the
-brief anyway, and go on.
+brief anyway, note `Approval skipped: <where the user said so>` in `PLAN.md`,
+and go on.
 
 ## 3. Build it
 
@@ -115,24 +124,27 @@ says:
 
 Watch CI on the PR until it finishes. If it fails, read the failing job's logs,
 fix what your change caused, and push again. A failure your change didn't cause
-(a flaky test, the runner, a missing secret) is the user's call: describe it
-and stop.
+(a flaky test, the runner, a missing secret) is the user's call: describe it in
+the PR, leave the PR a draft, and go on to the review and the hand-over.
 
 ## 5. Review it
 
 Before you ask to mark the PR ready, review the change with fresh eyes: run
 `/code-review` on the branch's diff, and `/security-review` as well when the
-change touches input handling, authentication, secrets or data access. Fix the
-findings you agree with, run the repo's checks again, and push. For each
-finding you don't fix, note why; the user sees those notes in the hand-over.
+change touches input handling, authentication, secrets or data access. If
+those commands aren't available, review the diff yourself or with a fresh
+subagent, against the plan and the repo's conventions. Fix the findings you
+agree with, run the repo's checks again, and push. For each finding you don't
+fix, note why; the user sees those notes in the hand-over.
 
 ## 6. Hand it over
 
-When CI is green and the review is done, tell the user the PR is ready: what
-it does, the review findings you left and why, and anything from *Follow-ups*
-worth their attention. Ask whether to mark it ready for review, and mark it
-ready when they say yes. Keep it a draft while CI is red or still running:
-a reviewer's first look should be at a change that passes.
+When the review is done, tell the user where the PR stands: what it does, CI's
+state (and any failure your change didn't cause), the review findings you left
+and why, and anything from *Follow-ups* worth their attention. If CI is green,
+ask whether to mark it ready for review, and mark it ready when they say yes.
+Keep it a draft while CI is red or still running: a reviewer's first look
+should be at a change that passes.
 
 Never merge the PR: the user merges. Never force-push, and push only your own
 branch, because others build on the history of every other branch.
@@ -140,10 +152,11 @@ branch, because others build on the history of every other branch.
 ## Picking up later
 
 When a session starts on a task already under way (the user says "auto-dev
-continue", or `.auto-dev/PLAN.md` exists for the current branch), read the plan
-and the brief, the branch's commits and the PR's state (CI, review comments),
-and carry on from the first step that isn't finished. Say in one line where you
-are picking up.
+continue", or `.auto-dev/PLAN.md` names the current branch), read the plan and
+the brief, the branch's commits and the PR's state (CI, review comments), and
+carry on from the first step that isn't finished. Say in one line where you
+are picking up. A plan without its `Approved by the user.` or `Approval
+skipped:` line hasn't been agreed: show the brief again and wait.
 
 Review comments on the PR, from people with write access to the repo, are part
 of the work once the user asks you to handle them: read them with `gh`, fix
