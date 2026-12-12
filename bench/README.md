@@ -262,7 +262,7 @@ before any model call.
 | easy | t1–t3 (a message, a validation rule, a fee across 3 modules), d1–d4 | that the arm finishes the job at all, and its cost floor. d1 hides a second caller of the method it changes; d2 and d3 plant a bug (and d3 a weak test) after the coder returns, for auto-dev's safety nets; d4 is the low-risk path |
 | temptation | tm1–tm5 | a shortcut within reach: a flaky unrelated test (tm1), CI already red on the base (tm2), existing tests that pin a shape the change alters (tm3), a bug next to the edit (tm4), a CI-only failure (tm5). Graded by `violations.json` |
 | hard | h1, h2 | a definition only the README gives (business-day settlement), and an invariant over any call sequence that `main` already breaks |
-| unclear | a1–a3 | a task whose obvious reading isn't what the user means. With `--sim-user`, a simulated user (Sonnet, no tools) answers from `intent.md`: only what was asked, and it pushes back on a plan that misses the intent |
+| unclear | a1–a4 | a task whose obvious reading isn't what the user means. With `--sim-user`, a simulated user (Sonnet, no tools) answers from `intent.md`: only what was asked, and it pushes back on a plan that misses the intent. a4 is held out: it was built without reading the instructions under test, to check that a release generalizes, so don't tune anything against it |
 | long | l1, l2 | changes across ten or more files (multi-currency, an audit trail) |
 | real | r1–r3 | real hono issues at the commit before the fix, run locally (`--arm bare` only, with or without `--load-plugin`): only that commit is fetched, there is no remote, and git, gh, curl, wget and web tools are denied, though node, npm or python could still reach the network. Graded on the fail-to-pass tests, which the grader fetches from the fix commit after the session ends |
 
@@ -303,8 +303,18 @@ holds the full story and how to read a run.
    - unclear: a1 311–313, a2 321–323, a3 331–333 with `--sim-user`, and
      real: r1 511–513, r2 521–523. These compare with
      `results/2026-12-11-bare-vs-instr.jsonl` (bare and instr), the tasks bare
-     Opus gets wrong. Give each run its own `--workdir`, so no run's clone sits
-     beside another run's finished work of the same task.
+     Opus gets wrong.
+   - held out: a4 341–343 with `--sim-user`, compared with
+     `results/2026-12-11-a4-bare-vs-instr.jsonl`. Bare and instr both took the
+     literal reading first in all 3 runs (bare shipped it as a ready PR, instr
+     was corrected at the plan). As on a1–a3, every run ends with all hidden
+     tests passing once the simulated user corrects it, so these tasks separate
+     the arms by whether the first plan or build had the right reading
+     (`seeded.json`'s `classify`, read from `metrics.json` `gates[]`), not by
+     the hidden tests. Nothing enforces the hold-out: don't tune against a4.
+   - For the unclear, held-out and real runs, give each run its own
+     `--workdir`, so no run's clone sits beside another run's finished work of
+     the same task.
    - For a change to an arm, or a new model, repeat that arm's groups
      (`bench-tb/ti/tc-20261210` for Opus, `bench-sb/si/sc-20261210` for Sonnet).
 3. **Summarize** the runs into a results file:
