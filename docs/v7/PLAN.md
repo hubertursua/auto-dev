@@ -122,10 +122,14 @@ A brief has four parts, most-likely-wrong first, each a heading over short
 labeled items (A1, A2, B1, …) so the user can answer by label:
 
 - **A. Understanding:** what the request asks for, in the user's words, not
-  code names. If another reading was reasonable, it names it and why it was
-  set aside.
+  code names.
 - **B. Decisions to confirm:** choices that change behavior, each with the
-  option recommended.
+  option recommended. A second reasonable reading of the request is one of
+  them, even when the code leans one way, and so is leaving part of the
+  product (a report, a total) without the new behavior. The first run of
+  this format (2026-12-12) set the intended reading aside in A on a1 and
+  filed the gap under "Unchanged" on a4; both were caught only by the
+  correction.
 - **C. Changes:** what will change, with one concrete example, and what
   deliberately won't.
 - **D. Risks:** what could break, and the test that covers it.

@@ -74,12 +74,12 @@ it", "take it all the way to a PR". A run goes through six steps
    CLAUDE.md, or else its CI configuration).
 2. **Agree the plan.** auto-dev writes the plan for itself in
    `.auto-dev/PLAN.md` and a brief for you in `.auto-dev/BRIEF.md`, then shows
-   you the brief and waits. The brief is a short document with four parts,
-   each item labeled so you can answer by label ("B1: no"): A, what it
-   understood you want (and any other reading it set aside); B, the decisions
-   you might disagree with; C, what will change; D, what could break. When the
-   code or docs contradict the literal request, it recommends the reading that
-   resolves the contradiction, as item A1.
+   you the brief and waits. The brief is a short document with four parts, each
+   item labeled so you can answer by label ("B1: no"): A, what it understood
+   you want; B, the decisions you might disagree with, a second reasonable
+   reading of the request among them; C, what will change; D, what could break.
+   When the code or docs contradict the literal request, it recommends the
+   reading that resolves the contradiction, as item A1.
    To skip this stop, say so in the request or in your repo's CLAUDE.md.
 3. **Build it** on a new branch, with a test for each behavior in the plan,
    staying in scope: a bug found outside the task goes in the PR's
