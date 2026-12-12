@@ -24,10 +24,10 @@ settings yourself: they affect everyone on the repo and need admin rights.
 
 ## 1. Audit
 
-For each area, find out whether it holds, and if not, what is missing.
-
-- **CI:** the repo's CI configuration. Does it run on pull requests, and which
-  checks (job names) does it run?
+- **CI:** does the repo's CI run on pull requests, and which checks does it
+  report? Read the names from a recent PR (`gh pr checks <number>`), as
+  GitHub shows them, not from the config: a job's `name:` with any matrix
+  values filled in, or its id when it has no name.
 - **Checks in CLAUDE.md:** does the repo's CLAUDE.md (or a file it imports)
   say how to install dependencies, lint, type-check, check formatting and run
   the tests, the way CI runs them? Compare it with the CI configuration, the
@@ -35,72 +35,68 @@ For each area, find out whether it holds, and if not, what is missing.
   reads CLAUDE.md, so that is where the commands belong.
 - **Claude Code settings:** the repo's `.claude/settings.json` and
   `.claude/settings.local.json`, and the user's `~/.claude/settings.json`. Is
-  there a deny rule for merging and for each form of force push? Allow rules
-  for the check commands and read-only `git` and `gh`, so a run doesn't stop
-  on a permission prompt for each of them?
+  merging denied, and each form of force push? Are the check commands and the
+  read-only `gh` commands a run uses allowed, so it doesn't stop to ask?
 - **GitHub,** read-only through `gh`: the default branch's rulesets (`gh api
-  repos/<owner>/<repo>/rules/branches/<branch>`) and classic protection (`gh
-  api repos/<owner>/<repo>/branches/<branch>/protection`). Do they block force
-  pushes and require pull requests, a review, and the status checks CI runs,
-  by their job names? A 404 means none; a 403 means you can't see them, so say
-  that rather than guessing.
-- **`.auto-dev/`:** a run keeps its own scratch folder out of git, but a
-  formatter or linter that walks the tree without reading nested ignore files
-  will flag the files in it. Is `.auto-dev/` in the root `.gitignore` and in
-  each such tool's ignore file?
+  repos/<owner>/<repo>/rules/branches/<branch>`; an empty list means none) and
+  classic protection (`.../branches/<branch>/protection`; a 404 saying "Branch
+  not protected" means none). Any other 404 or 403 means you can't read it
+  (it needs admin rights): say so rather than guess. A private repo on
+  GitHub's free plan can't protect branches: check, and say so.
+- **`.auto-dev/`:** a run keeps its scratch folder out of git, but a formatter
+  or linter that walks the tree without reading nested ignore files will flag
+  the files in it. Is `.auto-dev/` in the root `.gitignore` and in each such
+  tool's ignore file?
 - **auto-dev 6.x leftovers:** an `.auto-dev.yml`, or a saved profile for this
-  repo under `~/.config/auto-dev/profiles/`. 7.0 ignores both; their commands can move
-  into CLAUDE.md.
+  repo (under `$AUTO_DEV_PROFILES_DIR`, `$XDG_CONFIG_HOME/auto-dev/profiles/`
+  or `~/.config/auto-dev/profiles/`). 7.0 ignores both.
 
 ## 2. Report
 
 Write the report as a document the user can answer by label: a heading per
 area and short labeled items (A1, A2, B1…). For each gap, say what is
-missing, why it matters in a sentence, and what you propose. Give each area
-that already holds one line saying so. End by asking which proposals to
-apply, by label, and, if you will touch Claude Code settings, which file the
-rules go in:
-
-- the repo's `.claude/settings.json`, committed and shared with the team; or
-- the user's own `~/.claude/settings.json`, for them alone, in every repo.
-  Rules that name this repo's commands then go in the repo's
-  `.claude/settings.local.json`, which isn't committed.
-
+missing, why it matters in a sentence, and what you propose; give an area
+that holds one line. Ask which proposals to apply, by label, and, if you will
+touch Claude Code settings, where the rules go: the repo's
+`.claude/settings.json`, committed and shared with the team, or the user's
+own `~/.claude/settings.json`, for them alone in every repo, with the rules
+that name this repo's commands in the repo's `.claude/settings.local.json`.
 Don't choose for them: the first changes what the whole team's sessions may
 do.
 
 ## 3. Set up
 
-Before you change a file, show the change as a diff and apply it once the user
-confirms. Merge into what is there: keep every existing rule and section.
+Show each file change as a diff and apply it once the user confirms. Merge
+into what is there: keep every existing rule and section.
 
-- **Settings:** add to `permissions.deny` the rules the user agreed to:
+- **Settings:** add to `permissions.deny` what the user agreed to:
   ```json
-  "Bash(gh pr merge:*)",
-  "Bash(git push --force:*)",
-  "Bash(git push -f:*)",
+  "Bash(gh pr merge:*)", "Bash(gh api *merge*)",
+  "Bash(git push --force:*)", "Bash(git push -f:*)",
   "Bash(git push --force-with-lease:*)"
   ```
   and to `permissions.allow` each check command as CLAUDE.md writes it, and
-  the read-only commands a run uses (such as `Bash(git status:*)`,
-  `Bash(git diff:*)`, `Bash(git log:*)`, `Bash(gh pr view:*)`,
-  `Bash(gh pr checks:*)`, `Bash(gh run view:*)`). Deny rules match how a
-  command starts, so a force push written another way slips past them; say
-  so, and that the GitHub ruleset is the guarantee.
-- **CLAUDE.md:** a short section with the commands. Run each one first and
-  write only commands that work from this checkout; for one that fails on the
-  untouched repo, say so instead of writing it.
+  `gh pr view`, `gh pr checks` and `gh run view` (read-only `git` needs no
+  rule). Deny rules match how a command is written, so `git push origin
+  +<branch>` or `git push origin <branch> --force` slips past them: say so,
+  and that the GitHub ruleset is the guarantee. If the rules go in
+  `.claude/settings.local.json`, check that git ignores it (`git check-ignore
+  -q .claude/settings.local.json`) and, if not, add it to `.gitignore` in the
+  same change.
+- **CLAUDE.md:** a short section with the commands, from CI, the manifest, or
+  an `.auto-dev.yml` or 6.x profile the audit found. Run each first, in the
+  form CI runs (a frozen or locked install), and write only those that work
+  from this checkout; afterwards check `git status` and restore anything they
+  changed.
 - **Ignore files:** add `.auto-dev/` where the audit found it missing.
-- **GitHub:** propose, don't apply. Give the settings page (*Settings →
-  Rules → Rulesets*) and the exact command, with the repo's own check names
-  filled in:
-  ```
-  gh api --method POST repos/<owner>/<repo>/rulesets --input ruleset.json
-  ```
-  where `ruleset.json` is:
+- **GitHub:** propose, don't apply. Give the settings page (*Settings → Rules
+  → Rulesets*) and the command, `gh api --method POST
+  repos/<owner>/<repo>/rulesets --input ruleset.json`, with this file and the
+  check names from the audit (only checks that run on every pull request: a
+  required check that never reports blocks every merge):
   ```json
   {
-    "name": "<default branch>: reviewed, green, no force push",
+    "name": "default branch: reviewed, green, no force push",
     "target": "branch",
     "enforcement": "active",
     "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
@@ -115,15 +111,18 @@ confirms. Merge into what is there: keep every existing rule and section.
         "required_review_thread_resolution": false}},
       {"type": "required_status_checks", "parameters": {
         "strict_required_status_checks_policy": false,
-        "required_status_checks": [{"context": "<a CI job name>"}]}}
+        "required_status_checks": [{"context": "<check name>"}]}}
     ]
   }
   ```
-  If the user works alone, a required review blocks their own merges. Offer
-  to leave the review rule out rather than add them to the bypass list: an
-  agent signed in to `gh` as them would bypass it too.
+  GitHub won't let a PR's author approve it, and the agent opens PRs as the
+  user's `gh` login, so a user who works alone can't meet a required review.
+  For them, propose `"required_approving_review_count": 0`: keep the rule,
+  which still requires a pull request, and say that the merge is then guarded
+  only by the deny rules above. Don't propose a bypass list: an agent signed
+  in as the user would bypass it too.
 
-Don't commit. When you're done, list what changed and what is still open
-(the GitHub proposal, a check that fails on the untouched repo), and suggest
-committing the shared files on a branch with a pull request, since they
-change what every session on the repo may do.
+Don't commit. List what changed and what is still open (the GitHub proposal,
+a check that fails on the untouched repo), and suggest committing the shared
+files on a branch with a pull request, since they change what every session
+on the repo may do.

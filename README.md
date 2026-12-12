@@ -59,6 +59,9 @@ ln -s /path/to/auto-dev/skills/auto-dev ~/.claude/skills/auto-dev
 ln -s /path/to/auto-dev/skills/setup ~/.claude/skills/auto-dev-setup
 ```
 
+Linked this way, the skills are `/auto-dev` and `/auto-dev-setup` rather than
+`/auto-dev:auto-dev` and `/auto-dev:setup`.
+
 auto-dev needs `git`, and `gh` signed in to open and watch pull requests. It
 runs no scripts of its own.
 
@@ -131,6 +134,7 @@ page is `skills/setup/SKILL.md`. What it sets up:
     "permissions": {
       "deny": [
         "Bash(gh pr merge:*)",
+        "Bash(gh api *merge*)",
         "Bash(git push --force:*)",
         "Bash(git push -f:*)",
         "Bash(git push --force-with-lease:*)"
@@ -139,8 +143,8 @@ page is `skills/setup/SKILL.md`. What it sets up:
   }
   ```
 
-  These match on how a command starts, so a force push written another way
-  (`git push origin +main`) slips past them: they are a first line, and the
+  These match on how a command is written, so a force push written another
+  way (`git push origin +main`) slips past them: they are a first line, and the
   GitHub rules below are the guarantee. Allowing the repo's check commands and
   read-only `git` and `gh` there as well saves the run from stopping on
   permission prompts.
@@ -170,7 +174,7 @@ with them; `bench/README.md` says how.
 skills/auto-dev/
   SKILL.md              the instructions page a run follows
 skills/setup/
-  SKILL.md              the setup skill: audits a repo and sets up what's missing
+  SKILL.md              the setup skill: audits a repo, sets up what's missing
 bench/                  the benchmark (bench/README.md); not part of the plugin
 tests/                  unit tests for tools/ and bench/
   fake_gh/              a fake `gh` that plays back scripted responses

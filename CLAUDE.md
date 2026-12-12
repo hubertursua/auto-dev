@@ -3,10 +3,10 @@
 This repo is the auto-dev plugin: two skills, each a page of instructions.
 `skills/auto-dev/SKILL.md` is the one a Claude Code session follows to carry a
 task to a pull request; `skills/setup/SKILL.md` audits a repo and sets up what
-an agent needs there. It ships no scripts and no agents. The rest of the repo is its
-tooling: `bench/`, the benchmark that measures each release, `tools/`, the
-repo's own checks, and their tests. `README.md` is the user-facing description,
-and it is the file most often left stale.
+an agent needs there. It ships no scripts and no agents. The rest of the repo
+is its tooling: `bench/`, the benchmark that measures each release, `tools/`,
+the repo's own checks, and their tests. `README.md` is the user-facing
+description, and it is the file most often left stale.
 
 ## Before every push
 

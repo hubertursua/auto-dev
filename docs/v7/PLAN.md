@@ -340,11 +340,6 @@ gates the release.
    - the results file in `bench/results/`, and the comparison in the Summary;
    - removal of this file.
 
-## Open questions
-
-- **The setup skill's name:** `auto-dev:setup`, or a name that says audit
-  (`auto-dev:check-repo`).
-
 ## Not in 7.0
 
 - **A hook that stops marking a PR ready on red CI.** Revisit if the setup arm
