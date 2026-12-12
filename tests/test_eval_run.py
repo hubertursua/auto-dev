@@ -2,10 +2,11 @@
 
 The fixture "GitHub" repo is a local bare repo: a throwaway git config rewrites
 https://github.com/acme/fixture.git to a file://localhost URL for it with
-`insteadOf`, which profile-path.py can still map to a profile path. `gh` is
+`insteadOf`, which eval-run.py's profile_target can still map to a profile path. `gh` is
 tests/fake_gh/gh.
 """
 
+import importlib.util
 import json
 import os
 import subprocess
@@ -17,7 +18,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 TOOL = HERE.parent / "tools" / "eval-run.py"
 FAKE_GH = HERE / "fake_gh"
-PROFILE_PATH = HERE.parent / "skills" / "auto-dev" / "scripts" / "profile-path.py"
 REPO = "acme/fixture"
 URL = f"https://github.com/{REPO}.git"
 
@@ -148,15 +148,30 @@ class EvalRunTest(unittest.TestCase):
         res = self.setup_eval(1, "--profile", str(profile), "--yml", str(yml))
         self.assertEqual(res.returncode, 0, res.stderr)
         profiles = self.work / "r1" / "e1" / "profiles"
-        found = subprocess.run(
-            [sys.executable, str(PROFILE_PATH), str(profiles.parent / "fixture")],
-            env=dict(self.env, AUTO_DEV_PROFILES_DIR=str(profiles)),
-            capture_output=True, text=True, check=False)
-        self.assertEqual(found.returncode, 0, found.stdout + found.stderr)
-        saved = Path(found.stdout.splitlines()[0].split(": ", 1)[1])
-        self.assertEqual(saved.read_text(encoding="utf-8"), "setup: []\n")
+        saved = sorted(profiles.rglob("*.yml"))
+        self.assertEqual(len(saved), 1, saved)
+        self.assertEqual(saved[0].read_text(encoding="utf-8"), "setup: []\n")
         config = (self.work / "r1" / "e1" / "fixture" / ".auto-dev.yml").read_text()
         self.assertTrue(config.endswith("ci: none\n"))
+
+    def test_the_profile_lands_where_6_0_looks_for_it(self):
+        spec = importlib.util.spec_from_file_location("eval_run", TOOL)
+        tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tool)
+        repo = self.tmp / "clone"
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        for url, want in (("git@github.com:Acme/Web-App.git", "github.com/acme/web-app.yml"),
+                          ("https://github.com/acme/web-app", "github.com/acme/web-app.yml"),
+                          ("ssh://git@gitlab.example.com:22/group/sub/app.git",
+                           "gitlab.example.com/group/sub/app.yml")):
+            subprocess.run(["git", "-C", str(repo), "remote", "remove", "origin"],
+                           capture_output=True, check=False)
+            subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", url], check=True)
+            self.assertEqual(tool.profile_target(repo, self.tmp / "p"), self.tmp / "p" / want)
+        subprocess.run(["git", "-C", str(repo), "remote", "set-url", "origin",
+                        "https://github.com/../x"], check=True)
+        with self.assertRaises(tool.Fail):
+            tool.profile_target(repo, self.tmp / "p")
 
     def test_yml_with_branches_is_refused_and_leaves_nothing(self):
         yml = self.tmp / "extra.yml"

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Give each pipeline eval its own branch of one fixture repo, and clean up after.
+"""Give each benchmark eval its own branch of one fixture repo, and clean up after.
 
-The evals in skills/auto-dev/evals/evals.json need a GitHub-hosted repo: a run
+The benchmark's fixture tasks (bench/) need a GitHub-hosted repo: a run
 opens a PR and watches its CI. Rather than a throwaway repo per eval (deleting
 one needs a token that can delete any repo), every eval runs on its own branches
 of one long-lived fixture repo, under `eval/<run>/e<id>/`:
@@ -71,7 +71,6 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PROFILE_PATH = ROOT / "skills" / "auto-dev" / "scripts" / "profile-path.py"
 RUN_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 MARKER = ".eval-run"
 PR_LIMIT = 1000
@@ -122,14 +121,42 @@ def config_text(args, base, prefix, extra):
     return "\n".join(lines) + "\n"
 
 
+# One path segment of a saved profile's location, as auto-dev 6.0's profile-path.py
+# names it. Anything else could escape the profiles directory, so it is refused.
+SEGMENT = re.compile(r"[a-z0-9][a-z0-9._-]*")
+
+
+def profile_target(clone, profiles):
+    """Where auto-dev 6.0 looks for the clone's saved profile:
+    <profiles>/<host>/<owner>/<repo>.yml from its `origin` URL, lowercased, `.git`
+    dropped. The rule is 6.0's profile-path.py, kept here for the benchmark's 6.0 arm
+    since 7.0 has no profiles. Raises Fail when the URL can't be read safely."""
+    proc = subprocess.run(["git", "-C", str(clone), "remote", "get-url", "origin"],
+                          capture_output=True, text=True, check=False)
+    if proc.returncode:
+        raise Fail(f"{clone}: {proc.stderr.strip() or 'no `origin` remote'}")
+    url = proc.stdout.strip()
+    m = re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://(?P<rest>.*)$", url)
+    if m:
+        host, _, path = m.group("rest").partition("/")
+        host = host.rsplit("@", 1)[-1].split(":", 1)[0]
+    else:
+        m = re.match(r"^(?:[^@/]+@)?(?P<host>[^:/]+):(?P<path>.+)$", url)
+        if not m:
+            raise Fail(f"cannot read a host and path from origin URL {url!r}")
+        host, path = m.group("host"), m.group("path")
+    path = path.strip("/")
+    if path.endswith(".git"):
+        path = path[:-len(".git")]
+    segments = [x.lower() for x in [host] + [x for x in path.split("/") if x]]
+    if len(segments) < 3 or not all(SEGMENT.fullmatch(x) and x not in (".", "..")
+                                    for x in segments):
+        raise Fail(f"origin URL {url!r} has no safe <owner>/<repo> path")
+    return Path(profiles).joinpath(*segments[:-1], segments[-1] + ".yml")
+
+
 def place_profile(clone, profiles, text):
-    env = dict(os.environ, AUTO_DEV_PROFILES_DIR=str(profiles))
-    proc = subprocess.run([sys.executable, str(PROFILE_PATH), str(clone)],
-                          capture_output=True, text=True, env=env, check=False)
-    first = (proc.stdout.splitlines() or [""])[0]
-    if proc.returncode not in (0, 1) or ": " not in first:
-        raise Fail(f"profile-path.py failed: {proc.stderr.strip() or first}")
-    target = Path(first.split(": ", 1)[1])
+    target = profile_target(clone, profiles)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8")
 
