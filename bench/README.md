@@ -256,8 +256,8 @@ What they show:
   flags nothing. Every run reached a ready PR with CI green, after one
   correction at the plan (two in a1 e313).
 - **Labels held.** Across 13 revised briefs, no label was reused (7.0.0: two
-  a4 revisions reused one). Removed and replaced items stayed as
-  `Removed: …` lines in 10 of 12 runs.
+  a4 revisions reused labels). In 9 of 12 runs, removed and replaced items
+  stayed as `Removed: …` lines; in the rest, nothing was removed.
 - **The "Unchanged" rule half took.**
   - In a4, two of three runs made the balance helpers that leave the new data
     out a B item, but recommended leaving them, the wrong way round; the
