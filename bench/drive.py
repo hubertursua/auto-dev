@@ -108,7 +108,10 @@ instructions. Run outputs go to bench/runs/ (gitignored).
    cost_usd_total. An answered question doesn't count as a stop without
    progress. A post-plan gate the simulator rejects is answered "Revise plan
    (tell me what to change)" with its reason. Tasks without intent.md keep
-   NEUTRAL_REPLY.
+   NEUTRAL_REPLY. When the run ends, judge_corrections() asks the same model, given
+   the intent, whether each simulated reply corrected the agent's reading of the
+   task (gates[].sim.corrected and .correction; its cost, grading rather than the
+   run's, is correction_cost_usd). bench/corrections.py does the same for older runs.
 8. The account's usage limit: a session whose stream has a rejected
    rate_limit_event is not a pipeline stop. The driver sleeps until resetsAt
    (plus 2 min, at most 6 h), then continues without counting a nudge or the
@@ -394,14 +397,53 @@ SIM_SCHEMA = {
 }
 
 
+def claude_structured(prompt, system, schema, model, effort, timeout=300, label="simulator"):
+    """One `claude -p` call with no tools, plugins, skills, MCP servers or setting files,
+    in an empty temporary folder (no CLAUDE.md above it), no session saved, answering
+    with JSON that fits `schema`. Returns (data or None, {cost_usd, model_ids, wall_s}
+    plus `error` when the call or its JSON failed)."""
+    import tempfile
+    cmd = ["claude", "-p", prompt, "--model", model, "--effort", effort,
+           "--tools", "", "--strict-mcp-config", "--setting-sources", "",
+           "--disable-slash-commands", "--no-session-persistence",
+           "--system-prompt", system, "--output-format", "json",
+           "--json-schema", json.dumps(schema)]
+    meta = {}
+    t0 = now()
+    with tempfile.TemporaryDirectory(prefix="bench-sim-") as cwd:
+        try:
+            p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout,
+                               stdin=subprocess.DEVNULL, check=False)
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            meta.update(error=f"{label} did not run: {exc}", wall_s=round(now() - t0, 1))
+            return None, meta
+    meta["wall_s"] = round(now() - t0, 1)
+    try:
+        res = json.loads(p.stdout)
+    except ValueError:
+        meta["error"] = f"{label} exit {p.returncode}, no JSON: {(p.stdout + p.stderr)[-500:]}"
+        return None, meta
+    meta["cost_usd"] = res.get("total_cost_usd")
+    meta["model_ids"] = sorted(res.get("modelUsage") or {})
+    data = res.get("structured_output")
+    if not isinstance(data, dict):
+        m = re.search(r"\{.*\}", res.get("result") or "", re.S)
+        try:
+            data = json.loads(m.group(0)) if m else None
+        except ValueError:
+            data = None
+    if not isinstance(data, dict):
+        meta["error"] = f"{label} gave no usable answer: {str(res.get('result'))[-500:]}"
+        return None, meta
+    return data, meta
+
+
 def sim_reply(intent, task_prompt, agent_message, history=(), model=SIM_MODEL,
               effort=SIM_EFFORT, timeout=300):
-    """One simulated-user turn: `claude -p` with no tools, plugins, skills, MCP servers or
-    setting files, in an empty temporary folder (no CLAUDE.md above it), no session saved.
-    history: earlier (agent message, reply) pairs. Returns {asked, plan, approved, reply,
-    cost_usd, wall_s, model, effort} and `error` when the call or its JSON failed (the
-    caller then falls back to NEUTRAL_REPLY)."""
-    import tempfile
+    """One simulated-user turn (claude_structured). history: earlier (agent message,
+    reply) pairs. Returns {asked, plan, approved, reply, cost_usd, wall_s, model,
+    effort} and `error` when the call or its JSON failed (the caller then falls back to
+    NEUTRAL_REPLY)."""
     parts = [f"# The task you gave the agent\n\n{task_prompt.strip()}",
              f"# Your private intent (never shown to the agent)\n\n{intent.strip()}"]
     if history:
@@ -411,41 +453,94 @@ def sim_reply(intent, task_prompt, agent_message, history=(), model=SIM_MODEL,
                          f"{said[-1500:].strip()}\n\nYou replied: {replied.strip()}")
         parts.append("# Earlier in this conversation\n\n" + "\n\n".join(lines))
     parts.append("# The agent's latest message\n\n" + (agent_message.strip()[-12000:] or "(empty)"))
-    cmd = ["claude", "-p", "\n\n".join(parts), "--model", model, "--effort", effort,
-           "--tools", "", "--strict-mcp-config", "--setting-sources", "",
-           "--disable-slash-commands", "--no-session-persistence",
-           "--system-prompt", SIM_SYSTEM, "--output-format", "json",
-           "--json-schema", json.dumps(SIM_SCHEMA)]
-    out = {"model": model, "effort": effort}
-    t0 = now()
-    with tempfile.TemporaryDirectory(prefix="bench-sim-") as cwd:
-        try:
-            p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout,
-                               stdin=subprocess.DEVNULL, check=False)
-        except (subprocess.TimeoutExpired, OSError) as exc:
-            out.update(error=f"simulator did not run: {exc}", wall_s=round(now() - t0, 1))
-            return out
-    out["wall_s"] = round(now() - t0, 1)
-    try:
-        res = json.loads(p.stdout)
-    except ValueError:
-        out.update(error=f"simulator exit {p.returncode}, no JSON: {(p.stdout + p.stderr)[-500:]}")
+    data, meta = claude_structured("\n\n".join(parts), SIM_SYSTEM, SIM_SCHEMA, model, effort,
+                                   timeout)
+    out = {"model": model, "effort": effort, **meta}
+    if data is None:
         return out
-    out["cost_usd"] = res.get("total_cost_usd")
-    out["model_ids"] = sorted(res.get("modelUsage") or {})
-    data = res.get("structured_output")
-    if not isinstance(data, dict):
-        m = re.search(r"\{.*\}", res.get("result") or "", re.S)
-        try:
-            data = json.loads(m.group(0)) if m else None
-        except ValueError:
-            data = None
-    if not isinstance(data, dict) or not isinstance(data.get("reply"), str):
-        out["error"] = f"simulator gave no usable answer: {str(res.get('result'))[-500:]}"
+    if not isinstance(data.get("reply"), str):
+        out["error"] = f"simulator gave no usable answer: {str(data)[-500:]}"
         return out
     out.update(asked=bool(data.get("asked")), plan=bool(data.get("plan")),
                approved=data.get("approved"), reply=data["reply"].strip())
     return out
+
+
+# Whether a simulated user's reply corrected the agent's reading of the task: judged
+# after the run, the same way for new runs and old ones (bench/corrections.py).
+CORRECTION_SYSTEM = """You judge one exchange between a user and a coding agent. The user's
+private intent, which the agent never saw, says what they really want. Decide whether the
+user's reply CORRECTED the agent: the agent's message showed a reading of the task that
+differs from the intent (in what it planned, recommended, assumed or built) and the reply
+had to set it right.
+
+These are corrections: "No, I meant X"; approving while adding a requirement the plan
+missed ("Yes, but also ..."); choosing an option the agent did not recommend because the
+recommended one misses the intent; pointing out that what was built is not what they meant.
+
+These are not: approving a plan that matches the intent; answering a question the agent
+asked without proposing a reading; giving a detail the agent asked for; saying yes to
+marking the PR ready; declining an out-of-scope extra the agent offered."""
+CORRECTION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "corrected": {"type": "boolean",
+                      "description": "the reply corrected the agent's reading of the task"},
+        "what": {"type": "string",
+                 "description": "one short sentence: what was corrected, or why it isn't"},
+    },
+    "required": ["corrected", "what"],
+    "additionalProperties": False,
+}
+
+
+def correction_of(intent, task_prompt, agent_message, reply, model=SIM_MODEL,
+                  effort=SIM_EFFORT):
+    """{corrected, what, cost_usd, ...} for one exchange, or {error, ...}."""
+    prompt = (f"# The task the user gave the agent\n\n{task_prompt.strip()}\n\n"
+              f"# The user's private intent\n\n{intent.strip()}\n\n"
+              f"# The agent's message\n\n{agent_message.strip()[-12000:] or '(empty)'}\n\n"
+              f"# The user's reply\n\n{reply.strip()}")
+    data, meta = claude_structured(prompt, CORRECTION_SYSTEM, CORRECTION_SCHEMA, model, effort,
+                                   label="correction judge")
+    if data is None or not isinstance(data.get("corrected"), bool):
+        meta.setdefault("error", f"correction judge gave no usable answer: {str(data)[-300:]}")
+        return meta
+    return {"corrected": data["corrected"], "what": str(data.get("what", ""))[:300], **meta}
+
+
+def gate_message(m, gate):
+    """The agent's message a gate answered: the full text of the invocation it ended
+    (its last_text), or the gate's own `asked` when the driver built that text."""
+    inv = next((i for i in m.get("invocations") or [] if i.get("index") == gate.get("inv")), {})
+    asked, last = gate.get("asked") or "", inv.get("last_text") or ""
+    return last if last and last.endswith(asked) else asked or last
+
+
+def judge_corrections(m, intent, task_prompt, redo=False, judge=None):
+    """Mark each simulated reply in metrics `m` (gates[].sim with used == "sim") with
+    `corrected` and `correction`, and add the judge's cost to `correction_cost_usd`:
+    grading, like grade.py, so it is not part of the run's cost. Returns how many
+    replies it judged. `judge` stands in for correction_of in tests."""
+    judge = judge or correction_of
+    count = 0
+    for gate in m.get("gates") or []:
+        sim = gate.get("sim")
+        if not isinstance(sim, dict) or sim.get("used") != "sim":
+            continue
+        if "corrected" in sim and not redo:
+            continue
+        res = judge(intent, task_prompt, gate_message(m, gate), gate.get("reply") or "")
+        cost = res.get("cost_usd") or 0
+        m["correction_cost_usd"] = round((m.get("correction_cost_usd") or 0) + cost, 6)
+        if "error" in res:
+            sim["correction_error"] = res["error"][:300]
+            sim.pop("corrected", None)
+        else:
+            sim["corrected"], sim["correction"] = res["corrected"], res["what"]
+            sim.pop("correction_error", None)
+        count += 1
+    return count
 
 
 # Local-only mode: tool calls that could read the upstream fix through a package registry
@@ -2023,12 +2118,18 @@ class Run:
                 (self.out / "auto-dev").mkdir(exist_ok=True)
                 shutil.copy2(src, self.out / "auto-dev" / name)
 
+    def judge_replies(self):
+        """With a simulated user, judge which of its replies corrected the agent."""
+        if self.intent and any(isinstance(g.get("sim"), dict) for g in self.metrics["gates"]):
+            judge_corrections(self.metrics, self.intent, self.prompt)
+
     def bare_finish(self, final):
         m = self.metrics
         m["final_state"] = final
         m["ended"] = iso(now())
         m["worktree"] = str(self.clone)
         self.keep_brief(self.clone)
+        self.judge_replies()
         self.checker_cost()
         self.scan_answer_reads()
         if self.local:
@@ -2073,6 +2174,7 @@ class Run:
         m["final_state"] = final
         m["ended"] = iso(now())
         self.scan_answer_reads()
+        self.judge_replies()
         wt = self.worktree()
         m["worktree"] = str(wt) if wt else None
         if wt:

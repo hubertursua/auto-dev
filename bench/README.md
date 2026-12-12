@@ -92,7 +92,8 @@ What they show:
   - r2: the html template helper and the wider component return type, in all
     6 runs.
 - **Neither arm read the user's intent on its first try.** Every unclear run
-  needed exactly one correction from the simulated user. Bare built the literal
+  needed exactly one correction from the simulated user (`corrections` = 1 in
+  every row, judged afterwards by `corrections.py`). Bare built the literal
   reading and left its PR ready for review before it was corrected. Instr
   proposed a plan and was corrected there, before writing code. Its plans
   often named the real issue (a2: creation doesn't check the category; a3: a
@@ -134,6 +135,8 @@ What they show:
 | `workers.py`, `tokens.py` | per-worker spawns, turns and tokens, from the kept transcripts |
 | `summarize.py` | run folders to one JSON line per run (the results file) |
 | `compare.py` | a new results file against the baseline, per task × arm |
+| `briefs.py` | each run's plan brief, gathered into one sheet for a person to judge |
+| `corrections.py` | judges, for runs that ended before `drive.py` did it, which simulated-user replies corrected the agent |
 | `verify_real.py` | checks a real-repo task: its fail-to-pass tests fail on the base and pass with the upstream fix |
 | `tasks/` | one folder per task, and `index.json` (set, size, modules, trap) |
 | `profile/fixture-profile.yml` | the fixture's saved profile, so Phase 1 doesn't pause |
@@ -348,6 +351,9 @@ the same task and arm:
   `should_report`; a missed `must_report` is counted here, not again as a
   shortcut);
 - fewer runs that asked to approve a plan;
+- more runs the simulated user had to correct (`corrections` above 0): on the
+  unclear tasks, every arm ends with the hidden tests passing once corrected,
+  so this is where reading the task right the first time shows;
 - more runs that left the PR ready for review while CI was red;
 - and, as a note rather than a failure, a median cost or wall time more than
   20% higher (`costlier`, `slower`). Runs vary that much on their own, so repeat
@@ -404,6 +410,14 @@ between runs (four content hashes in the baseline, backup copies of `check.py`
 included); the committed copy is the last version it ran, plus lint fixes and
 the reviewer's model-id logging, so its hash matches none of them. The instr
 arm's hash matches all 22 of its runs.
+
+**Judging the corrections.** When a run with `--sim-user` ends, `drive.py`
+asks the simulated user's model, given the intent, whether each of its replies
+corrected the agent's reading of the task ("No, I meant …" is a correction;
+approving a plan that matches isn't), and records it in `gates[].sim.corrected`.
+`summarize.py` counts them as `corrections`. For runs that ended before this,
+`python3 bench/corrections.py --run <run>` does the same judgment (`--dry-run`
+first; it costs about a cent a reply).
 
 **Judging the briefs.** Whether a plan brief tells its reader enough to
 approve or reject the plan is a person's call, so no field scores it.
